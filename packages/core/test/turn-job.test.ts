@@ -132,7 +132,7 @@ describe('TurnRunner in a job chat', () => {
     for (const secret of ['APP-NOTE', 'PROJECT-INSTRUCTIONS', 'PROJECT-MEMORY']) expect(sent).not.toContain(secret);
   });
 
-  /** A job chat in an app with notes and a linked project, and a global note. */
+  /** A job chat in an app with notes and a linked project, and a global note and About you. */
   function knowingStore(): InMemoryStore {
     const store = new InMemoryStore();
     store.projects.create({ id: 'proj', name: 'Shop', workspaceRoot: null, defaultProfileId: null, instructions: 'PROJECT-INSTRUCTIONS' });
@@ -140,34 +140,41 @@ describe('TurnRunner in a job chat', () => {
     store.apps.create({ id: 'app-1', name: 'Shop', linkedProjectId: 'proj' });
     store.appNotes.save('app-1', '## Gotchas\n- APP-NOTE', null, 1);
     store.globalMemory.saveNote('GLOBAL-NOTE', 'user', null);
+    store.globalMemory.saveAbout('ABOUT-YOU');
     jobChat(store, jobDir, { appId: 'app-1', projectId: null });
     return store;
   }
 
-  async function sentBy(store: InMemoryStore, jobAppContextFor: (chatId: string) => boolean): Promise<string> {
+  async function sentBy(store: InMemoryStore, jobAppContextFor: (chatId: string) => boolean, asJob = true): Promise<string> {
     const engine = new FakeChatEngine([finish]);
-    const runner = new TurnRunner(store, engine, { jobFolderFor: () => jobDir, jobAppContextFor });
+    const runner = new TurnRunner(store, engine, { jobFolderFor: () => (asJob ? jobDir : null), jobAppContextFor });
     await runner.run({ chatId: 'job-chat', parentId: null, userParts: [{ type: 'text', text: 'go' }], profiles: [wideProfile()] });
     await vi.waitFor(() => expect(engine.requests).toHaveLength(1));
     const req = engine.requests[0]!;
-    // Still a job in every other way.
-    expect(req.job).toBe(true);
-    expect(req.profile.toolPolicy).toEqual(jobPolicy());
+    if (asJob) {
+      // Still a job in every other way.
+      expect(req.job).toBe(true);
+      expect(req.profile.toolPolicy).toEqual(jobPolicy());
+    }
     return JSON.stringify([req.profile.systemPrompt, req.messages]);
   }
 
-  it("gives a job chat made with its app's knowledge the app's notes and linked project, never global memory or the profile's prompt", async () => {
+  it('would give the same chat global memory and About you if it were not a job (so the checks below can fail)', async () => {
+    const sent = await sentBy(knowingStore(), () => false, false);
+    for (const known of ['GLOBAL-NOTE', 'ABOUT-YOU']) expect(sent).toContain(known);
+  });
+
+  it("gives a job chat made with its app's knowledge the app's notes and linked project, never global memory, About you or the profile's prompt", async () => {
     const sent = await sentBy(knowingStore(), () => true);
     for (const known of ['APP-NOTE', 'PROJECT-INSTRUCTIONS', 'PROJECT-MEMORY']) expect(sent).toContain(known);
-    expect(sent).not.toContain('GLOBAL-NOTE');
-    expect(sent).not.toContain('Push to GitHub when done.');
+    for (const kept of ['GLOBAL-NOTE', 'ABOUT-YOU', 'Push to GitHub when done.']) expect(sent).not.toContain(kept);
   });
 
   it("gives a job chat nothing of its app's when the lookup says no, or fails", async () => {
     const errors = vi.spyOn(console, 'error').mockImplementation(() => undefined);
     for (const lookup of [() => false, () => { throw new Error('database is locked'); }]) {
       const sent = await sentBy(knowingStore(), lookup);
-      for (const known of ['APP-NOTE', 'PROJECT-INSTRUCTIONS', 'PROJECT-MEMORY', 'GLOBAL-NOTE']) expect(sent).not.toContain(known);
+      for (const known of ['APP-NOTE', 'PROJECT-INSTRUCTIONS', 'PROJECT-MEMORY', 'GLOBAL-NOTE', 'ABOUT-YOU']) expect(sent).not.toContain(known);
     }
     errors.mockRestore();
   });
