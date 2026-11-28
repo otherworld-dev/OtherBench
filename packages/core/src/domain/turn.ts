@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { resolve as resolvePath } from 'node:path';
 import { jobProfile } from './job.js';
+import { guidedEndedReason, guidedProfile } from './guided.js';
 import type { ChatEngine, EngineEvent, EngineRequest, ToolImageLoader, ToolImageSizer } from '../ports/chat-engine.js';
 import type { Store } from '../ports/store.js';
 import type { ToolProvider } from '../ports/tool-provider.js';
@@ -26,12 +27,12 @@ import { ClaudeAccountUnavailableError, InvalidAttachmentReferenceError, Regener
 import { TurnPromptBuilder } from './turn-prompt.js';
 import { openHistoryView, retryOnOverflow } from './turn-history.js';
 import type { HistorySummaryPart } from './history-summary.js';
-import type { TurnEvent, TurnInput, TurnResult, TurnRunnerOptions } from './turn-types.js';
+import type { GuidedTurn, TurnEvent, TurnInput, TurnResult, TurnRunnerOptions } from './turn-types.js';
 
 // `appendDelta` lives in parts.ts now (the web folds with it too); kept exported here for peer/forward.ts.
 export { appendDelta } from './parts.js';
 // The turn's types, errors and attached-file text live beside it; exported here too, where callers import them from.
-export type { TurnEvent, TurnInput, TurnResult, TurnRunnerOptions } from './turn-types.js';
+export type { GuidedTurn, TurnEvent, TurnInput, TurnResult, TurnRunnerOptions } from './turn-types.js';
 export { ClaudeAccountUnavailableError, InvalidAttachmentReferenceError, RegenerateError, type RegenerateErrorCode, workspaceUnresolvedMessage } from './turn-errors.js';
 export { fencedFileText } from './turn-attachments.js';
 
@@ -99,6 +100,7 @@ export class TurnRunner {
   private readonly claudeAccountFor?: (chatId: string, profile: ResolvedProfile) => ClaudeAccountRef | undefined;
   private readonly jobFolderFor?: (chatId: string) => string | null;
   private readonly jobAppContextFor?: (chatId: string) => boolean;
+  private readonly guidedFor?: (chatId: string) => GuidedTurn | null;
   private readonly listeners = new Set<(e: TurnEvent) => void>();
   private readonly controllers = new Map<string, AbortController>();
   /** messageId -> the notice `cancel` was given, for the reply to end with (a scheduled run's time limit). */
@@ -131,6 +133,7 @@ export class TurnRunner {
     this.claudeAccountFor = options.claudeAccountFor;
     this.jobFolderFor = options.jobFolderFor;
     this.jobAppContextFor = options.jobAppContextFor;
+    this.guidedFor = options.guidedFor;
     this.prompts = new TurnPromptBuilder(store, this.now, this.canonicalPath);
     this.toolProvider?.onApprovalEvent((event) => {
       switch (event.type) {
@@ -165,6 +168,20 @@ export class TurnRunner {
     } catch (err) {
       console.error(`[TurnRunner] could not tell whether job chat ${chatId} gets its app's knowledge:`, err);
       return false;
+    }
+  }
+
+  /**
+   * The chat's guided row and tools, null when it isn't a guided chat, or 'failed' when the lookup threw: a guided
+   * chat must never run as an ordinary one because a read failed, so that refuses the turn.
+   */
+  private guidedOf(chatId: string): GuidedTurn | null | 'failed' {
+    if (!this.guidedFor) return null;
+    try {
+      return this.guidedFor(chatId);
+    } catch (err) {
+      console.error(`[TurnRunner] could not tell whether chat ${chatId} is a guided chat:`, err);
+      return 'failed';
     }
   }
 
@@ -533,7 +550,10 @@ export class TurnRunner {
   ): Promise<void> {
     // A job chat (docs/features/jobs.md) runs as the job profile, whatever profile the turn was sent with.
     const jobFolder = this.jobFolderOf(chatId);
-    const profile = jobFolder !== null ? jobProfile(givenProfile) : givenProfile;
+    // A guided chat (docs/features/guided-chats.md) runs as the guided profile, whatever profile the turn was sent with.
+    const guidedLookup = this.guidedOf(chatId);
+    const guided = guidedLookup === 'failed' ? null : guidedLookup;
+    const profile = guided !== null ? guidedProfile(givenProfile, guided.chat) : jobFolder !== null ? jobProfile(givenProfile) : givenProfile;
     const controller = new AbortController();
     this.controllers.set(messageId, controller);
     this.running.set(messageId, { chatId, unattended });
@@ -588,6 +608,15 @@ export class TurnRunner {
         throw new Error("This job chat's folder isn't its job folder, so it can't run.");
       }
       const job = jobFolder !== null;
+      // A guided chat has no folder, is never a job, and stops for good once its add-on ended it.
+      if (guidedLookup !== null) {
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        if (guided === null) throw new Error("OtherBench couldn't tell whether this is a guided chat, so it won't run it.");
+        if (job) throw new Error("This chat is marked both as a job and as a guided chat, so it can't run.");
+        if (guided.chat.endedReason !== null) throw new Error(guidedEndedReason(guided.chat.endedReason));
+        if (workspaceRoot !== null) throw new Error("A guided chat has no folder, and this one was given one, so it can't run.");
+      }
+      const isGuided = guided !== null;
       // Which Claude login this turn runs on, resolved fresh per variant (a
       // chat moved off a limited main stays moved). Endpoint backends have none.
       // A self-started or follow-on reply streams from a process already running,
@@ -609,14 +638,17 @@ export class TurnRunner {
       // A job chat has none: its folder is the job's.
       const folders = workspaceRoot === null || job ? [] : resolveFolders(mergeFolders(...projectFolders, chat?.folders), selfNodeId, locationPaths, this.pathExists, workspaceRoot);
       // Nor Auto: Claude Code's classifier is no boundary for a job's untrusted instructions.
-      const autoMode = job ? false : (chat?.autoMode ?? false);
+      // Nor in a guided chat, whose tools need no card anyway.
+      const autoMode = job || isGuided ? false : (chat?.autoMode ?? false);
       const effort = chat?.effort ?? null;
       // A handover summary (spec 2026-11-06-fresh-chat-handover-design) uses no tools, so it never plans.
       const userMessage = this.store.messages.get(userMessageId);
       const handover = userMessage !== null && isHandoverRequest(userMessage);
+      // A handover would start an ordinary chat from this one's history (the handover service refuses it first).
+      if (handover && isGuided) throw new Error("A guided chat can't be handed over.");
       // A self-started reply is held to the chat's plan mode like any other (a fresh, closed gate):
       // nothing changes before a plan is approved, however the turn began.
-      const planMode = chat?.planMode === true && !handover && !job;
+      const planMode = chat?.planMode === true && !handover && !job && !isGuided;
       // Listed fresh per variant (not cached on the runner) so each variant's
       // request reflects THIS profile's own toolPolicy, and so a grant
       // revoked or an MCP server re-enabled between turns is picked up on
@@ -624,14 +656,15 @@ export class TurnRunner {
       // implementations are expected to keep their own MCP-connection state
       // long-lived internally; this call is just "what does this policy
       // currently allow", not "go reconnect everything".
-      const listed = this.toolProvider ? await this.toolProvider.listTools(profile.toolPolicy) : [];
+      // A guided chat's tools are its add-on's own, from its row, and nothing else: the profile's are never listed.
+      const listed = guided !== null ? (this.toolProvider ? this.toolProvider.gateGuidedTools(guided.tools, profile.toolPolicy) : []) : this.toolProvider ? await this.toolProvider.listTools(profile.toolPolicy) : [];
       // Artifacts, recall, the thread tools and sub-agents are offered by
       // the profile's switches (or on by default), so a model that can't use
       // tools (as its model row says) isn't sent a tool it would refuse the
       // whole request over.
       const usable =
         profile.model?.supportsTools === false
-          ? listed.filter((t) => t.source !== 'artifact' && t.source !== 'recall' && t.source !== 'thread' && t.source !== 'subagent' && t.source !== 'chats')
+          ? listed.filter((t) => t.source !== 'artifact' && t.source !== 'recall' && t.source !== 'thread' && t.source !== 'subagent' && t.source !== 'chats' && t.source !== 'addon')
           : listed;
       // Claude Code runs its own sub-agents (Task/Agent); OtherBench's tool is for API profiles only.
       const offered = profile.connection.kind === 'claude_code' ? usable.filter((t) => t.source !== 'subagent') : usable;
@@ -645,7 +678,11 @@ export class TurnRunner {
       // its linked project's instructions and memory: they are the user's own, and a job's brief is untrusted. Only a
       // job chat made with its app's knowledge gets them (the job profile still keeps global memory out).
       const promptChat = job && !this.jobAppContextOf(chatId) ? null : chat;
-      const requestProfile = prompts.withRecall(
+      // A guided chat's prompt is the guided one alone (core guided.ts): nothing of the user's own (no global memory or
+      // About you, no app notes, project instructions or memory), only the note naming its tools an API model gets.
+      const requestProfile = isGuided
+        ? prompts.withTools(profile, tools)
+        : prompts.withRecall(
         prompts.withArtifacts(prompts.withTools(prompts.withSandbox(prompts.withFolders(prompts.withAppNotes(prompts.withProjectMemory(prompts.withProjectInstructions(prompts.withGlobalMemory(profile, promptChat, canRecall), promptChat), promptChat), promptChat), folders), workspaceRoot, folders), tools), tools),
         canRecall
       );
@@ -791,9 +828,11 @@ export class TurnRunner {
         // Nobody can catch what auto mode's classifier allows in a scheduled
         // run (the classifier isn't a security boundary), so it is used there
         // only when the schedule says so, never because of the chat's Auto.
-        autoMode: job ? false : unattended ? variant.unattendedAuto === true : autoMode,
+        autoMode: job || isGuided ? false : unattended ? variant.unattendedAuto === true : autoMode,
         ...(unattended ? { unattended: true } : {}),
         ...(job ? { job: true } : {}),
+        // The names the broker's guided rule allows, and the same tools ungated for Claude Code's relay (its gate decides each call first).
+        ...(guided !== null ? { guided: { tools: tools.map((t) => t.name), relay: guided.tools.filter((t) => t.source === 'addon' && tools.some((o) => o.name === t.name)) } } : {}),
         ...(effort ? { effort } : {}),
         ...(plan ? { plan } : {}),
         ...(handover ? { handover: true } : {}),

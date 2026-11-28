@@ -48,13 +48,15 @@ export async function prepareReply(
   // runs in the sandbox, and the browser when it is on, relayed through the
   // same server (relay.ts). A clean chat has no folder for a command to run
   // in, so it gets no run_command; it does get the browser, which needs none.
-  const relayed = deps.relayTools ? (await deps.relayTools(profile.toolPolicy)).filter((s) => !(clean && s.source === 'sandbox')) : [];
+  // A guided chat relays its own add-on tools and nothing else (docs/features/guided-chats.md): never the profile's.
+  const relayed = req.guided !== undefined ? req.guided.relay.filter((s) => s.source === 'addon') : deps.relayTools ? (await deps.relayTools(profile.toolPolicy)).filter((s) => !(clean && s.source === 'sandbox')) : [];
   const relay = buildRelay(relayed);
   const own: OtherBenchServerSwitches = {
     artifacts: artifactTool !== undefined && profile.toolPolicy.artifacts !== false,
     recall: recallTool !== undefined && profile.toolPolicy.recall !== false,
     plan: req.plan !== undefined && askUser !== undefined,
-    status: deps.chatStatusTool === true,
+    // Nor OtherBench's status tool in a guided chat (decided 2026-11-28): only the add-on's tools.
+    status: deps.chatStatusTool === true && req.guided === undefined,
     relay: relay.hash,
   };
   const tickets = new ApprovalTickets();
@@ -81,7 +83,7 @@ export async function prepareReply(
       approvals: deps.approvals,
       policy: profile.toolPolicy,
       ctx: gateCtx,
-      claudeFolders: req.job === true ? [] : claudeFolders(deps, req.workspaceRoot, account),
+      claudeFolders: req.job === true || req.guided !== undefined ? [] : claudeFolders(deps, req.workspaceRoot, account),
       ...(req.handover === true ? { handover: true } : {}),
       autoMode: () => classifier && proc.live?.wantsAuto === true && proc.live.permissionMode === 'auto',
       autoApprove: endpointAuto,

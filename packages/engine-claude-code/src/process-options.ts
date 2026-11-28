@@ -66,7 +66,7 @@ const presetPrompt = (profilePrompt: string | null): Options['systemPrompt'] => 
   append: profilePrompt ? `${OTHERBENCH_PROMPT}\n\n${profilePrompt}` : OTHERBENCH_PROMPT,
 });
 
-/** Tools a job's Claude Code is never offered, on top of what its policy hides: SendMessage reaches other Claude sessions on this machine. */
+/** Tools a job's (and a guided chat's) Claude Code is never offered, on top of what its policy hides: SendMessage reaches other Claude sessions on this machine. */
 const JOB_DISALLOWED_TOOLS: readonly string[] = ['SendMessage'];
 
 /**
@@ -112,9 +112,39 @@ function jobProcessOptions(deps: ClaudeCodeEngineDeps, req: EngineRequest, cwd: 
   };
 }
 
+/**
+ * A guided chat's process (docs/features/guided-chats.md). Its prompt carries content its add-on doesn't vouch for, so:
+ * no built-in tool at all (`tools: []`: no shell, files, web, helpers, checklist or questions), no settings from
+ * anywhere (no CLAUDE.md, skills, hooks or MCP config), no MCP server but OtherBench's own (which relays only the chat's
+ * add-on tools, reply-binding.ts), a plain system prompt rather than Claude Code's coding preset, never Auto, and the
+ * chat's empty scratch folder as its working folder.
+ */
+function guidedProcessOptions(deps: ClaudeCodeEngineDeps, req: EngineRequest, cwd: string): Options {
+  const profile = req.profile;
+  return {
+    cwd,
+    model: profile.modelId,
+    env: buildChildEnv(deps.baseEnv ?? process.env, profile.connection, profile.apiKey, profile.modelId, req.claudeAccount),
+    permissionMode: 'default',
+    includePartialMessages: true,
+    settingSources: [],
+    strictMcpConfig: true,
+    settings: processSettings(),
+    tools: [],
+    disallowedTools: [...agentDisallowedTools(profile.toolPolicy), ...JOB_DISALLOWED_TOOLS],
+    systemPrompt: profile.systemPrompt ? `${OTHERBENCH_PROMPT}
+
+${profile.systemPrompt}` : OTHERBENCH_PROMPT,
+    ...(profile.params.thinkingBudgetTokens ? { thinking: { type: 'enabled', budgetTokens: profile.params.thinkingBudgetTokens } } : {}),
+    ...(req.effort ? { effort: req.effort } : {}),
+  };
+}
+
 /** The options a Claude Code process is started with, minus what each process wires up itself (startProcess). */
 export function processOptions(deps: ClaudeCodeEngineDeps, req: EngineRequest, cwd: string, autoMode: boolean, clean: boolean): Options {
   const profile = req.profile;
+  // Before anything else: a guided chat is also a clean chat (no folder), and must never get a clean chat's tools.
+  if (req.guided !== undefined) return guidedProcessOptions(deps, req, cwd);
   if (clean) {
     // A clean chat (spec 2026-10-11-claude-code-clean-chat-and-mcp-design
     // §1): none of the user's Claude Code settings, CLAUDE.md, skills, hooks

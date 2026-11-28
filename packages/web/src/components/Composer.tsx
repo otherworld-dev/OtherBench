@@ -390,15 +390,18 @@ export function Composer({ chat, parentId, continuesFrom = null, onPrimaryProfil
             choosePrimaryProfile={settings.choosePrimaryProfile}
           />
 
-          <ChatSettingsControls
-            settings={settings}
-            planMode={planMode}
-            showAutoToggle={showAutoToggle}
-            autoActive={autoActive}
-            endpointOnly={endpointOnly}
-            effort={effort}
-            claudeAccount={claudeAccount}
-          />
+          {/* A guided chat has no Plan mode or Auto (docs/features/guided-chats.md): OtherBench ignores both there. */}
+          {!chat.guided && (
+            <ChatSettingsControls
+              settings={settings}
+              planMode={planMode}
+              showAutoToggle={showAutoToggle}
+              autoActive={autoActive}
+              endpointOnly={endpointOnly}
+              effort={effort}
+              claudeAccount={claudeAccount}
+            />
+          )}
 
           <ComparePicker
             profiles={profiles}

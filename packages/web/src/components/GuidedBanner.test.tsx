@@ -1,0 +1,26 @@
+import { cleanup, render, screen } from '@testing-library/react';
+import { afterEach, describe, expect, it } from 'vitest';
+import type { Chat } from '@otherbench/core/ports/store.js';
+import { GuidedBanner } from './GuidedBanner.js';
+
+const chat = (guided: Chat['guided']): Chat => ({ id: 'c1', title: 'VAT fixes', guided }) as unknown as Chat;
+
+afterEach(cleanup);
+
+describe('GuidedBanner', () => {
+  it('names the add-on that made a guided chat and what the chat cannot do', () => {
+    render(<GuidedBanner chat={chat({ addonId: 'helper', addonName: 'Helper', endedReason: null })} />);
+    expect(screen.getByTestId('guided-banner').textContent).toMatch(/Guided by Helper\..*only that add-on's own tools: no files, commands, web, browser or other chats/);
+  });
+
+  it('says why once its add-on ended it', () => {
+    render(<GuidedBanner chat={chat({ addonId: 'helper', addonName: 'Helper', endedReason: 'it was taken back.' })} />);
+    expect(screen.getByTestId('guided-ended').textContent).toBe('This guided chat from Helper has ended: it was taken back.');
+    expect(screen.queryByTestId('guided-banner')).toBeNull();
+  });
+
+  it('shows nothing on any other chat', () => {
+    const { container } = render(<GuidedBanner chat={chat(undefined)} />);
+    expect(container.innerHTML).toBe('');
+  });
+});

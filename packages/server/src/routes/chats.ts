@@ -327,6 +327,13 @@ export function chatsRoutes(container: Container): Hono {
       }
     }
 
+    // A guided chat (docs/features/guided-chats.md) stays on this machine with no folder and no app: elsewhere it would
+    // have no guided row and run as an ordinary chat, and a folder or app would give it what the guided rules keep out.
+    if (container.store.guidedChats.get(id) !== null) {
+      const moves = (patch.runsOn !== undefined && patch.runsOn !== current.runsOn) || patch.workspace !== undefined || patch.folders !== undefined || (patch.appId !== undefined && patch.appId !== null);
+      if (moves) throw new HTTPException(409, { message: "A guided chat stays on the machine that made it, with no folder and no app." });
+    }
+
     // Toggling Auto, turning project memory off or on, moving a chat to another project, pinning it within its
     // project, reordering it or marking it read is not chat activity: such a PATCH leaves updatedAt alone. Every other PATCH, including an empty one, still bumps it.
     const keys = Object.keys(patch);

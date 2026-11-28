@@ -1,5 +1,6 @@
 import type { EngineEvent } from '../ports/chat-engine.js';
-import type { ApprovalChoice, ApprovalRequest, ToolProvider, UserAsk } from '../ports/tool-provider.js';
+import type { ApprovalChoice, ApprovalRequest, ToolProvider, ToolSpec, UserAsk } from '../ports/tool-provider.js';
+import type { GuidedChat } from './guided.js';
 import type { MediaProgress } from '../ports/media.js';
 import type { MessageStatus, Part, UserNotePart } from '../types/messages.js';
 import type { ResolvedProfile } from '../types/config.js';
@@ -78,6 +79,12 @@ export interface TurnResult {
   assistantMessageIds: string[];
 }
 
+/** What `guidedFor` gives for a guided chat: its row, and its add-on tools as specs whose `execute` is the add-on's handler. */
+export interface GuidedTurn {
+  chat: GuidedChat;
+  tools: ToolSpec[];
+}
+
 export interface TurnRunnerOptions {
   /**
    * The job folder of a job chat, or null for any other chat
@@ -93,6 +100,14 @@ export interface TurnRunnerOptions {
    * it gets none. Global memory stays out of every job.
    */
   jobAppContextFor?: (chatId: string) => boolean;
+  /**
+   * A guided chat's row and its add-on tools (ungated, source `'addon'`), or null for any other chat
+   * (docs/features/guided-chats.md). Read from the machine-local guided table, which only the server's guided runner
+   * writes. A chat it names runs every turn, however the turn began, as the guided profile (`guidedProfile`), with no
+   * folder, no extra folders, Auto, Plan mode or handover, no app notes or memory, and only those tools (gated through
+   * `ToolProvider.gateGuidedTools`). A lookup that throws refuses the turn.
+   */
+  guidedFor?: (chatId: string) => GuidedTurn | null;
   /** Hands over the note Claude just picked up in reply `messageId` as a part, or null when nobody holds it (then it is ignored). */
   takeNote?: (messageId: string, noteId: string) => UserNotePart | null;
   /**

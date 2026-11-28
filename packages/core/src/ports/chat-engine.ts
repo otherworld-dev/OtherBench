@@ -115,6 +115,15 @@ export interface EngineRequest {
    */
   job?: boolean;
   /**
+   * A turn in a guided chat (docs/features/guided-chats.md). Set only by `TurnRunner`, from its `guidedFor` (the local
+   * guided table), never from a request body. `tools` are the names of the chat's own add-on tools, copied onto each
+   * `ToolContext.guided`; `relay` are those tools ungated, for the Claude Code engine's relay (its gate decides each
+   * call through the broker first, as for an MCP tool). The Claude Code engine then offers no built-in tool, loads no
+   * settings, and relays these tools and nothing else; `tools` on the request are the same tools, gated, for an API
+   * engine.
+   */
+  guided?: { tools: readonly string[]; relay: ToolSpec[] };
+  /**
    * A handover summary (the message answered holds a `handover-request` part): the Claude Code engine sends its
    * fixed prompt and refuses every tool call, so the reply can never stop on a card. Other engines ignore it.
    */

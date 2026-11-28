@@ -14,6 +14,7 @@ import { Gwyn } from '../components/Gwyn.js';
 import { HistorySummaryLine } from '../components/HistorySummaryLine.js';
 import { ComputerBanner } from '../components/ComputerBanner.js';
 import { UnreachableBanner } from '../components/UnreachableBanner.js';
+import { GuidedBanner } from '../components/GuidedBanner.js';
 import { ElsewhereWorking } from '../components/ElsewhereWorking.js';
 import { BackgroundHelpers } from '../components/BackgroundHelpers.js';
 import { WorkspacePrompt } from '../components/WorkspacePrompt.js';
@@ -906,6 +907,7 @@ export function Thread({ chat }: { chat: Chat | null }): JSX.Element {
           </div>
           <ComputerBanner chat={chat} />
           <UnreachableBanner chat={chat} />
+          <GuidedBanner chat={chat} />
           <ElsewhereWorking chat={chat} />
           <BackgroundHelpers chatId={chat.id} onResolveApproval={resolveApproval} />
           <WorkspacePrompt chat={chat} />

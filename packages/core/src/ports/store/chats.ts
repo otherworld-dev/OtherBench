@@ -52,6 +52,11 @@ export interface Chat {
    * stored: the sidebar needs it to tell which chats need the user (`chatNeedsYou`).
    */
   head?: ChatHead | null;
+  /**
+   * Set when the chat is an add-on's guided chat on this machine (docs/features/guided-chats.md): which add-on made it,
+   * and why it ended, once it has. Only in what the API sends (from the local guided table), never stored or synced.
+   */
+  guided?: { addonId: string; addonName: string; endedReason: string | null } | null;
   archivedAt: number | null;
   /**
    * Claude Code auto mode for this chat's turns (spec

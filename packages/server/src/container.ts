@@ -81,6 +81,7 @@ import { JobGit, OWN_JOB_BRANCH_PREFIX } from './jobs/git.js';
 import { disposeAddons, loadAddons, type LoadedAddon } from './addons/loader.js';
 import { makeAddonHost } from './addons/host.js';
 import { createJobRunner, type JobRunner } from './jobs/runner.js';
+import { createGuidedRunner, type GuidedRunner } from './guided/runner.js';
 import { NotesService } from './notes/service.js';
 import { runAbandonedAttachmentSweep, startAbandonedAttachmentSweep, type AbandonedSweeper } from './attachment-sweep.js';
 import { workspaceResolver } from './workspace-view.js';
@@ -143,6 +144,8 @@ export interface Container {
   schedules?: ScheduleService;
   /** Unattended job chats (docs/features/jobs.md): the one way a job chat is made. Always set by `createContainer`. */
   jobs?: JobRunner;
+  /** Guided chats (docs/features/guided-chats.md). Set by `createContainer`. */
+  guided?: GuidedRunner;
   /** Git for job folders, its branches under `prefix/` (docs/features/jobs.md). Always set by `createContainer`. */
   jobGitFor?: (branchPrefix: string) => JobGit;
   /** Add-ons found in `<data dir>/addons` (docs/features/addons.md), loaded or not. Set by `createContainer`. */
@@ -635,6 +638,8 @@ async function openContainer(options: ContainerOptions, onStoreClosed: () => voi
 
   // Set once the container exists (it starts turns through it); a note picked before then is nobody's.
   let notes: NotesService | null = null;
+  // Guided chats' runner, set once the container exists; until then a guided chat's turn is refused (TurnRunner fails closed).
+  let guidedRunner: GuidedRunner | null = null;
   const turnRunner = new TurnRunner(store, engine, {
     toolProvider,
     // A note the user sent mid-reply that Claude just read is folded into the reply.
@@ -648,6 +653,12 @@ async function openContainer(options: ContainerOptions, onStoreClosed: () => voi
     // A job chat runs every turn under the job rules, in its job folder only (local table, never synced).
     jobFolderFor: (chatId) => store.jobChats.folderFor(chatId),
     jobAppContextFor: (chatId) => store.jobChats.appContextFor(chatId),
+    // A guided chat runs every turn under the guided rules, with only its add-on's tools (local table, never synced).
+    guidedFor: (chatId) => {
+      if (guidedRunner) return guidedRunner.turnFor(chatId);
+      if (store.guidedChats.get(chatId) !== null) throw new Error('Guided chats are not ready yet.');
+      return null;
+    },
     // Closes the gap `engine.ts`'s own docstring calls out (task 14):
     // `AiSdkChatEngine` has no filesystem/store access of its own, so
     // without this every real (vision-on) image/file part would fail with
@@ -936,6 +947,22 @@ async function openContainer(options: ContainerOptions, onStoreClosed: () => voi
     closeChats: (gone) => engine.closeChats?.(gone),
   });
   container.jobGitFor = jobGitFor;
+  // Guided chats (docs/features/guided-chats.md): made only through here, each recorded as guided before its first turn.
+  const guided = createGuidedRunner({
+    store,
+    startTurn: (input) => startTurn(container, input),
+    resolveProfile: (id) => resolveProfile({ store, secrets }, id),
+    cancelRunning: (chatId, notice) => {
+      for (const messageId of turnRunner.runningIn(chatId)) turnRunner.cancel(messageId, notice);
+    },
+    closeChats: (gone) => engine.closeChats?.(gone),
+    chatChanged: (chatId) => {
+      const chat = store.chats.get(chatId);
+      if (chat) events.emit({ type: 'chat-updated', chat });
+    },
+  });
+  guidedRunner = guided;
+  container.guided = guided;
   // Scheduled tasks: built after the memory services, started after their sweep, and
   // after the app event bus is attached to the turn runner (events.runningTurns() is
   // what tells the turn gate a reply is running).
@@ -1042,6 +1069,7 @@ async function openContainer(options: ContainerOptions, onStoreClosed: () => voi
           store,
           secrets,
           jobs,
+          guided,
           jobGitFor,
           emit: (e) => events.emit(e),
           atThisMachine: (c) => container.atThisMachine?.(c) ?? false,
@@ -1056,7 +1084,10 @@ async function openContainer(options: ContainerOptions, onStoreClosed: () => voi
       ),
   });
   for (const a of container.addons) {
-    if (a.status === 'failed') console.warn(`[otherbench-server] add-on ${a.id} didn't load: ${a.error ?? ''}`);
+    if (a.status !== 'failed') continue;
+    console.warn(`[otherbench-server] add-on ${a.id} didn't load: ${a.error ?? ''}`);
+    // A failed add-on's host was cut off; its guided handlers, which are its own functions, go too.
+    guided.forget(a.id);
   }
   // Add-ons stop first, and everything else (the database among it) closes once they have: a dispose may still save
   // its state through the host. With none to stop, it all closes at once, as before.

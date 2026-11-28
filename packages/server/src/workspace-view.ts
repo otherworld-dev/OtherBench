@@ -59,7 +59,15 @@ function folderViews(folders: ExtraFolder[] | undefined, resolve: (ws: Workspace
  */
 export function chatView(container: Container, chat: Chat, resolve = workspaceResolver(container), head = container.store.messages.heads(chat.id)[0] ?? null): Chat {
   const status = resolve(chat.workspace, chat.runsOn);
-  return { ...chat, head, workspaceRoot: viewRoot(status), workspaceStatus: status, ...folderViews(chat.folders, resolve, chat.runsOn) };
+  const guided = container.store.guidedChats.get(chat.id);
+  return {
+    ...chat,
+    head,
+    workspaceRoot: viewRoot(status),
+    workspaceStatus: status,
+    ...folderViews(chat.folders, resolve, chat.runsOn),
+    ...(guided ? { guided: { addonId: guided.addonId, addonName: guided.addonName, endedReason: guided.endedReason } } : {}),
+  };
 }
 
 export function chatViews(container: Container, chats: Chat[]): Chat[] {
