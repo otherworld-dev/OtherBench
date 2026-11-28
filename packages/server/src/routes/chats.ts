@@ -327,11 +327,19 @@ export function chatsRoutes(container: Container): Hono {
       }
     }
 
-    // A guided chat (docs/features/guided-chats.md) stays on this machine with no folder and no app: elsewhere it would
-    // have no guided row and run as an ordinary chat, and a folder or app would give it what the guided rules keep out.
+    // A guided chat (docs/features/guided-chats.md) stays on this machine with no folder, app or project, and no Auto or
+    // Plan mode: elsewhere it would have no guided row and run as an ordinary chat, a folder, app or project would give
+    // it what the guided rules keep out, and Auto and Plan mode are never used in it (so are never shown as on).
     if (container.store.guidedChats.get(id) !== null) {
-      const moves = (patch.runsOn !== undefined && patch.runsOn !== current.runsOn) || patch.workspace !== undefined || patch.folders !== undefined || (patch.appId !== undefined && patch.appId !== null);
-      if (moves) throw new HTTPException(409, { message: "A guided chat stays on the machine that made it, with no folder and no app." });
+      const moves =
+        (patch.runsOn !== undefined && patch.runsOn !== current.runsOn) ||
+        patch.workspace !== undefined ||
+        patch.folders !== undefined ||
+        (patch.appId !== undefined && patch.appId !== null) ||
+        (patch.projectId !== undefined && patch.projectId !== null) ||
+        patch.autoMode === true ||
+        patch.planMode === true;
+      if (moves) throw new HTTPException(409, { message: 'A guided chat stays on the machine that made it, with no folder, app or project, and no Auto or Plan mode.' });
     }
 
     // Toggling Auto, turning project memory off or on, moving a chat to another project, pinning it within its

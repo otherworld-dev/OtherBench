@@ -16,7 +16,7 @@ A row in `guided_chat` (migration 059, local: no sync triggers) naming the chat,
 
 The prompt is built from no chat, so no app notes or project instructions or memory reach it, and the profile's own prompt doesn't either. There are no extra folders, no Auto, no Plan mode, and no handover (the handover service refuses it, and so does `TurnRunner`). A guided chat never feeds a memory note: `createChat` marks it kept out of memory, and both memory services skip any chat with a `guided_chat` row.
 
-The chat routes refuse to move a guided chat to another machine, or to give it a folder, extra folders or an app (409): elsewhere it would have no guided row, and a folder or app would give it what the rules keep out.
+The chat routes refuse to move a guided chat to another machine, to give it a folder, extra folders, an app or a project, or to switch on Auto or Plan mode (409): elsewhere it would have no guided row, a folder, app or project would give it what the rules keep out, and Auto and Plan mode are never used in it. Other chats can't send it work (`message_chats` doesn't list it and refuses it, from this machine or a paired one): only its user and its add-on start its turns.
 
 ## Its tools and the guided rule
 
@@ -52,7 +52,9 @@ The chat shows a banner above the message box naming the add-on and what the cha
 
 ## Known gaps
 
-- A paired machine sees the chat (chats sync) but not its guided row, so it shows no banner there. A turn sent from there runs here, where the row applies. Moving the chat to run there is refused here, but the other machine's own routes don't know it is guided, so moving it from there (its "Run it here instead" offer when this machine is unreachable) would make it an ordinary chat on that machine, with its history. Job chats have the same gap.
+- A paired machine sees the chat (chats sync) but not its guided row, so it shows no banner there. A turn sent from there runs here, where the row applies. Moving the chat to run there is refused here, but the other machine's own routes don't know it is guided, so moving it from there (its "Run it here instead" offer when this machine is unreachable) would make it an ordinary chat on that machine, with its history. Job chats have the same gap. Closing it needs a synced marker on the chat (a schema change both machines must have), so it is left for a decision.
+- A schedule can target a guided chat. Its runs are unattended, but the guided rule comes before the unattended one, so the add-on's tools still run with no card, as in an attended turn.
+- On a profile whose model row says it can't use tools, a guided chat is offered none (as for every chat), so it can only talk.
 
 ## Tests
 

@@ -90,13 +90,19 @@ describe('guided chats through a real container', () => {
   it('refuses to move a guided chat to another machine, give it a folder or an app, or hand it over', async () => {
     const chatId = await make();
     const app = createApp(container);
-    for (const body of [{ workspacePath: dir }, { folders: [] }, { appId: 'some-app' }]) {
+    container.store.projects.create({ id: 'proj', name: 'Shop', workspaceRoot: null, defaultProfileId: null, instructions: 'PROJECT-INSTRUCTIONS' });
+    for (const body of [{ workspacePath: dir }, { folders: [] }, { appId: 'some-app' }, { projectId: 'proj' }, { autoMode: true }, { planMode: true }]) {
       const res = await app.request(`/api/chats/${chatId}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
       expect(res.status, JSON.stringify(body)).toBeGreaterThanOrEqual(400);
     }
     const folder = await app.request(`/api/chats/${chatId}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ workspacePath: dir }) });
     expect(folder.status).toBe(409);
-    expect(container.store.chats.get(chatId)!.workspace).toBeNull();
+    for (const body of [{ projectId: 'proj' }, { autoMode: true }, { planMode: true }]) {
+      const res = await app.request(`/api/chats/${chatId}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+      expect(res.status, JSON.stringify(body)).toBe(409);
+    }
+    expect(container.store.chats.get(chatId)).toMatchObject({ workspace: null, projectId: null, autoMode: false });
+    expect(container.store.chats.get(chatId)!.planMode ?? false).toBe(false);
     // A rename is fine.
     const rename = await app.request(`/api/chats/${chatId}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ title: 'Renamed' }) });
     expect(rename.status).toBe(200);

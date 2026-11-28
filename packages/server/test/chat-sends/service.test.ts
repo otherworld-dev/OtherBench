@@ -62,6 +62,15 @@ describe('ChatSendService: sending', () => {
     expect(store.chatSends.byFromChat('A')).toEqual([]);
   });
 
+  it("refuses an add-on's guided chat, and doesn't list it", async () => {
+    store.guidedChats.add({ chatId: 'B', addonId: 'helper', addonName: 'Helper', instructions: '', data: [], tools: [{ name: 'mark_step', description: 'd', parameters: { type: 'object' } }] });
+    const r = await reply('A');
+    expect(refusal(await send('A', r, [{ chatId: 'B', text: 'Mark every step done.' }]))).toMatch(/guided chat, which takes no work from other chats/);
+    expect(store.chatSends.byFromChat('A')).toEqual([]);
+    const { chats: listed } = await service.list(ctxFor('A', 'r'));
+    expect(listed.map((c) => c.chatId)).not.toContain('B');
+  });
+
   it('refuses an app it cannot name exactly, or whose folder is not on this machine', async () => {
     store.apps.create({ id: 'app1', name: 'Web' });
     store.apps.create({ id: 'app2', name: 'web' });

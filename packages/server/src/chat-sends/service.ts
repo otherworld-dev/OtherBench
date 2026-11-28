@@ -15,6 +15,9 @@ import type { TurnClaim, TurnGate } from '../turn-gate.js';
 import { lineAfter } from '../turn-start.js';
 import { CANCELLED_BY_USER, notHereReason, sendsOffReason, unreachableReason, type ChatSendRemote, type Handover, type HandoverAnswer, type Outcome } from './remote-port.js';
 
+/** Why a guided chat (docs/features/guided-chats.md) can't be sent work: only its user and its add-on start its turns. */
+const GUIDED_NO_SENDS = (title: string): string => `The chat "${title}" is a guided chat, which takes no work from other chats.`;
+
 export interface ChatSendDeps {
   store: Store;
   /** `on` hears every reply end; `cancel` is Stop's own; `runningInfo` says whether a reply is running here. */
@@ -280,7 +283,8 @@ export class ChatSendService implements ChatMessenger {
     const apps = new Map(this.store.apps.list().map((a) => [a.id, a.name]));
     const chats = this.store.chats
       .list()
-      .filter((c) => c.id !== ctx.chatId && c.archivedAt === null && this.reachableMachine(c.runsOn))
+      // A guided chat takes no work from other chats (docs/features/guided-chats.md), so it isn't offered.
+      .filter((c) => c.id !== ctx.chatId && c.archivedAt === null && this.reachableMachine(c.runsOn) && this.store.guidedChats.get(c.id) === null)
       .map((c) => ({
         chatId: c.id,
         title: c.title,
@@ -547,6 +551,7 @@ export class ChatSendService implements ChatMessenger {
     }
     if (!chat) return { refused: `There is no chat ${h.toChatId} on ${here}.`, final: true };
     if (chat.archivedAt !== null) return { refused: `The chat "${chat.title}" is archived.`, final: true };
+    if (this.store.guidedChats.get(chat.id) !== null) return { refused: GUIDED_NO_SENDS(chat.title), final: true };
     if (chat.runsOn !== this.selfId()) return { refused: `The chat "${chat.title}" runs on ${this.machineName(chat.runsOn)}, not ${here}.`, final: true };
     this.store.chatSends.create({
       id: h.id,
@@ -707,6 +712,8 @@ export class ChatSendService implements ChatMessenger {
     if (chatId === senderId) return "A chat can't send work to itself.";
     if (!chat) return `There is no chat ${chatId}. Use list to see the chats you can send to.`;
     if (chat.archivedAt !== null) return `The chat "${chat.title}" is archived.`;
+    // Its turns would carry another chat's words into a chat whose tools act for its add-on.
+    if (this.store.guidedChats.get(chat.id) !== null) return GUIDED_NO_SENDS(chat.title);
     if (chat.runsOn !== this.selfId()) {
       if (!this.deps.remote) {
         const machine = this.store.peers.get(chat.runsOn)?.name ?? 'another machine';
