@@ -1,5 +1,5 @@
 import { createContext, useContext } from 'react';
-import { isDesktop, revealPath } from '../desktop/bridge.js';
+import { fileManager, isDesktop, openMentionedPath } from '../desktop/bridge.js';
 import { toast } from '../lib/toasts.js';
 import { api } from '../state/api.js';
 import { joinPath } from './paths.js';
@@ -8,8 +8,11 @@ import { useViewerStore } from './state.js';
 /** What a chat's messages can open (Deck #826): a path or an artifact (Deck #896) in that chat's viewer panel. Websites go to the default browser (MarkdownBody). */
 export interface ViewerActions {
   openPath(path: string): void;
-  /** A path mentioned in a message: its file selected in Explorer in the desktop app (`revealMentioned`), or in the viewer in a browser, which can't. */
-  showPath(path: string): void;
+  /**
+   * A path mentioned in a message. In the desktop app (`openMentioned`) a safe file opens in its default app, any
+   * other (or any with `reveal`, a Ctrl+click) is selected in Explorer; in a browser, which can't, it opens in the viewer.
+   */
+  showPath(path: string, reveal?: boolean): void;
   /** An artifact: its current version on the chat's branch, or the pinned `versionId`. */
   openArtifact(item: { artifactId: string; title: string; versionId?: string }): void;
 }
@@ -25,7 +28,7 @@ export function viewerActionsFor(chatId: string): ViewerActions {
   const openPath = (path: string): void => useViewerStore.getState().openItem(chatId, { kind: 'file', path });
   return {
     openPath,
-    showPath: (path) => (isDesktop() ? void revealMentioned(chatId, path) : openPath(path)),
+    showPath: (path, reveal = false) => (isDesktop() ? void openMentioned(chatId, path, reveal) : openPath(path)),
     openArtifact: (item) => useViewerStore.getState().openItem(chatId, { kind: 'artifact', ...item }),
   };
 }
@@ -43,15 +46,17 @@ const ABSOLUTE = /^(?:[A-Za-z]:[\\/]|[\\/])/;
 const NOT_LOCAL = /^[\\/]{2}|\?/;
 
 /**
- * Selects a path mentioned in `chatId`'s messages in Explorer, never opening
- * it, so an installer named in a reply is shown rather than run. It may be
- * anywhere on this machine, not only in the chat's folders: nothing is read.
+ * Opens a path mentioned in `chatId`'s messages: in its default app only for a
+ * type that can't run anything (desktop/src-tauri/src/mention.rs decides), so
+ * an installer named in a reply is shown in Explorer rather than run. A path
+ * not there yet (a file the user is asked to save) opens its nearest folder.
+ * It may be anywhere on this machine, not only in the chat's folders.
  * A relative path is from the chat's workspace, as the model meant it.
  * A network path is refused: just looking one up makes Windows connect to
  * that server and offer it the user's sign-in, and a message's text can come
  * from anywhere. One that isn't here (another machine's, or gone) gets a toast.
  */
-export async function revealMentioned(chatId: string, mentioned: string): Promise<void> {
+export async function openMentioned(chatId: string, mentioned: string, reveal = false): Promise<void> {
   const path = mentioned.replace(LINE_REF, '');
   if (NOT_LOCAL.test(path)) {
     toast({ text: `${mentioned} isn't a file on this computer, so it isn't shown from a chat.`, tone: 'error' });
@@ -64,7 +69,7 @@ export async function revealMentioned(chatId: string, mentioned: string): Promis
       if (!workspace) throw new Error('This chat has no workspace.');
       full = joinPath(workspace.path, path);
     }
-    await revealPath(full);
+    if ((await openMentionedPath(full, reveal)) === 'missing') toast({ text: `${mentioned} isn't there yet, so its folder is open in ${fileManager()}.`, tone: 'ok' });
   } catch {
     toast({ text: `Couldn't find ${mentioned} on this machine.`, tone: 'error' });
   }

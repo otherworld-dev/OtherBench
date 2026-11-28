@@ -29,7 +29,7 @@ pub fn folder_to_open(path: &str) -> Result<PathBuf, String> {
 }
 
 /// Windows' `canonicalize` gives `\\?\C:\...`, which Explorer doesn't take: back to `C:\...` (and `\\?\UNC\` to `\\`).
-fn plain(path: PathBuf) -> PathBuf {
+pub fn plain(path: PathBuf) -> PathBuf {
     let s = path.to_string_lossy();
     if let Some(rest) = s.strip_prefix(r"\\?\UNC\") {
         PathBuf::from(format!(r"\\{rest}"))

@@ -28,6 +28,7 @@ import {
   onDesktopEvent,
   openChatInMain,
   openInBrowser,
+  openMentionedPath,
   pickFolder,
   revealPath,
   saveDownload,
@@ -233,5 +234,12 @@ describe('desktop bridge', () => {
     await expect(revealPath('C:\\a.md')).resolves.toBe(true);
     expect(revealItemInDir).toHaveBeenCalledWith('C:\\a.md');
     open.mockRestore();
+  });
+
+  it('hands a path clicked in a chat to the shell, which decides whether it may open', async () => {
+    enterDesktop();
+    invoke.mockResolvedValueOnce('opened');
+    await expect(openMentionedPath('C:\\a.md', true)).resolves.toBe('opened');
+    expect(invoke).toHaveBeenCalledWith('open_mentioned', { path: 'C:\\a.md', reveal: true });
   });
 });

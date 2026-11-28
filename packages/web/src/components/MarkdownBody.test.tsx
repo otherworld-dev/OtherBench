@@ -39,19 +39,24 @@ const inChat = (text: string, files?: { chatId: string; base: string }) => {
 };
 
 describe('MarkdownBody in a chat', () => {
-  it('shows a file:// link from a message in Explorer', async () => {
+  it('opens a file:// link from a message through showPath', async () => {
     const actions = inChat('See [the log](file:///C:/ws/logs/run%201.txt).');
     await userEvent.setup().click(screen.getByRole('link', { name: 'the log' }));
-    expect(actions.showPath).toHaveBeenCalledWith('C:/ws/logs/run 1.txt');
+    expect(actions.showPath).toHaveBeenCalledWith('C:/ws/logs/run 1.txt', false);
     expect(actions.openPath).not.toHaveBeenCalled();
   });
 
-  it('shows a path in inline code in Explorer, wherever it is', async () => {
+  it('opens a path in inline code through showPath, wherever it is, Ctrl+click asking for Explorer', async () => {
     const actions = inChat('Install `E:\\Git\\ol-wt\\update-test\\OtherLook_0.1.0_x64-setup.exe` over your copy.');
     const button = screen.getByRole('button', { name: 'E:\\Git\\ol-wt\\update-test\\OtherLook_0.1.0_x64-setup.exe' });
-    expect(button).toHaveAttribute('title', 'Show in Explorer');
-    await userEvent.setup().click(button);
-    expect(actions.showPath).toHaveBeenCalledWith('E:\\Git\\ol-wt\\update-test\\OtherLook_0.1.0_x64-setup.exe');
+    expect(button).toHaveAttribute('title', 'Open (Ctrl+click: show in Explorer)');
+    const user = userEvent.setup();
+    await user.click(button);
+    await user.keyboard('{Control>}');
+    await user.click(button);
+    await user.keyboard('{/Control}');
+    const setup = 'E:\\Git\\ol-wt\\update-test\\OtherLook_0.1.0_x64-setup.exe';
+    expect(actions.showPath.mock.calls).toEqual([[setup, false], [setup, true]]);
     expect(actions.openPath).not.toHaveBeenCalled();
   });
 

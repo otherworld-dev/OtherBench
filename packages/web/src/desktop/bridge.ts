@@ -193,6 +193,15 @@ export async function revealPath(path: string): Promise<boolean> {
   return true;
 }
 
+/**
+ * A path clicked in a chat (desktop/src-tauri/src/mention.rs): a safe file type opens in its default app, any other
+ * file (or any file with `reveal`) is selected in Explorer, and a path not there yet opens its nearest folder.
+ */
+export async function openMentionedPath(path: string, reveal: boolean): Promise<'opened' | 'shown' | 'folder' | 'missing'> {
+  const { invoke } = await import('@tauri-apps/api/core');
+  return invoke<'opened' | 'shown' | 'folder' | 'missing'>('open_mentioned', { path, reveal });
+}
+
 /** Opens a folder in Explorer (desktop/src-tauri/src/folder.rs refuses anything but a folder). False in a browser, which can't. */
 export async function openFolder(path: string): Promise<boolean> {
   if (!isDesktop()) return false;
