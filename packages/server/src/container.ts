@@ -811,41 +811,59 @@ async function openContainer(options: ContainerOptions, onStoreClosed: () => voi
     claudeImport,
     terminals,
     close: () => {
-      syncer.stop();
+      // Every step runs, whatever an earlier one threw: one that throws must not leave a later one's timer running
+      // against the database that closes all the same (a scheduler that wouldn't stop left the chat-to-chat retry
+      // timer firing on a closed database). The first error is thrown again once every step has run.
+      const failures: unknown[] = [];
+      const step = (fn: () => void): void => {
+        try {
+          fn();
+        } catch (err) {
+          failures.push(err);
+        }
+      };
+      step(() => syncer.stop());
       // Every terminal's shell and what it started. Not awaited (close is synchronous); settled() waits for it.
-      terminalsClosed = terminals.closeAll().catch((err: unknown) => console.error('[otherbench-server] error closing terminals:', err));
+      step(() => {
+        terminalsClosed = terminals.closeAll().catch((err: unknown) => console.error('[otherbench-server] error closing terminals:', err));
+      });
       // Not awaited (close is synchronous): stops accepting peers' calls.
-      void peers.close().catch((err: unknown) => console.error('[otherbench-server] error stopping the peer listener:', err));
+      step(() => void peers.close().catch((err: unknown) => console.error('[otherbench-server] error stopping the peer listener:', err)));
       // First: aborts in-flight summariser and import calls and stops new ones before the store goes away.
-      claudeImport.dispose();
-      memory.dispose();
-      appNotes.dispose();
+      step(() => claudeImport.dispose());
+      step(() => memory.dispose());
+      step(() => appNotes.dispose());
       // Before the engine and store go: stops the schedule timer and its reply listeners.
-      container.schedules?.dispose();
-      container.chatSends?.dispose();
+      step(() => container.schedules?.dispose());
+      step(() => container.chatSends?.dispose());
       // Before the store goes: stops the Overview's check timer.
-      container.overview?.dispose();
+      step(() => container.overview?.dispose());
       // And the abandoned-attachment sweep's.
-      abandonedSweep?.stop();
-      syncLogSweep.stop();
+      step(() => abandonedSweep?.stop());
+      step(() => syncLogSweep.stop());
       // Computer use ends with the server: the driver is told, and nothing starts afterwards.
-      computer?.dispose();
+      step(() => computer?.dispose());
       // Every chat's browser, the Chromium process and its proxy. Not awaited (close is synchronous).
-      void browser.closeAll().catch((err: unknown) => console.error('[otherbench-server] error closing the model browser:', err));
+      step(() => void browser.closeAll().catch((err: unknown) => console.error('[otherbench-server] error closing the model browser:', err)));
       // Any Claude sign-in, status read or logout still running.
-      claudeLogin.dispose();
+      step(() => claudeLogin.dispose());
       // Claude Code processes kept alive between replies.
-      engine.dispose();
+      step(() => engine.dispose());
       // The sandbox's agents and mounts. Not awaited, like the tool provider below (settled() waits for it). Before the store closes: it may still write its state.
-      sandboxClosed = sandbox.close().catch((err: unknown) => console.error('[otherbench-server] error closing the sandbox:', err));
-      closeStore();
+      step(() => {
+        sandboxClosed = sandbox.close().catch((err: unknown) => console.error('[otherbench-server] error closing the sandbox:', err));
+      });
+      step(() => closeStore());
       // Best-effort, not awaited: `close()` is a synchronous port method
       // used throughout the test suite without an await, and disconnecting
       // MCP clients is cleanup, not something anything downstream of
       // `close()` depends on having finished.
-      void toolProvider.shutdown().catch((err: unknown) => {
-        console.error('[otherbench-server] error shutting down tool provider:', err);
-      });
+      step(
+        () =>
+          void toolProvider.shutdown().catch((err: unknown) => {
+            console.error('[otherbench-server] error shutting down tool provider:', err);
+          })
+      );
       // A `:memory:` database's write root is an ephemeral per-process temp
       // directory (resolveAttachmentsRoots) that nothing else will ever
       // reuse or clean up -- without this it accumulates forever under
@@ -862,6 +880,7 @@ async function openContainer(options: ContainerOptions, onStoreClosed: () => voi
         // Likewise the temporary import folder, if an import ever made it.
         void rm(importRoot, { recursive: true, force: true }).catch(() => undefined);
       }
+      if (failures.length > 0) throw failures[0];
     },
     settled: () => Promise.all([sandboxClosed, terminalsClosed]).then(() => undefined),
   };
