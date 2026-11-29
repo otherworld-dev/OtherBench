@@ -8,11 +8,15 @@ import {
   ARTIFACTS_GUIDANCE,
   branchOf,
   currentVersion,
+  languageForFile,
   MAX_ARTIFACT_BYTES,
   runArtifactCommand,
+  slugForFile,
   slugify,
+  titleForFile,
   versionFileName,
 } from '../src/domain/artifacts.js';
+import { MAX_EXTRACTED_TEXT_CHARS, truncateExtracted } from '../src/domain/attachment-text-kinds.js';
 import { OFFICE_GUIDANCE } from '../src/domain/office-spec.js';
 import type { ArtifactVersion } from '../src/ports/store.js';
 import type { RiskClass } from '../src/ports/tool-provider.js';
@@ -324,5 +328,211 @@ describe('live artifacts in the executor (spec 2026-10-12-live-artifacts)', () =
 
   it('declares live as a string in the tool schema, so every provider takes it', () => {
     expect(ARTIFACT_TOOL_PARAMETERS.properties.live.type).toBe('string');
+  });
+});
+
+describe('long artifacts: view by line range, search, and line endings', () => {
+  const big = Array.from({ length: 5000 }, (_, i) => `line ${i + 1}`).join('\r\n');
+  const wide = Array.from({ length: 100 }, () => 'w'.repeat(1000)).join('\n');
+  function made(content: string) {
+    const store = setup();
+    run(store, 'a1', { command: 'create', id: 'f', kind: 'code', title: 'F', content });
+    return store;
+  }
+  const view = (store: InMemoryStore, extra: Record<string, unknown> = {}) => run(store, 'a1', { command: 'view', id: 'f', ...extra }) as Record<string, unknown> & { content: string; note?: string };
+
+  it('views a line range, joined with the file\'s own line ending', () => {
+    expect(view(made(big), { startLine: 10, endLine: 12 })).toMatchObject({ content: 'line 10\r\nline 11\r\nline 12', startLine: 10, endLine: 12, totalLines: 5000, truncated: false });
+  });
+
+  it('caps a bare view at 2,000 lines and says where to carry on', () => {
+    const r = view(made(big));
+    expect(r).toMatchObject({ startLine: 1, endLine: 2000, totalLines: 5000, truncated: true });
+    expect(r.note).toMatch(/startLine 2001/);
+  });
+
+  it('clamps an endLine past the end without calling it truncated', () => {
+    expect(view(made(big), { startLine: 4999, endLine: 9999 })).toMatchObject({ content: 'line 4999\r\nline 5000', endLine: 5000, truncated: false });
+  });
+
+  it('caps a view at 60,000 characters on whole lines', () => {
+    const r = view(made(wide));
+    expect(r.content.length).toBeLessThanOrEqual(60_000);
+    expect(r).toMatchObject({ startLine: 1, endLine: 59, truncated: true });
+    expect(r.note).toMatch(/startLine 60/);
+  });
+
+  it('returns part of a single line longer than the cap', () => {
+    const r = view(made('m'.repeat(200_000)));
+    expect(r.content).toHaveLength(60_000);
+    expect(r).toMatchObject({ startLine: 1, endLine: 1, totalLines: 1, truncated: true });
+    expect(r.note).toMatch(/longer than/);
+  });
+
+  it('leaves a short artifact as it was, with the new fields', () => {
+    expect(view(made('a\nb'))).toMatchObject({ content: 'a\nb', startLine: 1, endLine: 2, totalLines: 2, truncated: false });
+  });
+
+  it('does not count a trailing line break as a line', () => {
+    expect(view(made('a\nb\n'))).toMatchObject({ totalLines: 2, content: 'a\nb' });
+  });
+
+  it('views an empty artifact', () => {
+    expect(view(made(''))).toMatchObject({ content: '', startLine: 1, endLine: 0, totalLines: 0, truncated: false });
+  });
+
+  it.each([[{ startLine: 0 }], [{ startLine: 5001 }], [{ startLine: 5, endLine: 4 }], [{ startLine: 1.5 }], [{ endLine: -1 }], [{ startLine: '3' }]])('refuses the bad range %j, saying how many lines there are', (range) => {
+    expect(view(made(big), range)).toMatchObject({ error: true, code: 'bad_args', message: expect.stringContaining('5000') });
+  });
+
+  it('searches literally and case-insensitively, with line numbers', () => {
+    expect(run(made(big), 'a1', { command: 'search', id: 'f', query: 'LINE 4999' })).toMatchObject({ ok: true, command: 'search', query: 'LINE 4999', totalMatches: 1, totalLines: 5000, matches: [{ line: 4999, text: 'line 4999' }] });
+  });
+
+  it('treats the query as text, not a pattern', () => {
+    expect(run(made('a\nb'), 'a1', { command: 'search', id: 'f', query: '.*' })).toMatchObject({ totalMatches: 0, matches: [] });
+  });
+
+  it('caps matches at 100, keeps the full count, and clips long lines to 300 characters', () => {
+    const r = run(made(big), 'a1', { command: 'search', id: 'f', query: 'line' }) as { matches: unknown[]; totalMatches: number; note: string };
+    expect(r.matches).toHaveLength(100);
+    expect(r.totalMatches).toBe(5000);
+    expect(r.note).toMatch(/first 100 of 5000/);
+    const clipped = run(made(wide), 'a1', { command: 'search', id: 'f', query: 'www' }) as { matches: { text: string }[] };
+    expect(clipped.matches[0]!.text.length).toBeLessThanOrEqual(301);
+  });
+
+  it('refuses an empty query and an unknown artifact', () => {
+    expect(run(made(big), 'a1', { command: 'search', id: 'f', query: '' })).toMatchObject({ error: true, code: 'bad_args' });
+    expect(run(made(big), 'a1', { command: 'search', id: 'nope', query: 'x' })).toMatchObject({ error: true, code: 'unknown_id' });
+  });
+
+  it('updates a CRLF file from a find typed with LF, keeping CRLF', () => {
+    const store = made('a\r\nb\r\nc');
+    expect(run(store, 'a1', { command: 'update', id: 'f', find: 'a\nb', replace: 'x\ny' })).toMatchObject({ ok: true });
+    expect(view(store).content).toBe('x\r\ny\r\nc');
+  });
+
+  it('updates an LF file from a find typed with CRLF, keeping LF', () => {
+    const store = made('a\nb\nc');
+    expect(run(store, 'a1', { command: 'update', id: 'f', find: 'a\r\nb', replace: 'x\r\ny' })).toMatchObject({ ok: true });
+    expect(view(store).content).toBe('x\ny\nc');
+  });
+
+  it('still refuses a line-ending-tolerant match that is not unique', () => {
+    expect(run(made('a\r\nb\r\na\r\nb'), 'a1', { command: 'update', id: 'f', find: 'a\nb', replace: 'z' })).toMatchObject({ error: true, code: 'not_unique', message: expect.stringContaining('2 times') });
+  });
+
+  it('prefers the exact match, leaves the replacement as typed, and takes $ literally', () => {
+    const store = made('a\nb');
+    run(store, 'a1', { command: 'update', id: 'f', find: 'a\nb', replace: 'x\n$&' });
+    expect(view(store).content).toBe('x\n$&');
+    const win = made('a.\r\nb');
+    run(win, 'a1', { command: 'update', id: 'f', find: 'a.\nb', replace: '$1\n$&' });
+    expect(view(win).content).toBe('$1\r\n$&');
+  });
+
+  it('tells the model about search and line ranges', () => {
+    expect(ARTIFACT_TOOL_DESCRIPTION).toMatch(/search \(id, query/);
+    expect(ARTIFACT_TOOL_PARAMETERS.properties.command.enum).toContain('search');
+    expect(ARTIFACT_TOOL_PARAMETERS.properties).toHaveProperty('startLine');
+    expect(ARTIFACT_TOOL_PARAMETERS.properties).toHaveProperty('endLine');
+    expect(ARTIFACT_TOOL_PARAMETERS.properties).toHaveProperty('query');
+    expect(ARTIFACTS_GUIDANCE).toMatch(/never "rewrite" a long file to change part of it/);
+  });
+});
+
+describe('create from an attached file', () => {
+  /** setup(), with files on u1 (deploy.ps1 sent whole, huge.log cut, photo.bin with no text) and a later Deploy.PS1 on u2. */
+  function withFiles() {
+    const store = setup();
+    const file = (id: string, messageId: string, filename: string, extractedText: string | null) => {
+      store.attachments.create({ id, chatId: 'c1', messageId, filename, mime: 'application/octet-stream', size: 1, sha256: id, storagePath: '', extractedText });
+      const message = store.messages.get(messageId)!;
+      store.messages.updateParts(messageId, [...message.parts, { type: 'file', attachmentId: id, mime: 'application/octet-stream', filename }]);
+    };
+    file('att-deploy', 'u1', 'deploy.ps1', 'Write-Host 1');
+    file('att-huge', 'u1', 'huge.log', truncateExtracted('x'.repeat(MAX_EXTRACTED_TEXT_CHARS + 1)));
+    file('att-photo', 'u1', 'photo.bin', null);
+    return { store, file };
+  }
+
+  it('makes a code artifact from an attached file without content', () => {
+    const { store } = withFiles();
+    const r = run(store, 'a1', { command: 'create', fromAttachment: 'deploy.ps1' });
+    expect(r).toMatchObject({ ok: true, command: 'create', slug: 'deploy', title: 'deploy.ps1', kind: 'code' });
+    expect(run(store, 'a1', { command: 'view', id: 'deploy' })).toMatchObject({ content: 'Write-Host 1', language: 'ps1' });
+    expect(store.artifacts.getVersion((r as { versionId: string }).versionId)).toMatchObject({ sourceAttachmentId: 'att-deploy', madeBy: 'model' });
+  });
+
+  it('matches the name in any case and takes the newest file of that name on the branch', () => {
+    const { store, file } = withFiles();
+    file('att-deploy-2', 'u2', 'Deploy.PS1', 'Write-Host 2');
+    run(store, 'a3', { command: 'create', fromAttachment: 'deploy.ps1' });
+    expect(run(store, 'a3', { command: 'view', id: 'deploy' })).toMatchObject({ content: 'Write-Host 2' });
+    // a1 is before u2: its branch only has the first.
+    run(store, 'a2', { command: 'create', fromAttachment: 'DEPLOY.ps1' });
+    expect(run(store, 'a2', { command: 'view', id: 'deploy' })).toMatchObject({ content: 'Write-Host 1' });
+  });
+
+  it('takes a title, id, kind and language over the ones from the file name', () => {
+    const { store } = withFiles();
+    expect(run(store, 'a1', { command: 'create', fromAttachment: 'deploy.ps1', id: 'd2', title: 'Deploy', kind: 'markdown' })).toMatchObject({ ok: true, slug: 'd2', title: 'Deploy', kind: 'markdown' });
+  });
+
+  it('never reads a file that belongs to another chat, even when a message here names it', () => {
+    const { store } = withFiles();
+    store.chats.create({ id: 'c2', title: 'Other', profileId: 'p', headMessageId: null, workspaceRoot: null, pinned: false, archivedAt: null });
+    store.messages.create({ id: 'x1', chatId: 'c2', parentId: null, role: 'user', parts: [], status: 'complete', error: null, producedBy: null });
+    store.attachments.create({ id: 'att-secret', chatId: 'c2', messageId: 'x1', filename: 'secret.txt', mime: 'text/plain', size: 1, sha256: 's', storagePath: '', extractedText: 'the other chat' });
+    // A row of this chat bound to a message of the other is not this chat's either.
+    store.attachments.create({ id: 'att-stray', chatId: 'c1', messageId: 'x1', filename: 'stray.txt', mime: 'text/plain', size: 1, sha256: 't', storagePath: '', extractedText: 'stray' });
+    const u1 = store.messages.get('u1')!;
+    store.messages.updateParts('u1', [...u1.parts, { type: 'file', attachmentId: 'att-secret', mime: 'text/plain', filename: 'secret.txt' }, { type: 'file', attachmentId: 'att-stray', mime: 'text/plain', filename: 'stray.txt' }]);
+    const refused = run(store, 'a1', { command: 'create', fromAttachment: 'secret.txt' });
+    expect(refused).toMatchObject({ error: true, code: 'unknown_attachment' });
+    // The names it offers are this chat's files only.
+    expect((refused as { message: string }).message).toMatch(/Attached files: photo\.bin, huge\.log, deploy\.ps1\.$/);
+    expect(run(store, 'a1', { command: 'create', fromAttachment: 'stray.txt' })).toMatchObject({ error: true, code: 'unknown_attachment' });
+    expect(store.artifacts.listByChat('c1')).toEqual([]);
+  });
+
+  it('refuses content together with fromAttachment', () => {
+    const { store } = withFiles();
+    expect(run(store, 'a1', { command: 'create', kind: 'code', fromAttachment: 'deploy.ps1', content: 'x' })).toMatchObject({ error: true, code: 'bad_args' });
+  });
+
+  it('names the files it knows when none matches', () => {
+    const { store } = withFiles();
+    expect(run(store, 'a1', { command: 'create', fromAttachment: 'nope.txt' })).toMatchObject({ error: true, code: 'unknown_attachment', message: expect.stringContaining('deploy.ps1') });
+  });
+
+  it('refuses a file that was cut, and one with no text', () => {
+    const { store } = withFiles();
+    expect(run(store, 'a1', { command: 'create', fromAttachment: 'huge.log' })).toMatchObject({ error: true, code: 'attachment_cut' });
+    expect(run(store, 'a1', { command: 'create', fromAttachment: 'photo.bin' })).toMatchObject({ error: true, code: 'attachment_no_text' });
+    expect(store.artifacts.listByChat('c1')).toEqual([]);
+  });
+
+  it.each([
+    ['....ps1', 'artifact', 'ps1'],
+    ['脚本.ps1', 'artifact', 'ps1'],
+    ['Makefile', 'makefile', 'txt'],
+    ['a.b.PY', 'a-b', 'py'],
+    ['notes.xyz', 'notes', 'txt'],
+  ])('names %s', (name, slug, language) => {
+    expect(slugForFile(name)).toBe(slug);
+    expect(languageForFile(name)).toBe(language);
+  });
+
+  it('makes a one-line title from a file name', () => {
+    expect(titleForFile('a\nb.ps1')).toBe('a b.ps1');
+    expect(titleForFile('\n')).toBe('Attached file');
+    expect(titleForFile('x'.repeat(300))).toHaveLength(120);
+  });
+
+  it('offers fromAttachment to the model', () => {
+    expect(ARTIFACT_TOOL_PARAMETERS.properties).toHaveProperty('fromAttachment');
+    expect(ARTIFACT_TOOL_DESCRIPTION).toMatch(/fromAttachment/);
   });
 });

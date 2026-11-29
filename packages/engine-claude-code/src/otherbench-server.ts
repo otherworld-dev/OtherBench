@@ -9,14 +9,19 @@ import { PLAN_TOOL, PLAN_TOOL_DESCRIPTION, PLAN_TOOL_PARAMETERS } from '@otherbe
 import { STATUS_TOOL, STATUS_TOOL_DESCRIPTION, STATUS_TOOL_PARAMETERS } from '@otherbench/core/domain/chat-status-tool.js';
 
 const SHAPE = {
-  command: z.enum(['create', 'update', 'rewrite', 'view']),
+  command: z.enum(['create', 'update', 'rewrite', 'view', 'search']),
   id: z.string().optional(),
   kind: z.enum(ARTIFACT_KINDS as unknown as [string, ...string[]]).optional(),
   title: z.string().optional(),
   content: z.string().optional(),
+  fromAttachment: z.string().optional(),
   language: z.string().optional(),
   find: z.string().optional(),
   replace: z.string().optional(),
+  // A long artifact is read in parts and searched (core artifacts.ts).
+  startLine: z.number().int().optional(),
+  endLine: z.number().int().optional(),
+  query: z.string().optional(),
   // Live artifacts (spec 2026-10-12-live-artifacts): JSON text. The executor
   // takes an object too, since this server's raw handler doesn't validate.
   live: z.string().optional(),

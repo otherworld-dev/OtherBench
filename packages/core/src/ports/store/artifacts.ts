@@ -62,13 +62,15 @@ export interface ArtifactVersion {
   messageId: string | null;
   parentVersionId: string | null;
   createdAt: number;
+  /** The attachment this version's content was copied from (a long attached text file made into an artifact, or the model's `fromAttachment`), else null. Not a foreign key: it may arrive by sync before its row. */
+  sourceAttachmentId: string | null;
 }
 
 /** A version without its content: what lists and the branch's current version need. */
 export type ArtifactVersionInfo = Omit<ArtifactVersion, 'content'>;
 
-/** A version to add: everything but its number, with kind and language defaulting to the artifact's and `live` to null. */
-export type NewArtifactVersion = Omit<ArtifactVersion, 'number' | 'kind' | 'language' | 'live'> & { kind?: ArtifactKind; language?: string | null; live?: LiveSpec | null };
+/** A version to add: everything but its number, with kind and language defaulting to the artifact's and `live` and `sourceAttachmentId` to null. */
+export type NewArtifactVersion = Omit<ArtifactVersion, 'number' | 'kind' | 'language' | 'live' | 'sourceAttachmentId'> & { kind?: ArtifactKind; language?: string | null; live?: LiveSpec | null; sourceAttachmentId?: string | null };
 
 export interface ArtifactRepo {
   create(a: Artifact): Artifact;

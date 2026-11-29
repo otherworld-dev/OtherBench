@@ -164,3 +164,13 @@ describe('extractAttachmentText: what the file really is decides', () => {
     expect(await extractAttachmentText(deck, 'application/vnd.openxmlformats-officedocument.presentationml.presentation', 'd.pptx')).toBe('Slide 1: Hello deck');
   });
 });
+
+describe('script files', () => {
+  it('reads a .ps1 sent as octet-stream', async () => {
+    expect(await extractAttachmentText(Buffer.from('Write-Host 1'), 'application/octet-stream', 'deploy.ps1')).toBe('Write-Host 1');
+  });
+
+  it('gives no text for a binary file named .ps1', async () => {
+    expect(await extractAttachmentText(Buffer.from([0x4d, 0x5a, 0x00, 0x00]), 'application/octet-stream', 'deploy.ps1')).toBeNull();
+  });
+});

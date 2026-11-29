@@ -8,6 +8,7 @@ import { COMPUTER_SCREEN_ABOUT } from '@otherbench/core/domain/computer-apps.js'
 import { stoppedEarlyNotice } from '@otherbench/core/domain/turn.js';
 import { configureTransport } from '../state/transport.js';
 import { Message, userTextPreview } from './Message.js';
+import { ViewerContext } from '../viewer/ViewerContext.js';
 
 function base(overrides: Partial<CanonMessage> = {}): CanonMessage {
   return {
@@ -1111,5 +1112,46 @@ describe('Message and chats that message each other', () => {
     unmount();
     render(<Message message={base({ parts: sendCall('t3', 'mcp__otherbench_0123456789abcdef__message_chats') })} />);
     expect(screen.getAllByTestId('chat-send-card-slot')).toHaveLength(1);
+  });
+});
+
+describe('a long attached file that became an artifact', () => {
+  afterEach(() => {
+    cleanup();
+    vi.unstubAllGlobals();
+  });
+
+  const fromFiles = [
+    { messageId: 'u9', attachmentId: 'att-1', artifactId: 'dep', versionId: 'd1', title: 'deploy.ps1' },
+    { messageId: 'other', attachmentId: 'att-9', artifactId: 'zz', versionId: 'z1', title: 'other.ps1' },
+  ];
+  const userMessage = (parts: Part[]): CanonMessage => base({ id: 'u9', role: 'user', parentId: null, producedBy: null, parts });
+  const filePart: Part = { type: 'file', attachmentId: 'att-1', mime: 'application/octet-stream', filename: 'deploy.ps1' };
+
+  function show(message: CanonMessage) {
+    const fetchSpy = vi.fn(async () => new Response(JSON.stringify({ artifacts: [], fromFiles }), { status: 200, headers: { 'content-type': 'application/json' } }));
+    vi.stubGlobal('fetch', fetchSpy);
+    const actions = { openPath: vi.fn(), showPath: vi.fn(), openArtifact: vi.fn() };
+    render(
+      <ViewerContext.Provider value={actions}>
+        <Message message={message} />
+      </ViewerContext.Provider>
+    );
+    return { fetchSpy, actions };
+  }
+
+  it('shows a card under the message that carried the file, opening the artifact as it was attached', async () => {
+    const { actions } = show(userMessage([{ type: 'text', text: 'Fix this' }, filePart]));
+    const card = await screen.findByRole('button', { name: /deploy\.ps1.*saved as an artifact/i });
+    expect(screen.queryByText(/other\.ps1/)).not.toBeInTheDocument();
+    await userEvent.click(card);
+    expect(actions.openArtifact).toHaveBeenCalledWith({ artifactId: 'dep', title: 'deploy.ps1', versionId: 'd1' });
+  });
+
+  it('asks nothing for a message with no attached file', async () => {
+    const { fetchSpy } = show(userMessage([{ type: 'text', text: 'Hello' }]));
+    await new Promise((r) => setTimeout(r, 20));
+    expect(fetchSpy).not.toHaveBeenCalled();
+    expect(screen.queryByText(/saved as an artifact/i)).not.toBeInTheDocument();
   });
 });

@@ -154,6 +154,8 @@ function artifactVersionRowOk(row: SyncRow): boolean {
     isArtifactKind(row['kind']) && languageOk(row['language']) &&
     (row['made_by'] === 'model' || row['made_by'] === 'user') &&
     typeof content === 'string' && Buffer.byteLength(content, 'utf8') <= MAX_ARTIFACT_BYTES &&
+    // An attachment's id, or none (absent from a machine that doesn't have the column yet).
+    (row['source_attachment_id'] == null || (typeof row['source_attachment_id'] === 'string' && row['source_attachment_id'].length <= 200)) &&
     liveOk(row)
   );
 }

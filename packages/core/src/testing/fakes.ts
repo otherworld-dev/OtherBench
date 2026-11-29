@@ -1702,7 +1702,7 @@ class InMemoryArtifactRepo implements ArtifactRepo {
     if (!artifact) throw new Error(`Artifact "${v.artifactId}" not found.`);
     if (this.versionsById.has(v.id)) throw new Error(`Duplicate id: ${v.id}`);
     const number = Math.max(0, ...this.versions(v.artifactId).map((x) => x.number)) + 1;
-    const full: ArtifactVersion = { ...v, kind: v.kind ?? artifact.kind, language: v.language !== undefined ? v.language : artifact.language, live: v.live ?? null, number };
+    const full: ArtifactVersion = { ...v, kind: v.kind ?? artifact.kind, language: v.language !== undefined ? v.language : artifact.language, live: v.live ?? null, sourceAttachmentId: v.sourceAttachmentId ?? null, number };
     this.versionsById.set(v.id, full);
     return { ...full };
   }

@@ -21,9 +21,11 @@ import { mergeFolders, resolveFolders, resolveWorkspace } from './workspace.js';
 import { appendDelta, applySubagentEvent } from './parts.js';
 import type { SubagentEvent } from './parts.js';
 import { SubagentRunner } from './subagent.js';
-import { attachmentBound, bindHistoryAttachments, MAX_HISTORY_ATTACHMENT_BYTES } from './attachment-binding.js';
+import { attachmentBound, bindHistoryAttachments, chatAttachment, MAX_HISTORY_ATTACHMENT_BYTES } from './attachment-binding.js';
 import { bindToolImages, keepToolImages, MAX_TOOL_IMAGE_BYTES, toolImageBound, type SaveToolImage } from './tool-images.js';
-import { attachmentIdsIn, degradedAttachmentsNotice, degradeImagesForVision, filesForModel, unreadFilesNotice } from './turn-attachments.js';
+import { attachmentIdsIn, cutFilesNotice, degradedAttachmentsNotice, degradeImagesForVision, filesForModel, seededNotice, unreadFilesNotice } from './turn-attachments.js';
+import { seedLongAttachments } from './attachment-artifacts.js';
+import { branchOf } from './artifacts.js';
 import { ClaudeAccountUnavailableError, InvalidAttachmentReferenceError, RegenerateError, WorkspaceUnresolvedError } from './turn-errors.js';
 import { TurnPromptBuilder } from './turn-prompt.js';
 import { openHistoryView, retryOnOverflow } from './turn-history.js';
@@ -261,6 +263,9 @@ export class TurnRunner {
       }
     }
 
+    // Before any variant starts, so they all find the same artifact.
+    await this.seedLongFiles(input, userMessage.id);
+
     const variants: { message: CanonMessage; profile: ResolvedProfile }[] = [];
     for (const profile of input.profiles) {
       const assistantMessage = this.store.messages.create({
@@ -311,6 +316,28 @@ export class TurnRunner {
     if (!controller) return;
     if (notice !== undefined && !controller.signal.aborted) this.stopNotices.set(messageId, notice);
     controller.abort();
+  }
+
+  /**
+   * Copies the new message's long text files into artifacts
+   * (attachment-artifacts.ts) when a model here could use them: an attended
+   * turn in a chat that isn't locked (a job's or a guided chat's tools are
+   * its own), with a profile that may be offered the artifact tool. A
+   * schedule makes a fresh attachment row for every run, so an unattended
+   * run would add a copy each time. It never fails the turn: without the
+   * artifact the model gets the cut text, as it always did.
+   */
+  private async seedLongFiles(input: TurnInput, userMessageId: string): Promise<void> {
+    const load = this.loadAttachment;
+    if (!load || !this.toolProvider || input.unattended === true) return;
+    if (!input.userParts.some((p) => p.type === 'file')) return;
+    if (!input.profiles.some((p) => p.toolPolicy.artifacts !== false && p.model?.supportsTools !== false)) return;
+    try {
+      if (this.store.chats.get(input.chatId)?.locked) return;
+      await seedLongAttachments(this.store, { chatId: input.chatId, userMessageId, parts: input.userParts, load, now: this.now, generateId: this.generateId });
+    } catch (err) {
+      console.error('[TurnRunner] copying long attached files into artifacts failed; the model gets their cut text:', err);
+    }
   }
 
   /** The chat and unattended flag of a reply running now, or null when it isn't running here. */
@@ -746,7 +773,16 @@ export class TurnRunner {
       const { messages: visionMessages, degraded } = degradeImagesForVision(this.store, history, vision);
       // Attached files (spec 2026-10-12-office-files §2): text for every
       // engine, except a PDF for one that takes PDFs.
-      const { messages: requestMessages, unread } = filesForModel(this.store, visionMessages,profile.connection.kind !== 'claude_code');
+      // A long file OtherBench copied into an artifact is sent as its first lines and where the rest is, to a variant that has the artifact tool.
+      const { messages: requestMessages, unread, seeded, cut } = filesForModel(
+        this.store,
+        visionMessages,
+        profile.connection.kind !== 'claude_code',
+        tools.some((t) => t.source === 'artifact') ? { chatId, onBranch: branchOf(this.store, userMessageId) } : undefined
+      );
+      // Said once, on the reply to the message that carried the file.
+      const seededNow = seeded.filter((f) => f.messageId === userMessageId);
+      const cutNow = cut.filter((f) => f.messageId === userMessageId);
       // The LIVE emit of this notice is deliberately deferred to inside the
       // loop below (its first iteration), NOT fired here -- see the comment
       // at that call site for why emitting it this early loses a real race
@@ -760,6 +796,8 @@ export class TurnRunner {
         ...(variant.notice ? [variant.notice] : []),
         ...(degraded.length > 0 ? [degradedAttachmentsNotice(degraded, profile.modelId)] : []),
         ...(unread.length > 0 ? [unreadFilesNotice(unread, profile.modelId)] : []),
+        ...(seededNow.length > 0 ? [seededNotice(seededNow, profile.modelId)] : []),
+        ...(cutNow.length > 0 ? [cutFilesNotice(cutNow, profile.modelId)] : []),
       ];
       if (notices.length > 0) {
         // One notice holds both sentences when both apply.
@@ -1065,9 +1103,8 @@ export class TurnRunner {
 
   /** Whether attachment `id` may be replayed in chat `chatId`: its row is in that chat, within the size cap, and was sent in a message of that chat. */
   private attachmentInChat(id: string, chatId: string): boolean {
-    const row = this.store.attachments.get(id);
-    if (!row || row.chatId !== chatId || !(row.size >= 0 && row.size <= MAX_HISTORY_ATTACHMENT_BYTES)) return false;
-    return attachmentBound(row, row.messageId === null ? null : (this.store.messages.get(row.messageId)?.chatId ?? null));
+    const row = chatAttachment(this.store, id, chatId);
+    return row !== null && row.size >= 0 && row.size <= MAX_HISTORY_ATTACHMENT_BYTES;
   }
 
   /** Whether a reply in chat `chatId` may load attachment `id`: one it may replay, or one on a note waiting in that chat (in the chat, within the cap). */

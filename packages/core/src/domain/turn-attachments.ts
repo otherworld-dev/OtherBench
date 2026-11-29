@@ -1,5 +1,7 @@
-import type { Store } from '../ports/store.js';
+import type { Artifact, ArtifactVersionInfo, Store } from '../ports/store.js';
 import type { CanonMessage, Part } from '../types/messages.js';
+import { splitLines } from './artifacts.js';
+import { wasCut } from './attachment-text-kinds.js';
 import { defuse } from './global-memory.js';
 import { MAX_REQUEST_ATTACHMENTS, omissionNote } from './request-budget.js';
 
@@ -50,6 +52,78 @@ function fileLabel(filename: string): string {
  */
 export function fencedFileText(filename: string, text: string): string {
   return `<attached-file name="${fileLabel(filename)}">\n${defuse(text, 'attached-file')}\n</attached-file>`;
+}
+
+/** How much of a file that was made into an artifact still goes in the message: enough for the model to see what it is. */
+export const SEEDED_HEAD_LINES = 200;
+export const SEEDED_HEAD_CHARS = 10_000;
+
+/** A long attached file's artifact, and the version that holds the file as it was attached. */
+export interface SeededFile {
+  artifact: Artifact;
+  version: ArtifactVersionInfo;
+}
+
+/**
+ * The artifact version OtherBench copied the attachment into
+ * (attachment-artifacts.ts), on this branch, or null. The oldest such
+ * version: what the file was when it was attached, whatever was done to the
+ * artifact since, so a message renders the same on every later turn. The
+ * same file attached again adds no version, so an attachment with the same
+ * content as one that was copied counts as that one. The model's own copy
+ * of a file (`create` with fromAttachment) is not this.
+ */
+export function seededFor(store: Store, chatId: string, attachmentId: string, onBranch: (messageId: string) => boolean): SeededFile | null {
+  const sha = store.attachments.get(attachmentId)?.sha256;
+  let same: SeededFile | null = null;
+  for (const artifact of store.artifacts.listByChat(chatId)) {
+    for (const version of store.artifacts.versionInfos(artifact.id)) {
+      if (version.madeBy !== 'user' || version.sourceAttachmentId === null || version.messageId === null || !onBranch(version.messageId)) continue;
+      if (version.sourceAttachmentId === attachmentId) return { artifact, version };
+      if (same === null && sha !== undefined && store.attachments.get(version.sourceAttachmentId)?.sha256 === sha) same = { artifact, version };
+    }
+  }
+  return same;
+}
+
+/**
+ * What the model is sent for a file that is in an artifact: its first lines
+ * in the usual fence, then where the rest is and how to read it.
+ */
+export function seededFileText(filename: string, content: string, slug: string): string {
+  const { lines, eol } = splitLines(content);
+  const head: string[] = [];
+  let size = 0;
+  for (const line of lines.slice(0, SEEDED_HEAD_LINES)) {
+    const add = line.length + (head.length > 0 ? eol.length : 0);
+    if (size + add > SEEDED_HEAD_CHARS) {
+      if (head.length === 0) head.push(line.slice(0, SEEDED_HEAD_CHARS));
+      break;
+    }
+    head.push(line);
+    size += add;
+  }
+  const count = (n: number, word: string): string => `${n.toLocaleString('en-GB')} ${word}${n === 1 ? '' : 's'}`;
+  return (
+    `${fencedFileText(filename, head.join(eol))}\n` +
+    `(OtherBench: "${fileLabel(filename)}" is ${count(content.length, 'character')} (${count(lines.length, 'line')}), too long to send whole. All of it is in the artifact "${slug}". ` +
+    "Read it with the artifact tool's view (startLine, endLine), find things with search, change it with update. The user downloads the artifact to get the edited file.)"
+  );
+}
+
+/** The notice's sentence for long files OtherBench saved as artifacts for the model. */
+export function seededNotice(files: { filename: string; slug: string }[], modelId: string): string {
+  const names = files.map((f) => `"${fileLabel(f.filename)}"`).join(', ');
+  const slugs = files.map((f) => `"${f.slug}"`).join(', ');
+  return files.length === 1
+    ? `${names} was too long to send whole, so OtherBench saved it as the artifact ${slugs} for ${modelId} to read and edit.`
+    : `${names} were too long to send whole, so OtherBench saved them as the artifacts ${slugs} for ${modelId} to read and edit.`;
+}
+
+/** The notice's sentence for files the model got only the start of. */
+export function cutFilesNotice(files: { filename: string }[], modelId: string): string {
+  const names = files.map((f) => `"${fileLabel(f.filename)}"`).join(', ');
+  return `Only the first 100,000 characters of ${files.length === 1 ? '' : 'each of '}${names} were sent to ${modelId}.`;
 }
 
 /** The notice's sentence for attached files OtherBench had no text for. */
@@ -127,13 +201,26 @@ export function degradeImagesForVision(
  * named, or a placeholder naming it when there is none: providers refuse
  * most file types outright, which used to fail the whole turn. The stored
  * messages are untouched.
+ *
+ * A file's stored text may be only its start (`wasCut`). With `artifacts`
+ * (a variant that has the artifact tool), one OtherBench copied into an
+ * artifact is sent as `seededFileText` and listed in `seeded`; every other
+ * cut text is sent as it is and listed in `cut`, for the reply's notice.
  */
 export function filesForModel(
   store: Store,
   messages: CanonMessage[],
-  pdfNative: boolean
-): { messages: CanonMessage[]; unread: { attachmentId: string; filename: string }[] } {
+  pdfNative: boolean,
+  artifacts?: { chatId: string; onBranch: (messageId: string) => boolean }
+): {
+  messages: CanonMessage[];
+  unread: { attachmentId: string; filename: string }[];
+  seeded: { messageId: string; filename: string; slug: string }[];
+  cut: { messageId: string; filename: string }[];
+} {
   const unread: { attachmentId: string; filename: string }[] = [];
+  const seeded: { messageId: string; filename: string; slug: string }[] = [];
+  const cut: { messageId: string; filename: string }[] = [];
   const seen = new Set<string>();
   // The request's attachment count cap (computer use's ruling 17: at most
   // MAX_REQUEST_ATTACHMENTS, the newest kept) counts the user's images and
@@ -160,7 +247,18 @@ export function filesForModel(
       const filename = attachment?.filename ?? part.filename;
       if (!counted.has(part.attachmentId)) return { type: 'text', text: omissionNote('over-budget', filename) };
       if (pdfNative && part.mime === 'application/pdf') return part;
-      if (attachment?.extractedText) return { type: 'text', text: fencedFileText(filename, attachment.extractedText) };
+      if (attachment?.extractedText) {
+        if (wasCut(attachment.extractedText)) {
+          const made = artifacts ? seededFor(store, artifacts.chatId, part.attachmentId, artifacts.onBranch) : null;
+          const whole = made ? store.artifacts.getVersion(made.version.id)?.content : undefined;
+          if (made && whole !== undefined) {
+            seeded.push({ messageId: message.id, filename, slug: made.artifact.slug });
+            return { type: 'text', text: seededFileText(filename, whole, made.artifact.slug) };
+          }
+          cut.push({ messageId: message.id, filename });
+        }
+        return { type: 'text', text: fencedFileText(filename, attachment.extractedText) };
+      }
       if (!seen.has(part.attachmentId)) {
         seen.add(part.attachmentId);
         unread.push({ attachmentId: part.attachmentId, filename });
@@ -170,5 +268,5 @@ export function filesForModel(
     });
     return { ...message, parts };
   });
-  return { messages: next, unread };
+  return { messages: next, unread, seeded, cut };
 }

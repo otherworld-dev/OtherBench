@@ -7,7 +7,8 @@
  * `degradeImagesForVision`).
  *
  * Covers `text/*`, `application/json`, `.md .markdown .csv .tsv .txt .json
- * .log`, PDF, and Word, Excel and PowerPoint (.docx/.docm, .xlsx/.xlsm,
+ * .log`, script and config files by extension (core attachment-text-kinds.ts,
+ * which also decodes them: BOM, UTF-16, ANSI), PDF, and Word, Excel and PowerPoint (.docx/.docm, .xlsx/.xlsm,
  * .pptx/.pptm: spec 2026-10-12-office-files §1, read by office/extract.ts).
  * Every attached file that isn't a PDF reaches the model as this text
  * (TurnRunner.filesForModel), so it's what the model reads. Anything else
@@ -16,35 +17,11 @@
  * placeholder naming the file and the reply a notice.
  */
 
+import { classifyForExtraction, decodeTextFile, MAX_EXTRACTED_TEXT_CHARS, truncateExtracted, type ExtractionKind } from '@otherbench/core/domain/attachment-text-kinds.js';
 import { extractOfficeText } from './office/extract.js';
 
-/** Hard cap on how many characters of extracted text are kept. A pathological multi-megabyte `.csv` (still under the 25MB attachment cap) would otherwise dump its entire content into every vision-fallback placeholder sent to a model -- plausibly blowing past its context window on its own. Generous enough that this never bites a realistic document. */
-export const MAX_EXTRACTED_TEXT_CHARS = 100_000;
-
-const PLAIN_TEXT_EXTENSIONS = new Set(['.md', '.markdown', '.csv', '.tsv', '.txt', '.json', '.log']);
-/** Read as text only: OtherBench never makes a macro-enabled file. */
-const OFFICE_EXTENSIONS = new Set(['.docx', '.docm', '.xlsx', '.xlsm', '.pptx', '.pptm']);
-const OFFICE_MIME = new Set([
-  'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-  'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-  'application/vnd.openxmlformats-officedocument.presentationml.presentation',
-]);
-
-export type ExtractionKind = 'plain-text' | 'pdf' | 'office' | null;
-
-/** Classifies an upload by MIME type first, then by a fixed extension allowlist, since a browser may send a generic type (a .csv as application/vnd.ms-excel, an .xlsx as application/octet-stream). An Office file's main part decides what it really is (office/extract.ts). */
-export function classifyForExtraction(mime: string, filename: string): ExtractionKind {
-  if (mime.startsWith('text/') || mime === 'application/json') return 'plain-text';
-  if (mime === 'application/pdf') return 'pdf';
-  if (OFFICE_MIME.has(mime)) return 'office';
-
-  const dot = filename.lastIndexOf('.');
-  const ext = dot === -1 ? '' : filename.slice(dot).toLowerCase();
-  if (ext === '.pdf') return 'pdf';
-  if (PLAIN_TEXT_EXTENSIONS.has(ext)) return 'plain-text';
-  if (OFFICE_EXTENSIONS.has(ext)) return 'office';
-  return null;
-}
+export { classifyForExtraction, MAX_EXTRACTED_TEXT_CHARS };
+export type { ExtractionKind };
 
 /** An Office file's text, or null; a file that can't be read never fails the upload. */
 function extractOffice(data: Buffer): string | null {
@@ -55,11 +32,6 @@ function extractOffice(data: Buffer): string | null {
     console.error('[otherbench-server] Office text extraction failed; storing the attachment with no extracted text:', err);
     return null;
   }
-}
-
-function truncate(text: string): string {
-  if (text.length <= MAX_EXTRACTED_TEXT_CHARS) return text;
-  return `${text.slice(0, MAX_EXTRACTED_TEXT_CHARS)}\n[...truncated at ${MAX_EXTRACTED_TEXT_CHARS} characters]`;
 }
 
 /**
@@ -99,15 +71,15 @@ export async function extractAttachmentText(data: Buffer, mime: string, filename
   if (kind === null) return null;
 
   if (kind === 'plain-text') {
-    const text = data.toString('utf8');
-    return text.length > 0 ? truncate(text) : null;
+    const text = decodeTextFile(data);
+    return text !== null && text.length > 0 ? truncateExtracted(text) : null;
   }
 
   if (kind === 'office') {
     const officeText = extractOffice(data);
-    return officeText ? truncate(officeText) : null;
+    return officeText ? truncateExtracted(officeText) : null;
   }
 
   const pdfText = await extractPdfText(data);
-  return pdfText ? truncate(pdfText) : null;
+  return pdfText ? truncateExtracted(pdfText) : null;
 }

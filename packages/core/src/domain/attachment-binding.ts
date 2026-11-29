@@ -1,4 +1,5 @@
 import type { CanonMessage, Part } from '../types/messages.js';
+import type { Attachment, Store } from '../ports/store.js';
 
 /**
  * What a user's `image` and `file` parts in the history may name. An
@@ -47,6 +48,19 @@ export function attachmentBound(attachment: { chatId: unknown; messageId: unknow
 }
 
 /** The size an attachment may have to be replayed (the upload route's own cap). */
+/**
+ * The attachment `id` when it is chat `chatId`'s own and bound (see
+ * `attachmentBound`), else null. A message's part only names an id, and a
+ * message can arrive by sync or an import naming any id at all, so nothing
+ * reads an attachment's text or bytes for a chat without this.
+ */
+export function chatAttachment(store: Pick<Store, 'attachments' | 'messages'>, id: unknown, chatId: string): Attachment | null {
+  if (!isAttachmentId(id)) return null;
+  const row = store.attachments.get(id);
+  if (!row || row.chatId !== chatId) return null;
+  return attachmentBound(row, row.messageId === null ? null : (store.messages.get(row.messageId)?.chatId ?? null)) ? row : null;
+}
+
 export const MAX_HISTORY_ATTACHMENT_BYTES = 25 * 1024 * 1024;
 
 export const ATTACHMENT_NOT_BOUND = "[attachment omitted: it doesn't belong to this chat]";

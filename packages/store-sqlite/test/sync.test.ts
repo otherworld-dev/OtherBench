@@ -542,6 +542,23 @@ describe('sync (Task 50)', () => {
     expect(artifactsOnBranch(b.store, 'c', branchOf(b.store, 'r1')).map((x) => x.current.id)).toEqual(['v1']);
   });
 
+  it('carries the attachment a version was copied from, and refuses one that is not an id', () => {
+    const a = node('a');
+    const b = node('b');
+    const s = pair(a, b);
+    seedProfile(a);
+    chat(a, 'c');
+    message(a, 'u1', 'c', null);
+    a.store.artifacts.create({ id: 'art', chatId: 'c', slug: 'deploy', kind: 'code', language: 'ps1', createdAt: 1 });
+    a.store.artifacts.addVersion({ id: 'v1', artifactId: 'art', title: 'deploy.ps1', content: 'x', madeBy: 'user', messageId: 'u1', parentVersionId: null, createdAt: 2, sourceAttachmentId: 'att-1' });
+    s.both();
+    expect(b.store.artifacts.getVersion('v1')?.sourceAttachmentId).toBe('att-1');
+    const row = a.store.sync.changesSince(0, 1000).rows.find((r) => r.tbl === 'artifact_version' && r.op === 'upsert');
+    if (!row || row.op !== 'upsert') throw new Error('no version row');
+    b.store.sync.apply([{ ...row, id: 'v2', hlc: soon(0, 'a'), row: { ...row.row, id: 'v2', number: 2, source_attachment_id: 7 } }]);
+    expect(b.store.artifacts.getVersion('v2')).toBeNull();
+  });
+
   it("refuses artifact rows another machine couldn't have made: they reach the model's prompt and the viewer", () => {
     const b = node('b');
     seedProfile(b);

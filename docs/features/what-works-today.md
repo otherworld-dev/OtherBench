@@ -14,6 +14,10 @@ of work landed after that plan closed out:
   deleted, and their blobs are garbage-collected. Blob storage moved from
   one directory shared by every database to one per database. See
   "Attachments" below.
+- **Long attached text files.** A text or script file over 100,000
+  characters is copied whole into a code artifact when it is sent; the model
+  reads it by line range, searches it and edits it there, and you download
+  the result. Script files are read as text by extension. See "Attachments".
 - **Projects** (spec `docs/superpowers/specs/2026-10-03-projects-design.md`).
   The sidebar groups chats as Pinned, each project, then No project. A
   project can carry a workspace folder and a default profile, which a chat
