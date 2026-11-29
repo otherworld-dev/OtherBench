@@ -59,6 +59,7 @@ import { MIGRATION_057_SYNC_PEER_CURSOR } from './057-sync-peer-cursor.js';
 import { MIGRATION_058_USAGE_CONTEXT_TOKENS } from './058-usage-context-tokens.js';
 import { MIGRATION_059_GUIDED_CHATS } from './059-guided-chats.js';
 import { MIGRATION_060_CHAT_LOCK } from './060-chat-lock.js';
+import { MIGRATION_061_ARTIFACT_VERSION_SOURCE_ATTACHMENT } from './061-artifact-version-source-attachment.js';
 import { newestBackup } from '../backup.js';
 import type { Migration } from './types.js';
 
@@ -125,6 +126,7 @@ export const MIGRATIONS: Migration[] = [
   MIGRATION_058_USAGE_CONTEXT_TOKENS,
   MIGRATION_059_GUIDED_CHATS,
   MIGRATION_060_CHAT_LOCK,
+  { version: 61, name: '061-artifact-version-source-attachment', sql: MIGRATION_061_ARTIFACT_VERSION_SOURCE_ATTACHMENT },
 ];
 
 /** The schema version a fully migrated database has: compared between machines before syncing. */

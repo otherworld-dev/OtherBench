@@ -28,6 +28,17 @@ describe('SqliteArtifactRepo', () => {
     expect(s.artifacts.getVersion('v2')).toEqual({ ...v2 });
   });
 
+  it('keeps the attachment a version was copied from, null unless given', () => {
+    const s = store();
+    s.artifacts.create({ id: 'a1', chatId: 'c1', slug: 'deploy', kind: 'code', language: 'ps1', createdAt: 1 });
+    const v1 = s.artifacts.addVersion({ id: 'v1', artifactId: 'a1', title: 'deploy.ps1', content: 'x', madeBy: 'user', messageId: null, parentVersionId: null, createdAt: 2, sourceAttachmentId: 'att-1' });
+    const v2 = s.artifacts.addVersion({ id: 'v2', artifactId: 'a1', title: 'deploy.ps1', content: 'y', madeBy: 'model', messageId: null, parentVersionId: 'v1', createdAt: 3 });
+    expect(v1.sourceAttachmentId).toBe('att-1');
+    expect(s.artifacts.getVersion('v1')?.sourceAttachmentId).toBe('att-1');
+    expect(s.artifacts.versionInfos('a1').map((v) => v.sourceAttachmentId)).toEqual(['att-1', null]);
+    expect(v2.sourceAttachmentId).toBeNull();
+  });
+
   it("keeps each version's own kind and language, the artifact's unless given", () => {
     const s = store();
     s.artifacts.create({ id: 'a1', chatId: 'c1', slug: 'bear', kind: 'markdown', language: null, createdAt: 1 });
