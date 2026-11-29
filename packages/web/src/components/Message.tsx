@@ -38,7 +38,6 @@ import { UserNoteBlock } from './UserNoteBlock.js';
 import { artifactOutcomeOf, isArtifactTool, toolPath } from '../viewer/paths.js';
 import { browserCallLabel, browserPageOf, displayLines, oneLine } from '../viewer/browser.js';
 import { useViewer } from '../viewer/ViewerContext.js';
-import { useArtifactsStamp } from '../viewer/stamp.js';
 import type { ArtifactFromFile } from '../state/api/artifacts.js';
 
 /** The link between a chat and the fresh chat it was handed over to or from; opens that chat. */
@@ -446,6 +445,18 @@ function ArtifactCard({ result }: { result: unknown }): JSX.Element | null {
   );
 }
 
+/** The newest request for each chat's files that became artifacts: every message of the chat that carries a file shares it. */
+const fromFilesRequests = new Map<string, { head: string; files: Promise<ArtifactFromFile[]> }>();
+
+function filesMadeIntoArtifacts(chatId: string, head: string): Promise<ArtifactFromFile[]> {
+  const held = fromFilesRequests.get(chatId);
+  if (held?.head === head) return held.files;
+  // Without the list there is no card; the artifact is still in the viewer's list.
+  const files = api.artifacts.list(chatId).then((r) => r.fromFiles ?? [], () => []);
+  fromFilesRequests.set(chatId, { head, files });
+  return files;
+}
+
 /**
  * Under a message that carried a file: a card for each long file OtherBench
  * copied into an artifact, opening it as it was attached. The list is the
@@ -454,19 +465,16 @@ function ArtifactCard({ result }: { result: unknown }): JSX.Element | null {
  */
 function FileArtifactCards({ chatId, messageId }: { chatId: string; messageId: string }): JSX.Element | null {
   const viewer = useViewer();
-  const stamp = useArtifactsStamp(chatId);
+  // A file is copied when its message is sent, which moves the chat's head: asked again then, not with every part of a reply.
+  const head = useOtherBenchStore((s) => s.chats.find((c) => c.id === chatId)?.headMessageId ?? '');
   const [files, setFiles] = useState<ArtifactFromFile[]>([]);
   useEffect(() => {
     let cancelled = false;
-    api.artifacts.list(chatId).then(
-      (r) => !cancelled && setFiles((r.fromFiles ?? []).filter((f) => f.messageId === messageId)),
-      // Without the list there is no card; the artifact is still in the viewer's list.
-      () => undefined
-    );
+    void filesMadeIntoArtifacts(chatId, head).then((all) => !cancelled && setFiles(all.filter((f) => f.messageId === messageId)));
     return () => {
       cancelled = true;
     };
-  }, [chatId, messageId, stamp]);
+  }, [chatId, messageId, head]);
   if (files.length === 0) return null;
   return (
     <>

@@ -1148,6 +1148,20 @@ describe('a long attached file that became an artifact', () => {
     expect(actions.openArtifact).toHaveBeenCalledWith({ artifactId: 'dep', title: 'deploy.ps1', versionId: 'd1' });
   });
 
+  it('asks once for a chat however many of its messages carry files', async () => {
+    const fetchSpy = vi.fn(async () => new Response(JSON.stringify({ artifacts: [], fromFiles }), { status: 200, headers: { 'content-type': 'application/json' } }));
+    vi.stubGlobal('fetch', fetchSpy);
+    render(
+      <>
+        <Message message={base({ id: 'u9', chatId: 'c-many', role: 'user', parentId: null, producedBy: null, parts: [filePart] })} />
+        <Message message={base({ id: 'other', chatId: 'c-many', role: 'user', parentId: null, producedBy: null, parts: [filePart] })} />
+        <Message message={base({ id: 'third', chatId: 'c-many', role: 'user', parentId: null, producedBy: null, parts: [filePart] })} />
+      </>
+    );
+    expect(await screen.findAllByRole('button', { name: /saved as an artifact/i })).toHaveLength(2);
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+  });
+
   it('asks nothing for a message with no attached file', async () => {
     const { fetchSpy } = show(userMessage([{ type: 'text', text: 'Hello' }]));
     await new Promise((r) => setTimeout(r, 20));

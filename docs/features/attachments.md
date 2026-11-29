@@ -106,7 +106,7 @@
     rows, so the message is sent the same way on every later turn. A variant
     without the artifact tool gets the cut text as before.
   - **Reading and editing it.** The `artifact` tool's `view` takes
-    `startLine` and `endLine` and returns at most 2,000 lines or 60,000
+    `startLine` and `endLine` and returns at most 2,000 lines or 40,000
     characters at a time, saying where to carry on; `search` finds lines
     holding a plain text (any case), up to 100 with their line numbers.
     `update` still needs its `find` to match exactly once; a `find` typed
@@ -123,13 +123,17 @@
     over 1 MB, a model with no artifact tool). A card under your message
     opens the artifact as the file was attached (`fromFiles` on
     `GET /chats/:id/artifacts`).
-  - **The same name again.** A revised file with the same name becomes the
-    next version of the same artifact; the model's edits stay in the
-    earlier versions. The identical file attached again adds nothing.
+  - **The same name again.** A revised file with the same name, in a later
+    message, becomes the next version of the same artifact; the model's
+    edits stay in the earlier versions. The identical file attached again
+    adds nothing. Two different files of one name in the same message are
+    two artifacts (`deploy`, `deploy-2`).
   - **Not copied:** files in a scheduled or other unattended run (each run
     makes a new attachment row), in a job or guided chat, and files attached
     before this change (attach them again).
-  - **Limits.** A downloaded artifact is UTF-8 with no BOM whatever the
+  - **Limits.** The 40,000 is chosen to stay inside what Claude Code takes
+    back from a tool (about 25,000 tokens); it has not been measured against
+    a live Claude Code. A downloaded artifact is UTF-8 with no BOM whatever the
     upload was; Windows PowerShell 5.1 reads such a file as ANSI, so
     non-ASCII characters in a `.ps1` can come out wrong there. Every edit
     stores a whole new version, as for any artifact.
