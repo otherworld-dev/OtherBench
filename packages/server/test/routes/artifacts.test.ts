@@ -65,6 +65,19 @@ describe('artifact routes', () => {
     expect((await app().request('/api/chats/c1/artifacts/nope')).status).toBe(404);
   });
 
+  it('lists the artifacts OtherBench made from attached files, by the message that carried each, and not a copy the model made', async () => {
+    const store = container.store;
+    store.artifacts.create({ id: 'dep', chatId: 'c1', slug: 'deploy', kind: 'code', language: 'ps1', createdAt: 4 });
+    store.artifacts.addVersion({ id: 'd1', artifactId: 'dep', title: 'deploy.ps1', content: 'Write-Host 1', madeBy: 'user', messageId: 'u1', parentVersionId: null, createdAt: 5, sourceAttachmentId: 'att-1' });
+    store.artifacts.addVersion({ id: 'd2', artifactId: 'dep', title: 'deploy.ps1', content: 'Write-Host 2', madeBy: 'model', messageId: 'a1', parentVersionId: 'd1', createdAt: 6 });
+    store.artifacts.create({ id: 'cp', chatId: 'c1', slug: 'copy', kind: 'code', language: 'ps1', createdAt: 7 });
+    store.artifacts.addVersion({ id: 'c1v', artifactId: 'cp', title: 'small.ps1', content: 'x', madeBy: 'model', messageId: 'a1', parentVersionId: null, createdAt: 8, sourceAttachmentId: 'att-2' });
+    // Off the branch the chat shows: not listed.
+    store.artifacts.addVersion({ id: 'd3', artifactId: 'dep', title: 'deploy.ps1', content: 'Write-Host 3', madeBy: 'user', messageId: 'not-on-branch', parentVersionId: null, createdAt: 9, sourceAttachmentId: 'att-3' });
+    const body = await json(await app().request('/api/chats/c1/artifacts'));
+    expect(body['fromFiles']).toEqual([{ messageId: 'u1', attachmentId: 'att-1', artifactId: 'dep', versionId: 'd1', title: 'deploy.ps1' }]);
+  });
+
   it('counts the declared live calls, and your edit keeps the declaration', async () => {
     const LIVE = { calls: [{ id: 'value', tool: 'mcp__s__lookup', args: {}, params: {} }] };
     container.store.artifacts.addVersion({ id: 'v3', artifactId: 'art', title: 'Calc', content: '<p>3</p>', madeBy: 'model', messageId: 'a1', parentVersionId: 'v1', createdAt: 4, live: LIVE });

@@ -77,12 +77,22 @@ export function artifactsRoutes(container: Container): Hono {
   app.get('/chats/:id/artifacts', (c) => {
     const chat = chatOrThrow(container, c.req.param('id'));
     const { onBranch } = chatBranch(store, chat);
+    // The versions OtherBench copied from long attached files (core attachment-artifacts.ts), by the message that carried
+    // each: the thread shows a card under that message. The model's own copy of a file isn't one of them.
+    const fromFiles = store.artifacts.listByChat(chat.id).flatMap((artifact) =>
+      store.artifacts.versionInfos(artifact.id).flatMap((v) =>
+        v.madeBy === 'user' && v.sourceAttachmentId !== null && v.messageId !== null && onBranch(v.messageId)
+          ? [{ messageId: v.messageId, attachmentId: v.sourceAttachmentId, artifactId: artifact.id, versionId: v.id, title: v.title }]
+          : []
+      )
+    );
     return c.json({
       artifacts: artifactsOnBranch(store, chat.id, onBranch).map(({ artifact, current }) => ({
         id: artifact.id, slug: artifact.slug, kind: current.kind, language: current.language,
         title: current.title, versionId: current.id, number: current.number, madeBy: current.madeBy,
         live: current.live?.calls.length ?? 0,
       })),
+      fromFiles,
     });
   });
 

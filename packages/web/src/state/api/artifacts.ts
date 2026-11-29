@@ -9,6 +9,9 @@ export interface ArtifactSummary { id: string; slug: string; kind: ArtifactKind;
   /** How many live calls it declares (spec 2026-10-12-live-artifacts); 0 for a plain one. */
   live: number }
 
+/** A long attached file OtherBench copied into an artifact: the message that carried it, and the version that holds it as it was attached. */
+export interface ArtifactFromFile { messageId: string; attachmentId: string; artifactId: string; versionId: string; title: string }
+
 /** One artifact with every version, each marked on or off the chat's branch. */
 export interface ArtifactDetail {
   artifact: Artifact;
@@ -34,7 +37,7 @@ export interface LiveStatus {
 export type LiveOutcome = LiveCallOutcome | { ok: false; code: 'bad_params' | 'busy'; message: string };
 
 export const artifactsApi = {
-  list: (chatId: string) => request<{ artifacts: ArtifactSummary[] }>(`/chats/${chatId}/artifacts`),
+  list: (chatId: string) => request<{ artifacts: ArtifactSummary[]; fromFiles?: ArtifactFromFile[] }>(`/chats/${chatId}/artifacts`),
   get: (chatId: string, artifactId: string) => request<ArtifactDetail>(`/chats/${chatId}/artifacts/${artifactId}`),
   version: (chatId: string, artifactId: string, versionId: string) => request<ArtifactVersion>(`/chats/${chatId}/artifacts/${artifactId}/versions/${versionId}`),
   edit: (chatId: string, artifactId: string, body: { content: string; title?: string; fromVersionId?: string }) => put<ArtifactVersion>(`/chats/${chatId}/artifacts/${artifactId}`, body),

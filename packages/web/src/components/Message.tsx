@@ -1,4 +1,4 @@
-import { memo, useState, type JSX, type ReactNode } from 'react';
+import { memo, useEffect, useState, type JSX, type ReactNode } from 'react';
 import type { ApprovalChoice, ApprovalRequest, AskReply, UserAsk } from '@otherbench/core/ports/tool-provider.js';
 import { isAskTool, isPlanTool, isTodoTool, latestTodos, parsePlan, parseQuestions } from '@otherbench/core/domain/thread-tools.js';
 import { agentStatusOf, CHAT_STATUS_OFFERED, failedStatusCalls, STATUS_TOOL } from '@otherbench/core/domain/chat-status-tool.js';
@@ -38,6 +38,8 @@ import { UserNoteBlock } from './UserNoteBlock.js';
 import { artifactOutcomeOf, isArtifactTool, toolPath } from '../viewer/paths.js';
 import { browserCallLabel, browserPageOf, displayLines, oneLine } from '../viewer/browser.js';
 import { useViewer } from '../viewer/ViewerContext.js';
+import { useArtifactsStamp } from '../viewer/stamp.js';
+import type { ArtifactFromFile } from '../state/api/artifacts.js';
 
 /** The link between a chat and the fresh chat it was handed over to or from; opens that chat. */
 function HandoverLink({ part }: { part: Extract<Part, { type: 'handover' }> }): JSX.Element {
@@ -441,6 +443,46 @@ function ArtifactCard({ result }: { result: unknown }): JSX.Element | null {
       <span className="min-w-0 flex-1 truncate font-medium">{info.title}</span>
       <span className="text-xs text-[var(--text-muted)]">{`${info.kind} · ${VERB[info.command]} v${info.number}`}</span>
     </button>
+  );
+}
+
+/**
+ * Under a message that carried a file: a card for each long file OtherBench
+ * copied into an artifact, opening it as it was attached. The list is the
+ * chat's (one small request), asked for again when the chat's artifacts may
+ * have changed.
+ */
+function FileArtifactCards({ chatId, messageId }: { chatId: string; messageId: string }): JSX.Element | null {
+  const viewer = useViewer();
+  const stamp = useArtifactsStamp(chatId);
+  const [files, setFiles] = useState<ArtifactFromFile[]>([]);
+  useEffect(() => {
+    let cancelled = false;
+    api.artifacts.list(chatId).then(
+      (r) => !cancelled && setFiles((r.fromFiles ?? []).filter((f) => f.messageId === messageId)),
+      // Without the list there is no card; the artifact is still in the viewer's list.
+      () => undefined
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, [chatId, messageId, stamp]);
+  if (files.length === 0) return null;
+  return (
+    <>
+      {files.map((f) => (
+        <button
+          key={f.versionId}
+          type="button"
+          onClick={() => viewer?.openArtifact({ artifactId: f.artifactId, title: f.title, versionId: f.versionId })}
+          className="my-1 flex w-full items-center gap-2 rounded border border-[var(--border)] bg-[var(--bg-raised)] px-3 py-2 text-left text-sm hover:bg-[var(--bg-sunken)]"
+        >
+          <span aria-hidden="true">◧</span>
+          <span className="min-w-0 flex-1 truncate font-medium">{f.title}</span>
+          <span className="text-xs text-[var(--text-muted)]">too long to send whole · saved as an artifact</span>
+        </button>
+      ))}
+    </>
   );
 }
 
@@ -1016,6 +1058,8 @@ export const Message = memo(function Message({
       {todos && <TodoChecklist todos={todos} streaming={message.status === 'streaming'} />}
 
       {agentStatus && <ChatStatusCard status={agentStatus} />}
+
+      {userAttachmentParts.some((p) => p.type === 'file') && !editing && <FileArtifactCards chatId={message.chatId} messageId={message.id} />}
 
       {userAttachmentParts.length > 0 && !editing && (
         <div className="flex flex-wrap gap-1.5">

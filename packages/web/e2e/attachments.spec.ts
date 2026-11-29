@@ -212,3 +212,36 @@ test('paste-to-attach works, and a profile without vision support shows the degr
   await expect(note).toContainText('does not support image input');
   await expect(note).toContainText('pasted.png');
 });
+
+test('a text file too long to send whole becomes an artifact: a card under the message opens it, and the reply says so', async ({ page, request }) => {
+  const suffix = uniqueSuffix();
+  // A model that can use tools: the artifact tool is what reads the file, so a model without it gets the cut text.
+  const conn = await request.post(`${BASE_URL}/api/connections`, { data: { name: `Mock tools ${suffix}`, kind: 'mock' } });
+  expect(conn.ok()).toBeTruthy();
+  const { id: connectionId } = await conn.json();
+  expect((await request.post(`${BASE_URL}/api/models`, { data: { connectionId, modelId: `tools-model-${suffix}`, displayName: `Tools Model ${suffix}`, supportsTools: true } })).ok()).toBeTruthy();
+  const visionProfileName = `Tools Profile ${suffix}`;
+  expect((await request.post(`${BASE_URL}/api/profiles`, { data: { name: visionProfileName, connectionId, modelId: `tools-model-${suffix}`, isDefault: true } })).ok()).toBeTruthy();
+  // 150,000 characters: over the 100,000 an upload keeps as text.
+  const script = Array.from({ length: 5000 }, (_, i) => `Write-Host "line ${String(i + 1).padStart(10, '0')}"`).join('\r\n');
+
+  await page.goto('/');
+  await page.getByRole('button', { name: '+ New chat' }).click();
+  await chooseProfile(page, visionProfileName);
+  // No type from the browser, as Windows gives a .ps1: the extension is what makes it text.
+  await page.getByTestId('composer-file-input').setInputFiles({ name: 'deploy.ps1', mimeType: 'application/octet-stream', buffer: Buffer.from(script, 'utf8') });
+  await expect(page.getByTestId('composer-dropzone').getByTestId('attachment-chip')).toContainText('deploy.ps1');
+
+  const textbox = page.getByRole('textbox', { name: /message/i });
+  await textbox.fill('Tidy this script');
+  await textbox.press('Enter');
+
+  const thread = page.getByTestId('thread-scroll');
+  await expect(thread.getByText('saved it as the artifact "deploy"')).toBeVisible();
+  const card = page.locator('article[data-role="user"]').getByRole('button', { name: /deploy\.ps1.*saved as an artifact/i });
+  await expect(card).toBeVisible();
+
+  await card.click();
+  const viewer = page.getByRole('complementary', { name: 'Viewer' });
+  await expect(viewer.getByText('line 0000000001')).toBeVisible();
+});
