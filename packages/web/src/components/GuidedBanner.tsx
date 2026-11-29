@@ -1,5 +1,7 @@
 import type { JSX } from 'react';
 import type { Chat } from '@otherbench/core/ports/store.js';
+import { machineName } from '../state/machines.js';
+import { useOtherBenchStore } from '../state/store.js';
 
 /**
  * Shown on an add-on's guided chat (docs/features/guided-chats.md): which add-on made it and what it can't do, or,
@@ -7,6 +9,7 @@ import type { Chat } from '@otherbench/core/ports/store.js';
  */
 export function GuidedBanner({ chat }: { chat: Chat }): JSX.Element | null {
   const guided = chat.guided;
+  const machines = useOtherBenchStore((s) => s.machines);
   if (!guided) return null;
   if (guided.endedReason !== null) {
     return (
@@ -18,7 +21,7 @@ export function GuidedBanner({ chat }: { chat: Chat }): JSX.Element | null {
   if (!guided.here) {
     return (
       <div data-testid="guided-elsewhere" role="status" className="mx-4 mb-2 rounded border border-[var(--border)] bg-[var(--bg-raised)] p-3 text-sm">
-        This is a guided chat from {guided.addonName}, made on another machine. It runs only there.
+        This is a guided chat from {guided.addonName}, made on {machineName(machines, chat.runsOn)}. It runs there: what you send here goes to it and is answered there, with its tools. It can&apos;t be moved here.
       </div>
     );
   }

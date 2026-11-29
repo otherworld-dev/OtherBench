@@ -2,6 +2,7 @@ import { cleanup, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { Chat } from '@otherbench/core/ports/store.js';
 import { GuidedBanner } from './GuidedBanner.js';
+import { useOtherBenchStore } from '../state/store.js';
 
 const chat = (guided: Chat['guided']): Chat => ({ id: 'c1', title: 'VAT fixes', guided }) as unknown as Chat;
 
@@ -19,9 +20,10 @@ describe('GuidedBanner', () => {
     expect(screen.queryByTestId('guided-banner')).toBeNull();
   });
 
-  it('says a guided chat from another machine runs only there', () => {
-    render(<GuidedBanner chat={chat({ addonId: 'helper', addonName: 'helper', endedReason: null, here: false })} />);
-    expect(screen.getByTestId('guided-elsewhere').textContent).toBe('This is a guided chat from helper, made on another machine. It runs only there.');
+  it('says a guided chat from another machine runs there, and that what is sent here goes to it', () => {
+    useOtherBenchStore.setState({ machines: { self: { id: 'laptop', name: 'Laptop' }, peers: [{ nodeId: 'pc', name: 'PC' }] } as never });
+    render(<GuidedBanner chat={{ ...chat({ addonId: 'helper', addonName: 'helper', endedReason: null, here: false }), runsOn: 'pc' }} />);
+    expect(screen.getByTestId('guided-elsewhere').textContent).toBe("This is a guided chat from helper, made on PC. It runs there: what you send here goes to it and is answered there, with its tools. It can't be moved here.");
     expect(screen.queryByTestId('guided-banner')).toBeNull();
   });
 

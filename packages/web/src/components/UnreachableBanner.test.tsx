@@ -128,6 +128,14 @@ describe('UnreachableBanner', () => {
     expect(screen.queryByTestId('unreachable-banner')).toBeNull();
   });
 
+  it('never offers to run a locked chat (a job or guided chat) here: it says to wait for its machine', () => {
+    useOtherBenchStore.setState({ machines: machines('unreachable'), chats: [chat({ locked: 'guided:helper' })] });
+    render(<UnreachableBanner chat={chat({ locked: 'guided:helper' })} />);
+    expect(screen.getByTestId('unreachable-locked')).toHaveTextContent("This chat runs on PC, which isn't reachable. It runs only there, so it can't be moved here: wait for PC.");
+    expect(screen.queryByRole('button', { name: 'Run here' })).toBeNull();
+    expect(api.chats.patch).not.toHaveBeenCalled();
+  });
+
   it('offers to run the chat here, which moves it to this machine', async () => {
     useOtherBenchStore.setState({ machines: machines('unreachable'), chats: [chat()] });
     vi.mocked(api.chats.patch).mockResolvedValue(chat({ runsOn: 'node-laptop' }));
