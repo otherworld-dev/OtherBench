@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { MAX_EXTRACTED_TEXT_CHARS, wasCut } from './attachment-text-kinds.js';
 import { checkOfficeContent, OFFICE_GUIDANCE } from './office-spec.js';
 import type { Artifact, ArtifactKind, ArtifactVersion, LiveSpec, Store, ArtifactVersionInfo } from '../ports/store.js';
 import type { RiskClass } from '../ports/tool-provider.js';
@@ -39,6 +40,7 @@ export const ARTIFACT_TOOL_DESCRIPTION =
   'e.g. a markdown note made into an interactive html page), view (id; optional startLine, endLine: returns the current text, a long artifact in parts), ' +
   'search (id, query: finds the lines holding that text, with their line numbers). ' +
   'An html artifact can also declare "live" data calls to read-only MCP tools, so it shows fresh data each time it is opened. ' +
+  'create can take fromAttachment (an attached file\'s name) in place of content, to work on that file without retyping it. ' +
   'To change an artifact, update or rewrite it: never create a new one for a new version. ' +
   'Kinds document, spreadsheet and presentation are a Word document (Markdown), an Excel workbook (JSON) and a PowerPoint deck (JSON): see the system prompt for their formats.';
 
@@ -50,6 +52,7 @@ export const ARTIFACT_TOOL_PARAMETERS = {
     kind: { type: 'string', enum: [...ARTIFACT_KINDS], description: 'create; or rewrite, to change the kind.' },
     title: { type: 'string', description: 'create, or rewrite to rename it.' },
     content: { type: 'string', description: 'create and rewrite: the whole content.' },
+    fromAttachment: { type: 'string', description: 'create, in place of content: the name of a file attached in this chat. The artifact starts as that file\'s text; kind, title, id and language come from the file unless given.' },
     language: { type: 'string', description: 'kind code (create or rewrite): e.g. ts, py.' },
     find: { type: 'string', description: 'update: the exact text to replace; must match once.' },
     replace: { type: 'string', description: 'update: the replacement.' },
@@ -239,7 +242,7 @@ export function runArtifactCommand(
   };
   const NOT_HTML = '"live" only works on html artifacts.';
 
-  const add = (artifact: Artifact, parent: ArtifactVersion | null, made: { title: string; content: string; kind: ArtifactKind; language: string | null; live: LiveSpec | null }, command: 'create' | 'update' | 'rewrite'): ArtifactOutcome => {
+  const add = (artifact: Artifact, parent: ArtifactVersion | null, made: { title: string; content: string; kind: ArtifactKind; language: string | null; live: LiveSpec | null; sourceAttachmentId?: string }, command: 'create' | 'update' | 'rewrite'): ArtifactOutcome => {
     const v = store.artifacts.addVersion({ id: randomUUID(), artifactId: artifact.id, ...made, madeBy: 'model', messageId: ctx.messageId, parentVersionId: parent?.id ?? null, createdAt: now() });
     return {
       ok: true, command, artifactId: artifact.id, slug: artifact.slug, kind: v.kind, title: v.title, versionId: v.id, number: v.number,
@@ -257,21 +260,55 @@ export function runArtifactCommand(
     return problem === null ? null : fail('bad_content', `${problem.replace(/\.$/, '')}. The artifact wasn't changed.`);
   };
 
+  /**
+   * The attached file a `create` names in place of content: the newest file of
+   * that name (any case) on this branch, with the text OtherBench read from it
+   * at upload. Only a file that was sent whole: a cut one is already an
+   * artifact (attachment-artifacts.ts) or too big to be one.
+   */
+  const attachedFile = (name: string): { id: string; filename: string; text: string } | ArtifactError => {
+    let path: { parts: { type: string }[] }[] = [];
+    try {
+      path = store.messages.pathToRoot(ctx.messageId);
+    } catch {
+      // No such message: no files.
+    }
+    const files = path.flatMap((m) => m.parts).filter((p): p is { type: 'file'; attachmentId: string; mime: string; filename: string } => p.type === 'file').reverse();
+    const wanted = name.trim().toLowerCase();
+    for (const part of files) {
+      const row = store.attachments.get(part.attachmentId);
+      const filename = row?.filename ?? part.filename;
+      if (filename.toLowerCase() !== wanted) continue;
+      const label = oneLine(filename);
+      if (!row?.extractedText) return fail('attachment_no_text', `OtherBench has no text for "${label}", so it can't be made into an artifact.`);
+      if (wasCut(row.extractedText)) {
+        return fail('attachment_cut', `"${label}" was too long to send whole. If OtherBench saved it as an artifact it is in the artifacts list; otherwise only its first ${MAX_EXTRACTED_TEXT_CHARS} characters are available.`);
+      }
+      return { id: row.id, filename, text: row.extractedText };
+    }
+    const known = [...new Set(files.map((p) => oneLine(store.attachments.get(p.attachmentId)?.filename ?? p.filename)))].slice(0, 20);
+    return fail('unknown_attachment', `No attached file named "${oneLine(name)}" on this branch.${known.length > 0 ? ` Attached files: ${known.join(', ')}.` : ' No files are attached.'}`);
+  };
+
   switch (str('command')) {
     case 'create': {
-      const kind = str('kind');
-      const title = str('title');
-      const content = str('content');
+      const from = str('fromAttachment');
+      if (from !== undefined && str('content') !== undefined) return fail('bad_args', 'Give "content" or "fromAttachment", not both.');
+      const file = from === undefined ? null : attachedFile(from);
+      if (file && 'error' in file) return file;
+      const kind = str('kind') ?? (file ? 'code' : undefined);
+      const title = str('title') ?? (file ? titleForFile(file.filename) : undefined);
+      const content = file ? file.text : str('content');
       if (!isKind(kind)) return fail('bad_args', BAD_KIND);
       if (title === undefined || !artifactTitleOk(title)) return fail('bad_args', BAD_TITLE);
       if (content === undefined) return fail('bad_args', '"content" is required.');
       if (tooBig(content)) return fail('too_large', TOO_BIG);
-      const slug = str('id') ?? slugify(title);
+      const slug = str('id') ?? (file ? slugForFile(file.filename) : slugify(title));
       if (!SLUG.test(slug)) return fail('bad_args', '"id" must be 1-64 lower-case letters, digits or hyphens.');
       if (onThisBranch(slug)) {
         return fail('id_taken', `An artifact "${slug}" is already on this branch: use "update" or "rewrite" to change it, or pick another id.`);
       }
-      const language = kind === 'code' ? languageArg() : null;
+      const language = kind === 'code' ? (languageArg() ?? (file ? languageForFile(file.filename) : null)) : null;
       if (language !== null && !LANGUAGE.test(language)) return fail('bad_args', BAD_LANGUAGE);
       const invalid = invalidContent(kind, content);
       if (invalid) return invalid;
@@ -279,7 +316,7 @@ export function runArtifactCommand(
       if ('error' in live) return live;
       const spec = live.given ? live.spec : null;
       if (spec && kind !== 'html') return fail('bad_args', NOT_HTML);
-      const made = { title: title.trim(), content, kind, language, live: spec };
+      const made = { title: title.trim(), content, kind, language, live: spec, ...(file ? { sourceAttachmentId: file.id } : {}) };
       // Made on another branch (a regenerated reply, an edited prompt, a
       // compare variant): this branch's first version of the same artifact,
       // so switching branches switches it. Each version has its own kind.
@@ -502,6 +539,24 @@ const LANGUAGE_EXT: Record<string, string> = {
   json: 'json', yaml: 'yml', yml: 'yml', toml: 'toml', ini: 'ini', xml: 'xml', csv: 'csv',
   css: 'css', scss: 'scss', html: 'html', md: 'md', markdown: 'md', txt: 'txt', text: 'txt',
 };
+
+/** The language a code artifact made from the file `filename` gets: its extension when OtherBench knows it, else txt. */
+export function languageForFile(filename: string): string {
+  const dot = filename.lastIndexOf('.');
+  const ext = dot === -1 ? '' : filename.slice(dot + 1).toLowerCase();
+  return Object.hasOwn(LANGUAGE_EXT, ext) ? ext : 'txt';
+}
+
+/** The title of an artifact made from the file `filename`: its name as one line that `artifactTitleOk` takes. */
+export function titleForFile(filename: string): string {
+  return filename.replace(/[\u0000-\u001f\u007f]+/g, ' ').trim().slice(0, MAX_ARTIFACT_TITLE).trim() || 'Attached file';
+}
+
+/** The short id of an artifact made from the file `filename`: from its name without the last extension. */
+export function slugForFile(filename: string): string {
+  const dot = filename.lastIndexOf('.');
+  return slugify(dot > 0 ? filename.slice(0, dot) : filename);
+}
 
 /** The file a version saves or downloads as: `<artifact id>.<ext>`, by the version's kind and language. */
 export function versionFileName(artifact: Pick<Artifact, 'slug'>, version: Pick<ArtifactVersion, 'kind' | 'language'>): string {

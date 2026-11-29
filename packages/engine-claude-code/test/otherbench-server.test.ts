@@ -39,6 +39,7 @@ describe("OtherBench's own tools for Claude Code", () => {
     expect(props['startLine']).toMatchObject({ type: 'integer' });
     expect(props['endLine']).toMatchObject({ type: 'integer' });
     expect(props['query']).toMatchObject({ type: 'string' });
+    expect(props['fromAttachment']).toMatchObject({ type: 'string' });
   });
 
   it('refuses when no OtherBench reply is running or artifacts are off', async () => {

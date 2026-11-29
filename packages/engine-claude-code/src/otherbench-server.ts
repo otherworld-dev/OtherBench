@@ -14,6 +14,7 @@ const SHAPE = {
   kind: z.enum(ARTIFACT_KINDS as unknown as [string, ...string[]]).optional(),
   title: z.string().optional(),
   content: z.string().optional(),
+  fromAttachment: z.string().optional(),
   language: z.string().optional(),
   find: z.string().optional(),
   replace: z.string().optional(),

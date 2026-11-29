@@ -8,11 +8,15 @@ import {
   ARTIFACTS_GUIDANCE,
   branchOf,
   currentVersion,
+  languageForFile,
   MAX_ARTIFACT_BYTES,
   runArtifactCommand,
+  slugForFile,
   slugify,
+  titleForFile,
   versionFileName,
 } from '../src/domain/artifacts.js';
+import { MAX_EXTRACTED_TEXT_CHARS, truncateExtracted } from '../src/domain/attachment-text-kinds.js';
 import { OFFICE_GUIDANCE } from '../src/domain/office-spec.js';
 import type { ArtifactVersion } from '../src/ports/store.js';
 import type { RiskClass } from '../src/ports/tool-provider.js';
@@ -435,5 +439,83 @@ describe('long artifacts: view by line range, search, and line endings', () => {
     expect(ARTIFACT_TOOL_PARAMETERS.properties).toHaveProperty('endLine');
     expect(ARTIFACT_TOOL_PARAMETERS.properties).toHaveProperty('query');
     expect(ARTIFACTS_GUIDANCE).toMatch(/never "rewrite" a long file to change part of it/);
+  });
+});
+
+describe('create from an attached file', () => {
+  /** setup(), with files on u1 (deploy.ps1 sent whole, huge.log cut, photo.bin with no text) and a later Deploy.PS1 on u2. */
+  function withFiles() {
+    const store = setup();
+    const file = (id: string, messageId: string, filename: string, extractedText: string | null) => {
+      store.attachments.create({ id, chatId: 'c1', messageId, filename, mime: 'application/octet-stream', size: 1, sha256: id, storagePath: '', extractedText });
+      const message = store.messages.get(messageId)!;
+      store.messages.updateParts(messageId, [...message.parts, { type: 'file', attachmentId: id, mime: 'application/octet-stream', filename }]);
+    };
+    file('att-deploy', 'u1', 'deploy.ps1', 'Write-Host 1');
+    file('att-huge', 'u1', 'huge.log', truncateExtracted('x'.repeat(MAX_EXTRACTED_TEXT_CHARS + 1)));
+    file('att-photo', 'u1', 'photo.bin', null);
+    return { store, file };
+  }
+
+  it('makes a code artifact from an attached file without content', () => {
+    const { store } = withFiles();
+    const r = run(store, 'a1', { command: 'create', fromAttachment: 'deploy.ps1' });
+    expect(r).toMatchObject({ ok: true, command: 'create', slug: 'deploy', title: 'deploy.ps1', kind: 'code' });
+    expect(run(store, 'a1', { command: 'view', id: 'deploy' })).toMatchObject({ content: 'Write-Host 1', language: 'ps1' });
+    expect(store.artifacts.getVersion((r as { versionId: string }).versionId)).toMatchObject({ sourceAttachmentId: 'att-deploy', madeBy: 'model' });
+  });
+
+  it('matches the name in any case and takes the newest file of that name on the branch', () => {
+    const { store, file } = withFiles();
+    file('att-deploy-2', 'u2', 'Deploy.PS1', 'Write-Host 2');
+    run(store, 'a3', { command: 'create', fromAttachment: 'deploy.ps1' });
+    expect(run(store, 'a3', { command: 'view', id: 'deploy' })).toMatchObject({ content: 'Write-Host 2' });
+    // a1 is before u2: its branch only has the first.
+    run(store, 'a2', { command: 'create', fromAttachment: 'DEPLOY.ps1' });
+    expect(run(store, 'a2', { command: 'view', id: 'deploy' })).toMatchObject({ content: 'Write-Host 1' });
+  });
+
+  it('takes a title, id, kind and language over the ones from the file name', () => {
+    const { store } = withFiles();
+    expect(run(store, 'a1', { command: 'create', fromAttachment: 'deploy.ps1', id: 'd2', title: 'Deploy', kind: 'markdown' })).toMatchObject({ ok: true, slug: 'd2', title: 'Deploy', kind: 'markdown' });
+  });
+
+  it('refuses content together with fromAttachment', () => {
+    const { store } = withFiles();
+    expect(run(store, 'a1', { command: 'create', kind: 'code', fromAttachment: 'deploy.ps1', content: 'x' })).toMatchObject({ error: true, code: 'bad_args' });
+  });
+
+  it('names the files it knows when none matches', () => {
+    const { store } = withFiles();
+    expect(run(store, 'a1', { command: 'create', fromAttachment: 'nope.txt' })).toMatchObject({ error: true, code: 'unknown_attachment', message: expect.stringContaining('deploy.ps1') });
+  });
+
+  it('refuses a file that was cut, and one with no text', () => {
+    const { store } = withFiles();
+    expect(run(store, 'a1', { command: 'create', fromAttachment: 'huge.log' })).toMatchObject({ error: true, code: 'attachment_cut' });
+    expect(run(store, 'a1', { command: 'create', fromAttachment: 'photo.bin' })).toMatchObject({ error: true, code: 'attachment_no_text' });
+    expect(store.artifacts.listByChat('c1')).toEqual([]);
+  });
+
+  it.each([
+    ['....ps1', 'artifact', 'ps1'],
+    ['脚本.ps1', 'artifact', 'ps1'],
+    ['Makefile', 'makefile', 'txt'],
+    ['a.b.PY', 'a-b', 'py'],
+    ['notes.xyz', 'notes', 'txt'],
+  ])('names %s', (name, slug, language) => {
+    expect(slugForFile(name)).toBe(slug);
+    expect(languageForFile(name)).toBe(language);
+  });
+
+  it('makes a one-line title from a file name', () => {
+    expect(titleForFile('a\nb.ps1')).toBe('a b.ps1');
+    expect(titleForFile('\n')).toBe('Attached file');
+    expect(titleForFile('x'.repeat(300))).toHaveLength(120);
+  });
+
+  it('offers fromAttachment to the model', () => {
+    expect(ARTIFACT_TOOL_PARAMETERS.properties).toHaveProperty('fromAttachment');
+    expect(ARTIFACT_TOOL_DESCRIPTION).toMatch(/fromAttachment/);
   });
 });
