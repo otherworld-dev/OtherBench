@@ -1,6 +1,7 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type JSX, type KeyboardEvent } from 'react';
 import { useChanged } from '../lib/useChanged.js';
 import { Menu } from '../components/Menu.js';
+import { tabShellClass } from '../components/tabStyles.js';
 import { Inspector } from '../panes/Inspector.js';
 import { useFeatures } from '../state/features.js';
 import { useOtherBenchStore, type CodePanelTab } from '../state/store.js';
@@ -186,7 +187,7 @@ export function CodePanel({ collapsed, onToggleCollapsed }: { collapsed: boolean
               tabIndex={tab === t.id ? 0 : -1}
               onClick={() => setTab(t.id)}
               onKeyDown={(e) => onKeyDown(e, i)}
-              className={`rounded-t border border-b-0 px-2 py-1 text-xs ${tab === t.id ? 'border-[var(--border)] bg-[var(--bg)] text-[var(--text)]' : 'border-transparent text-[var(--text-muted)] hover:bg-[var(--bg-sunken)]'}`}
+              className={`${tabShellClass(tab === t.id, false)} px-2 py-1 text-xs ${tab === t.id ? 'text-[var(--text)]' : 'text-[var(--text-muted)]'}`}
             >
               {t.label}
             </button>

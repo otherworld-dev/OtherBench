@@ -53,6 +53,17 @@ describe('CodePanel', () => {
     expect(screen.getByTestId('files-stub')).toHaveTextContent('a1:none');
   });
 
+  it('gives the open tab the accent line and no other tab (spec 2026-11-29-tab-tints-design)', () => {
+    useOtherBenchStore.setState({ codePanelTab: 'files' });
+    focus(appTabId('a1'));
+    render(<CodePanel collapsed={false} onToggleCollapsed={() => {}} />);
+    const files = screen.getByRole('tab', { name: 'Files' });
+    expect(files.className).toContain('border-t-[var(--accent)]');
+    const others = screen.getAllByRole('tab').filter((t) => t !== files);
+    expect(others.length).toBeGreaterThan(0);
+    expect(others.every((t) => !t.className.includes('--accent'))).toBe(true);
+  });
+
   it("follows the focused app chat's app, and the Chat tab holds the Inspector for that chat", async () => {
     focus('c1');
     render(<CodePanel collapsed={false} onToggleCollapsed={() => {}} />);
