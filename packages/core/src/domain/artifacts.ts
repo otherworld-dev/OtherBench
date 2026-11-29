@@ -525,7 +525,7 @@ export function artifactsListNote(list: readonly ArtifactOnBranch[]): string {
       ...(current.language ? [oneLine(current.language)] : []),
       `v${current.number}`,
       ...(current.live ? [`live: ${current.live.calls.length} calls`] : []),
-      ...(current.madeBy === 'user' ? ['edited by the user'] : []),
+      ...(current.madeBy === 'user' ? [current.sourceAttachmentId ? 'from the attached file' : 'edited by the user'] : []),
     ];
     lines.push(`- ${artifact.slug}: "${oneLine(current.title)}" (${detail.join(', ')})`);
   }

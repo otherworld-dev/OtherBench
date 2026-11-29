@@ -3141,3 +3141,108 @@ describe('TurnRunner and a reply that stopped early', () => {
     expect(events.some((e) => e.type === 'notice')).toBe(false);
   });
 });
+
+// ---------------------------------------------------------------------------
+// Long attached text files are copied into artifacts (attachment-artifacts.ts)
+// ---------------------------------------------------------------------------
+
+describe('TurnRunner: a long attached text file becomes an artifact', () => {
+  const finish: EngineEvent = { type: 'finish', usage: { tokensIn: 1, tokensOut: 1, tokensCached: 0, tokensReasoning: 0 }, finishReason: 'stop' };
+  /** 150,000 characters: over the 100,000 an upload keeps as text. */
+  const LONG = Array.from({ length: 5000 }, (_, i) => `Write-Host "line ${String(i + 1).padStart(10, '0')}"`).join('\r\n');
+  const CUT = `${LONG.slice(0, 100_000)}\n[...truncated at 100000 characters]`;
+  const artifactSpec = { name: 'artifact', description: '', parameters: { type: 'object', properties: {} }, risk: 'read' as const, source: 'artifact' as const, execute: async () => null };
+  const filePart: Part = { type: 'file', attachmentId: 'att-1', mime: 'application/octet-stream', filename: 'deploy.ps1' };
+  const off = { fs: 'off' as const, shell: false, mcpServerIds: [], approvalMode: 'always_ask' as const, artifacts: false };
+
+  function setup(options: { locked?: string; load?: () => Promise<Buffer> } = {}) {
+    const store = new InMemoryStore();
+    store.chats.create({ id: 'chat-1', title: 'Test', profileId: 'profile-a', headMessageId: null, workspaceRoot: null, pinned: false, archivedAt: null, ...(options.locked ? { locked: options.locked } : {}) });
+    store.attachments.create(makeAttachment({ id: 'att-1', chatId: 'chat-1', filename: 'deploy.ps1', mime: 'application/octet-stream', extractedText: CUT }));
+    const engine = new FakeChatEngine([finish]);
+    const loadAttachment = vi.fn(options.load ?? (async () => Buffer.from(LONG, 'utf8')));
+    const runner = new TurnRunner(store, engine, { loadAttachment, toolProvider: new FakeToolProvider({ tools: [artifactSpec] }) });
+    const events: TurnEvent[] = [];
+    runner.on((e) => events.push(e));
+    const noticesOf = (messageId: string): string[] => store.messages.get(messageId)!.parts.flatMap((p) => (p.type === 'notice' ? [p.text] : []));
+    const sentText = (request: number): string => engine.requests[request]!.messages.find((m) => m.role === 'user')!.parts.map((p) => (p.type === 'text' ? p.text : '')).join('\n');
+    const versions = () => store.artifacts.listByChat('chat-1').flatMap((a) => store.artifacts.versions(a.id));
+    return { store, engine, runner, loadAttachment, noticesOf, sentText, versions };
+  }
+
+  it('copies it once for a compare turn, sends every variant its first lines and where the rest is, and says so on each reply', async () => {
+    const { runner, noticesOf, sentText, versions } = setup();
+    const result = await runner.run({ chatId: 'chat-1', parentId: null, userParts: [{ type: 'text', text: 'Fix this' }, filePart], profiles: [makeResolvedProfile({ id: 'a', modelId: 'model-a' }), makeResolvedProfile({ id: 'b', modelId: 'model-b' })] });
+    await flush();
+
+    expect(versions()).toHaveLength(1);
+    expect(versions()[0]).toMatchObject({ content: LONG, title: 'deploy.ps1', kind: 'code', language: 'ps1', madeBy: 'user', messageId: result.userMessageId, sourceAttachmentId: 'att-1' });
+    for (const request of [0, 1]) {
+      expect(sentText(request)).toContain('All of it is in the artifact "deploy".');
+      expect(sentText(request)).not.toContain('truncated at 100000');
+      expect(sentText(request)).toContain('- deploy: "deploy.ps1" (code, ps1, v1, from the attached file)');
+    }
+    expect(noticesOf(result.assistantMessageIds[0]!)).toEqual(['"deploy.ps1" was too long to send whole, so OtherBench saved it as the artifact "deploy" for model-a to read and edit.']);
+    expect(noticesOf(result.assistantMessageIds[1]!)).toEqual(['"deploy.ps1" was too long to send whole, so OtherBench saved it as the artifact "deploy" for model-b to read and edit.']);
+  });
+
+  it('gives a variant without artifacts the cut text and says only the start was sent', async () => {
+    const { runner, noticesOf, sentText, versions } = setup();
+    const result = await runner.run({ chatId: 'chat-1', parentId: null, userParts: [filePart], profiles: [makeResolvedProfile({ id: 'a' }), makeResolvedProfile({ id: 'b', modelId: 'model-b', toolPolicy: off })] });
+    await flush();
+    expect(versions()).toHaveLength(1);
+    const plain = [0, 1].find((r) => sentText(r).includes('truncated at 100000'))!;
+    expect(sentText(plain)).not.toContain('All of it is in the artifact');
+    expect(noticesOf(result.assistantMessageIds[1]!)).toEqual(['Only the first 100,000 characters of "deploy.ps1" were sent to model-b.']);
+  });
+
+  it.each([
+    ['an unattended run', {}, { unattended: true }, [makeResolvedProfile()]],
+    ['profiles that all have artifacts off', {}, {}, [makeResolvedProfile({ toolPolicy: off })]],
+    ['a model that cannot use tools', {}, {}, [makeResolvedProfile({ model: makeModel({ supportsTools: false }) })]],
+  ] as const)('copies nothing for %s', async (_name, options, input, profiles) => {
+    const { runner, loadAttachment, versions, sentText } = setup(options);
+    await runner.run({ chatId: 'chat-1', parentId: null, userParts: [filePart], profiles: [...profiles], ...input });
+    await flush();
+    expect(versions()).toEqual([]);
+    expect(loadAttachment).not.toHaveBeenCalled();
+    expect(sentText(0)).toContain('truncated at 100000');
+  });
+
+  it('copies nothing in a locked chat, whose tools are its own', async () => {
+    const { runner, loadAttachment, versions } = setup({ locked: 'job' });
+    await runner.run({ chatId: 'chat-1', parentId: null, userParts: [filePart], profiles: [makeResolvedProfile()] });
+    await flush();
+    expect(versions()).toEqual([]);
+    expect(loadAttachment).not.toHaveBeenCalled();
+  });
+
+  it('says so only on the reply to the message that carried the file, and sends that message the same way again', async () => {
+    const { runner, noticesOf, sentText, engine } = setup();
+    const first = await runner.run({ chatId: 'chat-1', parentId: null, userParts: [filePart], profiles: [makeResolvedProfile()] });
+    await flush();
+    const second = await runner.run({ chatId: 'chat-1', parentId: first.assistantMessageIds[0]!, userParts: [{ type: 'text', text: 'And now?' }], profiles: [makeResolvedProfile()] });
+    await flush();
+    expect(noticesOf(second.assistantMessageIds[0]!)).toEqual([]);
+    const fileMessage = (request: number): string => engine.requests[request]!.messages.find((m) => m.id === first.userMessageId)!.parts.map((p) => (p.type === 'text' ? p.text : '')).join('\n');
+    expect(fileMessage(1)).toBe(sentText(0));
+  });
+
+  it('goes on with the cut text when the file cannot be read again', async () => {
+    const { runner, noticesOf, sentText, versions } = setup({ load: async () => { throw new Error('blob gone'); } });
+    const quiet = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      const result = await runner.run({ chatId: 'chat-1', parentId: null, userParts: [filePart], profiles: [makeResolvedProfile()] });
+      await flush();
+      expect(versions()).toEqual([]);
+      expect(sentText(0)).toContain('truncated at 100000');
+      expect(store_status(result.assistantMessageIds[0]!)).toBe('complete');
+      expect(noticesOf(result.assistantMessageIds[0]!)).toEqual(['Only the first 100,000 characters of "deploy.ps1" were sent to model-1.']);
+    } finally {
+      quiet.mockRestore();
+    }
+    function store_status(id: string): string {
+      return (runner as unknown as { store: InMemoryStore }).store.messages.get(id)!.status;
+    }
+  });
+});
