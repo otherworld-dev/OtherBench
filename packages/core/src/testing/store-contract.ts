@@ -2233,10 +2233,10 @@ export function runStoreContract(
         const v1 = store.artifacts.addVersion(version({ id: 'v1', artifactId: 'art-1', messageId: 'not-a-message-yet' }));
         expect(v1).toEqual({
           id: 'v1', artifactId: 'art-1', number: 1, title: 'Notes', content: 'content of v1', kind: 'code', language: 'ts', live: null,
-          madeBy: 'model', messageId: 'not-a-message-yet', parentVersionId: null, createdAt: 2000,
+          madeBy: 'model', messageId: 'not-a-message-yet', parentVersionId: null, createdAt: 2000, sourceAttachmentId: null,
         });
-        const v2 = store.artifacts.addVersion(version({ id: 'v2', artifactId: 'art-1', kind: 'html', language: null, madeBy: 'user', parentVersionId: 'v1' }));
-        expect(v2).toMatchObject({ number: 2, kind: 'html', language: null, madeBy: 'user', parentVersionId: 'v1' });
+        const v2 = store.artifacts.addVersion(version({ id: 'v2', artifactId: 'art-1', kind: 'html', language: null, madeBy: 'user', parentVersionId: 'v1', sourceAttachmentId: 'att-1' }));
+        expect(v2).toMatchObject({ number: 2, kind: 'html', language: null, madeBy: 'user', parentVersionId: 'v1', sourceAttachmentId: 'att-1' });
         expect(store.artifacts.addVersion(version({ id: 'v3', artifactId: 'art-1' })).number).toBe(3);
         // Another artifact starts from 1 again, and the artifact's own kind is unchanged by a version's.
         expect(store.artifacts.addVersion(version({ id: 'w1', artifactId: 'art-2' }))).toMatchObject({ number: 1, kind: 'markdown', language: null });

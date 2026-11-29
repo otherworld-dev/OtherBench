@@ -21,7 +21,7 @@ import { mergeFolders, resolveFolders, resolveWorkspace } from './workspace.js';
 import { appendDelta, applySubagentEvent } from './parts.js';
 import type { SubagentEvent } from './parts.js';
 import { SubagentRunner } from './subagent.js';
-import { attachmentBound, bindHistoryAttachments, MAX_HISTORY_ATTACHMENT_BYTES } from './attachment-binding.js';
+import { attachmentBound, bindHistoryAttachments, chatAttachment, MAX_HISTORY_ATTACHMENT_BYTES } from './attachment-binding.js';
 import { bindToolImages, keepToolImages, MAX_TOOL_IMAGE_BYTES, toolImageBound, type SaveToolImage } from './tool-images.js';
 import { attachmentIdsIn, degradedAttachmentsNotice, degradeImagesForVision, filesForModel, unreadFilesNotice } from './turn-attachments.js';
 import { ClaudeAccountUnavailableError, InvalidAttachmentReferenceError, RegenerateError, WorkspaceUnresolvedError } from './turn-errors.js';
@@ -1065,9 +1065,8 @@ export class TurnRunner {
 
   /** Whether attachment `id` may be replayed in chat `chatId`: its row is in that chat, within the size cap, and was sent in a message of that chat. */
   private attachmentInChat(id: string, chatId: string): boolean {
-    const row = this.store.attachments.get(id);
-    if (!row || row.chatId !== chatId || !(row.size >= 0 && row.size <= MAX_HISTORY_ATTACHMENT_BYTES)) return false;
-    return attachmentBound(row, row.messageId === null ? null : (this.store.messages.get(row.messageId)?.chatId ?? null));
+    const row = chatAttachment(this.store, id, chatId);
+    return row !== null && row.size >= 0 && row.size <= MAX_HISTORY_ATTACHMENT_BYTES;
   }
 
   /** Whether a reply in chat `chatId` may load attachment `id`: one it may replay, or one on a note waiting in that chat (in the chat, within the cap). */

@@ -480,6 +480,23 @@ describe('create from an attached file', () => {
     expect(run(store, 'a1', { command: 'create', fromAttachment: 'deploy.ps1', id: 'd2', title: 'Deploy', kind: 'markdown' })).toMatchObject({ ok: true, slug: 'd2', title: 'Deploy', kind: 'markdown' });
   });
 
+  it('never reads a file that belongs to another chat, even when a message here names it', () => {
+    const { store } = withFiles();
+    store.chats.create({ id: 'c2', title: 'Other', profileId: 'p', headMessageId: null, workspaceRoot: null, pinned: false, archivedAt: null });
+    store.messages.create({ id: 'x1', chatId: 'c2', parentId: null, role: 'user', parts: [], status: 'complete', error: null, producedBy: null });
+    store.attachments.create({ id: 'att-secret', chatId: 'c2', messageId: 'x1', filename: 'secret.txt', mime: 'text/plain', size: 1, sha256: 's', storagePath: '', extractedText: 'the other chat' });
+    // A row of this chat bound to a message of the other is not this chat's either.
+    store.attachments.create({ id: 'att-stray', chatId: 'c1', messageId: 'x1', filename: 'stray.txt', mime: 'text/plain', size: 1, sha256: 't', storagePath: '', extractedText: 'stray' });
+    const u1 = store.messages.get('u1')!;
+    store.messages.updateParts('u1', [...u1.parts, { type: 'file', attachmentId: 'att-secret', mime: 'text/plain', filename: 'secret.txt' }, { type: 'file', attachmentId: 'att-stray', mime: 'text/plain', filename: 'stray.txt' }]);
+    const refused = run(store, 'a1', { command: 'create', fromAttachment: 'secret.txt' });
+    expect(refused).toMatchObject({ error: true, code: 'unknown_attachment' });
+    // The names it offers are this chat's files only.
+    expect((refused as { message: string }).message).toMatch(/Attached files: photo\.bin, huge\.log, deploy\.ps1\.$/);
+    expect(run(store, 'a1', { command: 'create', fromAttachment: 'stray.txt' })).toMatchObject({ error: true, code: 'unknown_attachment' });
+    expect(store.artifacts.listByChat('c1')).toEqual([]);
+  });
+
   it('refuses content together with fromAttachment', () => {
     const { store } = withFiles();
     expect(run(store, 'a1', { command: 'create', kind: 'code', fromAttachment: 'deploy.ps1', content: 'x' })).toMatchObject({ error: true, code: 'bad_args' });

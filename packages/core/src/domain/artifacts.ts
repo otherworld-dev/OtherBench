@@ -1,8 +1,10 @@
 import { randomUUID } from 'node:crypto';
+import { chatAttachment } from './attachment-binding.js';
 import { MAX_EXTRACTED_TEXT_CHARS, wasCut } from './attachment-text-kinds.js';
 import { checkOfficeContent, OFFICE_GUIDANCE } from './office-spec.js';
 import type { Artifact, ArtifactKind, ArtifactVersion, LiveSpec, Store, ArtifactVersionInfo } from '../ports/store.js';
 import type { RiskClass } from '../ports/tool-provider.js';
+import type { CanonMessage } from '../types/messages.js';
 import { parseLiveSpec } from './live-artifacts.js';
 
 /** Artifacts (spec 2026-10-07-artifacts, Deck #896): the one executor both engines' `artifact` tool calls run through. */
@@ -264,29 +266,36 @@ export function runArtifactCommand(
    * The attached file a `create` names in place of content: the newest file of
    * that name (any case) on this branch, with the text OtherBench read from it
    * at upload. Only a file that was sent whole: a cut one is already an
-   * artifact (attachment-artifacts.ts) or too big to be one.
+   * artifact (attachment-artifacts.ts) or too big to be one. Only this
+   * chat's own files (`chatAttachment`): a part naming any other attachment
+   * is passed over as if it weren't there, name and all.
    */
   const attachedFile = (name: string): { id: string; filename: string; text: string } | ArtifactError => {
-    let path: { parts: { type: string }[] }[] = [];
+    let path: CanonMessage[] = [];
     try {
       path = store.messages.pathToRoot(ctx.messageId);
     } catch {
       // No such message: no files.
     }
-    const files = path.flatMap((m) => m.parts).filter((p): p is { type: 'file'; attachmentId: string; mime: string; filename: string } => p.type === 'file').reverse();
+    const files = path
+      .flatMap((m) => m.parts)
+      .flatMap((p) => {
+        const row = p.type === 'file' ? chatAttachment(store, p.attachmentId, ctx.chatId) : null;
+        return row ? [row] : [];
+      })
+      .reverse();
     const wanted = name.trim().toLowerCase();
-    for (const part of files) {
-      const row = store.attachments.get(part.attachmentId);
-      const filename = row?.filename ?? part.filename;
+    for (const row of files) {
+      const filename = row.filename;
       if (filename.toLowerCase() !== wanted) continue;
       const label = oneLine(filename);
-      if (!row?.extractedText) return fail('attachment_no_text', `OtherBench has no text for "${label}", so it can't be made into an artifact.`);
+      if (!row.extractedText) return fail('attachment_no_text', `OtherBench has no text for "${label}", so it can't be made into an artifact.`);
       if (wasCut(row.extractedText)) {
         return fail('attachment_cut', `"${label}" was too long to send whole. If OtherBench saved it as an artifact it is in the artifacts list; otherwise only its first ${MAX_EXTRACTED_TEXT_CHARS} characters are available.`);
       }
       return { id: row.id, filename, text: row.extractedText };
     }
-    const known = [...new Set(files.map((p) => oneLine(store.attachments.get(p.attachmentId)?.filename ?? p.filename)))].slice(0, 20);
+    const known = [...new Set(files.map((row) => oneLine(row.filename)))].slice(0, 20);
     return fail('unknown_attachment', `No attached file named "${oneLine(name)}" on this branch.${known.length > 0 ? ` Attached files: ${known.join(', ')}.` : ' No files are attached.'}`);
   };
 
