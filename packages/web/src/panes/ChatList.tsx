@@ -267,7 +267,7 @@ export function ChatList({ footer, wrapFooter = false }: { footer?: ReactNode; w
           )}
 
           {/* While searching, the other mode's matches, so a chat is found from either mode; opening one switches to
-              the mode it lives in (spec 2026-10-20-code-tab-design, "Decisions Adam made"). Dimmed and not draggable,
+              the mode it lives in (spec 2026-10-20-code-tab-design, "Decisions made"). Dimmed and not draggable,
               as rows outside a section are: they don't belong to this mode's groups. */}
           {otherMode.length > 0 && (
             <div className="mb-1.5" data-testid="other-mode-section">

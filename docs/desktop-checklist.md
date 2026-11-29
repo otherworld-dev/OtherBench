@@ -87,7 +87,7 @@ Notepad and Calculator are catalog-signed, so the shell reports no signer for
 them and they should only ever get **Allow once**. For the items that need
 **Allow for this chat**, use an app with its own signature (Word or Excel, for
 example) and check first that its card offers it. Browsers and IDEs (Chrome,
-Edge, VS Code, Visual Studio, a JetBrains IDE) may get it too since Adam's
+Edge, VS Code, Visual Studio, a JetBrains IDE) may get it too since the maintainer's
 ruling of 2026-10-14; terminals, shells, Explorer, Settings and the admin
 tools never do.
 

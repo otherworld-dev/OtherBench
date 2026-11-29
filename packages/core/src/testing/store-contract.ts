@@ -748,7 +748,7 @@ export function runStoreContract(
         store.locations.create({ id: 'nc', name: 'Nextcloud' });
         store.locations.create({ id: 'git', name: 'Git' });
         store.locations.setPath({ locationId: 'nc', nodeId: 'pc', path: 'E:\\Nextcloud' });
-        store.locations.setPath({ locationId: 'nc', nodeId: 'laptop', path: 'C:\\Users\\Adam\\Nextcloud' });
+        store.locations.setPath({ locationId: 'nc', nodeId: 'laptop', path: 'C:\\Users\\Alex\\Nextcloud' });
         store.locations.setPath({ locationId: 'git', nodeId: 'pc', path: 'E:\\Git' });
         expect(store.locations.setPath({ locationId: 'nc', nodeId: 'pc', path: 'D:\\Nextcloud' })).toEqual({ locationId: 'nc', nodeId: 'pc', path: 'D:\\Nextcloud' });
 

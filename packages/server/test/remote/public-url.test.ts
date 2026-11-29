@@ -17,7 +17,7 @@ describe('parsePublicUrl', () => {
     expect(parsePublicUrl('https://[FD00::5]:4747')).toEqual({ origin: 'https://[fd00::5]:4747', host: '[fd00::5]:4747', hostname: 'fd00::5' });
   });
 
-  it.each(['http://otherbench.lan:4747', 'https://otherbench.lan/otherbench', 'https://otherbench.lan/?x=1', 'https://otherbench.lan/?', 'https://otherbench.lan/#a', 'https://adam:pw@otherbench.lan', 'otherbench.lan', 'not a url'])(
+  it.each(['http://otherbench.lan:4747', 'https://otherbench.lan/otherbench', 'https://otherbench.lan/?x=1', 'https://otherbench.lan/?', 'https://otherbench.lan/#a', 'https://alex:pw@otherbench.lan', 'otherbench.lan', 'not a url'])(
     'refuses %s',
     (raw) => {
       expect(() => parsePublicUrl(raw)).toThrow(InsecurePublicUrlError);

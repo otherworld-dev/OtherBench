@@ -20,7 +20,7 @@
  *
  * Lasting grants ("this chat", "always") are for an app `classifyTarget`
  * finds ordinary, and only ever for its exact key. Browsers and IDEs may be
- * ordinary (Adam's ruling, 2026-10-14); terminals and shells, Explorer and
+ * ordinary (the maintainer's ruling, 2026-10-14); terminals and shells, Explorer and
  * the other shell surfaces, Settings and the admin tools, script hosts and
  * installers, a path with anything outside plain ASCII, a catalog-signed or
  * unsigned program and anything OtherBench can't identify are never ordinary.
@@ -360,7 +360,7 @@ const JETBRAINS_IDES = ['idea', 'pycharm', 'webstorm', 'phpstorm', 'clion', 'gol
 const withAndWithout64 = (stems: readonly string[]): string[] => stems.flatMap((stem) => [stem, `${stem}64`]);
 
 /**
- * Web browsers, by file name without `.exe`, lower case. Adam's ruling
+ * Web browsers, by file name without `.exe`, lower case. The maintainer's ruling
  * (2026-10-14): a browser may have "this chat" and "always" grants, pinned to
  * its exact program path like any app's. Such a grant is broad, and the card
  * says so: the model can go to any site the browser reaches, signed in as the
@@ -374,7 +374,7 @@ export const BROWSER_STEMS: readonly string[] = Object.freeze(['chrome', 'msedge
 
 /**
  * IDEs, by file name without `.exe`, lower case, terminals inside them and
- * all. Adam's ruling (2026-10-14): an IDE may have "this chat" and "always"
+ * all. The maintainer's ruling (2026-10-14): an IDE may have "this chat" and "always"
  * grants, pinned to its exact program path; the card says that lets the model
  * edit and run code there and type into its terminal, which is as good as
  * running any program as the person, OtherBench included. Not here, so still

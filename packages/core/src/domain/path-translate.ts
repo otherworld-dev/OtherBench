@@ -5,7 +5,7 @@ import type { LocationPath } from '../types/workspace.js';
  * Translating other machines' folder paths in the copy of history sent to
  * the model (v2 plan, Task 45; spec §6). A tool call made on the PC names
  * `E:\Nextcloud\phd\notes.md`; replayed to a model running on the laptop,
- * that path should read `C:\Users\Adam\Nextcloud\phd\notes.md`, or the model
+ * that path should read `C:\Users\Alex\Nextcloud\phd\notes.md`, or the model
  * will reach for a folder that isn't there. Only the in-memory copy is
  * changed: stored history is never rewritten.
  */

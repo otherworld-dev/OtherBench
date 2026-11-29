@@ -30,8 +30,8 @@ beforeEach(() => {
   mkdirSync(source);
   mkdirSync(markers);
   git(source, 'init', '-q', '-b', 'dev');
-  git(source, 'config', 'user.name', 'Adam');
-  git(source, 'config', 'user.email', 'adam@example.invalid');
+  git(source, 'config', 'user.name', 'Alex');
+  git(source, 'config', 'user.email', 'alex@example.invalid');
   writeFileSync(join(source, 'a.txt'), 'one\n');
   // Attributes that name drivers: harmless unless config defines them, which a job can't do on this machine.
   writeFileSync(join(source, '.gitattributes'), '* filter=evil diff=evil\n');
@@ -75,7 +75,7 @@ describe('JobGit on a job folder a job has tampered with', () => {
     expect(baseCommit).toBe(startCommit);
     expect(git(dest, 'remote').trim()).toBe('');
     expect(git(dest, 'branch', '--show-current').trim()).toBe('test/job1');
-    expect(git(dest, 'config', 'user.name').trim()).toBe('Adam');
+    expect(git(dest, 'config', 'user.name').trim()).toBe('Alex');
     // The sandbox's placeholders are never picked up by `git add -A`.
     expect(readFileSync(join(dest, '.git', 'info', 'exclude'), 'utf8')).toContain('/CLAUDE.md');
 

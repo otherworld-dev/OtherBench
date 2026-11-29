@@ -110,7 +110,7 @@ minutes or more later, which is a known way for federated logins to fail.
 OIDC would remove the long-lived secret, so it is worth revisiting if the
 signing client gains a way to take a token from the job directly.
 
-## What you need to do (Adam)
+## What you need to do (the maintainer)
 
 This only needs doing once, apart from renewing the client secret.
 

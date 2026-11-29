@@ -181,6 +181,6 @@ describe('rewriteLegacyPaths', () => {
 
 describe('claudeProjectKey', () => {
   it("matches Claude Code's folder name for a Windows path", () => {
-    expect(claudeProjectKey('C:\\Users\\Adam\\.grunt\\claude-scratch\\3c78b9be-186f')).toBe('C--Users-Adam--grunt-claude-scratch-3c78b9be-186f');
+    expect(claudeProjectKey('C:\\Users\\Alex\\.grunt\\claude-scratch\\3c78b9be-186f')).toBe('C--Users-Alex--grunt-claude-scratch-3c78b9be-186f');
   });
 });

@@ -46,7 +46,7 @@ const ISSUE: IssueSummary = {
   number: 48,
   title: 'MCP tools vanish',
   state: 'open',
-  author: 'adam',
+  author: 'alex',
   labels: ['bug'],
   comments: 2,
   createdAt: '2026-10-01T00:00:00Z',

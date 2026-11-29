@@ -11,7 +11,7 @@ import { ApiError, api } from '../../state/api.js';
 import { NextcloudPanel } from './NextcloudPanel.js';
 
 const nc = vi.mocked(api.nextcloud);
-const SAVED = { baseUrl: 'https://cloud.example.com', user: 'adam', passwordSet: true };
+const SAVED = { baseUrl: 'https://cloud.example.com', user: 'alex', passwordSet: true };
 
 beforeEach(() => {
   for (const fn of Object.values(nc)) fn.mockReset();
@@ -24,7 +24,7 @@ describe('NextcloudPanel', () => {
   it('shows saved values and never pre-fills the password', async () => {
     render(<NextcloudPanel />);
     expect(await screen.findByDisplayValue('https://cloud.example.com')).toBeInTheDocument();
-    expect(screen.getByDisplayValue('adam')).toBeInTheDocument();
+    expect(screen.getByDisplayValue('alex')).toBeInTheDocument();
     expect(screen.getByLabelText('App password')).toHaveValue('');
     expect(screen.getByLabelText('App password')).toHaveAttribute('type', 'password');
     expect(screen.getByText('A password is currently set.')).toBeInTheDocument();
@@ -37,41 +37,41 @@ describe('NextcloudPanel', () => {
     const user = userEvent.setup();
     render(<NextcloudPanel />);
     await user.type(screen.getByLabelText('Server URL'), 'https://typed.example.com');
-    load({ baseUrl: 'https://cloud.example.com', user: 'adam', passwordSet: true });
+    load({ baseUrl: 'https://cloud.example.com', user: 'alex', passwordSet: true });
     expect(await screen.findByText('A password is currently set.')).toBeInTheDocument();
     expect(screen.getByLabelText('Server URL')).toHaveValue('https://typed.example.com');
     // A field left alone still takes the saved value.
-    expect(screen.getByLabelText('User name')).toHaveValue('adam');
+    expect(screen.getByLabelText('User name')).toHaveValue('alex');
   });
 
   it('Save leaves the password out unless typed', async () => {
     const user = userEvent.setup();
     render(<NextcloudPanel />);
-    await screen.findByDisplayValue('adam');
+    await screen.findByDisplayValue('alex');
     await user.click(screen.getByRole('button', { name: 'Save' }));
-    expect(nc.put).toHaveBeenLastCalledWith({ baseUrl: 'https://cloud.example.com', user: 'adam' });
+    expect(nc.put).toHaveBeenLastCalledWith({ baseUrl: 'https://cloud.example.com', user: 'alex' });
     await user.type(screen.getByLabelText('App password'), 'abc-123');
     await user.click(screen.getByRole('button', { name: 'Save' }));
-    expect(nc.put).toHaveBeenLastCalledWith({ baseUrl: 'https://cloud.example.com', user: 'adam', password: 'abc-123' });
+    expect(nc.put).toHaveBeenLastCalledWith({ baseUrl: 'https://cloud.example.com', user: 'alex', password: 'abc-123' });
     expect(screen.getByLabelText('App password')).toHaveValue('');
   });
 
   it('Clear password sends null', async () => {
     const user = userEvent.setup();
     render(<NextcloudPanel />);
-    await screen.findByDisplayValue('adam');
+    await screen.findByDisplayValue('alex');
     await user.click(screen.getByRole('checkbox', { name: 'Clear password' }));
     await user.click(screen.getByRole('button', { name: 'Save' }));
-    expect(nc.put).toHaveBeenLastCalledWith({ baseUrl: 'https://cloud.example.com', user: 'adam', password: null });
+    expect(nc.put).toHaveBeenLastCalledWith({ baseUrl: 'https://cloud.example.com', user: 'alex', password: null });
   });
 
   it('Test shows the result per app', async () => {
-    nc.test.mockResolvedValue({ ok: true, message: 'Connected as adam.', apps: { deck: true, collectives: true, bookmarks: false } });
+    nc.test.mockResolvedValue({ ok: true, message: 'Connected as alex.', apps: { deck: true, collectives: true, bookmarks: false } });
     const user = userEvent.setup();
     render(<NextcloudPanel />);
-    await screen.findByDisplayValue('adam');
+    await screen.findByDisplayValue('alex');
     await user.click(screen.getByRole('button', { name: 'Test' }));
-    expect(await screen.findByText('Connected as adam.')).toBeInTheDocument();
+    expect(await screen.findByText('Connected as alex.')).toBeInTheDocument();
     expect(screen.getByTestId('nextcloud-apps')).toHaveTextContent('Deck ✓ / Collectives ✓ / Bookmarks ✗');
   });
 
@@ -79,7 +79,7 @@ describe('NextcloudPanel', () => {
     nc.test.mockResolvedValue({ ok: false, message: 'Nextcloud rejected the username or app password.', apps: { deck: false, collectives: false, bookmarks: false } });
     const user = userEvent.setup();
     render(<NextcloudPanel />);
-    await screen.findByDisplayValue('adam');
+    await screen.findByDisplayValue('alex');
     expect(screen.getByText('Tests the saved settings.')).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Test' }));
     expect(await screen.findByTestId('nextcloud-test-result')).toBeInTheDocument();

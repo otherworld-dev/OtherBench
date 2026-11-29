@@ -3,7 +3,7 @@ import { artifactOutcomeOf, isArtifactTool, looksLikePath, toolPath } from './pa
 
 describe('looksLikePath', () => {
   it('takes absolute, explicitly relative and folder/file paths, and bare file names it knows', () => {
-    for (const yes of ['C:\\Users\\Adam\\My Files\\a.md', '/home/a/b.txt', './x/y', '../up.md', 'src/main.ts', 'packages\\web\\App.tsx', 'README.md', 'pic.png']) {
+    for (const yes of ['C:\\Users\\Alex\\My Files\\a.md', '/home/a/b.txt', './x/y', '../up.md', 'src/main.ts', 'packages\\web\\App.tsx', 'README.md', 'pic.png']) {
       expect(looksLikePath(yes), yes).toBe(true);
     }
   });

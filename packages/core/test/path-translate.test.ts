@@ -10,7 +10,7 @@ const PC = 'node-pc';
 const LAPTOP = 'node-laptop';
 const paths: LocationPath[] = [
   { locationId: 'nc', nodeId: PC, path: 'E:\\Nextcloud' },
-  { locationId: 'nc', nodeId: LAPTOP, path: '/home/adam/Nextcloud' },
+  { locationId: 'nc', nodeId: LAPTOP, path: '/home/alex/Nextcloud' },
   { locationId: 'phd', nodeId: PC, path: 'E:\\Nextcloud\\phd' },
   { locationId: 'phd', nodeId: LAPTOP, path: '/mnt/phd' },
   { locationId: 'git', nodeId: PC, path: 'E:\\Git' },
@@ -35,7 +35,7 @@ describe('translateForNode', () => {
       LAPTOP,
       paths
     );
-    expect(out!.parts[0]).toMatchObject({ args: { path: '/home/adam/Nextcloud/work/a.md', other: '/mnt/phd/thesis/ch1.md' } });
+    expect(out!.parts[0]).toMatchObject({ args: { path: '/home/alex/Nextcloud/work/a.md', other: '/mnt/phd/thesis/ch1.md' } });
   });
 
   it('matches ignoring case and with either separator, at whole folder names only, inside longer text', () => {
@@ -43,15 +43,15 @@ describe('translateForNode', () => {
     const [out] = translateForNode([message([result({ output: text, lines: ['E:\\NEXTCLOUD\\x'] })], PC)], LAPTOP, paths);
     expect(out!.parts[0]).toMatchObject({
       result: {
-        output: 'Read /home/adam/Nextcloud/Work/a.md and E:\\Nextcloudy\\b.md, then "/home/adam/Nextcloud" itself.',
-        lines: ['/home/adam/Nextcloud/x'],
+        output: 'Read /home/alex/Nextcloud/Work/a.md and E:\\Nextcloudy\\b.md, then "/home/alex/Nextcloud" itself.',
+        lines: ['/home/alex/Nextcloud/x'],
       },
     });
   });
 
   it('translates from Linux to Windows too, case-sensitively', () => {
-    const [out] = translateForNode([message([call({ path: '/home/adam/Nextcloud/a/b.md', not: '/home/adam/nextcloud/a' })], LAPTOP)], PC, paths);
-    expect(out!.parts[0]).toMatchObject({ args: { path: 'E:\\Nextcloud\\a\\b.md', not: '/home/adam/nextcloud/a' } });
+    const [out] = translateForNode([message([call({ path: '/home/alex/Nextcloud/a/b.md', not: '/home/alex/nextcloud/a' })], LAPTOP)], PC, paths);
+    expect(out!.parts[0]).toMatchObject({ args: { path: 'E:\\Nextcloud\\a\\b.md', not: '/home/alex/nextcloud/a' } });
   });
 
   it("leaves this machine's messages, text parts, unshared locations and non-strings alone, and never mutates its input", () => {
@@ -101,7 +101,7 @@ describe('TurnRunner and other machines\' paths', () => {
     await expect.poll(() => store.messages.get(assistantMessageIds[0]!)!.status).toBe('complete');
 
     const sent = engine.requests[0]!.messages.find((m) => m.id === 'a1')!;
-    expect(sent.parts).toEqual([call({ path: '/home/adam/Nextcloud/a.md' }), result({ text: 'from /home/adam/Nextcloud/a.md' })]);
+    expect(sent.parts).toEqual([call({ path: '/home/alex/Nextcloud/a.md' }), result({ text: 'from /home/alex/Nextcloud/a.md' })]);
     expect(JSON.stringify(store.messages.get('a1'))).toBe(stored);
   });
 });

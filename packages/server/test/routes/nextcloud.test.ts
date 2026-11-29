@@ -90,13 +90,13 @@ async function json<T = Record<string, unknown>>(res: Response): Promise<T> {
 }
 
 async function setUp(): Promise<void> {
-  const res = await send('PUT', '/api/nextcloud', { baseUrl: 'https://nc.example/', user: 'adam', password: 's3cr3t-pw' });
+  const res = await send('PUT', '/api/nextcloud', { baseUrl: 'https://nc.example/', user: 'alex', password: 's3cr3t-pw' });
   expect(res.status).toBe(200);
 }
 
 describe('Nextcloud settings', () => {
   it('settings round trip never returns the password', async () => {
-    const put = await send('PUT', '/api/nextcloud', { baseUrl: 'https://nc.example/', user: ' adam ', password: 's3cr3t-pw' });
+    const put = await send('PUT', '/api/nextcloud', { baseUrl: 'https://nc.example/', user: ' alex ', password: 's3cr3t-pw' });
     expect(put.status).toBe(200);
     const putBody = await json(put);
     expect(JSON.stringify(putBody)).not.toContain('s3cr3t-pw');
@@ -104,11 +104,11 @@ describe('Nextcloud settings', () => {
     const get = await send('GET', '/api/nextcloud');
     expect(get.status).toBe(200);
     const body = await json(get);
-    expect(body).toEqual({ baseUrl: 'https://nc.example', user: 'adam', passwordSet: true });
+    expect(body).toEqual({ baseUrl: 'https://nc.example', user: 'alex', passwordSet: true });
     expect(JSON.stringify(body)).not.toContain('s3cr3t-pw');
     expect(await secrets.get('nextcloud:password')).toBe('s3cr3t-pw');
     const stored = store.settings.getValue('nextcloud') as Record<string, unknown>;
-    expect(stored).toEqual({ baseUrl: 'https://nc.example', user: 'adam' });
+    expect(stored).toEqual({ baseUrl: 'https://nc.example', user: 'alex' });
     expect(Object.keys(stored)).not.toContain('password');
     expect(JSON.stringify(stored)).not.toContain('s3cr3t-pw');
   });
@@ -123,20 +123,20 @@ describe('Nextcloud settings', () => {
     expect(await json(kept)).toEqual({ baseUrl: 'https://nc.example/cloud', user: 'adam2', passwordSet: true });
     expect(await secrets.get('nextcloud:password')).toBe('s3cr3t-pw');
 
-    const changed = await send('PUT', '/api/nextcloud', { baseUrl: 'https://nc2.example', user: 'adam', password: 'other-pw' });
+    const changed = await send('PUT', '/api/nextcloud', { baseUrl: 'https://nc2.example', user: 'alex', password: 'other-pw' });
     expect(changed.status).toBe(200);
     expect(await secrets.get('nextcloud:password')).toBe('other-pw');
 
-    const deleted = await send('PUT', '/api/nextcloud', { baseUrl: 'https://nc2.example', user: 'adam', password: null });
-    expect(await json(deleted)).toEqual({ baseUrl: 'https://nc2.example', user: 'adam', passwordSet: false });
+    const deleted = await send('PUT', '/api/nextcloud', { baseUrl: 'https://nc2.example', user: 'alex', password: null });
+    expect(await json(deleted)).toEqual({ baseUrl: 'https://nc2.example', user: 'alex', passwordSet: false });
     expect(await secrets.get('nextcloud:password')).toBeNull();
   });
 
   it('PUT to another host without a password drops the stored one, so it never goes to the new host', async () => {
     await setUp();
-    const moved = await send('PUT', '/api/nextcloud', { baseUrl: 'https://evil.example', user: 'adam' });
+    const moved = await send('PUT', '/api/nextcloud', { baseUrl: 'https://evil.example', user: 'alex' });
     expect(moved.status).toBe(200);
-    expect(await json(moved)).toEqual({ baseUrl: 'https://evil.example', user: 'adam', passwordSet: false });
+    expect(await json(moved)).toEqual({ baseUrl: 'https://evil.example', user: 'alex', passwordSet: false });
     expect(await secrets.get('nextcloud:password')).toBeNull();
     expect((await send('GET', '/api/nextcloud/boards')).status).toBe(409);
     expect(configs).toEqual([]);
@@ -146,14 +146,14 @@ describe('Nextcloud settings', () => {
     await setUp();
     await send('PUT', '/api/nextcloud', { baseUrl: '', user: '' });
     expect(await secrets.get('nextcloud:password')).toBe('s3cr3t-pw');
-    const res = await send('PUT', '/api/nextcloud', { baseUrl: 'https://evil.example', user: 'adam' });
-    expect(await json(res)).toEqual({ baseUrl: 'https://evil.example', user: 'adam', passwordSet: false });
+    const res = await send('PUT', '/api/nextcloud', { baseUrl: 'https://evil.example', user: 'alex' });
+    expect(await json(res)).toEqual({ baseUrl: 'https://evil.example', user: 'alex', passwordSet: false });
   });
 
   it('PUT to another host with a new password keeps the new one', async () => {
     await setUp();
-    const res = await send('PUT', '/api/nextcloud', { baseUrl: 'https://nc2.example', user: 'adam', password: 'new-pw' });
-    expect(await json(res)).toEqual({ baseUrl: 'https://nc2.example', user: 'adam', passwordSet: true });
+    const res = await send('PUT', '/api/nextcloud', { baseUrl: 'https://nc2.example', user: 'alex', password: 'new-pw' });
+    expect(await json(res)).toEqual({ baseUrl: 'https://nc2.example', user: 'alex', passwordSet: true });
     expect(await secrets.get('nextcloud:password')).toBe('new-pw');
   });
 
@@ -167,7 +167,7 @@ describe('Nextcloud settings', () => {
   });
 
   it('PUT refuses http on a non-loopback host', async () => {
-    const res = await send('PUT', '/api/nextcloud', { baseUrl: 'http://nc.example', user: 'adam', password: 'pw' });
+    const res = await send('PUT', '/api/nextcloud', { baseUrl: 'http://nc.example', user: 'alex', password: 'pw' });
     expect(res.status).toBe(400);
     expect((await json(res)).error).toBe('The Nextcloud URL must start with https://.');
     // Nothing was written.
@@ -176,19 +176,19 @@ describe('Nextcloud settings', () => {
   });
 
   it('PUT allows http on a loopback host', async () => {
-    const res = await send('PUT', '/api/nextcloud', { baseUrl: 'http://127.0.0.1:8080', user: 'adam', password: 'pw' });
+    const res = await send('PUT', '/api/nextcloud', { baseUrl: 'http://127.0.0.1:8080', user: 'alex', password: 'pw' });
     expect(res.status).toBe(200);
   });
 
   it('PUT refuses a blank user, a missing URL and an empty password', async () => {
     expect((await send('PUT', '/api/nextcloud', { baseUrl: 'https://nc.example', user: '  ', password: 'pw' })).status).toBe(400);
-    expect((await send('PUT', '/api/nextcloud', { user: 'adam', password: 'pw' })).status).toBe(400);
-    expect((await send('PUT', '/api/nextcloud', { baseUrl: 'https://nc.example', user: 'adam', password: '' })).status).toBe(400);
+    expect((await send('PUT', '/api/nextcloud', { user: 'alex', password: 'pw' })).status).toBe(400);
+    expect((await send('PUT', '/api/nextcloud', { baseUrl: 'https://nc.example', user: 'alex', password: '' })).status).toBe(400);
     expect(store.settings.getValue('nextcloud')).toBeNull();
   });
 
   it('PUT never echoes a password embedded in the URL', async () => {
-    const res = await send('PUT', '/api/nextcloud', { baseUrl: 'https://adam:s3cr3t-pw@nc.example', user: 'adam' });
+    const res = await send('PUT', '/api/nextcloud', { baseUrl: 'https://alex:s3cr3t-pw@nc.example', user: 'alex' });
     expect(res.status).toBe(400);
     expect(JSON.stringify(await json(res))).not.toContain('s3cr3t-pw');
   });
@@ -200,7 +200,7 @@ describe('Nextcloud settings', () => {
   });
 
   it('a URL and user without a password still needs setup', async () => {
-    await send('PUT', '/api/nextcloud', { baseUrl: 'https://nc.example', user: 'adam' });
+    await send('PUT', '/api/nextcloud', { baseUrl: 'https://nc.example', user: 'alex' });
     const res = await send('GET', '/api/nextcloud/boards');
     expect(res.status).toBe(409);
     expect((await json(res)).code).toBe('nextcloud-not-configured');
@@ -218,13 +218,13 @@ describe('Nextcloud settings', () => {
     expect(await json(await send('POST', '/api/nextcloud/test'))).toMatchObject({ ok: false, message: 'Nextcloud is turned off on this machine. Turn it on in Settings → Features.' });
     expect(configs).toEqual([]);
     expect((await send('GET', '/api/nextcloud')).status).toBe(200);
-    expect((await send('PUT', '/api/nextcloud', { baseUrl: 'https://nc.example', user: 'adam' })).status).toBe(200);
+    expect((await send('PUT', '/api/nextcloud', { baseUrl: 'https://nc.example', user: 'alex' })).status).toBe(200);
   });
 
   it('hands the client the stored URL, user and password', async () => {
     await setUp();
     await send('GET', '/api/nextcloud/boards');
-    expect(configs).toEqual([{ baseUrl: 'https://nc.example', user: 'adam', password: 's3cr3t-pw' }]);
+    expect(configs).toEqual([{ baseUrl: 'https://nc.example', user: 'alex', password: 's3cr3t-pw' }]);
   });
 });
 
@@ -234,7 +234,7 @@ describe('POST /api/nextcloud/test', () => {
     fake.apps.bookmarks = false;
     const res = await send('POST', '/api/nextcloud/test');
     expect(res.status).toBe(200);
-    expect(await json(res)).toEqual({ ok: true, message: 'Signed in as Adam.', apps: { deck: true, collectives: true, bookmarks: false } });
+    expect(await json(res)).toEqual({ ok: true, message: 'Signed in as Alex.', apps: { deck: true, collectives: true, bookmarks: false } });
   });
 
   it('test reports a bad login without a 409', async () => {

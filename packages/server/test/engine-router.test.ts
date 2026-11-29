@@ -49,7 +49,7 @@ describe('RoutingChatEngine', () => {
     expect(none.knowsNote('n1')).toBe(false);
   });
   describe('the Claude account a request runs on', () => {
-    const VH: ClaudeAccountRef = { slug: 'vh', name: 'VH', configDir: '/home/adam/.claude-vh' };
+    const VH: ClaudeAccountRef = { slug: 'vh', name: 'VH', configDir: '/home/alex/.claude-vh' };
     const finished: EngineEvent = { type: 'finish', usage: { tokensIn: 0, tokensOut: 0, tokensCached: 0, tokensReasoning: 0 }, finishReason: 'stop' };
     const request = (connection: Connection, extra: Partial<EngineRequest> = {}): EngineRequest =>
       ({ profile: { connection }, messages: [], tools: [], signal: new AbortController().signal, chatId: 'c1', messageId: 'm1', workspaceRoot: null, purpose: 'title', ...extra }) as EngineRequest;

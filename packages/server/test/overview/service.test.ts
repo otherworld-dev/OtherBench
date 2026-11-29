@@ -19,7 +19,7 @@ function note(id: string, repo: string, at: string, over: Partial<GithubNotifica
 
 /** A fake gh: `login`, the inbox, and Done/read, each settable to throw. */
 class FakeGh {
-  me: string | Error = 'adam';
+  me: string | Error = 'alex';
   inbox: GithubNotification[] | Error = [];
   more = false;
   failDone: Error | null = null;
@@ -155,8 +155,8 @@ describe('OverviewService checks', () => {
     expect(tileOf(svc, 'a3').notifications).toBeNull();
     expect(tileOf(svc, 'a4')).toMatchObject({ notifications: null, deck: null, faded: true });
     expect(tileOf(svc, 'github').notifications?.map((n) => n.id)).toEqual(['8']);
-    expect(svc.view()).toMatchObject({ checkedAt: NOW, checking: false, githubLogin: 'adam' });
-    expect(svc.githubLogin()).toBe('adam');
+    expect(svc.view()).toMatchObject({ checkedAt: NOW, checking: false, githubLogin: 'alex' });
+    expect(svc.githubLogin()).toBe('alex');
   });
 
   it('shows a chat whose head is the user message with a completed reply below it', () => {
@@ -225,7 +225,7 @@ describe('OverviewService checks', () => {
     expect(loginChanges).toBe(1);
     await svc.refresh();
     expect(loginChanges).toBe(1);
-    gh.me = 'adam-work';
+    gh.me = 'alex-work';
     await svc.refresh();
     expect(loginChanges).toBe(2);
     gh.me = new GhError('gh-signed-out', GH_SIGNED_OUT);
@@ -305,7 +305,7 @@ describe('OverviewService machines', () => {
       { nodeId: 'n-desk', name: 'Desk', reachable: true, waitingChatIds: ['c-remote'], backgroundChatIds: [], githubLogin: 'someone-else' },
       { nodeId: 'n-old', name: 'Old', reachable: false, waitingChatIds: [], backgroundChatIds: [], githubLogin: null },
       { nodeId: 'n-idle', name: 'Idle', reachable: false, waitingChatIds: [], backgroundChatIds: [], githubLogin: null },
-      { nodeId: 'n-same', name: 'Same', reachable: true, waitingChatIds: [], backgroundChatIds: [], githubLogin: 'adam' },
+      { nodeId: 'n-same', name: 'Same', reachable: true, waitingChatIds: [], backgroundChatIds: [], githubLogin: 'alex' },
     ];
     const svc = service();
     await svc.refresh();

@@ -619,21 +619,21 @@ describe("TurnRunner and the chat's folder (v2 spec §6)", () => {
   it('hands the engine the folder as resolved on this machine', async () => {
     const store = new InMemoryStore('node-laptop');
     store.locations.create({ id: 'nc', name: 'Nextcloud' });
-    store.locations.setPath({ locationId: 'nc', nodeId: 'node-laptop', path: '/home/adam/Nextcloud' });
+    store.locations.setPath({ locationId: 'nc', nodeId: 'node-laptop', path: '/home/alex/Nextcloud' });
     chatWith(store, { kind: 'location', locationId: 'nc', subpath: 'phd' });
     const engine = new FakeChatEngine([{ type: 'finish', usage: { tokensIn: 0, tokensOut: 0, tokensCached: 0, tokensReasoning: 0 }, finishReason: 'stop' }]);
-    const runner = new TurnRunner(store, engine, { pathExists: (p) => p === '/home/adam/Nextcloud/phd' });
+    const runner = new TurnRunner(store, engine, { pathExists: (p) => p === '/home/alex/Nextcloud/phd' });
 
     const result = await runner.run({ chatId: 'chat-1', parentId: null, userParts: [{ type: 'text', text: 'hi' }], profiles: [makeResolvedProfile()] });
     await vi.waitFor(() => expect(store.messages.get(result.assistantMessageIds[0]!)!.status).toBe('complete'));
 
-    expect(engine.requests[0]!.workspaceRoot).toBe('/home/adam/Nextcloud/phd');
+    expect(engine.requests[0]!.workspaceRoot).toBe('/home/alex/Nextcloud/phd');
   });
 
   it("hands the engine the project's and the chat's extra folders that resolve here, and tells the model about them", async () => {
     const store = new InMemoryStore('node-laptop');
     store.locations.create({ id: 'nc', name: 'Nextcloud' });
-    store.locations.setPath({ locationId: 'nc', nodeId: 'node-laptop', path: '/home/adam/Nextcloud' });
+    store.locations.setPath({ locationId: 'nc', nodeId: 'node-laptop', path: '/home/alex/Nextcloud' });
     const nc = (subpath: string) => ({ kind: 'location' as const, locationId: 'nc', subpath });
     store.projects.create({ id: 'proj', name: 'PhD', workspaceRoot: null, defaultProfileId: null, folders: [{ workspace: nc('refs'), access: 'read' }] });
     store.chats.create({
@@ -641,7 +641,7 @@ describe("TurnRunner and the chat's folder (v2 spec §6)", () => {
       folders: [{ workspace: nc('notes'), access: 'readwrite' }, { workspace: nc('not-here'), access: 'read' }],
     });
     const engine = new FakeChatEngine([{ type: 'finish', usage: { tokensIn: 0, tokensOut: 0, tokensCached: 0, tokensReasoning: 0 }, finishReason: 'stop' }]);
-    const runner = new TurnRunner(store, engine, { pathExists: (p) => p !== '/home/adam/Nextcloud/not-here' });
+    const runner = new TurnRunner(store, engine, { pathExists: (p) => p !== '/home/alex/Nextcloud/not-here' });
 
     // A profile with file access: with none (and no other tool that reaches them) the note names them for reference only.
     const profile = makeResolvedProfile({ toolPolicy: { fs: 'readwrite', shell: false, mcpServerIds: [], approvalMode: 'always_ask' } });
@@ -650,18 +650,18 @@ describe("TurnRunner and the chat's folder (v2 spec §6)", () => {
 
     const request = engine.requests[0]!;
     expect(request.folders).toEqual([
-      { root: '/home/adam/Nextcloud/refs', access: 'read' },
-      { root: '/home/adam/Nextcloud/notes', access: 'readwrite' },
+      { root: '/home/alex/Nextcloud/refs', access: 'read' },
+      { root: '/home/alex/Nextcloud/notes', access: 'readwrite' },
     ]);
     const system = request.messages.find((m) => m.role === 'system')?.parts.map((p) => (p.type === 'text' ? p.text : '')).join('') ?? '';
-    expect(system).toContain('/home/adam/Nextcloud/refs (read-only)');
-    expect(system).toContain('/home/adam/Nextcloud/notes (read and write)');
+    expect(system).toContain('/home/alex/Nextcloud/refs (read-only)');
+    expect(system).toContain('/home/alex/Nextcloud/notes (read and write)');
     expect(system).not.toContain('not-here');
   });
 });
 
 describe("TurnRunner and the chat's Claude account", () => {
-  const VH: ClaudeAccountRef = { slug: 'vh', name: 'VH', configDir: '/home/adam/.claude-vh' };
+  const VH: ClaudeAccountRef = { slug: 'vh', name: 'VH', configDir: '/home/alex/.claude-vh' };
   const finished: EngineEvent = { type: 'finish', usage: { tokensIn: 0, tokensOut: 0, tokensCached: 0, tokensReasoning: 0 }, finishReason: 'stop' };
   const claudeCode = (baseUrl: string | null = null) => makeResolvedProfile({ connection: makeConnection({ kind: 'claude_code', baseUrl }) });
 
@@ -728,7 +728,7 @@ describe('TurnRunner with a sub-project (spec 2026-10-15-sub-projects-design §3
   it("hands the engine the parent project's extra folders too", async () => {
     const store = new InMemoryStore('node-laptop');
     store.locations.create({ id: 'nc', name: 'Nextcloud' });
-    store.locations.setPath({ locationId: 'nc', nodeId: 'node-laptop', path: '/home/adam/Nextcloud' });
+    store.locations.setPath({ locationId: 'nc', nodeId: 'node-laptop', path: '/home/alex/Nextcloud' });
     const nc = (subpath: string) => ({ kind: 'location' as const, locationId: 'nc', subpath });
     store.projects.create({ id: 'top', name: 'PhD', workspaceRoot: null, defaultProfileId: null, folders: [{ workspace: nc('refs'), access: 'read' }] });
     store.projects.create({ id: 'sub', name: 'Chapter 2', workspaceRoot: null, defaultProfileId: null, parentId: 'top', folders: [{ workspace: nc('data'), access: 'read' }] });
@@ -740,8 +740,8 @@ describe('TurnRunner with a sub-project (spec 2026-10-15-sub-projects-design §3
     await vi.waitFor(() => expect(store.messages.get(result.assistantMessageIds[0]!)!.status).toBe('complete'));
 
     expect(engine.requests[0]!.folders).toEqual([
-      { root: '/home/adam/Nextcloud/refs', access: 'read' },
-      { root: '/home/adam/Nextcloud/data', access: 'read' },
+      { root: '/home/alex/Nextcloud/refs', access: 'read' },
+      { root: '/home/alex/Nextcloud/data', access: 'read' },
     ]);
   });
 });
@@ -753,7 +753,7 @@ describe('TurnRunner with an app chat (spec 2026-10-20-code-tab-design, Goal 9)'
   function setup(linkedProjectId: string | null) {
     const store = new InMemoryStore('node-laptop');
     store.locations.create({ id: 'nc', name: 'Nextcloud' });
-    store.locations.setPath({ locationId: 'nc', nodeId: 'node-laptop', path: '/home/adam/Nextcloud' });
+    store.locations.setPath({ locationId: 'nc', nodeId: 'node-laptop', path: '/home/alex/Nextcloud' });
     store.apps.create({ id: 'app-1', name: 'Shop', linkedProjectId });
     // An app chat has no projectId of its own; the link is the app's.
     store.chats.create({ id: 'chat-1', title: 'T', profileId: 'profile-1', headMessageId: null, workspace: nc('phd'), pinned: false, archivedAt: null, projectId: null, appId: 'app-1' });
@@ -791,7 +791,7 @@ describe('TurnRunner with an app chat (spec 2026-10-20-code-tab-design, Goal 9)'
     store.projectMemory.save('p', 'Prefers pnpm over npm', 'user', null);
     const { request, system } = await run(store);
     expect(system).toContain('Prefers pnpm over npm');
-    expect(request.folders).toEqual([{ root: '/home/adam/Nextcloud/refs', access: 'read' }]);
+    expect(request.folders).toEqual([{ root: '/home/alex/Nextcloud/refs', access: 'read' }]);
   });
 
   it("marks the linked project as this chat's project in the project index (M4)", async () => {
@@ -2167,7 +2167,7 @@ describe('global memory in the system prompt', () => {
 
   it("puts About you, the learned note and the project index after the profile's prompt and before the project's own", async () => {
     const { store, engine, runner } = setup();
-    store.globalMemory.saveAbout('I am Adam.');
+    store.globalMemory.saveAbout('I am Alex.');
     store.globalMemory.saveNote(NOTE, 'summariser', null);
     store.projectMemory.save('site', PROJECT_NOTE, 'user', null);
     store.projectMemory.save('proj', PROJECT_NOTE, 'user', null);
@@ -2179,7 +2179,7 @@ describe('global memory in the system prompt', () => {
     const positions = ['Base.', ABOUT_HEAD, NOTE_HEAD, INDEX_HEAD, '# Project instructions: Alpha', '# Project memory: Alpha'].map((h) => prompt.indexOf(h));
     expect(positions.every((p) => p >= 0)).toBe(true);
     expect([...positions].sort((a, b) => a - b)).toEqual(positions);
-    expect(prompt).toContain('I am Adam.');
+    expect(prompt).toContain('I am Alex.');
     expect(prompt).toContain('- British English');
     expect(prompt).toContain("- Alpha (this chat's project): Current focus: Pricing page");
     expect(prompt).toContain('- Website: The marketing site. Current focus: Pricing page');
@@ -2187,7 +2187,7 @@ describe('global memory in the system prompt', () => {
 
   it("leaves all of it out for a profile with global memory off, keeping the project's own", async () => {
     const { store, engine, runner } = setup();
-    store.globalMemory.saveAbout('I am Adam.');
+    store.globalMemory.saveAbout('I am Alex.');
     store.globalMemory.saveNote(NOTE, 'summariser', null);
 
     await turn(runner, { useGlobalMemory: false });

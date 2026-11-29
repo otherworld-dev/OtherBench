@@ -30,7 +30,7 @@ import { listViewDir, pathOf, readViewText } from './view.js';
  * machine must not be able to commit, push or comment on this one's behalf
  * (spec "Anti-goals"). There is no forwarding to the peer either: git and the
  * Files tree run only where the app's folder resolves, and answer 409
- * `not-on-this-machine` elsewhere (spec "Decisions Adam made", runs-on-
+ * `not-on-this-machine` elsewhere (spec "Decisions made", runs-on-
  * elsewhere -- the web turns the actions off for such a chat).
  *
  * Every path from the UI goes through containPath against the app's resolved

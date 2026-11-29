@@ -9,7 +9,7 @@ import { fakeComputerTarget } from '../src/testing/fake-computer.js';
 
 // App keys are the paths the shell resolved, compared exactly: on-disk case and all.
 const EXCEL = 'C:\\Program Files\\Microsoft Office\\root\\Office16\\EXCEL.EXE';
-const DOWNLOADED_EXCEL = 'C:\\Users\\Adam\\Downloads\\EXCEL.EXE';
+const DOWNLOADED_EXCEL = 'C:\\Users\\Alex\\Downloads\\EXCEL.EXE';
 const NOTEPAD = 'C:\\Windows\\System32\\notepad.exe';
 const CMD = 'C:\\Windows\\System32\\cmd.exe';
 const NO_APP = "OtherBench couldn't tell which app this action would use, so it didn't run it.";

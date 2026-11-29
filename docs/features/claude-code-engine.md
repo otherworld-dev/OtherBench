@@ -104,7 +104,7 @@
   stays in `default` mode and OtherBench decides instead: with the chat's
   Auto on, a hook call the broker would ask about is approved outright
   (`ApprovalOptions.approveDeferrable`, audited `auto:endpoint`, shown as
-  "auto mode (no classifier)"), Claude Code's own tools included. Adam chose
+  "auto mode (no classifier)"), Claude Code's own tools included. The maintainer chose
   this over approving file tools only. Nothing checks those calls, a shell
   command included; the profile's limits, outside-folder denials, sends to
   other chats (which still ask once) and `canUseTool` cards hold as on the

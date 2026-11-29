@@ -31,7 +31,7 @@ type Popover = 'git' | 'changed';
  * made"). A folder that isn't a repo, isn't on this machine, or a machine
  * with no git shows the one line for it instead of the status.
  *
- * A chat that runs on another machine ("Decisions Adam made") still shows
+ * A chat that runs on another machine ("Decisions made") still shows
  * this machine's status, says so, and its git panel is read-only: there is no
  * forwarding of git to the peer. The panel is read-only too while this
  * window hasn't loaded which machine it is.

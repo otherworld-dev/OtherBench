@@ -64,7 +64,7 @@ describe('toSandboxPath', () => {
     ['\\\\?\\C:\\Git', /device/],
     ['\\\\.\\PhysicalDrive0', /device/],
     ['Git\\OtherBench', /drive letter/],
-    ['/home/adam/project', /drive letter/],
+    ['/home/alex/project', /drive letter/],
     ['E:', /drive letter/],
     ['E:Git', /drive letter/],
     ['-E:\\a', /drive letter/],

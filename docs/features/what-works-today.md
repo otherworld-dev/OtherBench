@@ -31,7 +31,7 @@ of work landed after that plan closed out:
   on the user gets a warn-coloured word ("Your turn", "Answer", ...) on its row
   in its group, by the Overview's `chatNeedsYou` rule, and a hover ✓ unless a
   card waits: opening it leaves the word there, and replying or ticking it off
-  clears it. There is no separate Needs you list any more (Adam dropped it
+  clears it. There is no separate Needs you list any more (the maintainer dropped it
   2026-11-14; the marks on the rows were enough). Background
   tasks show "Background" rather than a needs-you word unless its reply asks the user something
   (`asksUser`, a `?` in its last two paragraphs): a server left running never
@@ -318,7 +318,7 @@ of work landed after that plan closed out:
       unlocked one is dropped, never a lock still running (and never the
       address just counted), unless every one is locked, when the lock that
       ends soonest goes.
-    - **Globally sign-in never closes** (Adam: no lockout for everyone).
+    - **Globally sign-in never closes** (the maintainer: no lockout for everyone).
       For attempts without a device cookie:
       - a **budget of password checks**: a token bucket of 20 that refills
         one every 45 s (GCRA), so at most 100 in any hour. It applies
@@ -363,7 +363,7 @@ of work landed after that plan closed out:
       - is locked by its **id, not its address**: 5 wrong passwords with it
         in a day and the id counts as no cookie for a day (a capped map, as
         for addresses). So someone guessing behind the same NAT or /64
-        can't lock Adam's remembered browser out, and the address's lock
+        can't lock the maintainer's remembered browser out, and the address's lock
         doesn't apply to it;
       - still waits for a check slot (ahead of everyone else) and within
         the waiting caps.

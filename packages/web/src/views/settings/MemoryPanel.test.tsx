@@ -65,20 +65,20 @@ afterEach(cleanup);
 
 describe('MemoryPanel: About you', () => {
   it('loads About you, counts it, and saves a change', async () => {
-    global.get.mockResolvedValue(view({ about: 'I am Adam.' }));
+    global.get.mockResolvedValue(view({ about: 'I am Alex.' }));
     global.saveAbout.mockImplementation(async (about) => view({ about }));
     const user = userEvent.setup();
     render(<MemoryPanel />);
 
     const box = await screen.findByRole('textbox', { name: 'About you' });
-    await waitFor(() => expect(box).toHaveValue('I am Adam.'));
+    await waitFor(() => expect(box).toHaveValue('I am Alex.'));
     expect(screen.getByTestId('about-count')).toHaveTextContent('10 / 4,000');
     const save = screen.getByRole('button', { name: 'Save About you' });
     expect(save).toBeDisabled();
 
     await user.type(box, ' British English.');
     await user.click(save);
-    expect(global.saveAbout).toHaveBeenCalledWith('I am Adam. British English.');
+    expect(global.saveAbout).toHaveBeenCalledWith('I am Alex. British English.');
     expect(await screen.findByTestId('about-saved')).toHaveTextContent('Saved.');
   });
 

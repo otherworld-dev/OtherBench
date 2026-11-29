@@ -34,8 +34,8 @@ describe('the learned note format', () => {
 
 describe('aboutUserPrompt', () => {
   it('frames the text as instructions to follow, LF-only and trimmed', () => {
-    expect(aboutUserPrompt('\r\n I am Adam.\r\nBritish English. \r\n')).toBe(
-      '# About the user\nWhat the user has told you about themselves, for every chat. Follow it unless the user says otherwise in this chat.\n\nI am Adam.\nBritish English.'
+    expect(aboutUserPrompt('\r\n I am Alex.\r\nBritish English. \r\n')).toBe(
+      '# About the user\nWhat the user has told you about themselves, for every chat. Follow it unless the user says otherwise in this chat.\n\nI am Alex.\nBritish English.'
     );
   });
 

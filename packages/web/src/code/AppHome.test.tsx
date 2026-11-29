@@ -46,7 +46,7 @@ beforeEach(() => {
   });
   vi.mocked(api.apps.issues.list).mockResolvedValue({
     repo: 'otherworld-dev/OtherBench',
-    issues: [{ number: 48, title: 'MCP tools vanish on reconnect', state: 'open', author: 'adam', labels: [], comments: 0, createdAt: '2026-10-10T10:00:00Z', updatedAt: '2026-10-10T10:00:00Z', url: 'https://github.com/x/y/issues/48' }],
+    issues: [{ number: 48, title: 'MCP tools vanish on reconnect', state: 'open', author: 'alex', labels: [], comments: 0, createdAt: '2026-10-10T10:00:00Z', updatedAt: '2026-10-10T10:00:00Z', url: 'https://github.com/x/y/issues/48' }],
   });
 });
 

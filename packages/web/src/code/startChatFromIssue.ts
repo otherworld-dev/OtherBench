@@ -16,7 +16,7 @@ export function issueDraft(issue: IssueDetail): string {
  * "Start a chat on this" (spec 2026-10-20-code-tab-design, Goal 7): a new
  * chat in the app, titled after the issue, opened, with the issue in its
  * composer. It is never sent: the spec's "Calls I made" has the composer
- * pre-filled so Adam can add direction first. The server gives the chat the
+ * pre-filled so the user can add direction first. The server gives the chat the
  * app's folder and default profile, as for the sidebar's "+ New chat".
  * An issue start command in Settings (e.g. `/start {issue}`) replaces the
  * pre-fill: that command is sent at once instead, as `/start #45`.

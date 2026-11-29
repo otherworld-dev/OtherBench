@@ -90,6 +90,6 @@ describe('changedFiles', () => {
         call('t2', 'write_file', { path: 'a.ts', content: 'y' }), ok('t2', 'write_file'),
       ]),
     ];
-    expect(changedFiles(messages, '/home/adam/app').map((f) => f.path)).toEqual(['A.ts', 'a.ts']);
+    expect(changedFiles(messages, '/home/alex/app').map((f) => f.path)).toEqual(['A.ts', 'a.ts']);
   });
 });

@@ -19,7 +19,7 @@ import { api } from '../state/api.js';
 import { useOtherBenchStore } from '../state/store.js';
 import { WorkspacePrompt } from './WorkspacePrompt.js';
 
-const HERE = 'C:\\Users\\Adam\\Nextcloud';
+const HERE = 'C:\\Users\\Alex\\Nextcloud';
 
 function chat(over: Partial<Chat>): Chat {
   return {
@@ -103,7 +103,7 @@ describe('WorkspacePrompt', () => {
     await userEvent.type(screen.getByRole('textbox', { name: 'Folder on this machine' }), `${HERE}\\phd`);
     await userEvent.click(screen.getByRole('button', { name: 'Use this folder' }));
 
-    expect(await screen.findByText(/Make a location\? E:\\Nextcloud there is C:\\Users\\Adam\\Nextcloud here\. 3 chats and projects/)).toBeInTheDocument();
+    expect(await screen.findByText(/Make a location\? E:\\Nextcloud there is C:\\Users\\Alex\\Nextcloud here\. 3 chats and projects/)).toBeInTheDocument();
     expect(api.locations.infer).toHaveBeenCalledWith({ nodeId: 'node-pc', fromPath: 'E:\\Nextcloud\\phd', toPath: `${HERE}\\phd` });
     await userEvent.clear(screen.getByRole('textbox', { name: 'Location name' }));
     await userEvent.type(screen.getByRole('textbox', { name: 'Location name' }), 'Cloud');

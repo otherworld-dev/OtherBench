@@ -28,7 +28,7 @@ which holds the server's database and its `server.log`.
 
 ## What it never touches
 
-Adam's installed OtherBench, running or not, and its data:
+The maintainer's installed OtherBench, running or not, and its data:
 
 - The test build is a separate app: identifier `dev.otherworld.otherbench.e2e`,
   exe `otherbench-e2e.exe`, product name *OtherBench E2E*. Its single-instance

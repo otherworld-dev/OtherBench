@@ -64,7 +64,7 @@ export interface SidebarModel {
  * included, newest activity first; empty when not searching. Search is
  * scoped to the showing mode's lists, but opening an app chat "from anywhere,
  * such as search" switches to Code mode, and an ordinary chat to Chat mode
- * (spec 2026-10-20-code-tab-design, "Decisions Adam made"), so the sidebar
+ * (spec 2026-10-20-code-tab-design, "Decisions made"), so the sidebar
  * lists these in a trailing "In Code mode" / "In Chat mode" section.
  */
 function otherModeMatches(chats: Chat[], matches: ReadonlySet<string> | null, inOtherMode: (c: Chat) => boolean): Chat[] {

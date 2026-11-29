@@ -551,7 +551,7 @@ export class OtherBenchToolProvider implements ToolProvider {
     // Never in a scheduled run, unless its schedule allows auto mode: nobody
     // is there, so the call is refused below rather than handed on.
     // Sending work to other chats is the exception (spec 2026-11-06-chat-to-chat-design): it asks once per chat in
-    // auto mode too, as Adam chose, since text planted in this chat could otherwise set other chats working unasked.
+    // auto mode too, as the maintainer chose, since text planted in this chat could otherwise set other chats working unasked.
     // Nor in a job chat: its classifier is no boundary for untrusted instructions, so whatever the job rules left to ask is refused or carded.
     if (decision.kind === 'ask' && opts.deferAsk === true && call.tool.source !== 'chats' && ctx.job !== true && (ctx.unattended !== true || ctx.unattendedAuto === true)) {
       // Auto mode: no card, no event and nothing stored -- the pending
@@ -562,7 +562,7 @@ export class OtherBenchToolProvider implements ToolProvider {
       // has off was denied above.
       this.broker.discard(decision.request.id);
       if (isDeferrableInAutoMode(call.tool, call.args)) {
-        // No classifier on an endpoint backend: Auto there approves what the profile allows (Adam's choice, 2026-11-17).
+        // No classifier on an endpoint backend: Auto there approves what the profile allows (the maintainer's choice, 2026-11-17).
         if (opts.approveDeferrable === true) return { kind: 'approved', args: call.args, grantedBy: 'auto:endpoint' };
         return { kind: 'deferred', args: call.args };
       }

@@ -17,13 +17,13 @@ function fake(replies: Array<Response | Error>) {
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
 const mk = (f: typeof fetch, password = 'pw') =>
-  httpNextcloudClient({ baseUrl: 'https://nc', user: 'adam', password }, f);
+  httpNextcloudClient({ baseUrl: 'https://nc', user: 'alex', password }, f);
 
 describe('nextcloud client', () => {
   it('sends basic auth and the OCS header', async () => {
     const { f, calls } = fake([json([])]);
     await mk(f).deckBoards();
-    expect(calls[0]!.init.headers.Authorization).toBe('Basic ' + btoa('adam:pw'));
+    expect(calls[0]!.init.headers.Authorization).toBe('Basic ' + btoa('alex:pw'));
     expect(calls[0]!.init.headers['OCS-APIRequest']).toBe('true');
   });
 
@@ -39,19 +39,19 @@ describe('nextcloud client', () => {
   });
 
   it('refuses a URL with embedded credentials, a query or a fragment', () => {
-    for (const raw of ['https://adam:app-pw@cloud.example.com', 'https://adam@cloud.example.com', 'https://cloud.example.com/?a=1', 'https://cloud.example.com/#x']) {
+    for (const raw of ['https://alex:app-pw@cloud.example.com', 'https://alex@cloud.example.com', 'https://cloud.example.com/?a=1', 'https://cloud.example.com/#x']) {
       const err = (() => { try { normaliseBaseUrl(raw); } catch (e) { return e; } })();
       expect(err).toBeInstanceOf(NextcloudError);
       expect((err as NextcloudError).code).toBe('nextcloud-failed');
       expect((err as NextcloudError).message).not.toContain('app-pw');
     }
-    expect(() => httpNextcloudClient({ baseUrl: 'https://adam:app-pw@nc', user: 'adam', password: 'x' })).toThrow(NextcloudError);
+    expect(() => httpNextcloudClient({ baseUrl: 'https://alex:app-pw@nc', user: 'alex', password: 'x' })).toThrow(NextcloudError);
   });
 
   it('escapes # and ? in WebDAV page names', async () => {
     const { f, calls } = fake([new Response('x')]);
     await mk(f).pageText({ id: 1, title: 'C#', parentId: 0, collectivePath: '.Collectives/A', filePath: 'What?/C#', fileName: 'Readme.md' });
-    expect(calls[0]!.url).toBe('https://nc/remote.php/dav/files/adam/.Collectives/A/What%3F/C%23/Readme.md');
+    expect(calls[0]!.url).toBe('https://nc/remote.php/dav/files/alex/.Collectives/A/What%3F/C%23/Readme.md');
   });
 
   it('builds the deck, collectives, bookmarks and WebDAV URLs', async () => {
@@ -69,7 +69,7 @@ describe('nextcloud client', () => {
       'https://nc/index.php/apps/deck/api/v1.0/boards/7/stacks',
       'https://nc/ocs/v2.php/apps/collectives/api/v1.0/collectives/3/pages',
       'https://nc/index.php/apps/bookmarks/public/rest/v2/bookmark?tags%5B%5D=ob&limit=100&page=0',
-      'https://nc/remote.php/dav/files/adam/.Collectives/Otherworld%20Dev/Products/OtherBench/Readme.md',
+      'https://nc/remote.php/dav/files/alex/.Collectives/Otherworld%20Dev/Products/OtherBench/Readme.md',
     ]);
   });
 

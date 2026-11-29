@@ -406,7 +406,7 @@ describe('MockChatEngine', () => {
     });
 
     it('#browser undoes the doubled apostrophe of a wrapped key', async () => {
-      expect(await heading(`- 'heading "Adam''s page: home" [level=1] [ref=e1]'`)).toBe("The page says: Adam's page: home.");
+      expect(await heading(`- 'heading "Alex''s page: home" [level=1] [ref=e1]'`)).toBe("The page says: Alex's page: home.");
     });
 
     it('#browser skips an empty-named heading for the next real one', async () => {

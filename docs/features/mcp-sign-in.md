@@ -21,7 +21,7 @@ These follow spec 2026-10-12-mcp-oauth-design (Deck #931).
 - **No RFC 9207 `iss` check.** The authorization response's `iss` isn't compared with the expected issuer. A mix-up through a hostile server's metadata is inherent to MCP and the SDK (the server names its own authorization server); adding a server is a trust decision.
 - **Sign-in app.** For providers without dynamic registration: a client ID and optional secret per server (the secret write-only, in SecretStore). The provider must accept the redirect address above; in open and token modes that means any loopback port, since the desktop app's port changes each launch.
 - **Probe (Task 1, read-only).** `https://mcp.notion.com/mcp` and `https://mcp.linear.app/mcp` both advertise dynamic registration, allow a public client (`none`) and S256 PKCE, and use https authorization endpoints, so neither needs the Sign-in app. It registered nothing; redirect acceptance is still unchecked.
-- **Live checks left for Adam** (nothing automated touched a real provider):
+- **Live checks left for the maintainer** (nothing automated touched a real provider):
   - Desktop app and a real hosted server with dynamic registration (Notion or Linear): the system browser opens; registration accepts `http://127.0.0.1:<port>/oauth/callback` (if it refuses the IP literal, change `OAUTH_CALLBACK_HOST` in `packages/server/src/routes/mcp-sign-in.ts` to `'localhost'`); OtherBench shows "Signed in"; the tools work in an API chat and, relayed, in a Claude Code chat.
   - Quit and relaunch (new port): still signed in, tools load. After the access token expires (usually an hour), calls still work. "Sign in again" after a relaunch works with the new port.
   - Browser mode (`npm run serve`): the same sign-in, in a new tab.

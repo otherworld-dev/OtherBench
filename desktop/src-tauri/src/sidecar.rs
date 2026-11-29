@@ -279,8 +279,8 @@ mod tests {
     #[test]
     fn strips_the_verbatim_prefix_node_cannot_start_a_script_from() {
         assert_eq!(
-            plain_path(Path::new(r"\\?\C:\Users\Adam\AppData\Local\OtherBench\server\cli.js")),
-            PathBuf::from(r"C:\Users\Adam\AppData\Local\OtherBench\server\cli.js")
+            plain_path(Path::new(r"\\?\C:\Users\Alex\AppData\Local\OtherBench\server\cli.js")),
+            PathBuf::from(r"C:\Users\Alex\AppData\Local\OtherBench\server\cli.js")
         );
         assert_eq!(plain_path(Path::new(r"\\?\UNC\server\share\cli.js")), PathBuf::from(r"\\server\share\cli.js"));
         assert_eq!(plain_path(Path::new(r"C:\plain\cli.js")), PathBuf::from(r"C:\plain\cli.js"));

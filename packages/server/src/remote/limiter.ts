@@ -2,7 +2,7 @@ import { limitKey } from './client-address.js';
 
 /**
  * Slows password guessing (spec 2026-10-12-remote-access, "Rate limit", as
- * changed by Adam on 2026-10-14 and by change 8's fix rounds 1-3).
+ * changed on 2026-10-14 and by change 8's fix rounds 1-3).
  *
  * Per address: 5 failures in 15 minutes lock it for 15 minutes, and while
  * locked even the right password is refused. An IPv6 address counts as its

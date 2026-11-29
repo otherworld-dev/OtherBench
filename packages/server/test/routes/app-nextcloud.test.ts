@@ -62,7 +62,7 @@ beforeEach(async () => {
     nextcloud: () => fake,
     close: () => {},
   };
-  const res = await send('PUT', '/api/nextcloud', { baseUrl: 'https://nc.example/', user: 'adam', password: 'pw' });
+  const res = await send('PUT', '/api/nextcloud', { baseUrl: 'https://nc.example/', user: 'alex', password: 'pw' });
   expect(res.status).toBe(200);
 });
 

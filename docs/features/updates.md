@@ -44,7 +44,7 @@ every installed build keeps itself current.
   every 4 hours (Settings → Desktop → Updates: Check now, and "Get beta
   releases early", kept per machine in `<app config>/updates.json`). It
   downloads (the signature is checked then), and installs only when nothing
-  is running and Adam is away: no reply being written and no scheduled run
+  is running and the maintainer is away: no reply being written and no scheduled run
   (`GET /api/desktop/busy`), no unsent composer text, and no input in any app
   window for 10 minutes or no window showing. A server that can't be reached
   counts as idle, so a build whose server won't start is still replaced. After
@@ -80,7 +80,7 @@ every installed build keeps itself current.
   is ahead asks the updater to check now (`web/src/desktop/useUpdateHint.ts`).
 - **The key.** The updater's private key and password are the GitHub secrets
   `TAURI_SIGNING_PRIVATE_KEY` and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`; the
-  public key is in `tauri.conf.json`. Adam keeps the offline copy
+  public key is in `tauri.conf.json`. The maintainer keeps the offline copy
   (`%USERPROFILE%\.tauri\otherbench-updater.key` and `.password`). Losing it
   means reinstalling every machine by hand with a build carrying a new key.
 - **Fix forward.** There's no rollback: a broken beta is fixed by pushing the

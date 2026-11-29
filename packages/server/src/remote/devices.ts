@@ -27,7 +27,7 @@ const realIo: DeviceKeyIo = {
  * `device-key.json` beside `login.json` and bound to the password's epoch.
  * It is NOT a session and never lets anything in by itself: it only lets
  * that browser's password attempts skip the global budget and slow-down,
- * so a flood of wrong passwords can't keep Adam's own devices waiting. A
+ * so a flood of wrong passwords can't keep the user's own devices waiting. A
  * password change (new epoch) or "Sign out everywhere" (a new key) makes
  * every one of them worthless. Nothing is stored per device. The sign-in
  * limiter locks a cookie by its id after 5 wrong passwords with it.

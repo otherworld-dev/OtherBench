@@ -302,7 +302,7 @@ export async function installUpdateNow(): Promise<void> {
   await invoke('update_install_now');
 }
 
-/** Tells the updater Adam is using the app, and whether a composer holds unsent text. */
+/** Tells the updater the user is using the app, and whether a composer holds unsent text. */
 export async function reportActivity(unsent: boolean): Promise<void> {
   if (!isDesktop()) return;
   const { invoke } = await import('@tauri-apps/api/core');

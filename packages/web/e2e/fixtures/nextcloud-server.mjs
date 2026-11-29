@@ -2,14 +2,14 @@
 // routes packages/server/src/nextcloud/client.ts calls, in the shapes the real
 // apps use: Deck's api/v1.0 JSON, Collectives' OCS envelope with page text
 // over WebDAV, and Bookmarks' REST v2 `{ status, data }`. Everything but
-// /status.php needs Basic auth as adam:e2e-app-password and the
+// /status.php needs Basic auth as alex:e2e-app-password and the
 // OCS-APIRequest header. State is kept in memory, so a move or a done sticks
 // for the run. The web UI's internal reorder route isn't here: the documented
 // one moves the card, so the server never needs the fallback.
 import { createServer } from 'node:http';
 
 const port = Number(process.argv[2] ?? 4798);
-const USER = 'adam';
+const USER = 'alex';
 const PASSWORD = 'e2e-app-password';
 const AUTH = 'Basic ' + Buffer.from(`${USER}:${PASSWORD}`, 'utf8').toString('base64');
 
@@ -27,7 +27,7 @@ const card = (id, title, stackId, extra = {}) => ({
   description: '',
   stackId,
   type: 'plain',
-  owner: { uid: USER, displayname: 'Adam' },
+  owner: { uid: USER, displayname: 'Alex' },
   order: 0,
   duedate: null,
   done: null,
@@ -56,7 +56,7 @@ const pages = [
   { id: 13, title: 'Notes', parentId: 12, filePath: 'Products/E2E', fileName: 'Notes.md', text: '# Notes\n\nThe notes page, read over WebDAV.\n' },
 ];
 const pageOut = ({ text: _text, ...p }) => ({ ...p, collectivePath, emoji: null, isLandingPage: p.parentId === 0 });
-/** WebDAV path under files/adam/ -> page text. */
+/** WebDAV path under files/alex/ -> page text. */
 const davFiles = new Map(pages.map((p) => [[collectivePath, p.filePath, p.fileName].filter(Boolean).join('/'), p.text]));
 
 // ---- Bookmarks ----
@@ -99,7 +99,7 @@ async function handle(req, res) {
   if (req.headers.authorization !== AUTH) return send(res, 401, { message: 'Unauthorized' });
   if (req.headers['ocs-apirequest'] !== 'true') return send(res, 400, { message: 'OCS-APIRequest header missing' });
 
-  if (method === 'GET' && path === '/ocs/v2.php/cloud/user') return send(res, 200, ocs({ id: USER, displayname: 'Adam E2E' }));
+  if (method === 'GET' && path === '/ocs/v2.php/cloud/user') return send(res, 200, ocs({ id: USER, displayname: 'Alex E2E' }));
 
   // Deck
   let m;

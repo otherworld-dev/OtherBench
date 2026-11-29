@@ -39,7 +39,7 @@ type Outcome = { kind: 'ok'; text: string } | { kind: 'error'; error: unknown };
 
 /**
  * The git panel the git bar's branch opens (spec 2026-10-20-code-tab-design,
- * Goal 2): Adam's own git actions beside the chat, for when he'd rather do
+ * Goal 2): the user's own git actions beside the chat, for when they'd rather do
  * them by hand than ask Claude. It shows every changed file with the real
  * `git diff` (unlike the "changed in this chat" list, which shows the chat's
  * own edits), each with a checkbox for the commit (all checked by default,
@@ -49,7 +49,7 @@ type Outcome = { kind: 'ok'; text: string } | { kind: 'error'; error: unknown };
  * as-is and nothing tries to recover from it. Every action, failed or not,
  * ends by fetching the status again, which in turn refetches the diff and the
  * branches. With `readOnly` (the chat runs on another machine, "Decisions
- * Adam made") the actions are off; the status and diffs still show, since
+ * made") the actions are off; the status and diffs still show, since
  * they are this machine's copy and say so in the bar.
  */
 export function GitPanel({ app, status, readOnly, onChanged, onClose, onBusyChange }: GitPanelProps): JSX.Element {

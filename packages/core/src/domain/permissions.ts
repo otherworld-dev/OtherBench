@@ -157,7 +157,7 @@ export interface PermissionBrokerOptions {
  * a path outside plain ASCII, or anything unknown) is asked about every time:
  * no grant is stored for it and none is matched. A browser or an IDE that
  * passes every other rule is ordinary here and may have a grant, still
- * pinned to its one key (Adam's ruling, 2026-10-14). The card's line names
+ * pinned to its one key (the maintainer's ruling, 2026-10-14). The card's line names
  * the app from the key alone. Its
  * grants follow the same rules as the host-keyed ones: an "always" is
  * exactly `{ app }`, the card's own (`alwaysConstraintFor`), every key must

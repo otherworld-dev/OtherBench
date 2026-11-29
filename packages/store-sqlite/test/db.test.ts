@@ -103,11 +103,11 @@ describe('isUncPath', () => {
   });
 
   it('does not flag an ordinary drive-letter path', () => {
-    expect(isUncPath('C:\\Users\\adam\\g.db')).toBe(false);
+    expect(isUncPath('C:\\Users\\alex\\g.db')).toBe(false);
   });
 
   it('does not flag a Windows extended-length local path (\\\\?\\C:\\...)', () => {
-    expect(isUncPath('\\\\?\\C:\\Users\\adam\\g.db')).toBe(false);
+    expect(isUncPath('\\\\?\\C:\\Users\\alex\\g.db')).toBe(false);
   });
 
   it('flags an extended-length UNC path (\\\\?\\UNC\\server\\share)', () => {
@@ -115,7 +115,7 @@ describe('isUncPath', () => {
   });
 
   it('does not flag a POSIX absolute path', () => {
-    expect(isUncPath('/home/adam/g.db')).toBe(false);
+    expect(isUncPath('/home/alex/g.db')).toBe(false);
   });
 });
 
@@ -125,7 +125,7 @@ describe('isNetworkResolvedPath', () => {
   });
 
   it('does not flag a realpath on a plain local drive', () => {
-    expect(isNetworkResolvedPath('C:\\Users\\adam\\g.db')).toBe(false);
+    expect(isNetworkResolvedPath('C:\\Users\\alex\\g.db')).toBe(false);
   });
 });
 
@@ -161,7 +161,7 @@ describe('findMountFsType (Linux /proc/mounts parsing, fixture-driven)', () => {
     // this assertion discriminates: if the longest-match logic wrongly fell
     // back to the root mount, this would fail rather than passing by
     // coincidence (both being the same type would let that bug through).
-    expect(findMountFsType(LINUX_MOUNTS_FIXTURE, '/home/adam/project/g.db')).toBe('xfs');
+    expect(findMountFsType(LINUX_MOUNTS_FIXTURE, '/home/alex/project/g.db')).toBe('xfs');
     expect(findMountFsType(LINUX_MOUNTS_FIXTURE, '/mnt/nas/db/g.db')).toBe('nfs4');
     expect(findMountFsType(LINUX_MOUNTS_FIXTURE, '/mnt/smb/x/g.db')).toBe('cifs');
     expect(findMountFsType(LINUX_MOUNTS_FIXTURE, '/mnt/remote/g.db')).toBe('fuse.sshfs');
@@ -193,7 +193,7 @@ describe('assertLocalLinux (fixture-driven Linux network-mount rejection, no pla
 
   it.each([
     ['/etc/g.db', 'ext4 (root)'],
-    ['/home/adam/project/g.db', 'xfs'],
+    ['/home/alex/project/g.db', 'xfs'],
     ['/data/project/g.db', 'btrfs'],
   ])('does not throw for a path under a local %s mount', (dbPath) => {
     expect(() => assertLocalLinux(dbPath, LINUX_MOUNTS_FIXTURE)).not.toThrow();

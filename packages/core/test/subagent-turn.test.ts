@@ -35,7 +35,7 @@ function seeded(): InMemoryStore {
   store.profiles.create(row('p-cheap', 'Cheap', 'mock', 'm-cheap-name'));
   store.profiles.create(row('p-cc', 'Coder', 'cc', 'sonnet'));
   store.locations.create({ id: 'nc', name: 'Nextcloud' });
-  store.locations.setPath({ locationId: 'nc', nodeId: 'node-laptop', path: '/home/adam/nc' });
+  store.locations.setPath({ locationId: 'nc', nodeId: 'node-laptop', path: '/home/alex/nc' });
   store.chats.create({
     id: 'chat-1', title: 'T', profileId: 'p-main', headMessageId: null, pinned: false, archivedAt: null,
     workspace: { kind: 'location', locationId: 'nc', subpath: 'proj' },
@@ -113,12 +113,12 @@ describe('TurnRunner with sub-agents', () => {
     expect(child.tools.map((t) => t.name)).toEqual(['read_file']);
     expect(child.profile.id).toBe('p-main');
     expect(child.profile.systemPrompt!.startsWith('You are Main.\n\n# Working as a sub-agent')).toBe(true);
-    expect(child.profile.systemPrompt).toContain('/home/adam/nc/notes (read-only)');
+    expect(child.profile.systemPrompt).toContain('/home/alex/nc/notes (read-only)');
     expect(child.messages.map((m) => [m.role, m.parts])).toEqual([
       ['system', [{ type: 'text', text: child.profile.systemPrompt }]],
       ['user', [{ type: 'text', text: 'Read the notes.' }]],
     ]);
-    expect(child).toMatchObject({ chatId: 'chat-1', messageId: id, workspaceRoot: '/home/adam/nc/proj', folders: [{ root: '/home/adam/nc/notes', access: 'read' }], subagent: { callId: 'call-1', label: 'Check notes' } });
+    expect(child).toMatchObject({ chatId: 'chat-1', messageId: id, workspaceRoot: '/home/alex/nc/proj', folders: [{ root: '/home/alex/nc/notes', access: 'read' }], subagent: { callId: 'call-1', label: 'Check notes' } });
     expect(child.subagents).toBeUndefined();
     expect(engine.results).toEqual(['Notes are fine.']);
   });

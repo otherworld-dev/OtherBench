@@ -80,7 +80,7 @@
   {
     "type": "system",
     "subtype": "init",
-    "cwd": "C:\\Users\\Adam\\AppData\\Local\\Temp\\otherbench-probe-ws",
+    "cwd": "C:\\Users\\Alex\\AppData\\Local\\Temp\\otherbench-probe-ws",
     "session_id": "f732be1e-2d1d-4fe6-af6e-e76460b39819",
     "tools": [
       "Task",
@@ -414,7 +414,7 @@
     "model": "claude-haiku-4-5-20251001",
     "permissionMode": "default",
     "slash_commands": [
-      "adam-writing-style",
+      "alex-writing-style",
       "claude-setup",
       "commit",
       "convert",
@@ -549,7 +549,7 @@
       "design-revoke",
       "list-agents",
       "team-onboarding",
-      "anthropic-skills:adam-writing-style",
+      "anthropic-skills:alex-writing-style",
       "anthropic-skills:built-in-browser",
       "anthropic-skills:canvas-design",
       "anthropic-skills:chrome-browser",
@@ -601,7 +601,7 @@
       "ui-ux-designer"
     ],
     "skills": [
-      "adam-writing-style",
+      "alex-writing-style",
       "claude-setup",
       "commit",
       "convert",
@@ -699,7 +699,7 @@
       "run",
       "run-skill-generator",
       "plugin-authoring",
-      "anthropic-skills:adam-writing-style",
+      "anthropic-skills:alex-writing-style",
       "anthropic-skills:built-in-browser",
       "anthropic-skills:canvas-design",
       "anthropic-skills:chrome-browser",
@@ -719,51 +719,51 @@
     "plugins": [
       {
         "name": "code-simplifier",
-        "path": "C:\\Users\\Adam\\.claude\\plugins\\cache\\claude-plugins-official\\code-simplifier\\1.0.0",
+        "path": "C:\\Users\\Alex\\.claude\\plugins\\cache\\claude-plugins-official\\code-simplifier\\1.0.0",
         "source": "code-simplifier@claude-plugins-official",
         "version": "1.0.0"
       },
       {
         "name": "context7",
-        "path": "C:\\Users\\Adam\\.claude\\plugins\\cache\\claude-plugins-official\\context7\\ab024cdcfa7c",
+        "path": "C:\\Users\\Alex\\.claude\\plugins\\cache\\claude-plugins-official\\context7\\ab024cdcfa7c",
         "source": "context7@claude-plugins-official"
       },
       {
         "name": "superpowers",
-        "path": "C:\\Users\\Adam\\.claude\\plugins\\cache\\claude-plugins-official\\superpowers\\6.4.1",
+        "path": "C:\\Users\\Alex\\.claude\\plugins\\cache\\claude-plugins-official\\superpowers\\6.4.1",
         "source": "superpowers@claude-plugins-official",
         "version": "6.4.1"
       },
       {
         "name": "feature-dev",
-        "path": "C:\\Users\\Adam\\.claude\\plugins\\cache\\claude-plugins-official\\feature-dev\\ab024cdcfa7c",
+        "path": "C:\\Users\\Alex\\.claude\\plugins\\cache\\claude-plugins-official\\feature-dev\\ab024cdcfa7c",
         "source": "feature-dev@claude-plugins-official"
       },
       {
         "name": "frontend-design",
-        "path": "C:\\Users\\Adam\\.claude\\plugins\\cache\\claude-plugins-official\\frontend-design\\ab024cdcfa7c",
+        "path": "C:\\Users\\Alex\\.claude\\plugins\\cache\\claude-plugins-official\\frontend-design\\ab024cdcfa7c",
         "source": "frontend-design@claude-plugins-official"
       },
       {
         "name": "playwright",
-        "path": "C:\\Users\\Adam\\.claude\\plugins\\cache\\claude-plugins-official\\playwright\\ab024cdcfa7c",
+        "path": "C:\\Users\\Alex\\.claude\\plugins\\cache\\claude-plugins-official\\playwright\\ab024cdcfa7c",
         "source": "playwright@claude-plugins-official"
       },
       {
         "name": "security-guidance",
-        "path": "C:\\Users\\Adam\\.claude\\plugins\\cache\\claude-plugins-official\\security-guidance\\2.0.8",
+        "path": "C:\\Users\\Alex\\.claude\\plugins\\cache\\claude-plugins-official\\security-guidance\\2.0.8",
         "source": "security-guidance@claude-plugins-official",
         "version": "2.0.8"
       },
       {
         "name": "cowork-plugin-management",
-        "path": "C:\\Users\\Adam\\.claude\\plugins\\synced\\cb5dc9c1-cce3-443e-992e-7663a0cd0690_5bc51d94-ddfd-4e87-921a-4f741e2baced\\cowork-plugin-management~g5",
+        "path": "C:\\Users\\Alex\\.claude\\plugins\\synced\\cb5dc9c1-cce3-443e-992e-7663a0cd0690_5bc51d94-ddfd-4e87-921a-4f741e2baced\\cowork-plugin-management~g5",
         "source": "cowork-plugin-management@synced",
         "version": "0.2.2"
       },
       {
         "name": "small-business",
-        "path": "C:\\Users\\Adam\\.claude\\plugins\\synced\\cb5dc9c1-cce3-443e-992e-7663a0cd0690_5bc51d94-ddfd-4e87-921a-4f741e2baced\\small-business~g4",
+        "path": "C:\\Users\\Alex\\.claude\\plugins\\synced\\cb5dc9c1-cce3-443e-992e-7663a0cd0690_5bc51d94-ddfd-4e87-921a-4f741e2baced\\small-business~g4",
         "source": "small-business@synced",
         "version": "1.35.1"
       },
@@ -798,9 +798,9 @@
     "product_feedback_disabled": false,
     "uuid": "713195cf-6910-4ef7-91b8-7abb5c18e264",
     "memory_paths": {
-      "auto": "C:\\Users\\Adam\\.claude\\projects\\C--Users-Adam-AppData-Local-Temp-otherbench-probe-ws\\memory\\"
+      "auto": "C:\\Users\\Alex\\.claude\\projects\\C--Users-Alex-AppData-Local-Temp-otherbench-probe-ws\\memory\\"
     },
-    "scratchpad_path": "C:\\Users\\Adam\\AppData\\Local\\Temp\\claude\\C--Users-Adam-AppData-Local-Temp-otherbench-probe-ws\\f732be1e-2d1d-4fe6-af6e-e76460b39819\\scratchpad",
+    "scratchpad_path": "C:\\Users\\Alex\\AppData\\Local\\Temp\\claude\\C--Users-Alex-AppData-Local-Temp-otherbench-probe-ws\\f732be1e-2d1d-4fe6-af6e-e76460b39819\\scratchpad",
     "messaging_socket_path": "\\\\.\\pipe\\LOCAL\\cc-msg-1d821219a834aef9c1f4fc06326566b3",
     "fast_mode_state": "off",
     "per_turn_effort_active": false,

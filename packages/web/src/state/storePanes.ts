@@ -31,7 +31,7 @@ export function toastIfNoRoom(panes: PaneState, chatId: string | null): void {
 }
 
 /*
- * Code is a whole-window mode (spec 2026-10-20-code-tab-design, "Decisions Adam
+ * Code is a whole-window mode (spec 2026-10-20-code-tab-design, "Decisions
  * made"): Chat mode and Code mode each keep their own tabs and pane layout, and
  * switching swaps them. The store holds the showing mode's as `paneState`, so
  * every pane action and every component reading it works unchanged in either

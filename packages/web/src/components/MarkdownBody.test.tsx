@@ -114,13 +114,13 @@ describe('MarkdownBody without remote images', () => {
 });
 
 describe('MarkdownBody copy sections', () => {
-  const reply = "I've toned it down:\n\n---\n\nHi Toni,\n\nA few things:\n\n1. **One**\n2. Two\n\nThanks, Adam\n";
+  const reply = "I've toned it down:\n\n---\n\nHi Toni,\n\nA few things:\n\n1. **One**\n2. Two\n\nThanks, Alex\n";
 
   it('copies only the text under the rule, as its markdown', async () => {
     const user = userEvent.setup();
     render(<MarkdownBody text={reply} copySections />);
     await user.click(screen.getByRole('button', { name: 'Copy' }));
-    expect(await navigator.clipboard.readText()).toBe('Hi Toni,\n\nA few things:\n\n1. **One**\n2. Two\n\nThanks, Adam');
+    expect(await navigator.clipboard.readText()).toBe('Hi Toni,\n\nA few things:\n\n1. **One**\n2. Two\n\nThanks, Alex');
     expect(screen.getByRole('button', { name: 'Copied' })).toBeInTheDocument();
   });
 

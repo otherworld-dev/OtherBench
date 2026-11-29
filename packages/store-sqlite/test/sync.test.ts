@@ -711,14 +711,14 @@ describe('sync (Task 50)', () => {
     // A adopted the location for B too (Task 44).
     a.store.locations.setPath({ locationId: 'nc', nodeId: 'b', path: 'C:/guess' });
     b.store.locations.create({ id: 'nc', name: 'Nextcloud' });
-    b.store.locations.setPath({ locationId: 'nc', nodeId: 'b', path: 'C:/Users/Adam/Nextcloud' });
+    b.store.locations.setPath({ locationId: 'nc', nodeId: 'b', path: 'C:/Users/Alex/Nextcloud' });
     s.both();
 
     for (const n of [a, b]) {
       const paths = Object.fromEntries(n.store.locations.paths('nc').map((p) => [p.nodeId, p.path]));
       expect(paths['a']).toBe('E:/Nextcloud');
     }
-    expect(b.store.locations.paths('nc').find((p) => p.nodeId === 'b')!.path).toBe('C:/Users/Adam/Nextcloud');
+    expect(b.store.locations.paths('nc').find((p) => p.nodeId === 'b')!.path).toBe('C:/Users/Alex/Nextcloud');
 
     a.store.locations.deletePath('nc', 'a');
     s.both();

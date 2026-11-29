@@ -21,7 +21,7 @@ function seed(over: Partial<FakeSeed> = {}): FakeSeed {
       { id: 20, boardId: 2, title: 'Inbox', order: 0 },
     ],
     cards: [
-      { id: 966, stackId: 12, title: '#966 Terminal', description: 'long body', owner: { uid: 'adam' }, order: 4, duedate: '2026-11-01T00:00:00+00:00', createdAt: 1_760_000_000 },
+      { id: 966, stackId: 12, title: '#966 Terminal', description: 'long body', owner: { uid: 'alex' }, order: 4, duedate: '2026-11-01T00:00:00+00:00', createdAt: 1_760_000_000 },
       { id: 5, stackId: 10, title: 'Plain card' },
       { id: 300, stackId: 20, title: '#300 Elsewhere' },
     ],
@@ -145,7 +145,7 @@ describe('findCard', () => {
       [`${deck}/boards/2/stacks/20/cards/300`]: () => reply(200, { id: 300, title: '#300 Elsewhere', description: 'd' }),
     };
     const f = (async (url: string) => (routes[String(url)] ?? (() => reply(404)))()) as unknown as typeof fetch;
-    const client = httpNextcloudClient({ baseUrl: 'https://nc', user: 'adam', password: 'pw' }, f);
+    const client = httpNextcloudClient({ baseUrl: 'https://nc', user: 'alex', password: 'pw' }, f);
     expect(await findCard(client, 300, 1)).toMatchObject({ id: 300, boardId: 2, boardTitle: 'Other', title: 'Elsewhere' });
   });
 
@@ -163,7 +163,7 @@ describe('findCard', () => {
       [`${deck}/boards/2/stacks/20/cards/300`]: () => reply(200, { id: 300, title: '#300 Elsewhere', description: 'd' }),
     };
     const f = (async (url: string) => (routes[String(url)] ?? (() => reply(404)))()) as unknown as typeof fetch;
-    const client = httpNextcloudClient({ baseUrl: 'https://nc', user: 'adam', password: 'pw' }, f);
+    const client = httpNextcloudClient({ baseUrl: 'https://nc', user: 'alex', password: 'pw' }, f);
     expect(await findCard(client, 300, 1)).toMatchObject({ id: 300, boardId: 2, boardTitle: 'Other' });
     expect(await findCard(client, 300)).toMatchObject({ id: 300, boardId: 2 });
     await rejectsWith(findCard(client, 999, 1), 'nextcloud-not-found');
@@ -197,7 +197,7 @@ describe('updateCard', () => {
     await updateCard(c, 966, { description: 'changed' }, 1);
     const put = c.bodies.find((b) => b.call === 'deckPutCard 1 12 966')!.body as RawCardPut;
     expect(put).toEqual({
-      title: '#966 Terminal', type: 'plain', owner: 'adam', description: 'changed', order: 4,
+      title: '#966 Terminal', type: 'plain', owner: 'alex', description: 'changed', order: 4,
       duedate: '2026-11-01T00:00:00+00:00', done: null, archived: false,
     });
   });

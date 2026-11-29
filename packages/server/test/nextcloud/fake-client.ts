@@ -68,8 +68,8 @@ export class FakeNextcloudClient implements NextcloudClient {
 
   constructor(seed: FakeSeed = {}) {
     this.baseUrl = seed.baseUrl ?? 'https://nc.example';
-    this.user = seed.user ?? 'adam';
-    this.displayName = seed.displayName ?? 'Adam';
+    this.user = seed.user ?? 'alex';
+    this.displayName = seed.displayName ?? 'Alex';
     this.apps = { deck: true, collectives: true, bookmarks: true, ...seed.apps };
     this.data = {
       boards: clone(seed.boards ?? []),

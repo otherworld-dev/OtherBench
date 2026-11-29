@@ -59,7 +59,7 @@ test('the Deck, Wiki and Links tabs work against a Nextcloud set up in Settings'
   await page.getByRole('tab', { name: 'Nextcloud' }).click();
   const settings = page.getByTestId('nextcloud-panel');
   await settings.getByLabel('Server URL').fill(NEXTCLOUD_URL);
-  await settings.getByLabel('User name').fill('adam');
+  await settings.getByLabel('User name').fill('alex');
   await settings.getByLabel('App password').fill(PASSWORD);
   await settings.getByRole('button', { name: 'Save' }).click();
   await expect(settings.getByText('Saved.')).toBeVisible();

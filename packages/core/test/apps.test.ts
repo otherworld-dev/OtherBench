@@ -12,7 +12,7 @@ describe('githubRepoFromRemote', () => {
     ['git@github.com:otherworld-dev/OtherBench.git', 'otherworld-dev/OtherBench'],
     ['ssh://git@github.com/a/b', 'a/b'],
     ['https://GitHub.com/a/b/', 'a/b'],
-    ['https://git.ineedroot.com/adam/OtherBench.git', null],
+    ['https://git.example.com/alex/OtherBench.git', null],
     ['https://github.com/a', null],
   ])('%s -> %s', (url, expected) => {
     expect(githubRepoFromRemote(url)).toBe(expected);
@@ -21,7 +21,7 @@ describe('githubRepoFromRemote', () => {
 
 describe('githubRepoFromRemotes', () => {
   it('prefers github, then origin, then the first on GitHub', () => {
-    expect(githubRepoFromRemotes([{ name: 'origin', url: 'https://git.ineedroot.com/adam/X.git' }, { name: 'github', url: 'git@github.com:o/X.git' }])).toBe('o/X');
+    expect(githubRepoFromRemotes([{ name: 'origin', url: 'https://git.example.com/alex/X.git' }, { name: 'github', url: 'git@github.com:o/X.git' }])).toBe('o/X');
     expect(githubRepoFromRemotes([{ name: 'other', url: 'git@github.com:p/Y.git' }, { name: 'origin', url: 'git@github.com:o/X.git' }])).toBe('o/X');
     expect(githubRepoFromRemotes([{ name: 'a', url: 'https://example.com/x/y' }, { name: 'b', url: 'git@github.com:p/Y.git' }])).toBe('p/Y');
     expect(githubRepoFromRemotes([{ name: 'origin', url: 'https://example.com/x/y' }])).toBeNull();

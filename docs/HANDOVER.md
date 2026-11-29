@@ -65,7 +65,7 @@ setup have their own pages (see Where to look).
   [Updates](features/updates.md)). Authenticode signing (Deck d778) is
   wired into the `release` job but waits on a certificate: it stays off,
   and builds publish unsigned so SmartScreen still warns on a first
-  install, until Adam sets up Azure Artifact Signing and adds its secrets
+  install, until the maintainer sets up Azure Artifact Signing and adds its secrets
   (see [Code signing](features/code-signing.md)). Still not built: the
   Explorer verbs (*Open folder in OtherBench*, *Send to OtherBench*) and
   Linux packages (the bundle targets only `nsis`). Task 40's Node SEA
@@ -280,7 +280,7 @@ checks both over real TLS, and that a forged synced row is refused).
 
 **A paired machine can read the Inspector's tool state of a chat that runs
 here, and only take things away.** So that the Inspector shows the tools a
-chat actually uses (Adam's call, 2026-11-07), `forwardedApi` mounts
+chat actually uses (the maintainer's call, 2026-11-07), `forwardedApi` mounts
 `chatToolStateRoutes` (`routes/tools.ts`): for a chat that runs here, its
 grants (chat-scoped plus the "always" grants its profile matches), its audit
 trail and this machine's MCP server health (names, transport, status, tool
@@ -807,7 +807,7 @@ this on startup.
   (`McpSignIn.tsx`). `/api/events` isn't on the peer listener, so none of
   these three events reaches a paired machine as it is. Instead, for a chat
   that runs on another machine, the Inspector's Tool grants, MCP servers and
-  Audit trail show that machine's (Adam's call, 2026-11-07): the
+  Audit trail show that machine's (the maintainer's call, 2026-11-07): the
   chat-scoped routes are forwarded there over the peer listener, and that
   machine announces `tool-state` (section and chat id only) on
   `/peer/events`, which arrives as `peer-tool-state` (see *v2: machines and

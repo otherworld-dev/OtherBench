@@ -36,7 +36,7 @@ const chat = (id: string, appId: string | null): Chat => ({
   projectId: null, appId, memoryCursor: null, memoryExcluded: false, sortOrder: 0, createdAt: 1, updatedAt: 1,
 });
 const summary = (n: number, title: string, over: Partial<IssueSummary> = {}): IssueSummary => ({
-  number: n, title, state: 'open', author: 'adam', labels: [], comments: 0, createdAt: `2026-10-${String(n % 28 + 1).padStart(2, '0')}T10:00:00Z`, updatedAt: '2026-10-20T10:00:00Z',
+  number: n, title, state: 'open', author: 'alex', labels: [], comments: 0, createdAt: `2026-10-${String(n % 28 + 1).padStart(2, '0')}T10:00:00Z`, updatedAt: '2026-10-20T10:00:00Z',
   url: `https://github.com/otherworld-dev/OtherBench/issues/${n}`, ...over,
 });
 const detail = (over: Partial<IssueDetail> = {}): IssueDetail => ({

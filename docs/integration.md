@@ -82,7 +82,7 @@ How computer use (Deck #927) meets the other features here. Its own rulings
 (once-only terminals, shells, shell surfaces, admin tools, script hosts,
 installers and non-ASCII paths; off after any channel fault until restart;
 the toolset model list; the 20-attachment cap) are as it built them, but for
-one change Adam asked for on 2026-10-14: browsers and IDEs, terminals inside
+one change the maintainer asked for on 2026-10-14: browsers and IDEs, terminals inside
 IDEs included, may have "this chat" and "always" grants, still pinned to the
 exact program path, with a card that says what such a grant lets the model
 do (see *Computer use*).
@@ -135,7 +135,7 @@ do (see *Computer use*).
   grants (`host` and `app`) and separate stops (the viewer's close and the
   banner's Stop).
 
-## Confirmed by Adam (2026-10-14)
+## Confirmed by the maintainer (2026-10-14)
 
 No code change; recorded so they aren't asked again.
 

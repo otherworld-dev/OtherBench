@@ -73,9 +73,9 @@ describe('GET /api/memory/global', () => {
 describe('PUT /api/memory/global/about', () => {
   it('saves About you, leaving the note alone', async () => {
     container.store.globalMemory.saveNote(NOTE, 'summariser', 'c', 1);
-    const res = await send('PUT', '/api/memory/global/about', { about: 'I am Adam.\nBritish English.' });
+    const res = await send('PUT', '/api/memory/global/about', { about: 'I am Alex.\nBritish English.' });
     expect(res.status).toBe(200);
-    expect((await json<{ memory: Record<string, unknown> }>(res)).memory).toMatchObject({ about: 'I am Adam.\nBritish English.', note: NOTE, noteUpdatedBy: 'summariser' });
+    expect((await json<{ memory: Record<string, unknown> }>(res)).memory).toMatchObject({ about: 'I am Alex.\nBritish English.', note: NOTE, noteUpdatedBy: 'summariser' });
   });
 
   it.each([

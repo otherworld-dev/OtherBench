@@ -184,6 +184,6 @@ describe('publishing a job branch', () => {
   });
 
   it('never lets a URL with credentials into a note', () => {
-    expect(scrubCredentials("fatal: unable to access 'https://adam:ghp_secret@github.com/x/y.git/': 403")).toBe("fatal: unable to access 'https://***@github.com/x/y.git/': 403");
+    expect(scrubCredentials("fatal: unable to access 'https://alex:ghp_secret@github.com/x/y.git/': 403")).toBe("fatal: unable to access 'https://***@github.com/x/y.git/': 403");
   });
 });

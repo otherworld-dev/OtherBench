@@ -10,7 +10,7 @@ import { ExecutableMissingError, runProcess, type RunResult } from './process.js
 
 /**
  * The Code tab's GitHub issues service (spec 2026-10-20-code-tab-design, Goal 3
- * and "Decisions Adam made" on gh): the machine's own `gh`, signed in by the
+ * and "Decisions made" on gh): the machine's own `gh`, signed in by the
  * user. OtherBench stores no GitHub token, so there is nothing here to leak and
  * nothing to rotate.
  *

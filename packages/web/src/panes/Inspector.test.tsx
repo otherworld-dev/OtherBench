@@ -445,7 +445,7 @@ describe('Inspector also active elsewhere', () => {
 
   it("says when the other machine has a reply running in another chat in this chat's folder", () => {
     const workspace = { kind: 'location' as const, locationId: 'nc', subpath: 'Testing' };
-    const chat = makeChat({ workspace, workspaceRoot: 'C:\\Users\\Adam\\Nextcloud\\Testing' });
+    const chat = makeChat({ workspace, workspaceRoot: 'C:\\Users\\Alex\\Nextcloud\\Testing' });
     useOtherBenchStore.setState({
       chats: [chat, makeChat({ id: 'chat-pc', title: 'Refactor', workspace })],
       machines: {

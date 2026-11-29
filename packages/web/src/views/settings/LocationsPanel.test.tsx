@@ -24,7 +24,7 @@ const nextcloud: LocationView = {
   name: 'Nextcloud',
   paths: [
     { locationId: 'nc', nodeId: 'node-pc', path: 'E:\\Nextcloud' },
-    { locationId: 'nc', nodeId: 'node-laptop-1234', path: 'C:\\Users\\Adam\\Nextcloud' },
+    { locationId: 'nc', nodeId: 'node-laptop-1234', path: 'C:\\Users\\Alex\\Nextcloud' },
   ],
 };
 const git: LocationView = { id: 'git', name: 'Git', paths: [{ locationId: 'git', nodeId: 'node-laptop-1234', path: 'C:\\Git' }] };
@@ -50,7 +50,7 @@ describe('LocationsPanel', () => {
     expect(screen.getByText(LOCATIONS_HELP)).toBeInTheDocument();
     expect(within(nc).getByText('E:\\Nextcloud')).toBeInTheDocument();
     expect(within(nc).getByText(/Another machine \(node-lap\)/)).toBeInTheDocument();
-    expect(within(nc).getByText('C:\\Users\\Adam\\Nextcloud')).toBeInTheDocument();
+    expect(within(nc).getByText('C:\\Users\\Alex\\Nextcloud')).toBeInTheDocument();
     const g = screen.getByTestId('location-git');
     expect(within(g).getByText('not set here')).toBeInTheDocument();
     expect(within(g).getByRole('button', { name: 'Set' })).toBeInTheDocument();

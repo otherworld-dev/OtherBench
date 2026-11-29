@@ -6,10 +6,10 @@ const PC = 'node-pc';
 const LAPTOP = 'node-laptop';
 const paths: LocationPath[] = [
   { locationId: 'nextcloud', nodeId: PC, path: 'E:\\Nextcloud' },
-  { locationId: 'nextcloud', nodeId: LAPTOP, path: 'C:\\Users\\Adam\\Nextcloud' },
+  { locationId: 'nextcloud', nodeId: LAPTOP, path: 'C:\\Users\\Alex\\Nextcloud' },
   { locationId: 'phd', nodeId: PC, path: 'E:\\Nextcloud\\phd' },
   { locationId: 'git', nodeId: PC, path: 'E:\\Git' },
-  { locationId: 'home', nodeId: LAPTOP, path: '/home/adam' },
+  { locationId: 'home', nodeId: LAPTOP, path: '/home/alex' },
 ];
 const all = (): boolean => true;
 const none = (): boolean => false;
@@ -28,9 +28,9 @@ describe('classifyPath', () => {
   });
 
   it("only uses this machine's own location paths, and is case-sensitive for POSIX paths", () => {
-    expect(classifyPath('C:\\Users\\Adam\\Nextcloud\\x', PC, paths)).toEqual({ kind: 'machine', nodeId: PC, root: 'C:\\Users\\Adam\\Nextcloud\\x' });
-    expect(classifyPath('/home/adam/src', LAPTOP, paths)).toEqual({ kind: 'location', locationId: 'home', subpath: 'src' });
-    expect(classifyPath('/home/Adam/src', LAPTOP, paths)).toEqual({ kind: 'machine', nodeId: LAPTOP, root: '/home/Adam/src' });
+    expect(classifyPath('C:\\Users\\Alex\\Nextcloud\\x', PC, paths)).toEqual({ kind: 'machine', nodeId: PC, root: 'C:\\Users\\Alex\\Nextcloud\\x' });
+    expect(classifyPath('/home/alex/src', LAPTOP, paths)).toEqual({ kind: 'location', locationId: 'home', subpath: 'src' });
+    expect(classifyPath('/home/Alex/src', LAPTOP, paths)).toEqual({ kind: 'machine', nodeId: LAPTOP, root: '/home/Alex/src' });
   });
 });
 
@@ -39,7 +39,7 @@ describe('resolveWorkspace', () => {
     expect(resolveWorkspace(null, PC, paths, all)).toEqual({ status: 'none' });
     const ws = { kind: 'location' as const, locationId: 'nextcloud', subpath: 'phd/notes' };
     expect(resolveWorkspace(ws, PC, paths, all)).toEqual({ status: 'ok', root: 'E:\\Nextcloud\\phd\\notes' });
-    expect(resolveWorkspace(ws, LAPTOP, paths, all)).toEqual({ status: 'ok', root: 'C:\\Users\\Adam\\Nextcloud\\phd\\notes' });
+    expect(resolveWorkspace(ws, LAPTOP, paths, all)).toEqual({ status: 'ok', root: 'C:\\Users\\Alex\\Nextcloud\\phd\\notes' });
     expect(resolveWorkspace({ kind: 'machine', nodeId: PC, root: 'E:\\x' }, PC, paths, all)).toEqual({ status: 'ok', root: 'E:\\x' });
   });
 
@@ -63,8 +63,8 @@ describe('resolveWorkspace', () => {
 describe('path helpers', () => {
   it("joins with the root's own separator, and splits by whole segments", () => {
     expect(joinSubpath('E:\\Nextcloud\\', 'a/b')).toBe('E:\\Nextcloud\\a\\b');
-    expect(joinSubpath('/home/adam', 'a/b')).toBe('/home/adam/a/b');
-    expect(joinSubpath('/home/adam', '')).toBe('/home/adam');
+    expect(joinSubpath('/home/alex', 'a/b')).toBe('/home/alex/a/b');
+    expect(joinSubpath('/home/alex', '')).toBe('/home/alex');
     expect(relativeSegments('E:\\Git', 'E:\\Git')).toEqual([]);
     expect(relativeSegments('E:\\Git', 'E:\\Gitlab')).toBeNull();
   });
@@ -72,11 +72,11 @@ describe('path helpers', () => {
 
 describe('inferLocationMapping', () => {
   it('roots the location at the first of the trailing folder names both paths share', () => {
-    expect(inferLocationMapping('E:\\Nextcloud\\phd', 'C:\\Users\\Adam\\Nextcloud\\phd')).toEqual({
-      fromRoot: 'E:\\Nextcloud', toRoot: 'C:\\Users\\Adam\\Nextcloud', tail: ['phd'], name: 'Nextcloud',
+    expect(inferLocationMapping('E:\\Nextcloud\\phd', 'C:\\Users\\Alex\\Nextcloud\\phd')).toEqual({
+      fromRoot: 'E:\\Nextcloud', toRoot: 'C:\\Users\\Alex\\Nextcloud', tail: ['phd'], name: 'Nextcloud',
     });
-    expect(inferLocationMapping('E:\\Nextcloud\\Work\\Notes', 'C:\\Users\\Adam\\nextcloud\\work\\notes')).toMatchObject({
-      fromRoot: 'E:\\Nextcloud', toRoot: 'C:\\Users\\Adam\\nextcloud', tail: ['Work', 'Notes'],
+    expect(inferLocationMapping('E:\\Nextcloud\\Work\\Notes', 'C:\\Users\\Alex\\nextcloud\\work\\notes')).toMatchObject({
+      fromRoot: 'E:\\Nextcloud', toRoot: 'C:\\Users\\Alex\\nextcloud', tail: ['Work', 'Notes'],
     });
   });
 
@@ -86,12 +86,12 @@ describe('inferLocationMapping', () => {
 
   it('the whole path in common: the same layout on both machines, never rooted at a drive', () => {
     expect(inferLocationMapping('E:\\Git\\OtherBench', 'E:\\Git\\OtherBench')).toEqual({ fromRoot: 'E:\\Git', toRoot: 'E:\\Git', tail: ['OtherBench'], name: 'Git' });
-    expect(inferLocationMapping('/notes', '/home/adam/notes')).toEqual({ fromRoot: '/notes', toRoot: '/home/adam/notes', tail: [], name: 'notes' });
+    expect(inferLocationMapping('/notes', '/home/alex/notes')).toEqual({ fromRoot: '/notes', toRoot: '/home/alex/notes', tail: [], name: 'notes' });
   });
 
   it('Windows to Linux', () => {
-    expect(inferLocationMapping('E:\\Nextcloud\\phd', '/home/adam/Nextcloud/phd')).toEqual({
-      fromRoot: 'E:\\Nextcloud', toRoot: '/home/adam/Nextcloud', tail: ['phd'], name: 'Nextcloud',
+    expect(inferLocationMapping('E:\\Nextcloud\\phd', '/home/alex/Nextcloud/phd')).toEqual({
+      fromRoot: 'E:\\Nextcloud', toRoot: '/home/alex/Nextcloud', tail: ['phd'], name: 'Nextcloud',
     });
   });
 });
@@ -111,7 +111,7 @@ describe('extra folders', () => {
   const nc = (subpath: string): ExtraFolder['workspace'] => ({ kind: 'location', locationId: 'nc', subpath });
   const paths: LocationPath[] = [
     { locationId: 'nc', nodeId: 'pc', path: 'E:\\Nextcloud' },
-    { locationId: 'nc', nodeId: 'laptop', path: 'C:\\Users\\Adam\\Nextcloud' },
+    { locationId: 'nc', nodeId: 'laptop', path: 'C:\\Users\\Alex\\Nextcloud' },
   ];
 
   it('tells the same place by location and subfolder, or by machine and path (any case on Windows)', () => {
@@ -140,7 +140,7 @@ describe('extra folders', () => {
       { workspace: { kind: 'machine', nodeId: 'pc', root: 'E:\\Scratch' }, access: 'readwrite' },
       { workspace: { kind: 'location', locationId: 'gone', subpath: '' }, access: 'read' },
     ];
-    expect(resolveFolders(folders, 'laptop', paths, () => true, 'C:\\Users\\Adam\\Nextcloud\\project')).toEqual([{ root: 'C:\\Users\\Adam\\Nextcloud\\refs', access: 'read' }]);
+    expect(resolveFolders(folders, 'laptop', paths, () => true, 'C:\\Users\\Alex\\Nextcloud\\project')).toEqual([{ root: 'C:\\Users\\Alex\\Nextcloud\\refs', access: 'read' }]);
     expect(resolveFolders(folders, 'pc', paths, (p) => p !== 'E:\\Nextcloud\\refs', null)).toEqual([
       { root: 'E:\\Nextcloud\\project', access: 'readwrite' },
       { root: 'E:\\Scratch', access: 'readwrite' },

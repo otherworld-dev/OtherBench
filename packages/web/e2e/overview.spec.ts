@@ -21,7 +21,7 @@ test('a replied chat is listed and ticked off, and a due Deck card opens the Dec
   expect(profile.ok()).toBeTruthy();
 
   // Nextcloud set up through the API, then an app on its board.
-  const saved = await request.put(`${BASE_URL}/api/nextcloud`, { data: { baseUrl: NEXTCLOUD_URL, user: 'adam', password: 'e2e-app-password' } });
+  const saved = await request.put(`${BASE_URL}/api/nextcloud`, { data: { baseUrl: NEXTCLOUD_URL, user: 'alex', password: 'e2e-app-password' } });
   expect(saved.ok()).toBeTruthy();
   const appName = `Overview App ${suffix}`;
   const created = await request.post(`${BASE_URL}/api/apps`, {

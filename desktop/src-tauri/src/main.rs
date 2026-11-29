@@ -210,7 +210,7 @@ async fn update_status(updates: tauri::State<'_, Arc<update::Updates>>) -> Resul
     Ok(updates.status())
 }
 
-/// `retry`: Adam pressed Check now, so a build held back after failing is tried again now as well.
+/// `retry`: the user pressed Check now, so a build held back after failing is tried again now as well.
 #[tauri::command]
 async fn update_check_now(updates: tauri::State<'_, Arc<update::Updates>>, retry: Option<bool>) -> Result<(), String> {
     updates.check_now(retry.unwrap_or(false));
@@ -230,7 +230,7 @@ async fn update_install_now(updates: tauri::State<'_, Arc<update::Updates>>) -> 
     Ok(())
 }
 
-/// Input in an app window, and whether a composer holds unsent text: the updater installs only once Adam is away.
+/// Input in an app window, and whether a composer holds unsent text: the updater installs only once the user is away.
 #[tauri::command]
 async fn update_activity(window: tauri::WebviewWindow, updates: tauri::State<'_, Arc<update::Updates>>, unsent: bool) -> Result<(), String> {
     updates.activity(window.label(), unsent);

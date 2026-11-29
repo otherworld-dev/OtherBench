@@ -43,7 +43,7 @@ import {
 import { isWellFormedText } from '../src/domain/card-text.js';
 
 const EXCEL = 'C:\\Program Files\\Microsoft Office\\root\\Office16\\EXCEL.EXE';
-const DOWNLOADED_EXCEL = 'C:\\Users\\Adam\\Downloads\\EXCEL.EXE';
+const DOWNLOADED_EXCEL = 'C:\\Users\\Alex\\Downloads\\EXCEL.EXE';
 const NOTEPAD = 'C:\\Windows\\System32\\notepad.exe';
 
 /** A fully populated, signed, fixed-disk Notepad: the one kind of target that is ordinary. */
@@ -1182,7 +1182,7 @@ describe("words that are not OtherBench's own, on their way to a person or a mod
   });
 });
 
-describe("browsers and IDEs may have lasting grants (Adam's ruling, 2026-10-14)", () => {
+describe("browsers and IDEs may have lasting grants (the maintainer's ruling, 2026-10-14)", () => {
   const CHROME = 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe';
   const EDGE = 'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe';
   const BRAVE = 'C:\\Program Files\\BraveSoftware\\Brave-Browser\\Application\\brave.exe';

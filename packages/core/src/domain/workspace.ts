@@ -137,8 +137,8 @@ function prefixPath(p: string, count: number): string {
  * The location a folder on another machine (`from`) and the same folder here
  * (`to`) imply (v2 plan, Task 44): the longest run of trailing folder names
  * they share, rooted at its first name. `E:\Nextcloud\phd` and
- * `C:\Users\Adam\Nextcloud\phd` give `E:\Nextcloud` and
- * `C:\Users\Adam\Nextcloud`. Names compare ignoring case when either path is
+ * `C:\Users\Alex\Nextcloud\phd` give `E:\Nextcloud` and
+ * `C:\Users\Alex\Nextcloud`. Names compare ignoring case when either path is
  * a Windows one. Null when even the last names differ.
  */
 export function inferLocationMapping(from: string, to: string): InferredMapping | null {

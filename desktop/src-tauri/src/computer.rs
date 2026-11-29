@@ -4,7 +4,7 @@
 //!
 //! It ships switched OFF: `computer.hello` reports `available: false` unless
 //! the Windows driver is built in (it is, on Windows) AND the shell was
-//! started with OTHERBENCH_COMPUTER_USE=1, which only Adam sets, for his live
+//! started with OTHERBENCH_COMPUTER_USE=1, which only the maintainer sets, for a live
 //! check. With the switch off the shell has no driver at all (`Shell::new`
 //! gets `None`), so no input, capture or window call can be reached.
 //!

@@ -28,7 +28,7 @@ const raw = (n: number, createdAt: string) => ({
   number: n,
   title: `t${n}`,
   state: 'OPEN',
-  author: { login: 'adam' },
+  author: { login: 'alex' },
   labels: [{ name: 'bug' }, { name: 'ui' }],
   comments: [{ author: { login: 'x' }, body: 'hi', createdAt }],
   createdAt,
@@ -41,7 +41,7 @@ describe('githubService', () => {
     const f = fake(ok(JSON.stringify([raw(1, '2026-01-01T00:00:00Z'), raw(2, '2026-02-01T00:00:00Z')])));
     const out = await githubService(f.run).list('o/r', 'open');
     expect(out.map((i) => i.number)).toEqual([2, 1]);
-    expect(out[0]).toMatchObject({ author: 'adam', labels: ['bug', 'ui'], comments: 1, state: 'open' });
+    expect(out[0]).toMatchObject({ author: 'alex', labels: ['bug', 'ui'], comments: 1, state: 'open' });
     expect(f.calls[0]!.args.slice(0, 6)).toEqual(['issue', 'list', '--repo', 'o/r', '--state', 'open']);
     expect(f.calls[0]!.args).toContain('--limit');
   });
@@ -211,8 +211,8 @@ describe('githubService inbox and login', () => {
   });
 
   it('login runs gh api user and trims the output', async () => {
-    const f = fake(ok('adam\n'));
-    expect(await githubService(f.run).login()).toBe('adam');
+    const f = fake(ok('alex\n'));
+    expect(await githubService(f.run).login()).toBe('alex');
     expect(f.calls[0]!.args).toEqual(['api', 'user', '--jq', '.login']);
   });
 

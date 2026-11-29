@@ -94,7 +94,7 @@ pub enum Decision {
     Install,
     /// Not yet: what it's waiting for, in words for Settings.
     Wait(Vec<String>),
-    /// It has waited a day: ask Adam instead of waiting on.
+    /// It has waited a day: ask the user instead of waiting on.
     Ask(Vec<String>),
 }
 
@@ -539,7 +539,7 @@ impl Updates {
         std::thread::spawn(move || me.run());
     }
 
-    /// Checks now instead of at the next 4-hourly check. `retry`: Adam asked
+    /// Checks now instead of at the next 4-hourly check. `retry`: the user asked
     /// (Check now in Settings), so a build held back by its failures is tried
     /// again now too; an automatic hint leaves it waiting.
     pub fn check_now(&self, retry: bool) {

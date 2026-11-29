@@ -398,9 +398,9 @@ describe('syncing two machines over the peer listener', () => {
     await pairNodes(pc, laptop);
     await pc.syncer.pullFrom('node-Laptop');
 
-    pc.service.rename('node-Laptop', { name: "Adam's laptop" });
+    pc.service.rename('node-Laptop', { name: "Alex's laptop" });
     await pc.syncer.pullFrom('node-Laptop');
-    expect(pc.store.peers.get('node-Laptop')!.name).toBe("Adam's laptop");
+    expect(pc.store.peers.get('node-Laptop')!.name).toBe("Alex's laptop");
 
     laptop.store.nodes.rename('Gigabyte');
     await pc.syncer.pullFrom('node-Laptop');

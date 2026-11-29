@@ -565,12 +565,12 @@ describe('workspaceRoot validation', () => {
   });
 
   it.skipIf(process.platform !== 'win32')(
-    'rejects a Git-Bash-mangled Windows path ("/c/Users/Adam/project") with an actionable message, on a Windows server',
+    'rejects a Git-Bash-mangled Windows path ("/c/Users/Alex/project") with an actionable message, on a Windows server',
     async () => {
       const res = await app().request('/api/chats', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ profileId: 'profile-1', workspaceRoot: '/c/Users/Adam/project' }),
+        body: JSON.stringify({ profileId: 'profile-1', workspaceRoot: '/c/Users/Alex/project' }),
       });
       expect(res.status).toBe(400);
       const body = await json(res);

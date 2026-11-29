@@ -83,7 +83,7 @@ async function createNextcloud(): Promise<string> {
 describe('/api/locations', () => {
   it("creates a location with this machine's path, lists every machine's paths, and renames it", async () => {
     const id = await createNextcloud();
-    store.locations.setPath({ locationId: id, nodeId: 'node-laptop', path: 'C:\\Users\\Adam\\Nextcloud' });
+    store.locations.setPath({ locationId: id, nodeId: 'node-laptop', path: 'C:\\Users\\Alex\\Nextcloud' });
 
     const list = await json<unknown[]>(await send('GET', '/api/locations'));
     expect(list).toEqual([
@@ -92,7 +92,7 @@ describe('/api/locations', () => {
         name: 'Nextcloud',
         paths: expect.arrayContaining([
           { locationId: id, nodeId: 'node-pc', path: nextcloud },
-          { locationId: id, nodeId: 'node-laptop', path: 'C:\\Users\\Adam\\Nextcloud' },
+          { locationId: id, nodeId: 'node-laptop', path: 'C:\\Users\\Alex\\Nextcloud' },
         ]),
       },
     ]);
@@ -234,17 +234,17 @@ describe('chat folders', () => {
 
   it("another machine's folder, or a location with no path here, shows as unresolved with no folder", async () => {
     store.locations.create({ id: 'git', name: 'Git' });
-    store.locations.setPath({ locationId: 'git', nodeId: 'node-laptop', path: '/home/adam/git' });
-    store.chats.create({ id: 'remote', title: 'T', profileId: 'profile-1', headMessageId: null, workspace: { kind: 'machine', nodeId: 'node-laptop', root: '/home/adam/x' }, pinned: false, archivedAt: null });
+    store.locations.setPath({ locationId: 'git', nodeId: 'node-laptop', path: '/home/alex/git' });
+    store.chats.create({ id: 'remote', title: 'T', profileId: 'profile-1', headMessageId: null, workspace: { kind: 'machine', nodeId: 'node-laptop', root: '/home/alex/x' }, pinned: false, archivedAt: null });
     store.chats.create({ id: 'nopath', title: 'T', profileId: 'profile-1', headMessageId: null, workspace: { kind: 'location', locationId: 'git', subpath: 'otherbench' }, pinned: false, archivedAt: null });
 
     expect(await json(await send('GET', '/api/chats/remote'))).toMatchObject({
       workspaceRoot: null,
-      workspaceStatus: { status: 'unresolved', reason: 'other-machine', hint: { nodeId: 'node-laptop', path: '/home/adam/x' } },
+      workspaceStatus: { status: 'unresolved', reason: 'other-machine', hint: { nodeId: 'node-laptop', path: '/home/alex/x' } },
     });
     expect(await json(await send('GET', '/api/chats/nopath'))).toMatchObject({
       workspaceRoot: null,
-      workspaceStatus: { status: 'unresolved', reason: 'no-location-path', hint: { nodeId: 'node-laptop', path: '/home/adam/git/otherbench' } },
+      workspaceStatus: { status: 'unresolved', reason: 'no-location-path', hint: { nodeId: 'node-laptop', path: '/home/alex/git/otherbench' } },
     });
   });
 

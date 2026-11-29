@@ -3,7 +3,7 @@
 //! NOTHING in this file may run in a test or an unattended session: it reads
 //! the real screen, moves the real mouse and presses real keys. It is only
 //! reached through desktop.rs, which only exists when the shell was started
-//! with OTHERBENCH_COMPUTER_USE=1 for Adam's live check. No test calls it.
+//! with OTHERBENCH_COMPUTER_USE=1 for the maintainer's live check. No test calls it.
 //!
 //! Facts are found conservatively: when one can't be established it is left
 //! out or the target is refused, `shellView` is true when unsure, and a
