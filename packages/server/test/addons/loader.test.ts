@@ -1,6 +1,7 @@
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AddonHost, AddonManifest } from '@otherbench/addon-api';
 import { disposeAddons, loadAddons } from '../../src/addons/loader.js';
@@ -25,6 +26,15 @@ function addon(id: string, manifest: Partial<AddonManifest> | string = {}, main 
   writeFileSync(join(folder, 'addon.json'), json);
   writeFileSync(join(folder, 'main.mjs'), main);
   return folder;
+}
+
+/**
+ * Loads an add-on's main into the module cache before the loader does. The loader's time limit covers loading main
+ * as well as activate, and a test that means to time activate alone would otherwise fail when a busy machine takes
+ * longer than the limit to load the file, as a load failure that never reaches activate or dispose.
+ */
+async function loadedAhead(folder: string): Promise<void> {
+  await import(/* @vite-ignore */ pathToFileURL(join(folder, 'main.mjs')).href);
 }
 
 function fakeHost(manifest: AddonManifest, folder: string): AddonHost {
@@ -108,20 +118,21 @@ describe('loadAddons', () => {
   });
 
   it('fails an add-on whose activate never finishes', async () => {
-    addon('stuck', {}, 'export function activate() { return new Promise(() => {}); }');
+    await loadedAhead(addon('stuck', {}, 'export function activate() { return new Promise(() => {}); }'));
     const [loaded] = await loadAddons({ addonsDir, makeHost: fakeHost, activateTimeoutMs: 50 });
-    expect(loaded).toMatchObject({ status: 'failed', error: expect.stringMatching(/didn't finish/) });
+    expect(loaded).toMatchObject({ status: 'failed', error: expect.stringMatching(/its activate didn't finish/) });
   });
 
   it.each([
-    ['times out', 'return new Promise(() => {});'],
-    ['throws', 'throw new Error("boom");'],
-  ])('stops an add-on whose activate %s: dispose is called and its host refuses any further use', async (_what, body) => {
-    addon('stuck', {}, `export function activate(host) { globalThis.__kept = () => host.id; ${body} } export function dispose() { globalThis.__disposed?.(); }`);
+    // Only timing out needs a short limit; a throw fails at once, so it takes the loader's own and can't run late.
+    ['times out', 'return new Promise(() => {});', 50],
+    ['throws', 'throw new Error("boom");', undefined],
+  ])('stops an add-on whose activate %s: dispose is called and its host refuses any further use', async (_what, body, activateTimeoutMs) => {
+    await loadedAhead(addon('stuck', {}, `export function activate(host) { globalThis.__kept = () => host.id; ${body} } export function dispose() { globalThis.__disposed?.(); }`));
     const disposed = vi.fn();
     (globalThis as { __disposed?: unknown }).__disposed = disposed;
-    const [loaded] = await loadAddons({ addonsDir, makeHost: fakeHost, activateTimeoutMs: 50 });
-    expect(loaded).toMatchObject({ status: 'failed' });
+    const [loaded] = await loadAddons({ addonsDir, makeHost: fakeHost, ...(activateTimeoutMs ? { activateTimeoutMs } : {}) });
+    expect(loaded).toMatchObject({ status: 'failed', error: expect.stringMatching(/failed to start/) });
     expect(disposed).toHaveBeenCalledTimes(1);
     expect(() => (globalThis as unknown as { __kept: () => string }).__kept()).toThrow(/stopped/);
   });
