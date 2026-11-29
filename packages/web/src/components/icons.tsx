@@ -45,6 +45,25 @@ export function FolderPlusIcon({ className }: IconProps): JSX.Element {
   );
 }
 
+/** A folder: a project's tab. */
+export function FolderIcon({ className }: IconProps): JSX.Element {
+  return (
+    <Svg className={className}>
+      <path d="M1.5 4.5v8a1 1 0 0 0 1 1h11a1 1 0 0 0 1-1V6a1 1 0 0 0-1-1H8L6.5 3.5h-4a1 1 0 0 0-1 1z" />
+    </Svg>
+  );
+}
+
+/** A page with a folded corner: a file's tab. */
+export function FileIcon({ className }: IconProps): JSX.Element {
+  return (
+    <Svg className={className}>
+      <path d="M4 1.5h5l3.5 3.5v8.5a1 1 0 0 1-1 1h-7.5a1 1 0 0 1-1-1v-11a1 1 0 0 1 1-1z" />
+      <path d="M9 1.5v3.5h3.5" />
+    </Svg>
+  );
+}
+
 /** Four tiles: the All apps page (plan 2026-11-04-open-apps). */
 export function AppsIcon({ className }: IconProps): JSX.Element {
   return (

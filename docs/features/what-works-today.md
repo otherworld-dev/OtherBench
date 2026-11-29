@@ -50,7 +50,10 @@ of work landed after that plan closed out:
   sidebar, where their menu offers Unarchive. See "Projects" below.
 - **Tabs and layouts** (#824). Tabs are chats the user opens as tabs --
   right-click → Open in new tab, or drag a chat onto the tab bar -- from any
-  project; a sidebar click shows a chat without making it a tab. The tab bar
+  project; a sidebar click shows a chat without making it a tab. Tabs of one
+  app or project share one of six tints, chosen from the id rather than a
+  setting (`state/tabTint.ts`), and the open tab has an amber line along its
+  top (`components/tabStyles.ts`, shared with the Code panel's tabs). The tab bar
   (`panes/TabBar.tsx`) has a layout picker: one chat, two side by side, two
   stacked, three side by side, one big with two stacked, four in a grid
   (`panes/PaneGrid.tsx`). Each layout is a tree of splits (`LAYOUT_TREES`);
