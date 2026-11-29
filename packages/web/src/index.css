@@ -50,6 +50,8 @@
   --tab-tint-4: #a04f86;
   --tab-tint-5: #4f8a4a;
   --tab-tint-6: #b0566a;
+  /* How much of its tint a tab is washed in. Muted text stays 4.5:1 on it (components/tabStyles.test.ts). */
+  --tab-wash: 14%;
 }
 
 @media (prefers-color-scheme: dark) {
@@ -81,6 +83,7 @@
     --tab-tint-4: #d184b8;
     --tab-tint-5: #86bd7f;
     --tab-tint-6: #e08c9c;
+    --tab-wash: 10%;
   }
 }
 
