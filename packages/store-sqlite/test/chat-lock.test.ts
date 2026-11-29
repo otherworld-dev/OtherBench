@@ -144,6 +144,43 @@ describe('a locked chat across machines', () => {
     expect(b.store.chats.get('g')).toMatchObject({ runsOn: 'pc', autoMode: false, planMode: false, workspace: null });
   });
 
+  it("can't be planted on an ordinary chat here as junk by another machine, only as a real job or guided lock", () => {
+    const a = node('pc');
+    const b = node('laptop');
+    seedProfile(a.store);
+    chat(a.store, 'plain');
+    pull(a, b);
+    const change = chatChange(a, 'plain');
+    for (const [i, junk] of ['', 'x', 5, true, 'guided:Bad Id'].entries()) {
+      b.store.sync.apply([forged(change, { locked: junk }, `rogue${i}`)]);
+      expect(b.store.chats.get('plain')!.locked, JSON.stringify(junk)).toBeNull();
+    }
+  });
+
+  it('keeps a lock this build does not know on a chat new here, so it refuses everything, and never writes a non-text one', () => {
+    const { a, b } = made();
+    const change = chatChange(a, 'g');
+    b.store.sync.apply([{ ...change, id: 'new1', row: { ...change.row, id: 'new1', locked: 'from-the-future' } }]);
+    expect(b.store.chats.get('new1')!.locked).toBe('from-the-future');
+    b.store.sync.apply([{ ...change, id: 'new2', row: { ...change.row, id: 'new2', locked: 5 } }]);
+    expect(b.store.chats.get('new2')!.locked).toBe('unknown');
+  });
+
+  it('puts a copy changed before its lock came back as the making machine has it, once the lock arrives', () => {
+    const a = node('pc');
+    const b = node('laptop');
+    seedProfile(a.store);
+    chat(a.store, 'old');
+    const fromA = { seq: 0 };
+    pull(a, b, fromA);
+    // On the laptop, before the lock exists: taken over ("Run it here instead") and made Auto.
+    b.store.chats.update('old', { runsOn: 'laptop', autoMode: true, title: 'Laptop title' });
+    // The PC's chat gets its lock (as migration 060 gives it, with a new stamp), and the laptop pulls it.
+    const change = chatChange(a, 'old');
+    b.store.sync.apply([{ ...change, row: { ...change.row, locked: guidedLock('helper') }, hlc: soon(9, 'pc') }]);
+    expect(b.store.chats.get('old')).toMatchObject({ locked: 'guided:helper', runsOn: 'pc', autoMode: false, title: 'Laptop title' });
+  });
+
   it('is taken by a copy that had none (synced before the lock existed), and kept from then on', () => {
     const a = node('pc');
     const b = node('laptop');

@@ -6,7 +6,7 @@ import { APP_NOTES_MAX_CHARS } from '@otherbench/core/domain/app-notes.js';
 import { compareHlc, maxHlc } from '@otherbench/core/domain/hlc.js';
 import { MAX_WORKFLOW_GRAPH_BYTES, workflowImportProblem } from '@otherbench/core/domain/media-workflows.js';
 import { chatLockOf, lockedChatFields, mergeChatLock } from '@otherbench/core/domain/chat-lock.js';
-import { PULL_SETTLE_MS, SYNC_TABLES, TOMBSTONE_KEEP_MS, connectionSecretRef, isSha256, isSyncTable, laterThrough, mergeChatFields, mergeRow, type ChangeBatch, type ChangeRow, type SyncRow, type SyncTable } from '@otherbench/core/domain/sync.js';
+import { CHAT_FIELDS, PULL_SETTLE_MS, SYNC_TABLES, TOMBSTONE_KEEP_MS, connectionSecretRef, isSha256, isSyncTable, laterThrough, mergeChatFields, mergeRow, type ChangeBatch, type ChangeRow, type SyncRow, type SyncTable } from '@otherbench/core/domain/sync.js';
 import type { SyncApplyResult, SyncRepo } from '@otherbench/core/ports/store.js';
 import { attachmentBound, bindHistoryAttachments, MAX_HISTORY_ATTACHMENT_BYTES } from '@otherbench/core/domain/attachment-binding.js';
 import { attachmentRowShapeOk, bindToolImageParts, isToolImageMime, isToolVideoMime, MAX_TOOL_IMAGE_BYTES, MAX_TOOL_VIDEO_BYTES, type ToolImageRow } from '@otherbench/core/domain/tool-images.js';
@@ -748,8 +748,7 @@ export class SqliteSyncRepo implements SyncRepo {
     // A chat locked here (core chat-lock.ts) takes no change that would move or widen it, whoever sent it.
     const lock = local ? chatLockOf(local['locked'] as string | null) : null;
     const lockedFields = lock ? lockedChatFields(lock) : null;
-    const accept = (field: string, row: SyncRow): boolean => {
-      if (lockedFields?.has(field)) return false;
+    const acceptable = (field: string, row: SyncRow): boolean => {
       if (field === 'profileId') return this.exists('profile', row['profile_id']);
       if (field === 'projectId') return row['project_id'] == null || this.exists('project', row['project_id']);
       // Not a foreign key (migration 029), but a chat stays out of an app that isn't here yet and takes it once it is.
@@ -763,6 +762,7 @@ export class SqliteSyncRepo implements SyncRepo {
       }
       return true;
     };
+    const accept = (field: string, row: SyncRow): boolean => !lockedFields?.has(field) && acceptable(field, row);
     if (!local && !this.exists('profile', u.row['profile_id'])) return false;
     const merged = mergeChatFields(
       local ? { row: local, hlc: local['hlc'] as string, fieldHlc: JSON.parse((local['field_hlc'] as string) || '{}') as Record<string, string> } : null,
@@ -770,9 +770,25 @@ export class SqliteSyncRepo implements SyncRepo {
       accept
     );
     // The lock isn't a field that merges: the first one either side has is kept, and none is ever cleared or changed.
-    const locked = mergeChatLock(local ? (local['locked'] as string | null) : null, (u.row['locked'] as string | null | undefined) ?? null);
-    const lockTaken = local !== null && (local['locked'] ?? null) !== locked;
+    // From another machine: a chat new here keeps whatever lock it comes with (text only; one this build doesn't know
+    // refuses everything), but a chat already here unlocked takes only a well-formed job or guided lock, so a paired
+    // machine can't make an ordinary chat here unrunnable for good by sending it junk.
+    const raw = u.row['locked'];
+    const wellFormed = typeof raw === 'string' && (chatLockOf(raw)?.kind === 'job' || chatLockOf(raw)?.kind === 'guided');
+    const incomingLock = raw === null || raw === undefined ? null : !local ? (typeof raw === 'string' ? raw : 'unknown') : wellFormed ? raw : null;
+    const localLock = local ? ((local['locked'] as string | null) ?? null) : null;
+    const locked = mergeChatLock(localLock, incomingLock);
+    const lockTaken = local !== null && localLock === null && locked !== null;
     merged.row['locked'] = locked;
+    if (lockTaken) {
+      // The lock reached a copy that was changed here before it came (moved here, given a folder): the locked fields go
+      // back to what the machine that made the chat has, so the copy agrees with it again.
+      for (const field of lockedChatFields(chatLockOf(locked)!)) {
+        if (!acceptable(field, u.row)) continue;
+        for (const col of CHAT_FIELDS[field]!) merged.row[col] = u.row[col] ?? null;
+        merged.fieldHlc[field] = u.fieldHlc?.[field] ?? u.hlc;
+      }
+    }
     if (local && !merged.changed && !lockTaken) return false;
     this.upsert('chat', merged.row, { hlc: merged.hlc, field_hlc: JSON.stringify(merged.fieldHlc) });
     return true;
