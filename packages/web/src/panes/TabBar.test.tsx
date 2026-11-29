@@ -226,3 +226,57 @@ describe('TabBar (#824)', () => {
     expect(screen.getByRole('button', { name: 'Close tab All apps' })).toHaveAttribute('title', 'Close tab (All apps stays in the sidebar)');
   });
 });
+
+describe('TabBar tints (spec 2026-11-29-tab-tints-design)', () => {
+  const tint = (id: string): string | null => screen.getByTestId(`tab-${id}`).getAttribute('data-tint');
+
+  it('tints a tab by its app, else its project, and leaves the rest plain', () => {
+    useOtherBenchStore.setState({ chats: [chat('a', { projectId: 'p1', appId: 'app1' }), chat('b', { projectId: 'p1' }), chat('c')] });
+    const view = viewTabId('a', { kind: 'file', path: 'C:\\ws\\notes.md' });
+    openTabs('a', 'b', 'c', appTabId('app1'), projectTabId('p1'), ALL_APPS_TAB_ID, view);
+    render(<TabBar narrow={false} />);
+    expect(tint('a')).not.toBeNull();
+    expect(tint('a')).toBe(tint(appTabId('app1')));
+    expect(tint('b')).not.toBeNull();
+    expect(tint('b')).toBe(tint(projectTabId('p1')));
+    expect(tint('c')).toBeNull();
+    expect(tint(ALL_APPS_TAB_ID)).toBeNull();
+    expect(tint(view)).toBeNull();
+  });
+
+  it('marks only the open tab as open', () => {
+    openTabs('a', 'b');
+    render(<TabBar narrow={false} />);
+    expect(screen.getByTestId('tab-b')).toHaveAttribute('data-active', 'true');
+    expect(screen.getByTestId('tab-a')).not.toHaveAttribute('data-active');
+  });
+
+  it('puts an icon on file, app and project tabs, none on a chat or All apps', () => {
+    const view = viewTabId('a', { kind: 'file', path: 'C:\\ws\\notes.md' });
+    openTabs('a', appTabId('app1'), projectTabId('p1'), ALL_APPS_TAB_ID, view);
+    render(<TabBar narrow={false} />);
+    expect(screen.getByTestId(`tab-kind-${appTabId('app1')}`)).toBeInTheDocument();
+    expect(screen.getByTestId(`tab-kind-${projectTabId('p1')}`)).toBeInTheDocument();
+    expect(screen.getByTestId(`tab-kind-${view}`)).toBeInTheDocument();
+    expect(screen.queryByTestId('tab-kind-a')).not.toBeInTheDocument();
+    expect(screen.queryByTestId(`tab-kind-${ALL_APPS_TAB_ID}`)).not.toBeInTheDocument();
+  });
+
+  it('a tab for a missing app still shows, tinted from its id', () => {
+    useOtherBenchStore.setState({ apps: [], appsLoaded: true });
+    openTabs(appTabId('gone'));
+    render(<TabBar narrow={false} />);
+    expect(screen.getByRole('tab', { name: /Missing app/ })).toBeInTheDocument();
+    expect(tint(appTabId('gone'))).not.toBeNull();
+  });
+
+  it('keeps the drop marker on the open tab', () => {
+    openTabs('a', 'b');
+    render(<TabBar narrow={false} />);
+    fireEvent.dragOver(screen.getByTestId('tab-b'), { dataTransfer: dataTransfer(TAB_DRAG_MIME, 'a') });
+    const tab = screen.getByTestId('tab-b');
+    expect(tab).toHaveAttribute('data-drop-before', 'true');
+    expect(tab).toHaveAttribute('data-active', 'true');
+    expect(tab.className).toContain('shadow-[inset_2px_0_0_var(--accent)]');
+  });
+});

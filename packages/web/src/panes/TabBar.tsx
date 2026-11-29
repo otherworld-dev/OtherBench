@@ -1,8 +1,9 @@
 import { useMemo, useRef, useState, type DragEvent, type JSX, type KeyboardEvent } from 'react';
 import { projectDisplayNameById } from '@otherbench/core/domain/projects.js';
-import { PinIcon } from '../components/icons.js';
+import { AppsIcon, FileIcon, FolderIcon, PinIcon } from '../components/icons.js';
 import { Menu } from '../components/Menu.js';
 import { StatusWord } from '../components/StatusWord.js';
+import { tabShellClass, tabTintStyle } from '../components/tabStyles.js';
 import { useNow } from '../lib/useNow.js';
 import { chatStatus, useChatActivity } from '../state/chatStatus.js';
 import { isAllAppsTab } from '../state/allAppsTab.js';
@@ -11,6 +12,7 @@ import { openChatFromClick } from '../state/openChatFromClick.js';
 import { LAYOUTS, type Layout } from '../state/panes.js';
 import { isChatTab, parseProjectTab } from '../state/projectTab.js';
 import { useOtherBenchStore } from '../state/store.js';
+import { tabKind, tabTint, type TabKind } from '../state/tabTint.js';
 import { CHAT_DRAG_MIME } from './sidebar/ChatRow.js';
 import { itemName, parseViewTab } from '../viewer/items.js';
 
@@ -40,6 +42,9 @@ function LayoutIcon({ layout }: { layout: Layout }): JSX.Element {
   );
 }
 
+/** The icon that marks a tab that isn't a chat. A chat has none, which leaves room for its status word. */
+const KIND_ICONS: Partial<Record<TabKind, typeof FileIcon>> = { file: FileIcon, app: AppsIcon, project: FolderIcon };
+
 /**
  * Tabs across the top of the chat area (#824): chats the user opened as tabs
  * ("Open in new tab", or dragging a chat here), from any project, plus the
@@ -49,6 +54,9 @@ function LayoutIcon({ layout }: { layout: Layout }): JSX.Element {
  * wants or is doing, as its sidebar row does. Shown even with no tabs, as it holds
  * the layout picker and is where a chat is dragged to become a tab; hidden only on a narrow
  * screen with no tabs, where there is no picker.
+ *
+ * Tabs of one app or project share a tint, and a file, app or project tab has a small icon
+ * (spec 2026-11-29-tab-tints-design); the open tab has a line of the accent along its top.
  */
 export function TabBar({ narrow }: { narrow: boolean }): JSX.Element | null {
   const chats = useOtherBenchStore((s) => s.chats);
@@ -149,11 +157,16 @@ export function TabBar({ narrow }: { narrow: boolean }): JSX.Element | null {
           // Only a chat has a reply to wait on; a viewer or project tab never shows a word.
           const chat = isChatTab(t.id) ? chats.find((c) => c.id === t.id) : undefined;
           const status = chat ? chatStatus(chat, activity, now) : null;
+          const tint = tabTint(t.id, chats);
+          const KindIcon = KIND_ICONS[tabKind(t.id)];
           return (
             <div
               key={t.id}
               data-testid={`tab-${t.id}`}
               data-drop-before={dropBefore === t.id ? 'true' : undefined}
+              data-active={active ? 'true' : undefined}
+              data-tint={tint ?? undefined}
+              style={tabTintStyle(tint)}
               draggable
               onDragStart={(e) => {
                 e.dataTransfer.setData(TAB_DRAG_MIME, t.id);
@@ -162,9 +175,7 @@ export function TabBar({ narrow }: { narrow: boolean }): JSX.Element | null {
               onDragEnd={() => setDropBefore(undefined)}
               onDragOver={(e) => onDragOver(e, t.id)}
               onDrop={(e) => onDrop(e, t.id)}
-              className={`group flex max-w-[14rem] shrink-0 items-center rounded-t border border-b-0 ${
-                active ? 'border-[var(--border)] bg-[var(--bg)]' : 'border-transparent hover:bg-[var(--bg-sunken)]'
-              } ${dropBefore === t.id ? 'shadow-[inset_2px_0_0_var(--accent)]' : ''}`}
+              className={`group flex max-w-[14rem] shrink-0 items-center ${tabShellClass(active, tint !== null)} ${dropBefore === t.id ? 'shadow-[inset_2px_0_0_var(--accent)]' : ''}`}
             >
               <button
                 ref={(el) => {
@@ -181,6 +192,11 @@ export function TabBar({ narrow }: { narrow: boolean }): JSX.Element | null {
                 title={t.title}
                 className={`flex min-w-0 items-center gap-1.5 py-1 pl-2.5 pr-1 text-xs ${active ? 'text-[var(--text)]' : 'text-[var(--text-muted)]'}`}
               >
+                {KindIcon && (
+                  <span data-testid={`tab-kind-${t.id}`} className="shrink-0">
+                    <KindIcon className="h-3 w-3" />
+                  </span>
+                )}
                 {status && <StatusWord status={status} left={chat?.head?.agentStatus?.left} testId={`tab-status-${t.id}`} />}
                 {paneState.pinned.some((i) => paneState.panes[i] === t.id) && (
                   <span data-testid={`tab-pinned-${t.id}`} className="shrink-0" title="Pinned">
