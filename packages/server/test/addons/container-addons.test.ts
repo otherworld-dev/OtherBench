@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createApp } from '../../src/app.js';
 import { createContainer } from '../../src/container.js';
 
@@ -104,6 +104,20 @@ export async function dispose() { await new Promise((r) => setTimeout(r, 30)); }
     await expect(container.settled!()).resolves.toBeUndefined();
     expect(() => container.store.chats.list()).toThrow();
     expect(existsSync(`${dbPath}.lock`)).toBe(false);
+  });
+
+  it('still stop everything after a step of the close that throws, so no timer is left running on the closed database', async () => {
+    const container = await createContainer({ dbPath: join(dir, 'otherbench.db'), secretsPath: join(dir, 'secrets.json') });
+    container.schedules!.dispose = () => {
+      throw new Error('the scheduler would not stop');
+    };
+    // The steps after the one that throws: the chat-to-chat retry timer (which fired on the closed database) and the Overview's.
+    const sendsStopped = vi.spyOn(container.chatSends!, 'dispose');
+    const overviewStopped = vi.spyOn(container.overview!, 'dispose');
+    expect(() => container.close()).toThrow('the scheduler would not stop');
+    expect(sendsStopped).toHaveBeenCalledOnce();
+    expect(overviewStopped).toHaveBeenCalledOnce();
+    expect(() => container.store.chats.list()).toThrow();
   });
 
   it('start fine with no addons folder', async () => {
