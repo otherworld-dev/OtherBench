@@ -17,6 +17,7 @@ import type { ScheduleRepo } from './store/schedules.js';
 import type { RemoteSessionRepo, PushSubscriptionRepo } from './store/remote-access.js';
 import type { ChatSendRepo } from './store/chat-sends.js';
 import type { JobChatStore } from './store/job-chats.js';
+import type { GuidedChatStore } from './store/guided-chats.js';
 
 export type * from './store/config.js';
 export type * from './store/chats.js';
@@ -37,6 +38,7 @@ export type * from './store/schedules.js';
 export type * from './store/remote-access.js';
 export type * from './store/chat-sends.js';
 export type * from './store/job-chats.js';
+export type * from './store/guided-chats.js';
 
 // --- store ----------------------------------------------------------------
 
@@ -75,6 +77,8 @@ export interface Store {
   chatSends: ChatSendRepo;
   /** Which chats are job chats, and their folders (migration 051): local, never synced. Read for every turn. */
   jobChats: JobChatStore;
+  /** Which chats are add-ons' guided chats, and what each was given (migration 059): local, never synced. Read for every turn. */
+  guidedChats: GuidedChatStore;
   /**
    * Runs `fn` as one unit: SQLite commits everything it writes together, or
    * rolls it all back when it throws (the error is rethrown). Inside an open

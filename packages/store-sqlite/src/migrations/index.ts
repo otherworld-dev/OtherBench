@@ -57,6 +57,8 @@ import { MIGRATION_055_MESSAGE_STREAMING_INDEX } from './055-message-streaming-i
 import { MIGRATION_056_REOFFER_USAGE } from './056-reoffer-usage.js';
 import { MIGRATION_057_SYNC_PEER_CURSOR } from './057-sync-peer-cursor.js';
 import { MIGRATION_058_USAGE_CONTEXT_TOKENS } from './058-usage-context-tokens.js';
+import { MIGRATION_059_GUIDED_CHATS } from './059-guided-chats.js';
+import { MIGRATION_060_CHAT_LOCK } from './060-chat-lock.js';
 import { newestBackup } from '../backup.js';
 import type { Migration } from './types.js';
 
@@ -121,6 +123,8 @@ export const MIGRATIONS: Migration[] = [
   MIGRATION_056_REOFFER_USAGE,
   MIGRATION_057_SYNC_PEER_CURSOR,
   MIGRATION_058_USAGE_CONTEXT_TOKENS,
+  MIGRATION_059_GUIDED_CHATS,
+  MIGRATION_060_CHAT_LOCK,
 ];
 
 /** The schema version a fully migrated database has: compared between machines before syncing. */

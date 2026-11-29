@@ -32,6 +32,7 @@ import { decideLive, grantLive, liveGrant, liveIneligibility, revokeLive } from 
 import { allowedWhilePlanning, openNeedsStandingGrant, PLAN_BROWSER_OPEN_REFUSAL, UNATTENDED_REASON } from './permissions/modes.js';
 import { DEFAULT_MAX_PENDING, PendingApprovals } from './permissions/pending.js';
 import { jobDecision } from './permissions/job.js';
+import { guidedDecision } from './permissions/guided.js';
 import { checkPolicy } from './permissions/policy.js';
 import { askOnMutateReadPass, isProtectedAgentWrite, sourceDecision, workspaceDenial } from './permissions/sources.js';
 import { cardSummary } from './permissions/summaries.js';
@@ -197,6 +198,11 @@ export class PermissionBroker {
   }
 
   decide(tool: ToolSpec, args: unknown, policy: ToolPolicy, ctx: ToolContext): Decision {
+    // A guided chat (permissions/guided.ts): its own add-on tools are allowed and everything else is refused, before
+    // anything else is consulted. An add-on tool anywhere else is refused here too.
+    const byGuided = guidedDecision(tool, ctx);
+    if (byGuided) return byGuided;
+
     if (ctx.live) return decideLive(this.store, tool, policy, ctx, ctx.live);
 
     const policyDenial = checkPolicy(tool, policy);

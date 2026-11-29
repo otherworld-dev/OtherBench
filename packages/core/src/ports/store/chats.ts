@@ -52,6 +52,17 @@ export interface Chat {
    * stored: the sidebar needs it to tell which chats need the user (`chatNeedsYou`).
    */
   head?: ChatHead | null;
+  /**
+   * Set when the chat is an add-on's guided chat on this machine (docs/features/guided-chats.md): which add-on made it,
+   * and why it ended, once it has. Only in what the API sends (from the local guided table), never stored or synced.
+   */
+  guided?: { addonId: string; addonName: string; endedReason: string | null; here: boolean } | null;
+  /**
+   * The chat's lock (migration 060, core domain/chat-lock.ts): `job` for a job chat, `guided:<add-on id>` for a guided
+   * chat, null for any other. Stored and synced, written once when the chat is made, never changed: the store keeps
+   * the stored value whatever a patch says, and sync keeps the first one either machine has.
+   */
+  locked?: string | null;
   archivedAt: number | null;
   /**
    * Claude Code auto mode for this chat's turns (spec

@@ -92,6 +92,12 @@ export interface ToolContext {
    */
   job?: boolean;
   /**
+   * The call is in a guided chat (docs/features/guided-chats.md): `tools` are the names of that chat's own add-on
+   * tools, the only calls the broker's guided rule allows (`permissions/guided.ts`); everything else is refused. Set
+   * only by `toolContextFor`, from `EngineRequest.guided`, which only `TurnRunner` sets, from the local guided table.
+   */
+  guided?: { tools: readonly string[] };
+  /**
    * Set only by `OtherBenchToolProvider.runLiveCall`, never by an engine or
    * `toolContextFor`: this call is one a live artifact's page asked for (spec
    * 2026-10-12-live-artifacts). `PermissionBroker.decide` then takes its live
@@ -297,6 +303,12 @@ export interface LiveRunRequest {
 
 export interface ToolProvider {
   listTools(policy: ToolPolicy): Promise<ToolSpec[]>;
+  /**
+   * A guided chat's own add-on tools (docs/features/guided-chats.md), gated as `listTools` gates its own: every call
+   * clears `PermissionBroker.decide()` (the guided rule) and is audited before the add-on's handler runs. TurnRunner
+   * hands these to an API engine; never offered by `listTools`.
+   */
+  gateGuidedTools(tools: ToolSpec[], policy: ToolPolicy): ToolSpec[];
   refreshMcp(serverId: string): Promise<void>;
   shutdown(): Promise<void>;
   /** Subscribes to every approval-lifecycle event raised by this provider's gated tools, across every chat/turn. Returns an unsubscribe function. */

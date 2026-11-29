@@ -8,6 +8,7 @@
 import { agentPolicyDenial } from '../agent-tools.js';
 import { COMPUTER_OFF_REASON } from '../computer-apps.js';
 import { CHAT_MESSAGES_OFF_REASON } from '../chat-sends.js';
+import { ADDON_TOOL_OUTSIDE_GUIDED } from './guided.js';
 import type { ToolSpec } from '../../ports/tool-provider.js';
 import { runsShellInSandbox, type ToolPolicy } from '../../types/config.js';
 
@@ -73,6 +74,10 @@ export function checkPolicy(tool: ToolSpec, policy: ToolPolicy): string | null {
     // under this source gets none, so it fails closed.
     case 'media':
       return mediaChoiceFor(tool.name, policy) ? null : MEDIA_OFF_REASON;
+    // An add-on's tool is decided by the guided rule alone (permissions/guided.ts), before any policy: one that gets
+    // this far isn't in a guided chat, so no policy lets it through.
+    case 'addon':
+      return ADDON_TOOL_OUTSIDE_GUIDED;
     default: {
       const exhaustive: never = tool.source;
       return `Unknown tool source: ${String(exhaustive)}`;

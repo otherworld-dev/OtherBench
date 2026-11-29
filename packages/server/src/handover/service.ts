@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { chatLockOf } from '@otherbench/core/domain/chat-lock.js';
 import { continuedTitle, isHandoverRequest, summaryOf } from '@otherbench/core/domain/handover.js';
 import { isCompareSet } from '@otherbench/core/domain/tree.js';
 import type { NewChat } from '@otherbench/core/ports/store.js';
@@ -16,7 +17,7 @@ export class HandoverError extends Error {
   constructor(
     readonly status: 400 | 404 | 409,
     message: string,
-    readonly kind: 'not_found' | 'not_here' | 'busy' | 'handover_running' | 'not_latest' | 'not_a_reply' | 'job_chat'
+    readonly kind: 'not_found' | 'not_here' | 'busy' | 'handover_running' | 'not_latest' | 'not_a_reply' | 'job_chat' | 'guided_chat'
   ) {
     super(message);
   }
@@ -53,6 +54,10 @@ export class HandoverService {
     if (chat.runsOn !== store.nodes.self().id) throw new HandoverError(409, NOT_HERE, 'not_here');
     // A job chat's fresh chat would be an ordinary chat in the job folder, outside every job rule, starting from the untrusted brief.
     if (store.jobChats.folderFor(chatId) !== null) throw new HandoverError(409, "A job chat can't be handed over.", 'job_chat');
+    // A guided chat's history holds its add-on's content: handed over, it would carry on as an ordinary chat.
+    if (store.guidedChats.get(chatId) !== null || chatLockOf(chat.locked)?.kind === 'guided' || chatLockOf(chat.locked)?.kind === 'unknown') throw new HandoverError(409, "A guided chat can't be handed over.", 'guided_chat');
+    // A job chat from another machine (its lock synced here, its row didn't) is refused the same as one made here.
+    if (chatLockOf(chat.locked)?.kind === 'job') throw new HandoverError(409, "A job chat can't be handed over.", 'job_chat');
     const message = store.messages.get(messageId);
     if (!message || message.chatId !== chatId) throw new HandoverError(404, `Message "${messageId}" not found in this chat.`, 'not_found');
     if (!isWholeClaudeCodeReply(message)) throw new HandoverError(400, 'Only a finished Claude Code reply can be handed over.', 'not_a_reply');

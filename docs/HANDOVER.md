@@ -54,6 +54,7 @@ setup have their own pages (see Where to look).
 - [Chat status: done, or what's left](features/chat-status.md)
 - [Job chats: unattended work under fixed rules](features/jobs.md)
 - [Add-ons installed beside the database](features/addons.md)
+- [Guided chats: an add-on's attended chat with only its own tools](features/guided-chats.md)
 
 ## What is NOT built
 

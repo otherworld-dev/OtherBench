@@ -352,6 +352,8 @@ export function appsRoutes(container: Container): Hono {
       for (const chat of container.store.chats.list()) {
         if (chat.appId !== id || sameFolder(chat.workspace, updated.workspace)) continue;
         if (container.store.jobChats.folderFor(chat.id) !== null) continue;
+        // Nor does any locked chat (its lock synced here even when its row didn't): the chat store would refuse it.
+        if ((chat.locked ?? null) !== null) continue;
         container.store.chats.update(chat.id, { workspace: updated.workspace });
       }
     }

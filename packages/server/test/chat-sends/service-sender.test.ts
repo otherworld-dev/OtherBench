@@ -214,6 +214,16 @@ describe('ChatSendService across machines: the sender', () => {
     expect(h.engine.requests.map((q) => q.chatId)).toEqual(['A', 'B']);
   });
 
+  it("runHere refuses to take over a job chat from another machine: its lock synced here, its row didn't", async () => {
+    h.addChat('J', { runsOn: 'node-B', locked: 'job' });
+    remote.states.set('node-B', 'unreachable');
+    const r = await h.reply('A');
+    await h.send('A', r, [{ chatId: 'J', text: 'do it' }]);
+    expect(await h.service.runHere(only(r).id)).toEqual({ refused: 'The chat "Chat J" runs only on the machine that made it.' });
+    expect(h.store.chats.get('J')!.runsOn).toBe('node-B');
+    expect(only(r)).toMatchObject({ toNode: 'node-B', status: 'queued' });
+  });
+
   it('runHere refuses when the folder does not resolve here', async () => {
     h.store.chats.update('B', { workspace: { kind: 'machine', nodeId: 'node-B', root: 'C:/web' } });
     remote.states.set('node-B', 'unreachable');

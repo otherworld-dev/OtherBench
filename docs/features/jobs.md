@@ -10,6 +10,10 @@ A row in `job_chat` (migration 051, local: no sync triggers) naming the chat and
 
 Databases from betas 0.2.0-beta.124 to 126 kept job chats in an older table; migration 051 copies every chat named there into `job_chat` (an empty folder where it had none) before dropping it, so none of those chats turns into an ordinary chat in a folder a job wrote. Migration 050 is an empty stub because those betas used the number.
 
+## On every machine: the chat's lock
+
+`job_chat` never syncs, but the chat does. Since migration 060 a job chat also carries `chat.locked = 'job'`, written with its row in one transaction and synced with the chat (core `domain/chat-lock.ts`, described in full in [guided-chats.md](guided-chats.md#on-every-machine-the-chats-lock)): every machine refuses a turn in it unless it holds the `job_chat` row, the chat store refuses to move it to another machine or change its folder or extra folders, sync never takes such a change from another machine or clears the lock, and the app and location folder moves and chat-to-chat "Run here" leave it alone. Migration 060 locks every job chat already here.
+
 ## The job policy and the job rules
 
 `JOB_POLICY` is frozen and never stored, so no profile edit weakens it: `fs: readwrite`; shell on with `shellRuns: 'sandbox'` and `sandboxHosts: []`; MCP off (`mcpServerIds: []`, `agentMcp: false`); `agentWeb`, `browser`, `computer`, `recall`, `chatMessages`, `artifacts` and `subagents` off; `agentUserSettings: false`; `approvalMode: 'ask_on_mutate'`.

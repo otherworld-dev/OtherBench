@@ -95,6 +95,52 @@ export interface AddonJobGit {
   publish(o: { appRepo: string; folder: string; jobId: string; branch: string; headCommit: string; remote: string }): Promise<{ ok: true; already: boolean } | { ok: false; note: string }>;
 }
 
+/** One tool an add-on gives a guided chat. `parameters` is a JSON schema of type "object". */
+export interface AddonGuidedToolSpec {
+  /** Lower case words joined by single `_` (`mark_step`), 2 to 40 long, starting with a letter. At most 8 tools a chat. */
+  name: string;
+  description: string;
+  parameters: Record<string, unknown>;
+}
+
+/** What a guided tool's handler is given beside the model's arguments. */
+export interface AddonGuidedCall {
+  chatId: string;
+  signal: AbortSignal;
+}
+
+/** A guided tool's handler: what it returns (JSON) is the tool's result. Throwing gives the model the error's message. */
+export type AddonGuidedHandler = (args: unknown, call: AddonGuidedCall) => Promise<unknown>;
+
+/**
+ * Guided chats (docs/features/guided-chats.md): ordinary, attended chats an add-on opens to take the user through
+ * something, whose only tools are the add-on's own. OtherBench enforces the rest, whatever the add-on or the model
+ * does: no file, shell, web, browser, MCP, computer, other-chat or sub-agent tool, no folder, no Auto or Plan mode, no
+ * memory, About you, app notes or project memory, and nothing in a message can give the chat more. The add-on's
+ * instructions and data are put in the chat's system prompt, the data fenced as information. The user sees which
+ * add-on made the chat. A tool call needs no card: it is allowed and audited by OtherBench's guided rule.
+ */
+export interface AddonGuidedChats {
+  /**
+   * This add-on's handlers by tool name, for every guided chat it made. Call it in `activate`, every start: OtherBench
+   * keeps none across a restart. A tool with no handler answers that the add-on isn't ready.
+   */
+  handle(handlers: Record<string, AddonGuidedHandler>): void;
+  /** Makes a guided chat on this machine. Throws, making nothing, when what it is given doesn't check out. */
+  createChat(input: { title: string; profileId: string; instructions: string; data: { label: string; text: string }[]; tools: AddonGuidedToolSpec[] }): { chatId: string };
+  /**
+   * A turn the add-on starts (an attended one: the user is there), its text marked as from the add-on and `data` fenced
+   * by OtherBench as information, as in the system prompt. Refused for a chat that isn't this add-on's or has ended,
+   * and while a reply is running in it (try again later).
+   */
+  startTurn(input: { chatId: string; text: string; data?: { label: string; text: string }[] }): Promise<{ messageId: string }>;
+  /** Ends the chat: a running reply is stopped, no turn runs in it again, and the chat shows why. */
+  end(chatId: string, reason: string): void;
+  chatExists(chatId: string): boolean;
+  /** This add-on's guided chats on this machine whose chat still exists, oldest first. */
+  chats(): { chatId: string; title: string; ended: boolean; endedReason: string | null }[];
+}
+
 /** What an add-on is handed. */
 export interface AddonHost {
   readonly id: string;
@@ -115,6 +161,8 @@ export interface AddonHost {
   machineName(): string;
   readonly jobs: AddonJobRunner;
   readonly git: AddonJobGit;
+  /** Guided chats. Optional: an OtherBench from before them has none, so an add-on checks for it. */
+  readonly guided?: AddonGuidedChats;
   /**
    * Its routes, served at `/api/addons/<id>/` behind the same sign-in as the rest of the API, with that prefix taken
    * off the path. A Hono app does; any object with `fetch` will. Call once.

@@ -81,6 +81,8 @@ export type FsMode = 'off' | 'read' | 'readwrite';
  * `'media'` is image and video generation through a generation connection
  * (ComfyUI, A1111, an OpenAI-style images API).
  * `'chats'` is sending work to other chats (spec 2026-11-06-chat-to-chat-design).
+ * `'addon'` is a tool an add-on gave a guided chat it made (docs/features/guided-chats.md): allowed only in
+ * that chat, by the broker's guided rule, and refused everywhere else.
  */
 export type ToolSource =
   | 'fs'
@@ -96,7 +98,8 @@ export type ToolSource =
   | 'browser'
   | 'computer'
   | 'media'
-  | 'chats';
+  | 'chats'
+  | 'addon';
 
 /** How much Claude Code thinks before and while it answers (the Agent SDK's `effort`), lowest first. */
 export const CLAUDE_EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'] as const;

@@ -1,4 +1,5 @@
 import { existsSync } from 'node:fs';
+import { chatLockOf } from '@otherbench/core/domain/chat-lock.js';
 import { HTTPException } from 'hono/http-exception';
 import { classifyPath, MAX_EXTRA_FOLDERS, mergeFolders, parseFolders, resolveWorkspace, sameWorkspace } from '@otherbench/core/domain/workspace.js';
 import type { App, Chat, Project } from '@otherbench/core/ports/store.js';
@@ -59,7 +60,19 @@ function folderViews(folders: ExtraFolder[] | undefined, resolve: (ws: Workspace
  */
 export function chatView(container: Container, chat: Chat, resolve = workspaceResolver(container), head = container.store.messages.heads(chat.id)[0] ?? null): Chat {
   const status = resolve(chat.workspace, chat.runsOn);
-  return { ...chat, head, workspaceRoot: viewRoot(status), workspaceStatus: status, ...folderViews(chat.folders, resolve, chat.runsOn) };
+  // A guided chat is known by its lock on every machine; its row (the add-on's name, why it ended) only where it was made.
+  const row = container.store.guidedChats.get(chat.id);
+  const lock = chatLockOf(chat.locked);
+  const addonId = row?.addonId ?? (lock?.kind === 'guided' ? lock.addonId : null);
+  const guided = addonId === null ? null : { addonId, addonName: row?.addonName ?? addonId, endedReason: row?.endedReason ?? null, here: row !== null };
+  return {
+    ...chat,
+    head,
+    workspaceRoot: viewRoot(status),
+    workspaceStatus: status,
+    ...folderViews(chat.folders, resolve, chat.runsOn),
+    ...(guided ? { guided } : {}),
+  };
 }
 
 export function chatViews(container: Container, chats: Chat[]): Chat[] {

@@ -15,6 +15,7 @@ import { appFoldersRoutes } from './routes/app-folders.js';
 import { appsRoutes } from './routes/apps.js';
 import { desktopRoutes } from './routes/desktop.js';
 import { PeerVersionError } from './peer/version.js';
+import { ChatLockedError } from '@otherbench/core/domain/chat-lock.js';
 import { overviewRoutes } from './routes/overview.js';
 import { attachmentsRoutes } from './routes/attachments.js';
 import { browserRoutes } from './routes/browser.js';
@@ -300,6 +301,8 @@ export function createApp(container: Container, options: AppOptions = {}): Hono 
     }
     // A call to a paired machine refused because it runs another version: said as it is, with which machine to update.
     if (err instanceof PeerVersionError) return c.json(err.body(), err.status);
+    // A change a locked chat never takes (core chat-lock.ts), refused by the chat store whichever route asked.
+    if (err instanceof ChatLockedError) return c.json({ error: err.message, kind: 'chat_locked' }, 409);
     console.error('[otherbench-server] unhandled error:', err);
     return c.json({ error: 'Internal server error.' }, 500);
   });

@@ -30,12 +30,13 @@ At start-up, after everything else in the container is built, the server reads e
 - `apps()` (each with its folder on this machine), `profiles()` (live ones), `defaultProfileId()` and `machineName()`.
 - `jobs`: OtherBench's `JobRunner`. Every chat an add-on makes this way is a job chat, so it runs under the job rules (docs/features/jobs.md) whatever the add-on does, and commands run through it have their network fixed by OtherBench.
 - `git`: job-folder git with the add-on's own branch prefix, so its pushes can only ever create `<prefix>/<job id>`.
+- `guided` (optional, so an add-on checks for it): guided chats ([guided-chats.md](guided-chats.md)), attended chats whose only tools are the add-on's own handlers, run under OtherBench's guided rules whatever the add-on does.
 - `routes(app)`: anything with `fetch(Request)` (a Hono app of its own, say), called once. Requests to `/api/addons/<id>/...` go to it with that prefix taken off, behind the same sign-in as the rest of the API. They are forwarded rather than mounted, so an add-on can bundle whatever Hono version it likes.
 - `atThisMachine(c)`: whether a request came from this machine (the desktop app's token, or a server that takes no sign-ins); an add-on uses it to let its settings change only here.
 - `notify()`: emits `{ type: 'addon-changed', id }` to every open window.
 - `fetch` and `lookup`, so its network calls can be faked in tests.
 
-An add-on runs in the server's own process with full access to Node, so it is trusted the way OtherBench itself is: it is code its owner installed by hand on their own machine. The host is about keeping what it reaches through OtherBench tidy and separate (its own secrets and data, job chats only under the job rules, its own branch prefix), not about containing hostile code.
+An add-on runs in the server's own process with full access to Node, so it is trusted the way OtherBench itself is: it is code its owner installed by hand on their own machine. The host is about keeping what it reaches through OtherBench tidy and separate (its own secrets and data, job chats only under the job rules, guided chats only under the guided rules, its own branch prefix), not about containing hostile code.
 
 ## Settings → Add-ons
 

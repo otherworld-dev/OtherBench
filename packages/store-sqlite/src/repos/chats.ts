@@ -8,6 +8,7 @@ import { selfIdOf } from './nodes.js';
 import { clockOf, type SyncClock } from './clock.js';
 import { CHAT_FIELDS } from '@otherbench/core/domain/sync.js';
 import { isClaudeEffort } from '@otherbench/core/types/config.js';
+import { ChatLockedError, lockedChangeProblem } from '@otherbench/core/domain/chat-lock.js';
 
 function chatMapping(selfId: () => string): CrudMapping<Chat> {
   return {
@@ -100,6 +101,8 @@ function chatMapping(selfId: () => string): CrudMapping<Chat> {
       memoryExcluded: fromBool(row.memory_excluded as number),
       globalMemoryCursor: row.global_memory_cursor as string | null,
       sortOrder: row.sort_order as number,
+      // Not one of the mapped columns: written once by create (below), never by an update (migration 060).
+      locked: (row.locked as string | null | undefined) ?? null,
       createdAt: row.created_at as number,
       updatedAt: row.updated_at as number,
     }),
@@ -141,6 +144,7 @@ export class SqliteChatRepo implements ChatRepo {
       unread: c.unread ?? false,
       globalMemoryCursor: c.globalMemoryCursor ?? null,
       sortOrder: c.sortOrder ?? c.createdAt ?? now,
+      locked: c.locked ?? null,
       createdAt: c.createdAt ?? now,
       updatedAt: c.updatedAt ?? now,
     };
@@ -148,6 +152,8 @@ export class SqliteChatRepo implements ChatRepo {
     // stamp never depends on later changes to other fields.
     const stamp = this.clock.stamp();
     const created = this.crud.create(full, stamp);
+    // The lock is written once, here, with the row's own stamp (it is no field of its own): sync sends it with the row.
+    if (full.locked) this.db.prepare('UPDATE chat SET locked = ? WHERE id = ?').run(full.locked, c.id);
     this.writeFieldStamps(c.id, Object.fromEntries(Object.keys(CHAT_FIELDS).map((f) => [f, stamp])));
     return created;
   }
@@ -168,6 +174,13 @@ export class SqliteChatRepo implements ChatRepo {
   update(id: string, patch: Partial<Omit<Chat, 'id'>>): Chat {
     const current = this.crud.get(id);
     const stored = toStoredWorkspace(patch, this.selfId()) as Partial<Omit<Chat, 'id'>>;
+    if (current !== null) {
+      // A locked chat (core chat-lock.ts) takes no change that would move or widen it, by any caller.
+      const problem = lockedChangeProblem(current, stored);
+      if (problem !== null) throw new ChatLockedError(problem);
+      // Its lock is never changed by a patch: an update writes only the mapped columns, and the lock isn't one.
+      stored.locked = current.locked ?? null;
+    }
     const moved = current !== null && stored.projectId !== undefined && stored.projectId !== current.projectId;
     const next = moved ? { ...stored, memoryCursor: null, projectPinned: stored.projectPinned ?? false } : stored;
     const previous = this.db.prepare('SELECT hlc, field_hlc FROM chat WHERE id = ?').get(id) as { hlc: string; field_hlc: string } | undefined;

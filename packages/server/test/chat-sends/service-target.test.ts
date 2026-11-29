@@ -101,6 +101,13 @@ describe('ChatSendService across machines: the target', () => {
     expect(h.store.chatSends.byFromMessage('rA')).toEqual([]);
   });
 
+  it("takeHandover refuses, finally, an add-on's guided chat", async () => {
+    h.addChat('G');
+    h.store.guidedChats.add({ chatId: 'G', addonId: 'helper', addonName: 'Helper', instructions: '', data: [], tools: [{ name: 'mark_step', description: 'd', parameters: { type: 'object' } }] });
+    expect(await h.service.takeHandover('node-A', handover({ id: 's4', toChatId: 'G' }))).toMatchObject({ final: true, refused: expect.stringMatching(/guided chat/) });
+    expect(h.store.chatSends.byFromMessage('rA')).toEqual([]);
+  });
+
   it('takeHandover with createApp makes the chat here under the given id, running here', async () => {
     expect(await h.service.takeHandover('node-A', handover({ toChatId: 'new-chat', createApp: { appId: 'app-budget', title: 'Runway card' } }))).toEqual({ accepted: true });
     await settleDown();

@@ -67,7 +67,8 @@ export function launchProcess(deps: ClaudeCodeEngineDeps, options: Options, key:
     if (!current) return null;
     const { plan: lastPlan, ...rest } = last.ctx;
     // A job's helper keeps the job's rules: the job policy its reply ran under (never the stored profile's), no plan, no Auto.
-    const job = rest.job === true;
+    // So would a guided chat's (it has no helper tool, but whatever reaches here keeps its guided rule and policy).
+    const job = rest.job === true || rest.guided !== undefined;
     const plan = current.planMode && !job ? (lastPlan ?? createPlanGate()) : undefined;
     if (job) {
       return {

@@ -313,6 +313,15 @@ export class MockChatEngine implements ChatEngine {
       return;
     }
 
+    // `#call:<tool>`: one call to the offered tool of that name with no arguments (a guided chat's add-on tool, say), then its result.
+    const call = /#call:([a-z][a-z0-9_]{0,63})/.exec(prompt);
+    if (call) {
+      const result = yield* this.callTool(req, call[1]!, {});
+      if (result === null) return;
+      yield* this.answer(req, `Called ${call[1]!}: ${result}`, tokensIn);
+      return;
+    }
+
     const subagents = /#subagents(?:[ \t]+([^\r\n]*))?/.exec(prompt);
     if (subagents) {
       yield* this.streamSubagentsTurn(req, (subagents[1] ?? '').trim(), tokensIn);

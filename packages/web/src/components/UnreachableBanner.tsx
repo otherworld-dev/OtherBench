@@ -49,6 +49,15 @@ export function UnreachableBanner({ chat }: { chat: Chat }): JSX.Element | null 
     }
   }
 
+  // A locked chat (a job or guided chat) runs only on the machine that made it: it is never offered to run here.
+  if ((chat.locked ?? null) !== null) {
+    return (
+      <div data-testid="unreachable-locked" role="status" className="mx-4 mb-2 rounded border border-[var(--warn)] bg-[var(--bg-raised)] p-3 text-sm">
+        {versions ?? <>This chat runs on {name}, which isn&apos;t reachable.</>} It runs only there, so it can&apos;t be moved here: wait for {name}.
+      </div>
+    );
+  }
+
   return (
     <div data-testid={versions ? 'version-mismatch-banner' : 'unreachable-banner'} role="status" className="mx-4 mb-2 flex flex-wrap items-center gap-2 rounded border border-[var(--warn)] bg-[var(--bg-raised)] p-3 text-sm">
       <span className="flex-1">{versions ?? <>This chat runs on {name}, which isn&apos;t reachable. Run it here instead?</>}</span>

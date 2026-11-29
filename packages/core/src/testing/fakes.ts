@@ -75,6 +75,7 @@ import type {
   ChatSendPatch,
   ChatSendRepo,
   JobChatStore,
+  GuidedChatStore,
   NewChatSend,
   RemoteSession,
   RemoteSessionRepo,
@@ -97,6 +98,8 @@ import type {
 import type { Peer } from '../types/peer.js';
 import type { Location, LocationPath, NodeInfo } from '../types/workspace.js';
 import { asksUser, QUESTION_TAIL } from '../domain/overview.js';
+import type { GuidedChat } from '../domain/guided.js';
+import { ChatLockedError, lockedChangeProblem } from '../domain/chat-lock.js';
 import { agentStatusOf } from '../domain/chat-status-tool.js';
 import { UserAsks } from '../domain/user-asks.js';
 import type { AskAnswerResult, AskInput, AskOutcome, AskReply } from '../types/thread.js';
@@ -401,6 +404,10 @@ export class FakeToolProvider implements ToolProvider {
       return prior === 0 ? spec : { ...spec, name: `${spec.name}_${prior + 1}` };
     });
     return unique.map((spec) => this.gate(spec, policy));
+  }
+
+  gateGuidedTools(tools: ToolSpec[], policy: ToolPolicy): ToolSpec[] {
+    return tools.map((spec) => this.gate(spec, policy));
   }
 
   async refreshMcp(serverId: string): Promise<void> {
@@ -782,6 +789,7 @@ class InMemoryChatRepo implements ChatRepo {
       unread: c.unread ?? false,
       globalMemoryCursor: c.globalMemoryCursor ?? null,
       sortOrder: c.sortOrder ?? c.createdAt ?? now,
+      locked: c.locked ?? null,
       createdAt: c.createdAt ?? now,
       updatedAt: c.updatedAt ?? now,
     };
@@ -797,6 +805,12 @@ class InMemoryChatRepo implements ChatRepo {
     // A chat that changes project starts over in the new project's memory (ChatRepo.update's doc).
     const current = this.repo.get(id);
     const stored = toStoredWorkspace(patch, this.selfNodeId) as Partial<Omit<Chat, 'id'>>;
+    if (current !== null) {
+      // As SqliteChatRepo: a locked chat takes no change that would move or widen it, and its lock never changes.
+      const problem = lockedChangeProblem(current, stored);
+      if (problem !== null) throw new ChatLockedError(problem);
+      stored.locked = current.locked ?? null;
+    }
     const moved = current !== null && stored.projectId !== undefined && stored.projectId !== current.projectId;
     return this.repo.update(id, moved ? { ...stored, memoryCursor: null, projectPinned: stored.projectPinned ?? false } : stored);
   }
@@ -945,6 +959,24 @@ class InMemoryPushSubscriptionRepo implements PushSubscriptionRepo {
 }
 
 /** Job chats (migration 051), in memory. */
+class InMemoryGuidedChatStore implements GuidedChatStore {
+  private readonly rows = new Map<string, GuidedChat>();
+  add(row: Omit<GuidedChat, 'endedReason' | 'createdAt'> & { createdAt?: number }): void {
+    this.rows.set(row.chatId, structuredClone({ ...row, createdAt: row.createdAt ?? Date.now(), endedReason: null }));
+  }
+  get(chatId: string): GuidedChat | null {
+    const row = this.rows.get(chatId);
+    return row ? structuredClone(row) : null;
+  }
+  listForAddon(addonId: string): GuidedChat[] {
+    return [...this.rows.values()].filter((r) => r.addonId === addonId).sort((a, b) => a.createdAt - b.createdAt).map((r) => structuredClone(r));
+  }
+  end(chatId: string, reason: string): void {
+    const row = this.rows.get(chatId);
+    if (row && row.endedReason === null) row.endedReason = reason;
+  }
+}
+
 class InMemoryJobChatStore implements JobChatStore {
   private readonly rows = new Map<string, { folder: string; appContext: boolean }>();
   add(chatId: string, folder: string, options: { appContext?: boolean } = {}): void {
@@ -1962,6 +1994,7 @@ export class InMemoryStore implements Store {
   readonly pushSubscriptions: PushSubscriptionRepo;
   readonly chatSends: ChatSendRepo = new InMemoryChatSendRepo();
   readonly jobChats: JobChatStore = new InMemoryJobChatStore();
+  readonly guidedChats: GuidedChatStore = new InMemoryGuidedChatStore();
 
   /** `selfNodeId` is this store's machine; two stores with different ids stand in for two machines. */
   constructor(selfNodeId = 'node-self') {

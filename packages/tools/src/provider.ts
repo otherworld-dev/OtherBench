@@ -260,6 +260,16 @@ export class OtherBenchToolProvider implements ToolProvider {
   }
 
   /**
+   * A guided chat's own add-on tools (docs/features/guided-chats.md), for an API engine: each gated like the tools
+   * `listTools` hands out, so every call clears the broker (the guided rule, which allows only this chat's own add-on
+   * tools) and is audited before the add-on's handler runs. Anything here that isn't an add-on tool is dropped:
+   * this path offers nothing else.
+   */
+  gateGuidedTools(tools: ToolSpec[], policy: ToolPolicy): ToolSpec[] {
+    return tools.filter((t) => t.source === 'addon').map((spec) => this.gate(spec, policy));
+  }
+
+  /**
    * Everything the Claude Code engine relays through its per-process OtherBench
    * server for this policy (the engine's gate approves each call with the
    * very same spec first): the allowlisted MCP servers' tools, the sandboxed
