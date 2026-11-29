@@ -90,6 +90,56 @@
   again. Until then such an attachment re-triggers the "couldn't read"
   notice on every later turn of its chat, since `filesForModel` runs over the
   whole history. Not read: headers, footers, footnotes, comments, charts, masters.
+- **A long text file becomes an artifact.** An upload keeps only the first
+  100,000 characters of a file as text (`MAX_EXTRACTED_TEXT_CHARS`, now in
+  `core/src/domain/attachment-text-kinds.ts`), which used to be all a model
+  could ever read of it. When a message is sent with a plain-text file
+  longer than that (and no more than the 1 MB an artifact holds), OtherBench
+  reads the file again in full and copies it into a code artifact on that
+  message (`seedLongAttachments`, `core/src/domain/attachment-artifacts.ts`,
+  called from `TurnRunner.run` before any variant starts, so a compare turn
+  shares one). The version is marked with the attachment it came from
+  (`artifact_version.source_attachment_id`, migration 061).
+  - **What the model gets.** The file's first 200 lines (at most 10,000
+    characters) in the usual `<attached-file>` fence, then a note giving its
+    size and the artifact's id (`seededFileText`). It depends only on stored
+    rows, so the message is sent the same way on every later turn. A variant
+    without the artifact tool gets the cut text as before.
+  - **Reading and editing it.** The `artifact` tool's `view` takes
+    `startLine` and `endLine` and returns at most 2,000 lines or 60,000
+    characters at a time, saying where to carry on; `search` finds lines
+    holding a plain text (any case), up to 100 with their line numbers.
+    `update` still needs its `find` to match exactly once; a `find` typed
+    with `\n` matches a file that has `\r\n` (and the other way round), and
+    the file keeps its own line endings. The cap on `view` applies to every
+    artifact, so a bare `view` of a large one no longer returns it whole.
+  - **A smaller file.** `create` takes `fromAttachment` (a file's name) in
+    place of `content`, so the model can work on a file that was sent whole
+    without retyping it. Only the chat's own, sent files are read
+    (`chatAttachment`, `attachment-binding.ts`).
+  - **Telling you.** The reply's notice says the file was saved as an
+    artifact, or, when it couldn't be, that only its first 100,000
+    characters were sent (a PDF or Office file over the cap, a text file
+    over 1 MB, a model with no artifact tool). A card under your message
+    opens the artifact as the file was attached (`fromFiles` on
+    `GET /chats/:id/artifacts`).
+  - **The same name again.** A revised file with the same name becomes the
+    next version of the same artifact; the model's edits stay in the
+    earlier versions. The identical file attached again adds nothing.
+  - **Not copied:** files in a scheduled or other unattended run (each run
+    makes a new attachment row), in a job or guided chat, and files attached
+    before this change (attach them again).
+  - **Limits.** A downloaded artifact is UTF-8 with no BOM whatever the
+    upload was; Windows PowerShell 5.1 reads such a file as ANSI, so
+    non-ASCII characters in a `.ps1` can come out wrong there. Every edit
+    stores a whole new version, as for any artifact.
+- **Script and config files are text.** `.ps1 .psm1 .psd1 .py .js .mjs .cjs
+  .ts .tsx .jsx .sh .bash .bat .cmd .sql .yaml .yml .toml .ini .xml .html
+  .css .scss .c .h .cpp .hpp .cs .go .rs .java .kt .rb .php .lua .r .swift`
+  are read as text by extension, whatever type the browser gives (often none
+  on Windows). A plain-text upload is decoded by its BOM (UTF-8, UTF-16 LE
+  or BE); without one it is UTF-8 when valid and Windows-1252 otherwise. A
+  file holding a NUL byte is not text.
 
 The review for this merge found two Criticals in the first cut (the
 sent-attachment delete guard was never actually armed in production; the
