@@ -47,6 +47,8 @@ describe('JobRunner', () => {
     const { chatId } = runner.createChat({ title: 'Job: App (j1)', folder: FOLDER, profileId: 'p1' });
     expect(store.jobChats.folderFor(chatId)).toBe(FOLDER);
     const chat = store.chats.get(chatId);
+    // Locked, so a paired machine (which never sees the job_chat row) knows it is a job chat (core chat-lock.ts).
+    expect(chat!.locked).toBe('job');
     expect(chat).toMatchObject({ title: 'Job: App (j1)', profileId: 'p1', autoMode: false, projectId: null, appId: null, workspace: { kind: 'machine', root: FOLDER } });
     // The brief is untrusted: nothing from a job chat reaches a memory note.
     expect(chat!.memoryExcluded).toBe(true);

@@ -5,6 +5,7 @@ import { APP_FOLDER_NAME_MAX } from '@otherbench/core/domain/apps.js';
 import { APP_NOTES_MAX_CHARS } from '@otherbench/core/domain/app-notes.js';
 import { compareHlc, maxHlc } from '@otherbench/core/domain/hlc.js';
 import { MAX_WORKFLOW_GRAPH_BYTES, workflowImportProblem } from '@otherbench/core/domain/media-workflows.js';
+import { chatLockOf, lockedChatFields, mergeChatLock } from '@otherbench/core/domain/chat-lock.js';
 import { PULL_SETTLE_MS, SYNC_TABLES, TOMBSTONE_KEEP_MS, connectionSecretRef, isSha256, isSyncTable, laterThrough, mergeChatFields, mergeRow, type ChangeBatch, type ChangeRow, type SyncRow, type SyncTable } from '@otherbench/core/domain/sync.js';
 import type { SyncApplyResult, SyncRepo } from '@otherbench/core/ports/store.js';
 import { attachmentBound, bindHistoryAttachments, MAX_HISTORY_ATTACHMENT_BYTES } from '@otherbench/core/domain/attachment-binding.js';
@@ -744,7 +745,11 @@ export class SqliteSyncRepo implements SyncRepo {
     if (rowKey('chat', u.row) !== u.id) return false;
     if (this.tombstone('chat', u.id) !== null) return false;
     const local = this.select('chat', u.id);
+    // A chat locked here (core chat-lock.ts) takes no change that would move or widen it, whoever sent it.
+    const lock = local ? chatLockOf(local['locked'] as string | null) : null;
+    const lockedFields = lock ? lockedChatFields(lock) : null;
     const accept = (field: string, row: SyncRow): boolean => {
+      if (lockedFields?.has(field)) return false;
       if (field === 'profileId') return this.exists('profile', row['profile_id']);
       if (field === 'projectId') return row['project_id'] == null || this.exists('project', row['project_id']);
       // Not a foreign key (migration 029), but a chat stays out of an app that isn't here yet and takes it once it is.
@@ -764,7 +769,11 @@ export class SqliteSyncRepo implements SyncRepo {
       { row: u.row, hlc: u.hlc, fieldHlc: u.fieldHlc ?? {} },
       accept
     );
-    if (local && !merged.changed) return false;
+    // The lock isn't a field that merges: the first one either side has is kept, and none is ever cleared or changed.
+    const locked = mergeChatLock(local ? (local['locked'] as string | null) : null, (u.row['locked'] as string | null | undefined) ?? null);
+    const lockTaken = local !== null && (local['locked'] ?? null) !== locked;
+    merged.row['locked'] = locked;
+    if (local && !merged.changed && !lockTaken) return false;
     this.upsert('chat', merged.row, { hlc: merged.hlc, field_hlc: JSON.stringify(merged.fieldHlc) });
     return true;
   }

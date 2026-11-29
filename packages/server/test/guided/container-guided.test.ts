@@ -67,7 +67,8 @@ describe('guided chats through a real container', () => {
     expect(row).toMatchObject({ addonId: 'helper', addonName: 'Helper', instructions: 'Take them through it.', endedReason: null });
     expect(container.store.chats.get(chatId)).toMatchObject({ title: 'VAT fixes', workspace: null, appId: null, projectId: null, autoMode: false, memoryExcluded: true });
     const res = await createApp(container).request(`/api/chats/${chatId}`);
-    expect(((await res.json()) as Chat).guided).toEqual({ addonId: 'helper', addonName: 'Helper', endedReason: null });
+    expect(((await res.json()) as Chat).guided).toEqual({ addonId: 'helper', addonName: 'Helper', endedReason: null, here: true });
+    expect(container.store.chats.get(chatId)!.locked).toBe('guided:helper');
   });
 
   it("gives TurnRunner the chat's tools, which run the add-on's handler only through the guided rule", async () => {

@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { chatLockOf, lockedChangeProblem } from '@otherbench/core/domain/chat-lock.js';
 import { fetchInFlight } from '../peer/forward.js';
 import { rm } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -330,7 +331,12 @@ export function chatsRoutes(container: Container): Hono {
     // A guided chat (docs/features/guided-chats.md) stays on this machine with no folder, app or project, and no Auto or
     // Plan mode: elsewhere it would have no guided row and run as an ordinary chat, a folder, app or project would give
     // it what the guided rules keep out, and Auto and Plan mode are never used in it (so are never shown as on).
-    if (container.store.guidedChats.get(id) !== null) {
+    // Keyed on the chat's lock (synced, so every machine refuses it, not only the one holding the guided row), and on the
+    // row as well. The chat store refuses the same changes for every caller (core chat-lock.ts); this says so first.
+    const lock = chatLockOf(current.locked);
+    const lockProblem = lockedChangeProblem(current, patch);
+    if (lockProblem !== null) throw new HTTPException(409, { message: lockProblem });
+    if ((lock !== null && lock.kind !== 'job') || container.store.guidedChats.get(id) !== null) {
       const moves =
         (patch.runsOn !== undefined && patch.runsOn !== current.runsOn) ||
         patch.workspace !== undefined ||

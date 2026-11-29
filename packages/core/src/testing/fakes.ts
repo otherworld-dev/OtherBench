@@ -99,6 +99,7 @@ import type { Peer } from '../types/peer.js';
 import type { Location, LocationPath, NodeInfo } from '../types/workspace.js';
 import { asksUser, QUESTION_TAIL } from '../domain/overview.js';
 import type { GuidedChat } from '../domain/guided.js';
+import { ChatLockedError, lockedChangeProblem } from '../domain/chat-lock.js';
 import { agentStatusOf } from '../domain/chat-status-tool.js';
 import { UserAsks } from '../domain/user-asks.js';
 import type { AskAnswerResult, AskInput, AskOutcome, AskReply } from '../types/thread.js';
@@ -788,6 +789,7 @@ class InMemoryChatRepo implements ChatRepo {
       unread: c.unread ?? false,
       globalMemoryCursor: c.globalMemoryCursor ?? null,
       sortOrder: c.sortOrder ?? c.createdAt ?? now,
+      locked: c.locked ?? null,
       createdAt: c.createdAt ?? now,
       updatedAt: c.updatedAt ?? now,
     };
@@ -803,6 +805,12 @@ class InMemoryChatRepo implements ChatRepo {
     // A chat that changes project starts over in the new project's memory (ChatRepo.update's doc).
     const current = this.repo.get(id);
     const stored = toStoredWorkspace(patch, this.selfNodeId) as Partial<Omit<Chat, 'id'>>;
+    if (current !== null) {
+      // As SqliteChatRepo: a locked chat takes no change that would move or widen it, and its lock never changes.
+      const problem = lockedChangeProblem(current, stored);
+      if (problem !== null) throw new ChatLockedError(problem);
+      stored.locked = current.locked ?? null;
+    }
     const moved = current !== null && stored.projectId !== undefined && stored.projectId !== current.projectId;
     return this.repo.update(id, moved ? { ...stored, memoryCursor: null, projectPinned: stored.projectPinned ?? false } : stored);
   }

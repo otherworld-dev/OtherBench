@@ -1,0 +1,199 @@
+import { describe, expect, it } from 'vitest';
+import type { DatabaseSync } from 'node:sqlite';
+import { ChatLockedError, guidedLock, JOB_LOCK } from '@otherbench/core/domain/chat-lock.js';
+import { encodeHlc } from '@otherbench/core/domain/hlc.js';
+import type { ChangeRow } from '@otherbench/core/domain/sync.js';
+import { InMemoryStore } from '@otherbench/core/testing/fakes.js';
+import type { Store } from '@otherbench/core/ports/store.js';
+import { openDatabase } from '../src/db.js';
+import { runMigrations } from '../src/migrations/index.js';
+import { MIGRATION_060_CHAT_LOCK } from '../src/migrations/060-chat-lock.js';
+import { SqliteStore } from '../src/store.js';
+
+/** A stamp newer than any this run makes (a minute ahead, which a peer may be). */
+const soon = (counter: number, nodeId: string): string => encodeHlc(Date.now() + 60_000, counter, nodeId);
+
+interface Node {
+  id: string;
+  db: DatabaseSync;
+  store: SqliteStore;
+}
+
+function node(id: string): Node {
+  const db = openDatabase(':memory:');
+  runMigrations(db);
+  db.prepare('UPDATE node_self SET id = ?').run(id);
+  return { id, db, store: new SqliteStore(db) };
+}
+
+function pull(from: Node, to: Node, cursor = { seq: 0 }): void {
+  for (;;) {
+    const batch = from.store.sync.changesSince(cursor.seq, 1000);
+    to.store.sync.apply(batch.rows);
+    cursor.seq = batch.nextSeq;
+    if (!batch.more) return;
+  }
+}
+
+function seedProfile(store: Store): void {
+  store.connections.create({ id: 'c1', name: 'C', kind: 'mock', baseUrl: null, secretRef: null, extraHeaders: {}, status: 'unknown', statusMessage: null, checkedAt: null });
+  store.models.create({
+    id: 'm1', connectionId: 'c1', modelId: 'm', displayName: 'M', source: 'manual', supportsVision: false, supportsTools: false,
+    supportsReasoning: false, contextWindow: null, maxOutput: null, priceInPer1m: null, priceOutPer1m: null, priceCachedPer1m: null, currency: 'USD',
+  });
+  store.profiles.create({
+    id: 'p1', name: 'P', description: null, colour: null, connectionId: 'c1', modelId: 'm1', systemPrompt: null, params: {},
+    toolPolicy: { fs: 'off', shell: false, mcpServerIds: [], approvalMode: 'always_ask' }, isDefault: true, archivedAt: null,
+  });
+}
+
+function chat(store: Store, id: string, over: Record<string, unknown> = {}): void {
+  store.chats.create({ id, title: id, profileId: 'p1', headMessageId: null, workspace: null, pinned: false, archivedAt: null, ...over });
+}
+
+/** The chat's latest change on `n`, as `n` would send it. */
+function chatChange(n: Node, id: string): Extract<ChangeRow, { op: 'upsert' }> {
+  const rows = n.store.sync.changesSince(0, 10_000).rows.filter((r): r is Extract<ChangeRow, { op: 'upsert' }> => r.tbl === 'chat' && r.id === id && r.op === 'upsert');
+  return rows[rows.length - 1]!;
+}
+
+/** `change` as a rogue or confused peer might send it: `row` changed and every field stamped newer. */
+function forged(change: Extract<ChangeRow, { op: 'upsert' }>, row: Record<string, unknown>, by = 'rogue'): Extract<ChangeRow, { op: 'upsert' }> {
+  const stamp = soon(1, by);
+  const fieldHlc = Object.fromEntries(Object.keys(change.fieldHlc ?? {}).map((f) => [f, stamp]));
+  return { ...change, row: { ...change.row, ...row }, hlc: stamp, fieldHlc };
+}
+
+describe.each([
+  ['SqliteStore', (): Store => node('pc').store],
+  ['InMemoryStore', (): Store => new InMemoryStore()],
+])('a locked chat in the store (%s)', (_name, make) => {
+  const store = (): Store => {
+    const s = make();
+    seedProfile(s);
+    chat(s, 'g', { locked: guidedLock('helper'), memoryExcluded: true });
+    chat(s, 'j', { locked: JOB_LOCK, workspace: { kind: 'machine', nodeId: s.nodes.self().id, root: 'E:\\jobs\\one' } });
+    chat(s, 'plain');
+    return s;
+  };
+
+  it('keeps its lock whatever a patch says', () => {
+    const s = store();
+    s.chats.update('g', { title: 'Renamed', locked: null });
+    s.chats.update('j', { locked: 'something-else' });
+    expect(s.chats.get('g')).toMatchObject({ title: 'Renamed', locked: 'guided:helper' });
+    expect(s.chats.get('j')!.locked).toBe('job');
+  });
+
+  it('refuses every change that would move or widen a guided chat, for any caller', () => {
+    const s = store();
+    s.apps.create({ id: 'app1', name: 'App' });
+    s.projects.create({ id: 'proj', name: 'P', workspaceRoot: null, defaultProfileId: null });
+    const patches = [{ runsOn: 'laptop' }, { workspace: { kind: 'machine', nodeId: s.nodes.self().id, root: 'E:\\x' } }, { folders: [{ workspace: { kind: 'machine', nodeId: s.nodes.self().id, root: 'E:\\y' }, access: 'read' }] }, { appId: 'app1' }, { projectId: 'proj' }, { autoMode: true }, { planMode: true }];
+    for (const patch of patches) expect(() => s.chats.update('g', patch as never), JSON.stringify(patch)).toThrow(ChatLockedError);
+    expect(s.chats.get('g')).toMatchObject({ runsOn: s.nodes.self().id, workspace: null, appId: null, projectId: null, autoMode: false });
+    // What changes nothing passes.
+    s.chats.update('g', { workspace: null, appId: null, autoMode: false, pinned: true });
+    expect(s.chats.get('g')!.pinned).toBe(true);
+  });
+
+  it('refuses moving a job chat or changing its folder, and leaves an ordinary chat alone', () => {
+    const s = store();
+    for (const patch of [{ runsOn: 'laptop' }, { workspace: { kind: 'machine', nodeId: s.nodes.self().id, root: 'E:\\other' } }]) expect(() => s.chats.update('j', patch as never)).toThrow(ChatLockedError);
+    s.chats.update('plain', { runsOn: 'laptop', autoMode: true });
+    expect(s.chats.get('plain')).toMatchObject({ runsOn: 'laptop', autoMode: true, locked: null });
+  });
+});
+
+describe('a locked chat across machines', () => {
+  function made(): { a: Node; b: Node } {
+    const a = node('pc');
+    const b = node('laptop');
+    seedProfile(a.store);
+    chat(a.store, 'g', { locked: guidedLock('helper'), memoryExcluded: true });
+    chat(a.store, 'j', { locked: JOB_LOCK });
+    pull(a, b);
+    return { a, b };
+  }
+
+  it('travels with the chat, so the other machine knows it is locked, and by which add-on', () => {
+    const { b } = made();
+    expect(b.store.chats.get('g')!.locked).toBe('guided:helper');
+    expect(b.store.chats.get('j')!.locked).toBe('job');
+    // The other machine has no row, only the lock.
+    expect(b.store.guidedChats.get('g')).toBeNull();
+    expect(b.store.jobChats.folderFor('j')).toBeNull();
+  });
+
+  it('the other machine refuses to take it over or widen it, as the making one does', () => {
+    const { b } = made();
+    expect(() => b.store.chats.update('g', { runsOn: 'laptop' })).toThrow(ChatLockedError);
+    expect(() => b.store.chats.update('j', { runsOn: 'laptop' })).toThrow(ChatLockedError);
+    expect(() => b.store.chats.update('g', { autoMode: true })).toThrow(ChatLockedError);
+  });
+
+  it("can't be cleared or changed by a sync, however new its stamps", () => {
+    const { a, b } = made();
+    const change = chatChange(a, 'g');
+    b.store.sync.apply([forged(change, { locked: null, title: 'Taken' })]);
+    expect(b.store.chats.get('g')).toMatchObject({ locked: 'guided:helper', title: 'Taken' });
+    b.store.sync.apply([forged(change, { locked: 'guided:someone-else' }, 'rogue2')]);
+    expect(b.store.chats.get('g')!.locked).toBe('guided:helper');
+    // Nor moved, given a folder or Auto by one: those fields keep what this machine has.
+    b.store.sync.apply([forged(change, { runs_on: 'laptop', auto_mode: 1, plan_mode: 1, workspace_root: 'E:\\x', workspace_node: 'laptop' }, 'rogue3')]);
+    expect(b.store.chats.get('g')).toMatchObject({ runsOn: 'pc', autoMode: false, planMode: false, workspace: null });
+  });
+
+  it('is taken by a copy that had none (synced before the lock existed), and kept from then on', () => {
+    const a = node('pc');
+    const b = node('laptop');
+    seedProfile(a.store);
+    chat(a.store, 'old');
+    pull(a, b);
+    expect(b.store.chats.get('old')!.locked).toBeNull();
+    const change = chatChange(a, 'old');
+    b.store.sync.apply([{ ...change, row: { ...change.row, locked: JOB_LOCK } }]);
+    expect(b.store.chats.get('old')!.locked).toBe('job');
+  });
+
+  it('is refused by the database itself when anything writes it directly', () => {
+    const { b } = made();
+    expect(() => b.db.prepare('UPDATE chat SET locked = NULL WHERE id = ?').run('g')).toThrow(/lock never changes/);
+    expect(() => b.db.prepare("UPDATE chat SET locked = 'job' WHERE id = ?").run('g')).toThrow(/lock never changes/);
+    expect(b.store.chats.get('g')!.locked).toBe('guided:helper');
+  });
+});
+
+describe('migration 060', () => {
+  it('adds the column and its trigger to a database from before it', () => {
+    const db = openDatabase(':memory:');
+    runMigrations(db);
+    const cols = (db.prepare('PRAGMA table_info(chat)').all() as { name: string }[]).map((c) => c.name);
+    expect(cols).toContain('locked');
+    expect(db.prepare("SELECT name FROM sqlite_master WHERE type = 'trigger' AND name = 'chat_lock_never_changes'").get()).toBeDefined();
+  });
+
+  it('locks chats already locked by a local row, and re-stamps them so the lock reaches paired machines', () => {
+    // Chats locked by a local row but with no lock yet, as a database from before 060 has them; then its backfill.
+    const db = openDatabase(':memory:');
+    runMigrations(db);
+    const before = new SqliteStore(db);
+    seedProfile(before);
+    for (const id of ['g', 'j', 'plain']) before.chats.create({ id, title: id, profileId: 'p1', headMessageId: null, workspace: null, pinned: false, archivedAt: null });
+    before.jobChats.add('j', 'E:\\jobs\\one');
+    before.guidedChats.add({ chatId: 'g', addonId: 'helper', addonName: 'Helper', instructions: '', data: [], tools: [] });
+    const hlcOf = (id: string): string => (db.prepare('SELECT hlc FROM chat WHERE id = ?').get(id) as { hlc: string }).hlc;
+    const stamps = { g: hlcOf('g'), j: hlcOf('j'), plain: hlcOf('plain') };
+    const seq = (db.prepare('SELECT MAX(seq) AS s FROM change_log').get() as { s: number }).s;
+    MIGRATION_060_CHAT_LOCK.run!(db);
+    const after = new SqliteStore(db);
+    expect(after.chats.get('g')!.locked).toBe('guided:helper');
+    expect(after.chats.get('j')!.locked).toBe('job');
+    expect(after.chats.get('plain')!.locked).toBeNull();
+    expect(hlcOf('g')).not.toBe(stamps.g);
+    expect(hlcOf('j')).not.toBe(stamps.j);
+    expect(hlcOf('plain')).toBe(stamps.plain);
+    const logged = (db.prepare("SELECT row_id FROM change_log WHERE seq > ? AND tbl = 'chat' ORDER BY seq").all(seq) as { row_id: string }[]).map((r) => r.row_id);
+    expect(logged.sort()).toEqual(['g', 'j']);
+  });
+});

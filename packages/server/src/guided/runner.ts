@@ -6,6 +6,7 @@ import type { Store } from '@otherbench/core/ports/store.js';
 import type { ToolSpec } from '@otherbench/core/ports/tool-provider.js';
 import type { ResolvedProfile } from '@otherbench/core/types/config.js';
 import { chatTip } from '../chat-read.js';
+import { guidedLock } from '@otherbench/core/domain/chat-lock.js';
 
 /**
  * Guided chats (docs/features/guided-chats.md): the one way anything (an add-on) makes one. A chat is recorded in
@@ -122,6 +123,8 @@ export function createGuidedRunner(d: GuidedRunnerDeps): GuidedRunner {
               autoMode: false,
               // What the add-on handed in is untrusted, so nothing from the chat reaches a memory note (memory skips it too).
               memoryExcluded: true,
+              // Synced with the chat, so every machine knows it is guided and by which add-on (core chat-lock.ts).
+              locked: guidedLock(addon.id),
             });
             d.store.guidedChats.add({
               chatId,

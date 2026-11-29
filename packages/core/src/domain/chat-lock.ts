@@ -1,0 +1,92 @@
+/**
+ * Locked chats (migration 060, docs/features/guided-chats.md "On every machine", docs/features/jobs.md): a job chat or
+ * an add-on's guided chat carries a marker on the chat row itself, `chat.locked`, which syncs with the chat. The local
+ * tables that hold such a chat's rules (`job_chat`, `guided_chat`) never sync, so a paired machine sees the chat but
+ * not its rules. The marker is how every machine knows the chat is locked, and so refuses to run it, to take it over or
+ * to widen it unless it holds the matching local row.
+ *
+ * The marker is written once, when the chat is made (or by migration 060 for a chat already locked by its local row),
+ * and never changes after that: the chat store refuses a patch that would (`SqliteChatRepo.update` keeps the stored
+ * value), a database trigger refuses any write that would, and sync keeps the first marker it has (`mergeChatLock`).
+ * A marker this build doesn't know counts as locked with everything refused.
+ */
+import type { Chat } from '../ports/store/chats.js';
+
+export const JOB_LOCK = 'job';
+const GUIDED_PREFIX = 'guided:';
+
+export type ChatLock = { kind: 'job' } | { kind: 'guided'; addonId: string } | { kind: 'unknown'; raw: string };
+
+/** The marker for an add-on's guided chat. */
+export function guidedLock(addonId: string): string {
+  return `${GUIDED_PREFIX}${addonId}`;
+}
+
+/** A chat's lock, or null for an ordinary chat. Anything but the two known forms is `unknown`, which refuses everything. */
+export function chatLockOf(locked: string | null | undefined): ChatLock | null {
+  if (locked === null || locked === undefined) return null;
+  if (locked === JOB_LOCK) return { kind: 'job' };
+  if (locked.startsWith(GUIDED_PREFIX) && /^[a-z][a-z0-9-]{1,31}$/.test(locked.slice(GUIDED_PREFIX.length))) return { kind: 'guided', addonId: locked.slice(GUIDED_PREFIX.length) };
+  return { kind: 'unknown', raw: locked };
+}
+
+/** Sync's rule for the marker: the first one either side has wins, and a marker is never cleared or changed. */
+export function mergeChatLock(local: string | null | undefined, incoming: string | null | undefined): string | null {
+  return local ?? incoming ?? null;
+}
+
+/**
+ * The chat fields (core sync CHAT_FIELDS) a locked chat never takes a change to, by its kind. A job chat stays on the
+ * machine that made it, in its job folder; a guided chat (or one with a marker this build doesn't know) stays there
+ * with no folder, app or project, and no Auto or Plan mode.
+ */
+export function lockedChatFields(lock: ChatLock): ReadonlySet<string> {
+  if (lock.kind === 'job') return JOB_FIELDS;
+  return GUIDED_FIELDS;
+}
+const JOB_FIELDS: ReadonlySet<string> = new Set(['runsOn', 'workspace', 'folders']);
+const GUIDED_FIELDS: ReadonlySet<string> = new Set(['runsOn', 'workspace', 'folders', 'appId', 'projectId', 'autoMode', 'planMode']);
+
+/** Raised by the chat store for a change a locked chat never takes. */
+export class ChatLockedError extends Error {
+  override readonly name = 'ChatLockedError';
+}
+
+const sameJson = (a: unknown, b: unknown): boolean => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
+
+/**
+ * Why `patch` can't be applied to the locked chat `current`, or null when it can (or the chat isn't locked). A patch
+ * that sets a locked field to the value it already has is no change and passes.
+ */
+type LockedKey = 'runsOn' | 'workspace' | 'folders' | 'appId' | 'projectId' | 'autoMode' | 'planMode';
+
+export function lockedChangeProblem(current: Pick<Chat, 'locked' | LockedKey>, patch: Partial<Chat>): string | null {
+  const lock = chatLockOf(current.locked);
+  if (lock === null) return null;
+  const fields = lockedChatFields(lock);
+  const what = lock.kind === 'job' ? 'A job chat' : 'A guided chat';
+  const changes = (field: LockedKey, empty: (v: unknown) => boolean = (v) => v === null || v === undefined): boolean => {
+    if (!fields.has(field) || patch[field] === undefined) return false;
+    if (sameJson(patch[field], current[field])) return false;
+    // Clearing what a guided chat never has anyway (no app, no project) is no change worth refusing.
+    return !(empty(patch[field]) && empty(current[field]));
+  };
+  const listEmpty = (v: unknown): boolean => v === null || v === undefined || (Array.isArray(v) && v.length === 0);
+  const off = (v: unknown): boolean => v === false || v === null || v === undefined;
+  if (changes('runsOn')) return `${what} stays on the machine that made it.`;
+  if (changes('workspace')) return `${what}'s folder can't be changed.`;
+  if (changes('folders', listEmpty)) return `${what} can't be given extra folders.`;
+  if (changes('appId')) return `${what} can't be moved into an app.`;
+  if (changes('projectId')) return `${what} can't be moved into a project.`;
+  if (changes('autoMode', off)) return `${what} has no Auto mode.`;
+  if (changes('planMode', off)) return `${what} has no Plan mode.`;
+  return null;
+}
+
+/** Why a turn can't run in a locked chat on this machine, or null when it may (it holds the matching local row). */
+export function lockedTurnProblem(lock: ChatLock | null, local: { jobFolder: string | null; guidedAddonId: string | null }): string | null {
+  if (lock === null) return null;
+  if (lock.kind === 'unknown') return 'This chat is locked in a way this version of OtherBench does not know, so it will not run it.';
+  if (lock.kind === 'job') return local.jobFolder !== null ? null : 'This is a job chat from another machine (or its record here is gone), so it runs only where it was made.';
+  return local.guidedAddonId === lock.addonId ? null : 'This is a guided chat from another machine (or its record here is gone), so it runs only where it was made.';
+}

@@ -183,6 +183,7 @@ export class ProjectMemoryService {
       chat.runsOn === this.store.nodes.self().id &&
       this.store.jobChats.folderFor(chat.id) === null &&
       this.store.guidedChats.get(chat.id) === null &&
+      (chat.locked ?? null) === null &&
       this.store.projects.get(chat.projectId) !== null
     );
   }

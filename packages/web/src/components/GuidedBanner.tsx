@@ -15,6 +15,13 @@ export function GuidedBanner({ chat }: { chat: Chat }): JSX.Element | null {
       </div>
     );
   }
+  if (!guided.here) {
+    return (
+      <div data-testid="guided-elsewhere" role="status" className="mx-4 mb-2 rounded border border-[var(--border)] bg-[var(--bg-raised)] p-3 text-sm">
+        This is a guided chat from {guided.addonName}, made on another machine. It runs only there.
+      </div>
+    );
+  }
   return (
     <div data-testid="guided-banner" role="note" className="mx-4 mb-2 rounded border border-[var(--border)] bg-[var(--bg-raised)] p-3 text-sm">
       <span className="font-medium">Guided by {guided.addonName}.</span>{' '}

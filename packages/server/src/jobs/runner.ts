@@ -3,6 +3,7 @@ import { statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { isAbsolute, relative, resolve } from 'node:path';
 import { jobGitProblem } from '@otherbench/core/domain/job.js';
+import { JOB_LOCK } from '@otherbench/core/domain/chat-lock.js';
 import { agentStatusOf, type AgentStatus } from '@otherbench/core/domain/chat-status-tool.js';
 import type { TurnEvent, TurnInput, TurnResult } from '@otherbench/core/domain/turn.js';
 import type { Sandbox } from '@otherbench/core/ports/sandbox.js';
@@ -121,23 +122,27 @@ export function createJobRunner(d: JobRunnerDeps): JobRunner {
       if (problem !== null) throw new Error(problem);
       if (appId !== null && !d.store.apps.get(appId)) throw new Error(`There is no app "${appId}" on this machine.`);
       if (appContext && appId === null) throw new Error("A job chat needs an app to be given the app's knowledge.");
-      const chat = d.store.chats.create({
-        id: randomUUID(),
-        title,
-        profileId,
-        headMessageId: null,
-        workspace: { kind: 'machine', nodeId: d.store.nodes.self().id, root: folder },
-        pinned: false,
-        archivedAt: null,
-        projectId: null,
-        appId,
-        autoMode: false,
-        // The brief is untrusted, so nothing from it reaches a memory note (memory also skips job chats itself).
-        memoryExcluded: true,
+      // One unit: the chat, its lock (synced, so every machine knows it is a job chat: core chat-lock.ts) and its row.
+      return d.store.transaction(() => {
+        const chat = d.store.chats.create({
+          id: randomUUID(),
+          title,
+          profileId,
+          headMessageId: null,
+          workspace: { kind: 'machine', nodeId: d.store.nodes.self().id, root: folder },
+          pinned: false,
+          archivedAt: null,
+          projectId: null,
+          appId,
+          autoMode: false,
+          // The brief is untrusted, so nothing from it reaches a memory note (memory also skips job chats itself).
+          memoryExcluded: true,
+          locked: JOB_LOCK,
+        });
+        // From here the chat is a job chat: TurnRunner reads this row for every turn in it.
+        d.store.jobChats.add(chat.id, folder, { appContext });
+        return { chatId: chat.id };
       });
-      // From here the chat is a job chat: TurnRunner reads this row for every turn in it.
-      d.store.jobChats.add(chat.id, folder, { appContext });
-      return { chatId: chat.id };
     },
 
     async profile(profileId) {

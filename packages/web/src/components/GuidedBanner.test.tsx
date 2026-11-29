@@ -9,13 +9,19 @@ afterEach(cleanup);
 
 describe('GuidedBanner', () => {
   it('names the add-on that made a guided chat and what the chat cannot do', () => {
-    render(<GuidedBanner chat={chat({ addonId: 'helper', addonName: 'Helper', endedReason: null })} />);
+    render(<GuidedBanner chat={chat({ addonId: 'helper', addonName: 'Helper', endedReason: null, here: true })} />);
     expect(screen.getByTestId('guided-banner').textContent).toMatch(/Guided by Helper\..*only that add-on's own tools: no files, commands, web, browser or other chats/);
   });
 
   it('says why once its add-on ended it', () => {
-    render(<GuidedBanner chat={chat({ addonId: 'helper', addonName: 'Helper', endedReason: 'it was taken back.' })} />);
+    render(<GuidedBanner chat={chat({ addonId: 'helper', addonName: 'Helper', endedReason: 'it was taken back.', here: true })} />);
     expect(screen.getByTestId('guided-ended').textContent).toBe('This guided chat from Helper has ended: it was taken back.');
+    expect(screen.queryByTestId('guided-banner')).toBeNull();
+  });
+
+  it('says a guided chat from another machine runs only there', () => {
+    render(<GuidedBanner chat={chat({ addonId: 'helper', addonName: 'helper', endedReason: null, here: false })} />);
+    expect(screen.getByTestId('guided-elsewhere').textContent).toBe('This is a guided chat from helper, made on another machine. It runs only there.');
     expect(screen.queryByTestId('guided-banner')).toBeNull();
   });
 

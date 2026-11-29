@@ -178,6 +178,8 @@ export function locationsRoutes(container: Container): Hono {
 
     let converted = 0;
     for (const chat of container.store.chats.list()) {
+      // A locked chat keeps its folder as it is (core chat-lock.ts): the chat store refuses to change it.
+      if ((chat.locked ?? null) !== null) continue;
       const workspace = adoptIntoLocation(chat.workspace, nodeId, fromRoot, location.id);
       if (workspace === null) continue;
       container.store.chats.update(chat.id, { workspace });

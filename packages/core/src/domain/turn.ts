@@ -3,6 +3,7 @@ import { existsSync } from 'node:fs';
 import { resolve as resolvePath } from 'node:path';
 import { jobProfile } from './job.js';
 import { guidedEndedReason, guidedProfile } from './guided.js';
+import { chatLockOf, lockedTurnProblem } from './chat-lock.js';
 import type { ChatEngine, EngineEvent, EngineRequest, ToolImageLoader, ToolImageSizer } from '../ports/chat-engine.js';
 import type { Store } from '../ports/store.js';
 import type { ToolProvider } from '../ports/tool-provider.js';
@@ -608,6 +609,13 @@ export class TurnRunner {
         throw new Error("This job chat's folder isn't its job folder, so it can't run.");
       }
       const job = jobFolder !== null;
+      // A locked chat (core chat-lock.ts) runs only on the machine holding its local row: a paired machine sees the
+      // chat and its lock, never the row, so there it is refused rather than run as an ordinary chat.
+      const lockProblem = lockedTurnProblem(chatLockOf(chat?.locked), { jobFolder, guidedAddonId: guided?.chat.addonId ?? null });
+      if (lockProblem !== null) {
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        throw new Error(lockProblem);
+      }
       // A guided chat has no folder, is never a job, and stops for good once its add-on ended it.
       if (guidedLookup !== null) {
         await new Promise((resolve) => setTimeout(resolve, 0));
