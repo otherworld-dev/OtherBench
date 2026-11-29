@@ -33,6 +33,14 @@ describe("OtherBench's own tools for Claude Code", () => {
     expect((def.inputSchema.properties as Record<string, { type?: string }>)['live']).toMatchObject({ type: 'string' });
   });
 
+  it('offers search and line ranges in the artifact tool schema', () => {
+    const props = otherBenchArtifactTool(() => undefined).inputSchema.properties as Record<string, { type?: string; enum?: string[] }>;
+    expect(props['command']!.enum).toContain('search');
+    expect(props['startLine']).toMatchObject({ type: 'integer' });
+    expect(props['endLine']).toMatchObject({ type: 'integer' });
+    expect(props['query']).toMatchObject({ type: 'string' });
+  });
+
   it('refuses when no OtherBench reply is running or artifacts are off', async () => {
     const result = await otherBenchArtifactTool(() => undefined).call({ command: 'view', id: 'x' });
     expect(result.isError).toBe(true);

@@ -326,3 +326,114 @@ describe('live artifacts in the executor (spec 2026-10-12-live-artifacts)', () =
     expect(ARTIFACT_TOOL_PARAMETERS.properties.live.type).toBe('string');
   });
 });
+
+describe('long artifacts: view by line range, search, and line endings', () => {
+  const big = Array.from({ length: 5000 }, (_, i) => `line ${i + 1}`).join('\r\n');
+  const wide = Array.from({ length: 100 }, () => 'w'.repeat(1000)).join('\n');
+  function made(content: string) {
+    const store = setup();
+    run(store, 'a1', { command: 'create', id: 'f', kind: 'code', title: 'F', content });
+    return store;
+  }
+  const view = (store: InMemoryStore, extra: Record<string, unknown> = {}) => run(store, 'a1', { command: 'view', id: 'f', ...extra }) as Record<string, unknown> & { content: string; note?: string };
+
+  it('views a line range, joined with the file\'s own line ending', () => {
+    expect(view(made(big), { startLine: 10, endLine: 12 })).toMatchObject({ content: 'line 10\r\nline 11\r\nline 12', startLine: 10, endLine: 12, totalLines: 5000, truncated: false });
+  });
+
+  it('caps a bare view at 2,000 lines and says where to carry on', () => {
+    const r = view(made(big));
+    expect(r).toMatchObject({ startLine: 1, endLine: 2000, totalLines: 5000, truncated: true });
+    expect(r.note).toMatch(/startLine 2001/);
+  });
+
+  it('clamps an endLine past the end without calling it truncated', () => {
+    expect(view(made(big), { startLine: 4999, endLine: 9999 })).toMatchObject({ content: 'line 4999\r\nline 5000', endLine: 5000, truncated: false });
+  });
+
+  it('caps a view at 60,000 characters on whole lines', () => {
+    const r = view(made(wide));
+    expect(r.content.length).toBeLessThanOrEqual(60_000);
+    expect(r).toMatchObject({ startLine: 1, endLine: 59, truncated: true });
+    expect(r.note).toMatch(/startLine 60/);
+  });
+
+  it('returns part of a single line longer than the cap', () => {
+    const r = view(made('m'.repeat(200_000)));
+    expect(r.content).toHaveLength(60_000);
+    expect(r).toMatchObject({ startLine: 1, endLine: 1, totalLines: 1, truncated: true });
+    expect(r.note).toMatch(/longer than/);
+  });
+
+  it('leaves a short artifact as it was, with the new fields', () => {
+    expect(view(made('a\nb'))).toMatchObject({ content: 'a\nb', startLine: 1, endLine: 2, totalLines: 2, truncated: false });
+  });
+
+  it('does not count a trailing line break as a line', () => {
+    expect(view(made('a\nb\n'))).toMatchObject({ totalLines: 2, content: 'a\nb' });
+  });
+
+  it('views an empty artifact', () => {
+    expect(view(made(''))).toMatchObject({ content: '', startLine: 1, endLine: 0, totalLines: 0, truncated: false });
+  });
+
+  it.each([[{ startLine: 0 }], [{ startLine: 5001 }], [{ startLine: 5, endLine: 4 }], [{ startLine: 1.5 }], [{ endLine: -1 }], [{ startLine: '3' }]])('refuses the bad range %j, saying how many lines there are', (range) => {
+    expect(view(made(big), range)).toMatchObject({ error: true, code: 'bad_args', message: expect.stringContaining('5000') });
+  });
+
+  it('searches literally and case-insensitively, with line numbers', () => {
+    expect(run(made(big), 'a1', { command: 'search', id: 'f', query: 'LINE 4999' })).toMatchObject({ ok: true, command: 'search', query: 'LINE 4999', totalMatches: 1, totalLines: 5000, matches: [{ line: 4999, text: 'line 4999' }] });
+  });
+
+  it('treats the query as text, not a pattern', () => {
+    expect(run(made('a\nb'), 'a1', { command: 'search', id: 'f', query: '.*' })).toMatchObject({ totalMatches: 0, matches: [] });
+  });
+
+  it('caps matches at 100, keeps the full count, and clips long lines to 300 characters', () => {
+    const r = run(made(big), 'a1', { command: 'search', id: 'f', query: 'line' }) as { matches: unknown[]; totalMatches: number; note: string };
+    expect(r.matches).toHaveLength(100);
+    expect(r.totalMatches).toBe(5000);
+    expect(r.note).toMatch(/first 100 of 5000/);
+    const clipped = run(made(wide), 'a1', { command: 'search', id: 'f', query: 'www' }) as { matches: { text: string }[] };
+    expect(clipped.matches[0]!.text.length).toBeLessThanOrEqual(301);
+  });
+
+  it('refuses an empty query and an unknown artifact', () => {
+    expect(run(made(big), 'a1', { command: 'search', id: 'f', query: '' })).toMatchObject({ error: true, code: 'bad_args' });
+    expect(run(made(big), 'a1', { command: 'search', id: 'nope', query: 'x' })).toMatchObject({ error: true, code: 'unknown_id' });
+  });
+
+  it('updates a CRLF file from a find typed with LF, keeping CRLF', () => {
+    const store = made('a\r\nb\r\nc');
+    expect(run(store, 'a1', { command: 'update', id: 'f', find: 'a\nb', replace: 'x\ny' })).toMatchObject({ ok: true });
+    expect(view(store).content).toBe('x\r\ny\r\nc');
+  });
+
+  it('updates an LF file from a find typed with CRLF, keeping LF', () => {
+    const store = made('a\nb\nc');
+    expect(run(store, 'a1', { command: 'update', id: 'f', find: 'a\r\nb', replace: 'x\r\ny' })).toMatchObject({ ok: true });
+    expect(view(store).content).toBe('x\ny\nc');
+  });
+
+  it('still refuses a line-ending-tolerant match that is not unique', () => {
+    expect(run(made('a\r\nb\r\na\r\nb'), 'a1', { command: 'update', id: 'f', find: 'a\nb', replace: 'z' })).toMatchObject({ error: true, code: 'not_unique', message: expect.stringContaining('2 times') });
+  });
+
+  it('prefers the exact match, leaves the replacement as typed, and takes $ literally', () => {
+    const store = made('a\nb');
+    run(store, 'a1', { command: 'update', id: 'f', find: 'a\nb', replace: 'x\n$&' });
+    expect(view(store).content).toBe('x\n$&');
+    const win = made('a.\r\nb');
+    run(win, 'a1', { command: 'update', id: 'f', find: 'a.\nb', replace: '$1\n$&' });
+    expect(view(win).content).toBe('$1\r\n$&');
+  });
+
+  it('tells the model about search and line ranges', () => {
+    expect(ARTIFACT_TOOL_DESCRIPTION).toMatch(/search \(id, query/);
+    expect(ARTIFACT_TOOL_PARAMETERS.properties.command.enum).toContain('search');
+    expect(ARTIFACT_TOOL_PARAMETERS.properties).toHaveProperty('startLine');
+    expect(ARTIFACT_TOOL_PARAMETERS.properties).toHaveProperty('endLine');
+    expect(ARTIFACT_TOOL_PARAMETERS.properties).toHaveProperty('query');
+    expect(ARTIFACTS_GUIDANCE).toMatch(/never "rewrite" a long file to change part of it/);
+  });
+});
