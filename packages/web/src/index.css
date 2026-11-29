@@ -43,6 +43,13 @@
   --diff-add-text: #3e4a1e;
   --diff-del-bg: #f6dfd8;
   --diff-del-text: #8a2e22;
+  /* Tab tints: which app or project a tab belongs to (state/tabTint.ts). None is amber, the open tab's line. */
+  --tab-tint-1: #2f7f7a;
+  --tab-tint-2: #3f6ea8;
+  --tab-tint-3: #7559a6;
+  --tab-tint-4: #a04f86;
+  --tab-tint-5: #4f8a4a;
+  --tab-tint-6: #b0566a;
 }
 
 @media (prefers-color-scheme: dark) {
@@ -67,6 +74,13 @@
     --diff-add-text: #c3d58e;
     --diff-del-bg: #3b2622;
     --diff-del-text: #f0a391;
+    /* Tab tints, a lighter step of each so they show on slate. */
+    --tab-tint-1: #5fb5ae;
+    --tab-tint-2: #7aa5dc;
+    --tab-tint-3: #a68fd6;
+    --tab-tint-4: #d184b8;
+    --tab-tint-5: #86bd7f;
+    --tab-tint-6: #e08c9c;
   }
 }
 
