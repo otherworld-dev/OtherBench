@@ -118,15 +118,20 @@ describe('seedLongAttachments', () => {
     expect(artifactsOnBranch(store, 'c1', branchOf(store, 'a2')).map((x) => x.artifact.slug).sort()).toEqual(['deploy', 'deploy-2']);
   });
 
-  it('gives two files of one name in one message a version each', async () => {
+  it('gives two different files of one name in one message an artifact each, so the model can read both', async () => {
     const { store, attach, seed } = setup();
     attach('att-1', 'u1', 'deploy.ps1', LONG);
     attach('att-2', 'u1', 'deploy.ps1', `${LONG}\r\n# other`);
     const seeded = await seed('u1');
-    expect(seeded.map((s) => s.artifact.slug)).toEqual(['deploy', 'deploy']);
-    expect(seeded.map((s) => s.version.number)).toEqual([1, 2]);
-    expect(seededFor(store, 'c1', 'att-1', branchOf(store, 'a1'))?.version.number).toBe(1);
-    expect(seededFor(store, 'c1', 'att-2', branchOf(store, 'a1'))?.version.number).toBe(2);
+    expect(seeded.map((s) => s.artifact.slug)).toEqual(['deploy', 'deploy-2']);
+    expect(seeded.map((s) => s.version.number)).toEqual([1, 1]);
+    const view = (id: string) => runArtifactCommand(store, { chatId: 'c1', messageId: 'a1' }, { command: 'search', id, query: '# other' }) as { totalMatches: number };
+    expect([view('deploy').totalMatches, view('deploy-2').totalMatches]).toEqual([0, 1]);
+    expect(seededFor(store, 'c1', 'att-1', branchOf(store, 'a1'))?.artifact.slug).toBe('deploy');
+    expect(seededFor(store, 'c1', 'att-2', branchOf(store, 'a1'))?.artifact.slug).toBe('deploy-2');
+    // A later message's file of that name is a revision of the first.
+    attach('att-3', 'u2', 'deploy.ps1', `${LONG}\r\n# revised`);
+    expect((await seed('u2')).map((s) => [s.artifact.slug, s.version.number])).toEqual([['deploy', 2]]);
   });
 
   it('seeds the same attachment once when a message names it twice', async () => {

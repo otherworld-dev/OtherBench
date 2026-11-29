@@ -14,6 +14,7 @@ import {
   slugForFile,
   slugify,
   titleForFile,
+  VIEW_MAX_CHARS,
   versionFileName,
 } from '../src/domain/artifacts.js';
 import { MAX_EXTRACTED_TEXT_CHARS, truncateExtracted } from '../src/domain/attachment-text-kinds.js';
@@ -355,16 +356,18 @@ describe('long artifacts: view by line range, search, and line endings', () => {
     expect(view(made(big), { startLine: 4999, endLine: 9999 })).toMatchObject({ content: 'line 4999\r\nline 5000', endLine: 5000, truncated: false });
   });
 
-  it('caps a view at 60,000 characters on whole lines', () => {
+  it('caps a view at 40,000 characters on whole lines: well inside what Claude Code takes back from a tool', () => {
+    expect(VIEW_MAX_CHARS).toBe(40_000);
     const r = view(made(wide));
-    expect(r.content.length).toBeLessThanOrEqual(60_000);
-    expect(r).toMatchObject({ startLine: 1, endLine: 59, truncated: true });
-    expect(r.note).toMatch(/startLine 60/);
+    expect(r.content.length).toBeLessThanOrEqual(VIEW_MAX_CHARS);
+    // 39 lines of 1,000 and their 38 breaks fit; the 40th does not.
+    expect(r).toMatchObject({ startLine: 1, endLine: 39, truncated: true });
+    expect(r.note).toMatch(/startLine 40/);
   });
 
   it('returns part of a single line longer than the cap', () => {
     const r = view(made('m'.repeat(200_000)));
-    expect(r.content).toHaveLength(60_000);
+    expect(r.content).toHaveLength(VIEW_MAX_CHARS);
     expect(r).toMatchObject({ startLine: 1, endLine: 1, totalLines: 1, truncated: true });
     expect(r.note).toMatch(/longer than/);
   });
@@ -417,6 +420,18 @@ describe('long artifacts: view by line range, search, and line endings', () => {
     const store = made('a\nb\nc');
     expect(run(store, 'a1', { command: 'update', id: 'f', find: 'a\r\nb', replace: 'x\r\ny' })).toMatchObject({ ok: true });
     expect(view(store).content).toBe('x\ny\nc');
+  });
+
+  it('gives a one-line find with a replacement of several lines the file\'s own line endings', () => {
+    const store = made('a\r\nb\r\nc');
+    expect(run(store, 'a1', { command: 'update', id: 'f', find: 'b', replace: 'b1\nb2' })).toMatchObject({ ok: true });
+    expect(run(store, 'a1', { command: 'view', id: 'f' })).toMatchObject({ content: 'a\r\nb1\r\nb2\r\nc' });
+    expect(store.artifacts.versions(store.artifacts.listByChat('c1')[0]!.id).at(-1)!.content).toBe('a\r\nb1\r\nb2\r\nc');
+  });
+
+  it('counts overlapping line-ending-tolerant matches, as it does exact ones', () => {
+    expect(run(made('}\n}\n}'), 'a1', { command: 'update', id: 'f', find: '}\n}', replace: 'z' })).toMatchObject({ error: true, code: 'not_unique', message: expect.stringContaining('2 times') });
+    expect(run(made('}\r\n}\r\n}'), 'a1', { command: 'update', id: 'f', find: '}\n}', replace: 'z' })).toMatchObject({ error: true, code: 'not_unique', message: expect.stringContaining('2 times') });
   });
 
   it('still refuses a line-ending-tolerant match that is not unique', () => {

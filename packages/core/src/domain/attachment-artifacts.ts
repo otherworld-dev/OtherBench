@@ -24,10 +24,13 @@ const SLUG_ROOM = 60;
  * artifact version on that message, once: a file that is plain text, was cut
  * at upload, is this chat's own, and fits an artifact. Returns what it made.
  *
- * A file whose name an artifact on the branch was already made from becomes
- * that artifact's next version (the user's new file is now the script; the
- * model's edits stay in the earlier versions), unless its text is what the
- * artifact holds already. An id taken by anything else gets -2, -3, ….
+ * A file whose name an artifact on the branch was already made from, by an
+ * earlier message, becomes that artifact's next version (the user's new file
+ * is now the script; the model's edits stay in the earlier versions), unless
+ * its text is what the artifact holds already. Two different files of one
+ * name in the same message are two artifacts: the model is told each is in
+ * an artifact, so it has to be able to read each. An id taken by anything
+ * else gets -2, -3, … too.
  *
  * One file failing (its bytes gone, not text after all) is logged and passed
  * over: the model then gets the cut text as before.
@@ -67,10 +70,12 @@ async function seedOne(
 
   const onBranch = branchOf(store, input.userMessageId);
   const name = row.filename.toLowerCase();
-  /** Whether a version on the branch was copied from a file of this name. */
-  const fromThisName = (artifact: Artifact): boolean =>
+  /** Whether a version on the branch (`inMessage`: one on that message) was copied from a file of this name. */
+  const fromThisName = (artifact: Artifact, inMessage?: string): boolean =>
     store.artifacts.versionInfos(artifact.id).some(
-      (v) => v.madeBy === 'user' && v.sourceAttachmentId !== null && v.messageId !== null && onBranch(v.messageId) && store.attachments.get(v.sourceAttachmentId)?.filename.toLowerCase() === name
+      (v) =>
+        v.madeBy === 'user' && v.sourceAttachmentId !== null && v.messageId !== null && onBranch(v.messageId) &&
+        (inMessage === undefined || v.messageId === inMessage) && store.attachments.get(v.sourceAttachmentId)?.filename.toLowerCase() === name
     );
   const add = (artifact: Artifact, parentVersionId: string | null): SeededFile => {
     const { content: _content, ...version } = store.artifacts.addVersion({
@@ -96,6 +101,8 @@ async function seedOne(
     if (!fromThisName(here.artifact)) continue;
     // The same file attached again: nothing new to keep.
     if (store.artifacts.getVersion(here.current.id)?.content === text) return null;
+    // Another file of this name in this same message: its own artifact.
+    if (fromThisName(here.artifact, input.userMessageId)) continue;
     return add(here.artifact, here.current.id);
   }
 }

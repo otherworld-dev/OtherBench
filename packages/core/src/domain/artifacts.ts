@@ -14,11 +14,13 @@ export const MAX_ARTIFACT_BYTES = 1024 * 1024;
 export const MAX_ARTIFACT_TITLE = 120;
 /**
  * The most one `view` returns. A tool result is sent again with every later
- * turn, and Claude Code cuts a large one from an MCP tool itself, so a long
- * artifact is read in parts.
+ * turn, and Claude Code refuses an MCP tool's result over its own limit (about
+ * 25,000 tokens by default) instead of cutting it, so a long artifact is read
+ * in parts. 40,000 characters stays inside that for dense code with its JSON
+ * escaping; it has not been measured against a live Claude Code.
  */
 export const VIEW_MAX_LINES = 2_000;
-export const VIEW_MAX_CHARS = 60_000;
+export const VIEW_MAX_CHARS = 40_000;
 /** The most matching lines one `search` returns, and how much of each. */
 export const SEARCH_MAX_MATCHES = 100;
 export const SEARCH_LINE_MAX_CHARS = 300;
@@ -348,11 +350,11 @@ export function runArtifactCommand(
       if (count !== 1) {
         return fail(count === 0 ? 'not_found' : 'not_unique', `"find" must match exactly once in "${f.artifact.slug}" v${f.current.number}; it matched ${count} times. Use "view" to read the current text.`);
       }
-      const hit = loose[0];
-      const content =
-        hit === undefined
-          ? f.current.content.replace(search, () => replace)
-          : f.current.content.slice(0, hit.at) + replace.replace(/\r?\n/g, hit.text.includes('\r\n') ? '\r\n' : '\n') + f.current.content.slice(hit.at + hit.text.length);
+      // The replacement takes the file's line ending: the one where it goes, or the file's usual one when the
+      // place has none (a one-line find with a replacement of several lines), so a file never ends up with both.
+      const hit = loose[0] ?? { at: f.current.content.indexOf(search), text: search };
+      const eol = hit.text.includes('\r\n') ? '\r\n' : hit.text.includes('\n') ? '\n' : splitLines(f.current.content).eol;
+      const content = f.current.content.slice(0, hit.at) + replace.replace(/\r?\n/g, eol) + f.current.content.slice(hit.at + hit.text.length);
       if (tooBig(content)) return fail('too_large', TOO_BIG);
       const invalid = invalidContent(f.current.kind, content);
       if (invalid) return invalid;
@@ -483,11 +485,20 @@ function linesToView(content: string, startArg: unknown, endArg: unknown): { con
   };
 }
 
-/** Where `search` is in `text` when each of its line breaks may be either \n or \r\n there. Nothing for a search with no line break. */
+/**
+ * Where `search` is in `text` when each of its line breaks may be either \n or
+ * \r\n there, overlapping places included, as `occurrences` counts them.
+ * Nothing for a search with no line break.
+ */
 function looseMatches(text: string, search: string): { at: number; text: string }[] {
   if (!search.includes('\n')) return [];
-  const pattern = search.split(/\r?\n/).map((piece) => piece.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('\\r?\\n');
-  return [...text.matchAll(new RegExp(pattern, 'g'))].map((m) => ({ at: m.index, text: m[0] }));
+  const pattern = new RegExp(search.split(/\r?\n/).map((piece) => piece.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('\\r?\\n'), 'g');
+  const found: { at: number; text: string }[] = [];
+  for (let m = pattern.exec(text); m !== null; m = pattern.exec(text)) {
+    found.push({ at: m.index, text: m[0] });
+    pattern.lastIndex = m.index + 1;
+  }
+  return found;
 }
 
 /** A title or language as one plain line for the system prompt: control characters and line breaks become spaces, double quotes single ones. */
