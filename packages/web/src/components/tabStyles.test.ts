@@ -57,6 +57,33 @@ describe('tab wash contrast', () => {
     });
   }
 
+  // A tinted pane (panes/PaneGrid.tsx) mixes the tint into all three backgrounds at `--pane-wash` (`.pane-tinted`).
+  for (const [name, block] of Object.entries(themes)) {
+    const colour = (v: string): [number, number, number] => rgb(new RegExp(`--${v}: (#[0-9a-f]{6});`).exec(block)![1]!);
+    const wash = Number(/--pane-wash: (\d+)%;/.exec(block)?.[1]);
+
+    it(`${name}: text in a tinted pane is readable on every background`, () => {
+      expect(wash).toBeGreaterThan(0);
+      for (let n = 1; n <= 6; n++) {
+        const tint = colour(`tab-tint-${n}`);
+        for (const bg of ['bg', 'bg-raised', 'bg-sunken']) {
+          expect(contrast(colour('text-muted'), mix(tint, wash, colour(bg))), `muted text, tint ${n} on ${bg}`).toBeGreaterThanOrEqual(4.5);
+        }
+        for (const bg of ['bg', 'bg-raised']) {
+          expect(contrast(colour('accent'), mix(tint, wash, colour(bg))), `accent, tint ${n} on ${bg}`).toBeGreaterThanOrEqual(4.5);
+        }
+      }
+    });
+  }
+
+  it('a tinted pane mixes its tint into the three backgrounds', () => {
+    const rule = /\.pane-tinted \{([^}]*)\}/.exec(css)?.[1] ?? '';
+    for (const bg of ['bg', 'bg-raised', 'bg-sunken']) {
+      expect(rule).toContain(`--${bg}: color-mix(in srgb, var(--tab-tint) var(--pane-wash), var(--root-${bg}));`);
+    }
+    expect(css).toContain('--root-bg: var(--bg);');
+  });
+
   it('a closed tinted tab is washed at --tab-wash, and darkens to the sunken colour under the pointer', () => {
     expect(tabShellClass(false, true)).toContain('bg-[color-mix(in_srgb,var(--tab-tint)_var(--tab-wash),var(--bg-raised))]');
     expect(tabShellClass(false, true)).toContain('hover:bg-[color-mix(in_srgb,var(--tab-tint)_var(--tab-wash),var(--bg-sunken))]');

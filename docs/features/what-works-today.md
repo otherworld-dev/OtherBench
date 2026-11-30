@@ -57,7 +57,9 @@ of work landed after that plan closed out:
   project; a sidebar click shows a chat without making it a tab. Tabs of one
   app or project share one of six tints, chosen from the id rather than a
   setting (`state/tabTint.ts`), and the open tab has an amber line along its
-  top (`components/tabStyles.ts`, shared with the Code panel's tabs). The tab bar
+  top (`components/tabStyles.ts`, shared with the Code panel's tabs). A pane
+  is washed in the same tint as its tab, through its message cards and message
+  box, so chats side by side tell apart (`.pane-tinted` in `index.css`). The tab bar
   (`panes/TabBar.tsx`) has a layout picker: one chat, two side by side, two
   stacked, three side by side, one big with two stacked, four in a grid
   (`panes/PaneGrid.tsx`). Each layout is a tree of splits (`LAYOUT_TREES`);
