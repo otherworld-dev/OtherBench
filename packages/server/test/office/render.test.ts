@@ -188,10 +188,13 @@ describe('renderOfficeFile: in a worker with a time and memory limit', () => {
   }, 30_000);
 
   it('gives a worker that runs out of memory as an OfficeRenderError, and leaves no worker running', async () => {
-    const limits = { resourceLimits: { maxOldGenerationSizeMb: 16 }, timeoutMs: 10_000 };
-    // The same tiny heap holds a one-line document: it's the content that runs it out.
+    // Both sizes are measured, not guessed. At 16 MB the worker sometimes ran out just loading the document library
+    // (10 of 40 one-line documents on a busy machine), which failed this test on CI. At 24 MB the one-line document
+    // was made 600 times out of 600 and the 1,000 paragraphs ran out 600 times out of 600. At 32 MB the paragraphs fit.
+    const limits = { resourceLimits: { maxOldGenerationSizeMb: 24 }, timeoutMs: 10_000 };
+    // The same small heap holds a one-line document: it's the content that runs it out.
     expect(extractOfficeText(await renderOfficeFile('document', '# Small', 'Small', limits))).toContain('# Small');
-    const paragraphs = Array.from({ length: 500 }, (_, i) => `Paragraph ${i} with **bold** and a [link](https://example.com/${i}).`).join('\n\n');
+    const paragraphs = Array.from({ length: 1000 }, (_, i) => `Paragraph ${i} with **bold** and a [link](https://example.com/${i}).`).join('\n\n');
     const error = await renderOfficeFile('document', paragraphs, 'Big', limits).catch((e: unknown) => e);
     expect(error).toBeInstanceOf(OfficeRenderError);
     expect((error as Error).message).toBe('The document is too large or too complex to make: it needs more memory than OtherBench allows. Simplify it or split it into more than one artifact.');
