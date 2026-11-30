@@ -4,11 +4,13 @@ import { AllAppsPage } from '../code/AllAppsPage.js';
 import { AppHome } from '../code/AppHome.js';
 import { ErrorBoundary } from '../components/ErrorBoundary.js';
 import { PinIcon } from '../components/icons.js';
+import { tabTintStyle } from '../components/tabStyles.js';
 import { isAllAppsTab } from '../state/allAppsTab.js';
 import { parseAppTab } from '../state/appTab.js';
 import { defaultSizes, LAYOUT_TREES, splitKey, type Layout, type SplitNode } from '../state/panes.js';
 import { isChatTab, parseProjectTab } from '../state/projectTab.js';
 import { useOtherBenchStore } from '../state/store.js';
+import { tabTint } from '../state/tabTint.js';
 import { useChatSync } from '../state/useChatSync.js';
 import { CHAT_DRAG_MIME } from './sidebar/ChatRow.js';
 import { Splitter } from './Splitter.js';
@@ -46,6 +48,8 @@ function Pane({ index, chatId, focused, multi, maximised, pinned }: PaneProps): 
   const togglePanePin = useOtherBenchStore((s) => s.togglePanePin);
   const toggleMaximised = useOtherBenchStore((s) => s.toggleMaximised);
   const [dropActive, setDropActive] = useState(false);
+  // The pane is washed in the tint its tab has (spec 2026-11-29-pane-tints-design), so chats side by side tell apart.
+  const tint = chatId === null ? null : tabTint(chatId, chat ? [chat] : []);
   useChatSync(isChatTab(chatId) ? chatId : null, focused);
 
   const carriesChat = (e: DragEvent): boolean => {
@@ -57,6 +61,8 @@ function Pane({ index, chatId, focused, multi, maximised, pinned }: PaneProps): 
     <div
       data-testid={`pane-${index}`}
       data-focused={focused ? 'true' : undefined}
+      data-tint={tint ?? undefined}
+      style={tabTintStyle(tint)}
       // Clicking or tabbing anywhere into a pane makes its chat the active one.
       onMouseDownCapture={() => focusPane(index)}
       onFocusCapture={() => focusPane(index)}
@@ -79,7 +85,7 @@ function Pane({ index, chatId, focused, multi, maximised, pinned }: PaneProps): 
       }}
       className={`flex h-full min-h-0 w-full min-w-0 flex-col ${multi ? 'border border-[var(--border)]' : ''} ${
         multi && focused ? 'border-[var(--accent)]' : ''
-      } ${dropActive ? 'ring-2 ring-inset ring-[var(--accent)]' : ''}`}
+      } ${dropActive ? 'ring-2 ring-inset ring-[var(--accent)]' : ''} ${tint !== null ? 'pane-tinted' : ''}`}
     >
       {multi && (
         <div

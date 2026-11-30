@@ -52,6 +52,12 @@
   --tab-tint-6: #b0566a;
   /* How much of its tint a tab is washed in. Muted text stays 4.5:1 on it (components/tabStyles.test.ts). */
   --tab-wash: 14%;
+  /* How much of its tint a pane is washed in (.pane-tinted below), weak as it lies under everything in the chat. */
+  --pane-wash: 6%;
+  /* The page's own backgrounds under names a tinted pane can read while it sets --bg and the rest for what is inside it. */
+  --root-bg: var(--bg);
+  --root-bg-raised: var(--bg-raised);
+  --root-bg-sunken: var(--bg-sunken);
 }
 
 @media (prefers-color-scheme: dark) {
@@ -84,6 +90,7 @@
     --tab-tint-5: #86bd7f;
     --tab-tint-6: #e08c9c;
     --tab-wash: 10%;
+    --pane-wash: 9%;
   }
 }
 
@@ -96,6 +103,19 @@ body,
 body {
   background: var(--bg);
   color: var(--text);
+}
+
+/*
+ * A pane showing a chat, app or project that has a tint (panes/PaneGrid.tsx, spec 2026-11-29-pane-tints-design):
+ * the three backgrounds are mixed with the tint for everything inside it, so message cards, the message box and
+ * code blocks shift with the pane and chats side by side tell apart. Menus and dialogs are drawn outside the pane
+ * and keep the page's colours. Muted text stays 4.5:1 on all three (components/tabStyles.test.ts).
+ */
+.pane-tinted {
+  --bg: color-mix(in srgb, var(--tab-tint) var(--pane-wash), var(--root-bg));
+  --bg-raised: color-mix(in srgb, var(--tab-tint) var(--pane-wash), var(--root-bg-raised));
+  --bg-sunken: color-mix(in srgb, var(--tab-tint) var(--pane-wash), var(--root-bg-sunken));
+  background: var(--bg);
 }
 
 @layer base {

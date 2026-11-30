@@ -25,6 +25,7 @@ import { appTabId } from '../state/appTab.js';
 import { projectTabId } from '../state/projectTab.js';
 import { viewTabId } from '../viewer/items.js';
 import { useOtherBenchStore } from '../state/store.js';
+import { tabTint } from '../state/tabTint.js';
 import { CHAT_DRAG_MIME } from './sidebar/ChatRow.js';
 import { PaneGrid } from './PaneGrid.js';
 
@@ -227,5 +228,36 @@ describe('PaneGrid (#824)', () => {
     expect(within(screen.getByTestId('pane-0')).getByTestId('all-apps-stub')).toBeInTheDocument();
     expect(within(screen.getByTestId('pane-0')).getByText('All apps')).toBeInTheDocument();
     expect(synced.filter((s) => s.chatId === ALL_APPS_TAB_ID)).toEqual([]);
+  });
+});
+
+describe('PaneGrid tints (spec 2026-11-29-pane-tints-design)', () => {
+  it("washes a pane in the tint of its chat's app or project, the same one its tab has, and leaves the rest plain", () => {
+    const chats = [{ ...chat('a'), appId: 'app1', projectId: 'p1' }, { ...chat('b'), projectId: 'p1' }, chat('c')];
+    useOtherBenchStore.setState({ chats, paneState: { ...DEFAULT_PANE_STATE, layout: 'grid-4', tabs: ['a', 'b', 'c'], panes: ['a', 'b', 'c', null] }, activeChatId: 'a' });
+    render(<PaneGrid narrow={false} />);
+    const pane = (i: number): HTMLElement => screen.getByTestId(`pane-${i}`);
+    expect(pane(0)).toHaveAttribute('data-tint', String(tabTint('a', chats)));
+    expect(pane(0)).toHaveClass('pane-tinted');
+    expect(pane(0).style.getPropertyValue('--tab-tint')).toBe(`var(--tab-tint-${tabTint('a', chats)})`);
+    expect(pane(1)).toHaveAttribute('data-tint', String(tabTint('b', chats)));
+    for (const i of [2, 3]) {
+      expect(pane(i)).not.toHaveAttribute('data-tint');
+      expect(pane(i)).not.toHaveClass('pane-tinted');
+    }
+  });
+
+  it('tints an app home and a project home as their tabs are, in the single layout too; a file and All apps stay plain', () => {
+    const { rerender } = render(<PaneGrid narrow={false} />);
+    for (const id of [appTabId('app1'), projectTabId('p1')]) {
+      openTabs(id);
+      rerender(<PaneGrid narrow={false} />);
+      expect(screen.getByTestId('pane-0')).toHaveAttribute('data-tint', String(tabTint(id, [])));
+    }
+    for (const id of [ALL_APPS_TAB_ID, viewTabId('a', { kind: 'file', path: 'C:\ws\notes.md' })]) {
+      openTabs(id);
+      rerender(<PaneGrid narrow={false} />);
+      expect(screen.getByTestId('pane-0')).not.toHaveAttribute('data-tint');
+    }
   });
 });
