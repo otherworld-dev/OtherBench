@@ -12,13 +12,13 @@ const planUsage = vi.mocked(api.claude.planUsage);
 const at = (h: number, m: number, dayOffset = 0) => new Date(2026, 9, 7 + dayOffset, h, m).getTime();
 const time = (ms: number) => new Date(ms).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 
-function reading(five: number, week: number): PlanUsage {
+function reading(five: number, week: number, fable = 0): PlanUsage {
   return {
     fetchedAt: at(13, 30),
     windows: [
       { id: 'five_hour', label: '5-hour', percent: five, resetsAt: at(15, 10) },
       { id: 'seven_day', label: 'Weekly', percent: week, resetsAt: at(16, 0, 2) },
-      { id: 'model:Fable', label: 'Fable weekly', percent: 0, resetsAt: null },
+      { id: 'model:Fable', label: 'Fable weekly', percent: fable, resetsAt: null },
     ],
   };
 }
@@ -37,11 +37,11 @@ describe('PlanUsageMeter', () => {
     vi.restoreAllMocks();
   });
 
-  it('shows the 5-hour and weekly use, amber from 80% and red from 95%, with every window and reset time in its details', async () => {
+  it('shows the 5-hour, weekly and Fable weekly use, amber from 80% and red from 95%, with every window and reset time in its details', async () => {
     render(<PlanUsageMeter busy={false} account={null} />);
     await settle();
     const meter = screen.getByTestId('plan-usage');
-    expect(meter).toHaveTextContent('5h 7% · week 80%');
+    expect(meter).toHaveTextContent('5h 7% · week 80% · fable 0%');
     expect(screen.getByText('7%').className).toContain('text-muted');
     expect(screen.getByText('80%').className).toContain('--warn');
     expect(meter.title).toBe(usageDetails(reading(7, 80), Date.now()));
@@ -62,6 +62,21 @@ describe('PlanUsageMeter', () => {
     expect(label).toHaveClass('@max-lg:hidden');
     // In a very narrow composer there's no room for it at all.
     expect(screen.getByTestId('plan-usage')).toHaveClass('@max-md:hidden');
+  });
+
+  it("shows a model's weekly use in its own colour, and leaves it out for a plan without one", async () => {
+    planUsage.mockResolvedValue({ usage: reading(7, 20, 96) });
+    render(<PlanUsageMeter busy={false} account={null} />);
+    await settle();
+    expect(screen.getByTestId('plan-usage')).toHaveTextContent('5h 7% · week 20% · fable 96%');
+    expect(screen.getByText('96%').className).toContain('--danger');
+
+    const plain = reading(7, 20);
+    planUsage.mockResolvedValue({ usage: { ...plain, windows: plain.windows.filter((w) => w.id !== 'model:Fable') } });
+    cleanup();
+    render(<PlanUsageMeter busy={false} account={null} />);
+    await settle();
+    expect(screen.getByTestId('plan-usage').textContent).toBe('5h 7% · week 20%');
   });
 
   it('shows nothing when the login has no plan', async () => {

@@ -4,7 +4,7 @@ import { BASE_URL } from '../playwright.config.js';
 /**
  * The composer's toolbar never pushes Send out of its box, at any width a
  * pane can be. A Claude Code chat has the most on the row (Plan, Auto,
- * Effort, the account picker, the plan usage meter), so it's the one measured.
+ * Effort, the account picker, the plan usage meter with a model's own week), so it's the one measured.
  * The plan usage and account calls are stubbed: the meter only needs numbers
  * to show, the picker a second account.
  */
@@ -20,7 +20,7 @@ test('Send stays inside the composer box at every width, with the most a toolbar
 
   await page.route('**/api/claude/plan-usage*', (route) =>
     route.fulfill({
-      json: { usage: { fetchedAt: Date.now(), windows: [{ id: 'five_hour', label: '5-hour', percent: 1, resetsAt: null }, { id: 'seven_day', label: 'Weekly', percent: 13, resetsAt: null }] } },
+      json: { usage: { fetchedAt: Date.now(), windows: [{ id: 'five_hour', label: '5-hour', percent: 1, resetsAt: null }, { id: 'seven_day', label: 'Weekly', percent: 13, resetsAt: null }, { id: 'model:Fable', label: 'Fable weekly', percent: 100, resetsAt: null }] } },
     })
   );
   const account = (slug: string, name: string, main: boolean) => ({ slug, name, colour: null, configDir: null, main, limitedUntil: null, signedIn: true, email: `${slug}@example.invalid`, subscriptionType: 'max', signingIn: false });

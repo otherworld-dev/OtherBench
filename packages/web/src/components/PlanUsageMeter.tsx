@@ -8,8 +8,22 @@ import { useChanged } from '../lib/useChanged.js';
 /** How often an open meter reads the plan usage again (the server serves its last reading until it's this old). */
 export const PLAN_USAGE_POLL_MS = 5 * 60_000;
 
-/** The windows the compact line shows, with their short names; the rest are in the tooltip. */
+/** The plan-wide windows the compact line shows, with their short names; the rest are in the tooltip. */
 const SHORT: Record<string, string> = { five_hour: '5h', seven_day: 'week' };
+
+/** A model's own weekly window ("model:Fable"), which the plan counts apart from the plan-wide week. */
+const MODEL_WINDOW = 'model:';
+
+/** The short name the compact line gives a window ("5h", "week", "fable"), or null for one only the tooltip lists. */
+export function shortWindowName(id: string): string | null {
+  if (id.startsWith(MODEL_WINDOW)) return id.slice(MODEL_WINDOW.length).toLowerCase();
+  return SHORT[id] ?? null;
+}
+
+/** A plan's model windows, in the order they were read. */
+export function modelWindows(usage: PlanUsage): PlanWindow[] {
+  return usage.windows.filter((w) => w.id.startsWith(MODEL_WINDOW));
+}
 
 /** Amber from 80% used, red from 95%. */
 export function usageColour(percent: number): string {
@@ -36,6 +50,7 @@ export function usageDetails(usage: PlanUsage, now: number): string {
 
 /**
  * How much of the Claude plan's 5-hour and weekly limits is used (Deck #825),
+ * and of each model's own weekly limit (Fable's) when the plan has one,
  * beside Effort in a Claude Code chat: read on mount, every
  * PLAN_USAGE_POLL_MS, and again when a reply finishes (`busy` going false).
  * Shows nothing until there's a reading, or when the login has no plan.
@@ -85,7 +100,7 @@ export function PlanUsageMeter({ busy, account }: { busy: boolean; account: stri
   }, [busy]);
 
   if (!reading || !usage) return null;
-  const compact = usage.windows.filter((w) => SHORT[w.id] !== undefined);
+  const compact = usage.windows.filter((w) => shortWindowName(w.id) !== null);
   if (compact.length === 0) return null;
   const details = (accountName ? `${accountName}
 ` : '') + usageDetails(usage, reading.at);
@@ -102,7 +117,7 @@ export function PlanUsageMeter({ busy, account }: { busy: boolean; account: stri
         <span key={w.id}>
           {i > 0 && ' · '}
           {/* The window names give way in a narrow composer (its @container); the tooltip still lists every window. */}
-          <span className="@max-lg:hidden">{SHORT[w.id]} </span>
+          <span className="@max-lg:hidden">{shortWindowName(w.id)} </span>
           <span className={`font-medium ${usageColour(w.percent)}`}>{Math.round(w.percent)}%</span>
         </span>
       ))}
