@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type JSX } from 'react';
 import type { PlanUsage } from '@otherbench/core/types/usage.js';
-import { formatReset, PLAN_USAGE_POLL_MS, usageColour } from '../components/PlanUsageMeter.js';
+import { formatReset, modelWindows, PLAN_USAGE_POLL_MS, shortWindowName, usageColour } from '../components/PlanUsageMeter.js';
 import { api } from '../state/api.js';
 import { useClaudeAccounts } from '../state/claudeAccounts.js';
 
@@ -14,7 +14,7 @@ const WINDOWS = [
 
 /**
  * Every Claude account's plan usage on the Overview: a dot, the name, the 5-hour and weekly
- * figures, and "Limited until" while the account is rate limited. Reads each account in
+ * figures, a model's own weekly figure (Fable's) when the plan has one, and "Limited until" while the account is rate limited. Reads each account in
  * parallel every PLAN_USAGE_POLL_MS and again when `refreshKey` changes (the Overview's refresh),
  * then reloads the accounts, whose "Limited until" a reading may have changed.
  */
@@ -84,6 +84,10 @@ export function ClaudeAccountsStrip({ refreshKey }: { refreshKey: number }): JSX
                 <span key={w.id}>{w.short} —</span>
               );
             })}
+            {reading && reading !== 'failed' &&
+              modelWindows(reading).map((win) => (
+                <span key={win.id} className={usageColour(win.percent)}>{`${shortWindowName(win.id)} ${Math.round(win.percent)}%`}</span>
+              ))}
             {limitedUntil !== null && <span className="text-[var(--danger)]">{`Limited until ${formatReset(limitedUntil, now)}`}</span>}
           </span>
         );

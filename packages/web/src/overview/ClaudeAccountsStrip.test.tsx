@@ -59,6 +59,16 @@ describe('ClaudeAccountsStrip', () => {
     expect(planUsage).toHaveBeenCalledWith(false, 'vh');
   });
 
+  it("shows a model's weekly figure for the accounts whose plan has one", async () => {
+    useClaudeAccounts.setState({ accounts: [account({}), account({ slug: 'vh', name: 'VH', main: false, default: false, configDir: '/x' })] });
+    const withFable: PlanUsage = { ...reading(42, 20), windows: [...reading(42, 20).windows, { id: 'model:Fable', label: 'Fable weekly', percent: 83, resetsAt: null }] };
+    planUsage.mockImplementation(async (_r, slug) => ({ usage: slug === 'vh' ? reading(1, 2) : withFable }));
+    render(<ClaudeAccountsStrip refreshKey={0} />);
+    await settle();
+    expect(screen.getByText('fable 83%').className).toContain('text-[var(--warn)]');
+    expect(screen.getByTestId('claude-account-vh').textContent).not.toContain('fable');
+  });
+
   it('renders nothing for a lone main account with no reading', async () => {
     useClaudeAccounts.setState({ accounts: [account({})] });
     planUsage.mockResolvedValue({ usage: null });
