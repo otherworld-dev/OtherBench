@@ -71,6 +71,14 @@ export interface ProjectGroupProps {
   closeLabel?: string;
   /** A faint line under the heading, folded or not: why a closed app shows anyway. */
   note?: string;
+  /**
+   * Code mode's apps-only sidebar (spec 2026-12-01-code-nav-design): set, the heading is the whole row, with no
+   * arrow and no list under it; the name (`onOpen`) pops the app's chats out, and this says whether they are out.
+   * The status summary always shows, as no rows can say it.
+   */
+  popoutOpen?: boolean;
+  /** How many of the group's chats need the user: an amber count before the chat count. */
+  needsYou?: number;
 }
 
 function carriesChat(e: DragEvent): boolean {
@@ -89,7 +97,8 @@ export function ProjectGroup(props: ProjectGroupProps): JSX.Element {
   const { groupKey, name, count, empty, collapsed, dropActive, onToggle, onDragTarget, onDropChat, children } = props;
   const { onNewChat, newChatDisabled = false, menuOpen = false, renaming = false, onOpenMenu, onRename, onRenameCancel, statusSummary, onOpen, active = false } = props;
   const { menuLabel = 'Project actions', reorder, renameLabel = 'Project name', renameMaxLength = PROJECT_NAME_MAX, openTitle = 'Open the project page' } = props;
-  const { onClose, closeLabel = `Close ${name}`, note } = props;
+  const { onClose, closeLabel = `Close ${name}`, note, popoutOpen, needsYou = 0 } = props;
+  const flat = popoutOpen !== undefined;
   const counted = count === 1 ? 'chat' : 'chats';
   const listId = `${groupDomId(groupKey)}-list`;
 
@@ -142,7 +151,7 @@ export function ProjectGroup(props: ProjectGroupProps): JSX.Element {
         ) : (
           <>
           {/* Before the h3, not in it: inside, the heading would read "Collapse Alpha Alpha 1 chat". */}
-          {onOpen && (
+          {onOpen && !flat && (
             <button
               type="button"
               aria-label={`${collapsed ? 'Expand' : 'Collapse'} ${name}`}
@@ -170,7 +179,8 @@ export function ProjectGroup(props: ProjectGroupProps): JSX.Element {
             }
             onDragEnd={reorder ? () => reorder.onDragEnd() : undefined}
             // With a page to open, the arrow controls the list and this opens the page.
-            aria-expanded={onOpen ? undefined : !collapsed}
+            aria-expanded={flat ? popoutOpen : onOpen ? undefined : !collapsed}
+            aria-haspopup={flat ? 'dialog' : undefined}
             aria-controls={onOpen || collapsed || empty ? undefined : listId}
             aria-current={active ? 'true' : undefined}
             title={onOpen ? openTitle : undefined}
@@ -193,16 +203,26 @@ export function ProjectGroup(props: ProjectGroupProps): JSX.Element {
                   }
                 : undefined
             }
-            className={`label-caps flex min-w-0 flex-1 items-center gap-1 rounded py-1 pr-2 text-left ${onOpen ? 'pl-1' : 'pl-2'} ${
+            className={`label-caps flex min-w-0 flex-1 items-center gap-1 rounded py-1 pr-2 text-left ${onOpen && !flat ? 'pl-1' : 'pl-2'} ${
               active ? 'bg-[var(--bg)] text-[var(--text)] shadow-[inset_2px_0_0_var(--accent)]' : 'text-[var(--text-muted)]'
             }`}
           >
             {!onOpen && <span aria-hidden="true">{collapsed ? '▸' : '▾'}</span>}
             <span className="truncate">{name}</span>{' '}
             <span className="ml-auto flex min-w-0 items-center gap-2.5 pl-1">
-              {collapsed && statusSummary && (
+              {(collapsed || flat) && statusSummary && (
                 <span data-testid={`group-status-${groupKey}`} title={statusSummary} className="truncate font-normal tracking-normal normal-case text-[var(--accent)]">
                   {statusSummary}
+                </span>
+              )}
+              {needsYou > 0 && (
+                <span
+                  data-testid={`group-needs-you-${groupKey}`}
+                  title={`${needsYou} need${needsYou === 1 ? 's' : ''} you`}
+                  className="rounded-full bg-[var(--accent)] px-1.5 font-semibold tracking-normal text-[var(--accent-text)] tabular-nums"
+                >
+                  {needsYou}
+                  <span className="sr-only"> need{needsYou === 1 ? 's' : ''} you,</span>
                 </span>
               )}
               <span
@@ -269,6 +289,7 @@ export function ProjectGroup(props: ProjectGroupProps): JSX.Element {
         </p>
       )}
       {!collapsed &&
+        !flat &&
         (empty ? (
           <p className="px-2 py-1 text-sm text-[var(--text-faint)]">No chats yet</p>
         ) : (

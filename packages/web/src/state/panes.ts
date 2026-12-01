@@ -242,6 +242,15 @@ export function openTab(state: PaneState, chatId: string): PaneState {
 }
 
 /**
+ * Adds `chatId` as a tab (if it isn't one) and shows it where the sidebar would: the focused pane, or the pane
+ * already showing it (spec 2026-12-01-code-nav-design). Unlike `openTab` the layout never splits, as opening a
+ * file in VS Code adds a tab to the current group. Code mode's app pop-out, quick find and breadcrumb open chats so.
+ */
+export function showAsTab(state: PaneState, chatId: string): PaneState {
+  return showChat({ ...state, tabs: state.tabs.includes(chatId) ? state.tabs : [...state.tabs, chatId] }, chatId);
+}
+
+/**
  * Removes the tab and takes it out of any pane showing it, so the pane
  * doesn't sit on a chat with no tab left to close it by. A viewer tab (Deck
  * #826) hands its pane back to the file's chat when no other pane shows that

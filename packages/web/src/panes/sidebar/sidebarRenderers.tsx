@@ -42,6 +42,11 @@ export interface SidebarRenderContext {
   chat: ChatActions;
   project: ProjectHeadings;
   app: AppHeadings;
+  /** Code mode's apps-only sidebar: the app whose chats are popped out, and what clicking an app's row does. */
+  popoutAppId?: string | null;
+  onAppRowClick?: (appId: string) => void;
+  /** The app of the chat (or app home) in the focused pane, marked in the apps-only sidebar. */
+  currentAppId?: string | null;
 }
 
 /**
@@ -75,10 +80,14 @@ export function sidebarRenderers({
   chat: { renamingChatId, setRenamingChatId, setMenuRow, moveChat, moveChatToApp, placeChat, beforeIdFor, rowKindOf, currentRowSelector, openChatMenu, renameChat, setPinned, tickOff },
   project: { noProjectMenu, openNoProjectMenu, projectGroupProps },
   app: { appGroupProps },
+  popoutAppId = null,
+  onAppRowClick,
+  currentAppId = null,
 }: SidebarRenderContext): {
   renderGroup: (group: SidebarGroup) => JSX.Element;
   renderAppGroup: (group: CodeSidebarGroup) => JSX.Element;
-  renderRow: (chat: Chat, section: Section | null, muted?: boolean) => JSX.Element;
+  renderAppRow: (group: CodeSidebarGroup) => JSX.Element;
+  renderRow: (chat: Chat, section: Section | null, muted?: boolean, onSelect?: (click: { detail: number }) => void) => JSX.Element;
 } {
   /** Opens a capped group in full (focus goes to the first chat it revealed), or caps it again. */
   function setGroupExpanded(key: string, expanded: boolean, firstRevealedId?: string): void {
@@ -249,8 +258,43 @@ export function sidebarRenderers({
     );
   }
 
+  /**
+   * One app's line in Code mode's apps-only sidebar (spec 2026-12-01-code-nav-design): its name pops its chats out
+   * (`onAppRowClick`), with how many need the user and what the rest are doing, and the heading's usual menu, close
+   * and reorder. The Unknown app group, which has no pop-out, keeps its full group.
+   */
+  function renderAppRow(group: CodeSidebarGroup): JSX.Element {
+    const app = group.app;
+    if (!app || !onAppRowClick) return renderAppGroup(group);
+    const needsYou = group.chats.filter((c) => queuedIds.has(c.id)).length;
+    return (
+      <ProjectGroup
+        key={group.key}
+        groupKey={group.key}
+        name={app.name}
+        count={group.total}
+        empty={false}
+        collapsed
+        statusSummary={groupStatusSummary(group.chats.map(statusOf))}
+        dropActive={dropTarget === group.key}
+        onToggle={() => onAppRowClick(app.id)}
+        onDragTarget={(on) => setDropTarget((current) => (on ? group.key : current === group.key ? null : current))}
+        onDropChat={(chatId) => void moveChatToApp(chatId, app.id)}
+        {...appGroupProps(app)}
+        onOpen={() => onAppRowClick(app.id)}
+        openTitle={`Show ${app.name}'s chats`}
+        active={popoutAppId === app.id || (popoutAppId === null && currentAppId === app.id)}
+        popoutOpen={popoutAppId === app.id}
+        needsYou={needsYou}
+        note={group.shownBecause === 'card' ? 'Shown because a chat needs you' : group.shownBecause === 'running' ? 'Shown because a chat is running' : undefined}
+      >
+        {null}
+      </ProjectGroup>
+    );
+  }
+
   /** `muted`: dimmed, as archived rows are; by default every row outside a section is one (Chat mode's archived list). */
-  function renderRow(chat: Chat, section: Section | null, muted = section === null): JSX.Element {
+  function renderRow(chat: Chat, section: Section | null, muted = section === null, onSelect?: (click: { detail: number }) => void): JSX.Element {
     const kind: RowKind = section?.pinned ? 'pinned' : 'group';
     // A chat can have two rows; its open menu and rename show on the one they came from.
     const current = kind === rowKindOf(chat.id);
@@ -260,7 +304,7 @@ export function sidebarRenderers({
         chat={chat}
         status={statusOf(chat)}
         active={chat.id === activeChatId}
-        onSelect={(click) => openChatFromClick(chat.id, click)}
+        onSelect={onSelect ?? ((click) => openChatFromClick(chat.id, click))}
         onDragStart={() => setDraggingChatId(chat.id)}
         onDragEnd={() => {
           setDropTarget(null);
@@ -305,5 +349,5 @@ export function sidebarRenderers({
     );
   }
 
-  return { renderGroup, renderAppGroup, renderRow };
+  return { renderGroup, renderAppGroup, renderAppRow, renderRow };
 }

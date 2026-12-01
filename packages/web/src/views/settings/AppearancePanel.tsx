@@ -1,4 +1,5 @@
 import type { JSX } from 'react';
+import { useCodeAppsOnly } from '../../state/codeAppsOnly.js';
 import { useOneProjectOpen } from '../../state/oneProjectOpen.js';
 import { TEXT_SIZE_STEPS, useTextSize } from '../../state/textSize.js';
 
@@ -6,6 +7,7 @@ import { TEXT_SIZE_STEPS, useTextSize } from '../../state/textSize.js';
 export function AppearancePanel(): JSX.Element {
   const [size, setSize] = useTextSize();
   const [oneProjectOpen, setOneProjectOpen] = useOneProjectOpen();
+  const [codeAppsOnly, setCodeAppsOnly] = useCodeAppsOnly();
 
   return (
     <section className="max-w-xl space-y-4 text-sm">
@@ -33,6 +35,15 @@ export function AppearancePanel(): JSX.Element {
         </label>
         <p className="mt-1 text-[var(--text-muted)]">
           Opening a project in the chat list folds the others, so only one parent project's chats show. Its sub-projects open with it.
+        </p>
+      </div>
+      <div>
+        <label className="flex items-center gap-2">
+          <input type="checkbox" checked={codeAppsOnly} onChange={(e) => setCodeAppsOnly(e.target.checked)} />
+          Code mode lists apps only
+        </label>
+        <p className="mt-1 text-[var(--text-muted)]">
+          The Code sidebar shows one line per app. Click an app to see its chats beside the list; a chat you pick opens as a tab. Off, every app lists its chats under it.
         </p>
       </div>
     </section>

@@ -17,6 +17,7 @@ import {
   savePaneState,
   setLayout,
   setSplitSizes,
+  showAsTab,
   showChat,
   toggleMaximised,
   togglePanePin,
@@ -60,6 +61,15 @@ describe('pane state (#824)', () => {
     // A chat already showing in another pane is only focused, so nothing is replaced.
     const two = state({ layout: 'columns-2', tabs: [], panes: ['open', 'new'], focusedPane: 0 });
     expect(openTab(two, 'new')).toMatchObject({ tabs: ['new'], panes: ['open', 'new'], focusedPane: 1 });
+  });
+
+  it('showing a chat as a tab adds the tab once and fills the focused pane, never splitting the layout', () => {
+    const one = state({ tabs: ['x'], panes: ['open'] });
+    expect(showAsTab(one, 'new')).toMatchObject({ tabs: ['x', 'new'], layout: 'single', panes: ['new'] });
+    expect(showAsTab(showAsTab(one, 'new'), 'new').tabs).toEqual(['x', 'new']);
+    // Already on show in another pane: that pane is focused, nothing replaced.
+    const two = state({ layout: 'columns-2', tabs: [], panes: ['a', 'b'], focusedPane: 0 });
+    expect(showAsTab(two, 'b')).toMatchObject({ tabs: ['b'], panes: ['a', 'b'], focusedPane: 1 });
   });
 
   it('with several panes a new tab takes an empty one, else the one after the focused pane, never the focused one', () => {

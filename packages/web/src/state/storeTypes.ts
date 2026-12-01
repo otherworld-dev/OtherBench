@@ -118,6 +118,11 @@ export interface OtherBenchState {
   paneState: PaneState;
   /** Adds the chat as a tab (once) and shows it in the focused pane, switching mode first as `setActiveChatId` does. */
   openTab(chatId: string): void;
+  /**
+   * Adds the chat as a tab (once) and shows it as the sidebar does, in the focused pane, never splitting the
+   * layout (spec 2026-12-01-code-nav-design): Code mode's app pop-out, quick find and breadcrumb.
+   */
+  showAsTab(chatId: string): void;
   /** Removes the tab only; a pane showing the chat keeps it. */
   closeTab(chatId: string): void;
   moveTab(chatId: string, beforeId: string | null): void;
