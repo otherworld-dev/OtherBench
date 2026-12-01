@@ -5,13 +5,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 vi.mock('../desktop/bridge.js', () => ({
   openInBrowser: vi.fn(async () => {}),
   isDesktop: vi.fn(() => false),
-  revealPath: vi.fn(async () => true),
+  openMentionedPath: vi.fn(async () => 'shown'),
   fileManager: () => 'Explorer',
 }));
 
 import { MarkdownBody } from '../components/MarkdownBody.js';
 import { Message } from '../components/Message.js';
-import { isDesktop, openInBrowser, revealPath } from '../desktop/bridge.js';
+import { isDesktop, openInBrowser, openMentionedPath } from '../desktop/bridge.js';
 import { useToasts } from '../lib/toasts.js';
 import { api } from '../state/api.js';
 import { useViewerStore, viewerFor } from './state.js';
@@ -23,7 +23,7 @@ beforeEach(() => useViewerStore.setState({ viewers: {} }));
 afterEach(() => {
   cleanup();
   vi.mocked(isDesktop).mockReturnValue(false);
-  vi.mocked(revealPath).mockReset().mockResolvedValue(true);
+  vi.mocked(openMentionedPath).mockReset().mockResolvedValue('shown');
   vi.restoreAllMocks();
   useToasts.setState({ toasts: [] });
 });
@@ -37,7 +37,7 @@ describe('a path mentioned in a chat, in the desktop app', () => {
       ],
     } as never);
 
-  it("selects an absolute path in Explorer, even outside the chat's folders, without its line number, and opens no viewer", async () => {
+  it("hands an absolute path to the desktop shell, even outside the chat's folders, without its line number, and opens no viewer", async () => {
     vi.mocked(isDesktop).mockReturnValue(true);
     const list = roots();
     const user = userEvent.setup();
@@ -48,8 +48,8 @@ describe('a path mentioned in a chat, in the desktop app', () => {
     );
     await user.click(screen.getByRole('button', { name: 'E:\\Git\\ol-wt\\update-test\\setup.exe' }));
     await user.click(screen.getByRole('button', { name: 'C:\\src\\app.ts:42' }));
-    await waitFor(() => expect(revealPath).toHaveBeenCalledTimes(2));
-    expect(vi.mocked(revealPath).mock.calls).toEqual([['E:\\Git\\ol-wt\\update-test\\setup.exe'], ['C:\\src\\app.ts']]);
+    await waitFor(() => expect(openMentionedPath).toHaveBeenCalledTimes(2));
+    expect(vi.mocked(openMentionedPath).mock.calls).toEqual([['E:\\Git\\ol-wt\\update-test\\setup.exe', false], ['C:\\src\\app.ts', false]]);
     expect(list).not.toHaveBeenCalled();
     expect(shown('c1')).toEqual([]);
   });
@@ -57,8 +57,17 @@ describe('a path mentioned in a chat, in the desktop app', () => {
   it("takes a relative path from the chat's workspace", async () => {
     vi.mocked(isDesktop).mockReturnValue(true);
     roots();
-    viewerActionsFor('c1').showPath('src/main.ts');
-    await waitFor(() => expect(revealPath).toHaveBeenCalledWith('E:\\Git\\OtherLook\\src\\main.ts'));
+    viewerActionsFor('c1').showPath('src/main.ts', true);
+    await waitFor(() => expect(openMentionedPath).toHaveBeenCalledWith('E:\\Git\\OtherLook\\src\\main.ts', true));
+  });
+
+  it("says when a path isn't there yet and its folder was opened instead", async () => {
+    vi.mocked(isDesktop).mockReturnValue(true);
+    vi.mocked(openMentionedPath).mockResolvedValue('missing');
+    viewerActionsFor('c1').showPath('C:\\Users\\a\\.otherworld\\glados-viewer.txt');
+    await waitFor(() =>
+      expect(useToasts.getState().toasts.map((t) => [t.text, t.tone])).toEqual([["C:\\Users\\a\\.otherworld\\glados-viewer.txt isn't there yet, so its folder is open in Explorer.", 'ok']])
+    );
   });
 
   it('never looks up a network path, which would make Windows connect to that server', async () => {
@@ -72,13 +81,13 @@ describe('a path mentioned in a chat, in the desktop app', () => {
     // At most three toasts show at once, the latest.
     await waitFor(() => expect(useToasts.getState().toasts).toHaveLength(3));
     expect(useToasts.getState().toasts[2]?.text).toBe("/??/UNC/evil.example/share/setup.exe isn't a file on this computer, so it isn't shown from a chat.");
-    expect(revealPath).not.toHaveBeenCalled();
+    expect(openMentionedPath).not.toHaveBeenCalled();
     expect(list).not.toHaveBeenCalled();
   });
 
   it("says so when the file isn't on this machine", async () => {
     vi.mocked(isDesktop).mockReturnValue(true);
-    vi.mocked(revealPath).mockRejectedValue(new Error('not found'));
+    vi.mocked(openMentionedPath).mockRejectedValue(new Error('not found'));
     viewerActionsFor('c1').showPath('E:\\gone.exe');
     await waitFor(() => expect(useToasts.getState().toasts.map((t) => [t.text, t.tone])).toEqual([["Couldn't find E:\\gone.exe on this machine.", 'error']]));
   });

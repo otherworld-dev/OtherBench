@@ -9,6 +9,7 @@ mod hotkey;
 mod job;
 mod legacy;
 mod links;
+mod mention;
 mod notify;
 mod rpc;
 mod sidecar;
@@ -143,6 +144,19 @@ async fn save_download(app: tauri::AppHandle, request: tauri::ipc::Request<'_>) 
 #[tauri::command]
 fn open_folder(path: String) -> Result<(), String> {
     folder::open(&path)
+}
+
+/// A path clicked in a chat: a safe file type opens in its default app, any other file is selected in Explorer, and
+/// a path that isn't there yet opens its nearest folder (mention.rs). Says which: "opened", "shown", "folder" or "missing".
+#[tauri::command]
+fn open_mentioned(app: tauri::AppHandle, path: String, reveal: bool) -> Result<String, String> {
+    use tauri_plugin_opener::OpenerExt;
+    match mention::action(&path, reveal)? {
+        mention::Action::Open(file) => app.opener().open_path(file.to_string_lossy(), None::<&str>).map(|_| "opened".into()).map_err(|e| e.to_string()),
+        mention::Action::Reveal(file) => app.opener().reveal_item_in_dir(&file).map(|_| "shown".into()).map_err(|e| e.to_string()),
+        mention::Action::Folder(folder) => folder::open(&folder.to_string_lossy()).map(|_| "folder".into()),
+        mention::Action::Nearest(folder) => folder::open(&folder.to_string_lossy()).map(|_| "missing".into()),
+    }
 }
 
 /// Quick chat's Expand: the main window opens the chat and the quick window goes away.
@@ -350,7 +364,7 @@ fn main() {
                 .with_filter(docks::is_view)
                 .build(),
         )
-        .invoke_handler(tauri::generate_handler![bootstrap, set_tray_status, launch_args, set_hotkey, hide_quick, open_chat, show_notification, computer_stop, save_download, open_folder, undock, dock, undocked, show_window, open_in, focused_window, update_status, update_check_now, update_set_beta, update_install_now, update_activity])
+        .invoke_handler(tauri::generate_handler![bootstrap, set_tray_status, launch_args, set_hotkey, hide_quick, open_chat, show_notification, computer_stop, save_download, open_folder, open_mentioned, undock, dock, undocked, show_window, open_in, focused_window, update_status, update_check_now, update_set_beta, update_install_now, update_activity])
         // Closing the main window hides it; the app keeps running in the
         // tray until Quit, so in-flight replies aren't cut off.
         .on_window_event(|window, event| {

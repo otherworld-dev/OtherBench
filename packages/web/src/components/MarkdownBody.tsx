@@ -223,7 +223,7 @@ type FromMarkdown<T extends keyof JSX.IntrinsicElements> = ComponentPropsWithout
 /**
  * Websites open in the default browser, never inside OtherBench, chat or not
  * (the desktop shell's links.rs does the same for anything that asks it for a
- * new window). A path in a message is shown in Explorer (`showPath`); one in
+ * new window). A path in a message opens through `showPath` (Ctrl+click: Explorer); one in
  * a viewed file opens in the viewer, a relative one from the file's own
  * folder. Other schemes (mailto:) and in-page anchors are left alone.
  */
@@ -257,7 +257,7 @@ function Link({ files, node: _node, href, children, ...rest }: FromMarkdown<'a'>
         e.preventDefault();
         if (web) void openInBrowser(href);
         else if (files) viewer?.openPath(isRelativePath(href) ? joinPath(files.base, hrefToPath(href)) : hrefToPath(href));
-        else viewer?.showPath(hrefToPath(href));
+        else viewer?.showPath(hrefToPath(href), e.ctrlKey || e.metaKey);
       }}
     >
       {children}
@@ -276,8 +276,9 @@ function Image({ files, remote, node: _node, src, alt, ...rest }: FromMarkdown<'
 }
 
 /**
- * Inline code that looks like a path becomes a button: in a message it shows the file in Explorer (`showPath`, the
- * viewer in a browser), in a viewed file it opens in the viewer. Code blocks (with a language class) are untouched.
+ * Inline code that looks like a path becomes a button: in a message it opens a safe file in its default app and
+ * shows any other in Explorer, Ctrl+click always Explorer (`showPath`, the viewer in a browser); in a viewed file it
+ * opens in the viewer. Code blocks (with a language class) are untouched.
  */
 function InlineCode({ files, node: _node, ...props }: FromMarkdown<'code'> & { files: MarkdownFiles | undefined }): JSX.Element {
   const viewer = useViewer();
@@ -289,8 +290,8 @@ function InlineCode({ files, node: _node, ...props }: FromMarkdown<'code'> & { f
     <code {...props} className="inline-block max-w-full">
       <button
         type="button"
-        title={reveal ? `Show in ${fileManager()}` : 'Open in the viewer'}
-        onClick={() => (files ? viewer.openPath(text) : viewer.showPath(text))}
+        title={reveal ? `Open (Ctrl+click: show in ${fileManager()})` : 'Open in the viewer'}
+        onClick={(e) => (files ? viewer.openPath(text) : viewer.showPath(text, e.ctrlKey || e.metaKey))}
         className="cursor-pointer text-left underline decoration-dotted underline-offset-2"
       >
         {text}
