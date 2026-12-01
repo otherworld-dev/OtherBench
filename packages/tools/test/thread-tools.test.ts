@@ -31,22 +31,16 @@ describe('thread tools for API profiles', () => {
       ['update_todos', 'thread', 'read'],
       ['ask_user', 'thread', 'read'],
       ['propose_plan', 'thread', 'read'],
+      ['set_chat_status', 'thread', 'read'],
     ]);
   });
 
-  // Switched off on 2026-11-23 (CHAT_STATUS_OFFERED): replies went back to plain ones, with no status box.
-  it('does not offer set_chat_status while it is switched off', async () => {
-    const { provider } = setup();
-    expect((await provider.listTools(off)).map((t) => t.name)).not.toContain('set_chat_status');
-  });
-
-  it('set_chat_status answers with what was set, and refuses bad input', async () => {
+  // Back on 2026-12-01, done-only (CHAT_STATUS_DONE_ONLY): it marks the chat Done and nothing else.
+  it('set_chat_status takes done: true and refuses anything else', async () => {
     const status = statusTool();
-    expect(await status.execute({ done: false, left: [{ text: 'push', who: 'me' }, { text: 'docs', who: 'you', ask: 'Read the docs page and say if it is clear.' }] }, ctx())).toMatch(
-      /^Status set: 2 left, 1 waiting on the user\. /,
-    );
+    expect(await status.execute({ done: true }, ctx())).toMatch(/^Status set: done\. /);
     expect(await status.execute({ done: false }, ctx())).toMatchObject({ error: true });
-    expect(await status.execute({ done: false, left: [{ text: 'docs', who: 'you' }] }, ctx())).toMatchObject({ error: true });
+    expect(await status.execute({ done: false, left: [{ text: 'push', who: 'me' }] }, ctx())).toMatchObject({ error: true });
   });
 
   it('ask_user waits for the answer and returns it in result text, audited', async () => {

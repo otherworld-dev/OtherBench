@@ -1,12 +1,15 @@
 import { describe, expect, it } from 'vitest';
 import {
   agentStatusOf,
+  CHAT_STATUS_DONE_ONLY,
+  DONE_ONLY_REFUSAL,
   failedStatusCalls,
   parseChatStatus,
   runStatusCommand,
   STATUS_SET_NOTE,
   STATUS_TOOL,
   STATUS_TOOL_DESCRIPTION,
+  STATUS_TOOL_PARAMETERS,
   SUBAGENT_STATUS_REFUSAL,
   groupLeft,
   waitingOnUser,
@@ -107,10 +110,22 @@ describe('groupLeft', () => {
 });
 
 describe('runStatusCommand', () => {
-  it('answers with what was set', () => {
-    expect(runStatusCommand({ done: false, left: [{ text: 'a', who: 'me' }, { text: 'b', who: 'parked' }] })).toBe(`Status set: 2 left. ${STATUS_SET_NOTE}`);
-    expect(runStatusCommand({ done: false, left: [{ text: 'a', who: 'you', ask: 'Run x?' }, { text: 'b', who: 'me' }, { text: 'c', who: 'you', ask: 'Yes or no?' }] })).toBe(`Status set: 3 left, 2 waiting on the user. ${STATUS_SET_NOTE}`);
+  // Done-only since 2026-12-01 (CHAT_STATUS_DONE_ONLY): the tool marks a chat Done and nothing else.
+  it('answers done: true with what was set', () => {
+    expect(CHAT_STATUS_DONE_ONLY).toBe(true);
     expect(runStatusCommand({ done: true })).toBe(`Status set: done. ${STATUS_SET_NOTE}`);
+    expect(runStatusCommand({ done: true, left: [] })).toBe(`Status set: done. ${STATUS_SET_NOTE}`);
+  });
+
+  it('refuses anything but done: true, saying to put what is left in the reply instead', () => {
+    for (const args of [{ done: false, left: [{ text: 'a', who: 'me' }] }, { done: false }, { done: true, left: [{ text: 'a', who: 'me' }] }, null, 'done']) {
+      expect(runStatusCommand(args)).toMatchObject({ error: true, code: 'invalid_input', message: DONE_ONLY_REFUSAL });
+    }
+  });
+
+  it('offers a schema with done alone, which can only be true', () => {
+    expect(STATUS_TOOL_PARAMETERS).toEqual({ type: 'object', properties: { done: expect.objectContaining({ type: 'boolean', enum: [true] }) }, required: ['done'] });
+    expect(STATUS_TOOL_DESCRIPTION).not.toMatch(/"ask"|"who"/);
   });
 
   // 2026-11-20: models wrote their reply, called the tool, then wrote the whole reply again, because the turn
@@ -127,13 +142,6 @@ describe('runStatusCommand', () => {
 
   it('answers bad input with an input error', () => {
     expect(runStatusCommand({ done: false })).toMatchObject({ error: true, code: 'invalid_input' });
-  });
-
-  it('refuses a "you" item with no ask, naming it, since a question left in the thinking was never asked', () => {
-    const out = runStatusCommand({ done: false, left: [{ text: 'approve the DNS change', who: 'you' }, { text: 'b', who: 'me' }] });
-    expect(out).toMatchObject({ error: true, code: 'invalid_input' });
-    expect(JSON.stringify(out)).toContain('approve the DNS change');
-    expect(runStatusCommand({ done: false, left: [{ text: 'x', who: 'you', ask: '   ' }] })).toMatchObject({ error: true });
   });
 
   it('refuses untagged items in a new call, though stored replies still read them', () => {

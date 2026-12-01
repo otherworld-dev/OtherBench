@@ -9,21 +9,27 @@ import { inputError, type Invalid, type ThreadToolError } from './thread-tools.j
 
 export const STATUS_TOOL = 'set_chat_status';
 
+/** Whether chats are given the tool. Off from 2026-11-23 to 2026-12-01; back on, done-only (`CHAT_STATUS_DONE_ONLY`). */
+export const CHAT_STATUS_OFFERED: boolean = true;
 /**
- * Whether chats are given the tool, and whether a reply's status is drawn under it. Off since 2026-11-23: the box
- * under each reply grew into a wall of instructions that repeated the reply, and a rework into a short, answerable
- * box the same day made it worse (a model put its whole answer in the box and wrote no reply), so replies went back
- * to plain ones. Everything else stays: a reply that already carries a status still gives its chat's row its word
- * until the chat's next reply, and turning this on brings the tool and the box back.
+ * Whether a reply's status is drawn in a box under it. Off since 2026-11-23: the box grew into a wall of instructions
+ * that repeated the reply, and a rework into a short, answerable box the same day made it worse (a model put its
+ * whole answer in the box and wrote no reply). The chat's row still gets its word from the status.
  */
-export const CHAT_STATUS_OFFERED: boolean = false;
+export const CHAT_STATUS_CARD_SHOWN: boolean = false;
+/**
+ * The tool only marks a chat Done (2026-12-01): `{ done: true }` and nothing else, so there is no list to write and
+ * nothing to show under the reply; the row says Done until the chat's next reply, and Code mode's done tabs can tidy
+ * themselves. Off, the full tool (done or what is left, who it waits on, the ask) comes back.
+ */
+export const CHAT_STATUS_DONE_ONLY: boolean = true;
 export const STATUS_MAX_ITEMS = 20;
 export const STATUS_ITEM_MAX_CHARS = 200;
 export const STATUS_ASK_MAX_CHARS = 2000;
 
 export const SUBAGENT_STATUS_REFUSAL = "A helper can't set the chat's status; the main agent does that.";
 
-export const STATUS_TOOL_DESCRIPTION =
+const FULL_STATUS_DESCRIPTION =
   "Tell the user whether this chat's work is finished. Call it in any turn in which work was done or agreed, once that work is finished and before your final message. " +
   'The user sees everything you write in the turn, before and after the call, so never write your reply out again after it. ' +
   'Set done: true only when everything you and the user agreed to do in this chat is finished. Otherwise set done: false and list what is still left, one short line each, ' +
@@ -35,11 +41,18 @@ export const STATUS_TOOL_DESCRIPTION =
   'The user cannot see your thinking, so a question you only worked out there has not been asked. ' +
   'Call it again every turn: a new reply starts with no status.';
 
+const DONE_ONLY_DESCRIPTION =
+  'Mark this chat Done. Call it once, before your final message, in a turn after which everything you and the user agreed to do in this chat is finished. ' +
+  "If anything agreed is still left, or the turn was only talk, don't call it. " +
+  'The user sees everything you write in the turn, before and after the call, so never write your reply out again after it.';
+
+export const STATUS_TOOL_DESCRIPTION = CHAT_STATUS_DONE_ONLY ? DONE_ONLY_DESCRIPTION : FULL_STATUS_DESCRIPTION;
+
 /** Who a left item waits on: the user, the agent, or nobody yet (parked). */
 export const STATUS_WHO = ['you', 'me', 'parked'] as const;
 export type StatusWho = (typeof STATUS_WHO)[number];
 
-export const STATUS_TOOL_PARAMETERS: Record<string, unknown> = {
+const FULL_STATUS_PARAMETERS: Record<string, unknown> = {
   type: 'object',
   properties: {
     done: { type: 'boolean', description: 'True when nothing agreed in this chat is left to do.' },
@@ -69,6 +82,18 @@ export const STATUS_TOOL_PARAMETERS: Record<string, unknown> = {
   },
   required: ['done'],
 };
+
+const DONE_ONLY_PARAMETERS: Record<string, unknown> = {
+  type: 'object',
+  properties: { done: { type: 'boolean', enum: [true], description: 'Always true: everything agreed in this chat is finished.' } },
+  required: ['done'],
+};
+
+export const STATUS_TOOL_PARAMETERS: Record<string, unknown> = CHAT_STATUS_DONE_ONLY ? DONE_ONLY_PARAMETERS : FULL_STATUS_PARAMETERS;
+
+/** The done-only tool's answer to anything but `{ done: true }`. */
+export const DONE_ONLY_REFUSAL =
+  'Only call this with done: true, once everything agreed in this chat is finished. If something is still left, just say so in your reply.';
 
 /**
  * One thing left. `who` is missing on replies saved before items said who they wait on; `ask`, the full question or
@@ -169,6 +194,11 @@ export const STATUS_SET_NOTE =
 
 /** `set_chat_status`: nothing to store or wait for; the row and the card read the call itself. */
 export function runStatusCommand(args: unknown): string | ThreadToolError {
+  if (CHAT_STATUS_DONE_ONLY) {
+    const fields = typeof args === 'object' && args !== null && !Array.isArray(args) ? (args as Record<string, unknown>) : {};
+    const left = fields.left;
+    if (fields.done !== true || (left !== undefined && left !== null && !(Array.isArray(left) && left.length === 0))) return inputError(DONE_ONLY_REFUSAL);
+  }
   const status = parseChatStatus(args);
   if ('invalid' in status) return inputError(status.invalid);
   const problem = newCallProblem(status);

@@ -1,5 +1,6 @@
 import { useEffect, useState, type JSX } from 'react';
 import { CodePanel } from './code/CodePanel.js';
+import { QuickFind } from './code/QuickFind.js';
 import { ErrorBoundary } from './components/ErrorBoundary.js';
 import { Toaster } from './components/Toaster.js';
 import { ChartIcon, ClockIcon, DockIcon, GearIcon, MenuIcon, SignOutIcon } from './components/icons.js';
@@ -216,6 +217,7 @@ function MainApp(): JSX.Element {
       data-phone={isPhone || undefined}
     >
       <Toaster />
+      <QuickFind />
       {unreachable && (
         <div
           role="alert"

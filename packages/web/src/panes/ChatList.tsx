@@ -1,9 +1,12 @@
-import { useEffect, useMemo, useState, type JSX, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type JSX, type ReactNode } from 'react';
 import { compareProjects, projectLookup, projectParentOf } from '@otherbench/core/domain/projects.js';
 import type { Project } from '@otherbench/core/ports/store.js';
 import { FolderPlusIcon } from '../components/icons.js';
 import { useNow } from '../lib/useNow.js';
 import { ALL_APPS_TAB_ID } from '../state/allAppsTab.js';
+import { closeAppPopout, toggleAppPopout, useAppPopout } from '../state/appPopout.js';
+import { parseAppTab } from '../state/appTab.js';
+import { useCodeAppsOnly } from '../state/codeAppsOnly.js';
 import { chatStatus, needsYouChats, useChatActivity } from '../state/chatStatus.js';
 import { useOneProjectOpen } from '../state/oneProjectOpen.js';
 import { NO_PROJECT_KEY, useCollapsedGroups } from '../state/sidebarGroups.js';
@@ -11,10 +14,11 @@ import { groupSortOf, useGroupSorts } from '../state/sidebarSort.js';
 import { OverviewJumpList } from '../overview/OverviewJumpList.js';
 import { useOtherBenchStore } from '../state/store.js';
 import { AllAppsEntry } from './sidebar/AllAppsEntry.js';
+import { AppChatsPopout } from './sidebar/AppChatsPopout.js';
 import { ChatFilters } from './sidebar/ChatFilters.js';
 import type { DropPosition } from './sidebar/ChatRow.js';
-import { focusLater, LIST_SELECTOR } from './sidebar/focus.js';
-import { buildCodeSidebar, buildSidebar, liveApps } from './sidebar/model.js';
+import { focusLater, headingSelector, LIST_SELECTOR } from './sidebar/focus.js';
+import { appChats, buildCodeSidebar, buildSidebar, liveApps } from './sidebar/model.js';
 import { ModeSwitch } from './sidebar/ModeSwitch.js';
 import { PinDropZone } from './sidebar/PinDropZone.js';
 import { sidebarRenderers } from './sidebar/sidebarRenderers.js';
@@ -80,7 +84,13 @@ export function ChatList({ footer, wrapFooter = false }: { footer?: ReactNode; w
   const overviewOpen = useOtherBenchStore((s) => s.overviewOpen);
   const openAllApps = useOtherBenchStore((s) => s.openAllApps);
   const openAppPage = useOtherBenchStore((s) => s.openAppPage);
+  const openAppHome = useOtherBenchStore((s) => s.openAppHome);
+  const showAsTab = useOtherBenchStore((s) => s.showAsTab);
+  const focusComposer = useOtherBenchStore((s) => s.focusComposer);
   const codeMode = mode === 'code';
+  const [codeAppsOnly] = useCodeAppsOnly();
+  const popoutAppId = useAppPopout();
+  const navRef = useRef<HTMLElement>(null);
   const collapsedGroups = useCollapsedGroups();
   const [oneProjectOpen] = useOneProjectOpen();
   const groupSorts = useGroupSorts();
@@ -127,6 +137,18 @@ export function ChatList({ footer, wrapFooter = false }: { footer?: ReactNode; w
     () => [...projects.filter((p) => projectParentOf(p, lookup) === null).map((p) => p.id), NO_PROJECT_KEY],
     [projects, lookup]
   );
+  // Code mode's apps-only sidebar (spec 2026-12-01-code-nav-design): one line per app, its chats popping out beside
+  // the list. A search shows the usual full list of matches instead, which is the right shape for results.
+  const appsOnly = codeMode && codeAppsOnly && !searching && !overviewOpen;
+  const popoutApp = appsOnly && popoutAppId !== null ? (apps.find((a) => a.id === popoutAppId) ?? null) : null;
+  // Leaving the apps-only list (a search, Chat mode, the Overview, the setting off) or the app going puts it away.
+  useEffect(() => {
+    if (popoutAppId !== null && popoutApp === null) closeAppPopout();
+  }, [popoutAppId, popoutApp]);
+  const popoutChats = useMemo(() => (popoutApp ? appChats(chats, popoutApp.id) : []), [chats, popoutApp]);
+  const activeChat = activeChatId === null ? undefined : chats.find((c) => c.id === activeChatId);
+  const currentAppId = activeChat?.appId ?? parseAppTab(activeChatId);
+
   // Looked up on every render, so the menu and dialog act on the chat as it is now.
   const menuChat = chatMenu ? (chats.find((c) => c.id === chatMenu.chatId) ?? null) : null;
 
@@ -160,7 +182,7 @@ export function ChatList({ footer, wrapFooter = false }: { footer?: ReactNode; w
 
   useTrayNewChat(createChat);
 
-  const { renderGroup, renderAppGroup, renderRow } = sidebarRenderers({
+  const { renderGroup, renderAppGroup, renderAppRow, renderRow } = sidebarRenderers({
     searching,
     now,
     activity,
@@ -186,10 +208,20 @@ export function ChatList({ footer, wrapFooter = false }: { footer?: ReactNode; w
     chat,
     project,
     app,
+    popoutAppId: popoutApp?.id ?? null,
+    onAppRowClick: toggleAppPopout,
+    currentAppId,
   });
 
+  /** Puts the pop-out away; from Esc or ✕ focus goes back to its app's line, from a click elsewhere it stays put. */
+  function closePopout(reason: 'focus' | 'pointer'): void {
+    const appId = popoutApp?.id;
+    closeAppPopout();
+    if (reason === 'focus' && appId) focusLater(headingSelector(appId), LIST_SELECTOR);
+  }
+
   return (
-    <nav aria-label="Chats" data-chat-list="" tabIndex={-1} className="flex h-full w-full flex-col border-r border-[var(--border)] bg-[var(--bg-raised)]">
+    <nav ref={navRef} aria-label="Chats" data-chat-list="" tabIndex={-1} className="flex h-full w-full flex-col border-r border-[var(--border)] bg-[var(--bg-raised)]">
       <div className="border-b border-[var(--border)] p-2">
         <ModeSwitch />
         {!codeMode && draggingChatId !== null && sidebar.pinned.length === 0 && !searching ? (
@@ -250,7 +282,7 @@ export function ChatList({ footer, wrapFooter = false }: { footer?: ReactNode; w
             </p>
           )}
 
-          {codeMode ? codeSidebar.groups.map(renderAppGroup) : sidebar.groups.map(renderGroup)}
+          {codeMode ? codeSidebar.groups.map(appsOnly ? renderAppRow : renderAppGroup) : sidebar.groups.map(renderGroup)}
 
           {archived.length > 0 && (
             <div className="mb-1.5" data-testid="archived-section">
@@ -313,6 +345,33 @@ export function ChatList({ footer, wrapFooter = false }: { footer?: ReactNode; w
         )}
         {footer}
       </div>
+
+      {popoutApp && (
+        <AppChatsPopout
+          key={popoutApp.id}
+          app={popoutApp}
+          chats={popoutChats}
+          needsYouIds={queuedIds}
+          anchor={navRef}
+          renderRow={(c) =>
+            renderRow(c, null, false, (click) => {
+              showAsTab(c.id);
+              if (click.detail > 0) focusComposer(c.id);
+              closeAppPopout();
+            })
+          }
+          onClose={closePopout}
+          onOpenAppPage={() => {
+            openAppHome(popoutApp.id);
+            closeAppPopout();
+          }}
+          onNewChat={() => {
+            closeAppPopout();
+            void createChat({ appId: popoutApp.id });
+          }}
+          newChatDisabled={creating || profiles.length === 0}
+        />
+      )}
 
       <SidebarMenus
         chatMenu={chatMenu}

@@ -40,6 +40,8 @@ import { headingSelector } from './sidebar/focus.js';
 import { ApiError, api } from '../state/api.js';
 import { appTabId } from '../state/appTab.js';
 import { DEFAULT_PANE_STATE } from '../state/panes.js';
+import { resetAppPopoutForTests } from '../state/appPopout.js';
+import { resetCodeAppsOnlyForTests, setCodeAppsOnly } from '../state/codeAppsOnly.js';
 import { resetOneProjectOpenForTests, setOneProjectOpen } from '../state/oneProjectOpen.js';
 import { COLLAPSED_GROUPS_STORAGE_KEY, NO_PROJECT_KEY, resetSidebarGroupsForTests, setGroupCollapsed, UNKNOWN_APP_KEY } from '../state/sidebarGroups.js';
 import { resetGroupSortsForTests, setGroupSort } from '../state/sidebarSort.js';
@@ -147,6 +149,10 @@ beforeEach(() => {
   resetSidebarGroupsForTests();
   resetOneProjectOpenForTests();
   resetGroupSortsForTests();
+  // Written for Code mode's full list; the apps-only list (on by default) has its own block at the end.
+  resetCodeAppsOnlyForTests();
+  setCodeAppsOnly(false);
+  resetAppPopoutForTests();
   mockedHealth.mockResolvedValue({ status: 'ok', time: '', platform: 'linux' });
   // Like the server: PATCH returns the stored row with the body applied.
   // (These tests never patch folders, whose entries a server would store in another shape.)
@@ -2531,5 +2537,123 @@ describe('ChatList undock button (desktop)', () => {
     expect(code).toHaveAttribute('aria-pressed', 'false');
     expect(within(sw).getByRole('button', { name: /^Overview/ })).toHaveAttribute('title', 'The Overview is in its own window');
     expect(within(sw).getByRole('button', { name: /^Chat/ })).toHaveAttribute('aria-pressed', 'true');
+  });
+});
+
+describe('ChatList Code mode apps-only list (spec 2026-12-01-code-nav-design)', () => {
+  const alpha = makeApp({ id: 'A', name: 'Alpha', workspaceRoot: '/alpha' });
+  const beta = makeApp({ id: 'B', name: 'Beta', workspaceRoot: '/beta' });
+
+  function setup(over: Partial<ReturnType<typeof useOtherBenchStore.getState>> = {}) {
+    setCodeAppsOnly(true);
+    useOtherBenchStore.setState({
+      mode: 'code',
+      apps: [alpha, beta],
+      appsLoaded: true,
+      chats: [
+        makeChat({ id: 'ca', title: 'Fix SSE', appId: 'A', workspaceRoot: '/alpha' }),
+        makeChat({ id: 'cb', title: 'Tidy tests', appId: 'A', workspaceRoot: '/alpha', sortOrder: 1 }),
+        makeChat({ id: 'cz', title: 'Beta chat', appId: 'B', workspaceRoot: '/beta' }),
+      ],
+      ...over,
+    });
+    render(<ChatList />);
+    return userEvent.setup();
+  }
+
+  it('lists one line per app with its chat count, and no chat rows', () => {
+    setup();
+    expect(headingOrder()).toEqual(['A', 'B']);
+    expect(screen.getByTestId('group-count-A')).toHaveTextContent('2');
+    expect(screen.queryByTestId('chat-row-ca')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Collapse Alpha' })).toBeNull();
+  });
+
+  it('clicking an app pops its chats out with the filter focused; clicking it again puts them away', async () => {
+    const user = setup();
+    const alphaRow = screen.getByRole('button', { name: /^Alpha/ });
+    await user.click(alphaRow);
+    const popout = screen.getByRole('dialog', { name: 'Alpha chats' });
+    expect(alphaRow).toHaveAttribute('aria-expanded', 'true');
+    expect(within(popout).getByRole('searchbox', { name: 'Find in Alpha' })).toHaveFocus();
+    expect(rowIds('app-popout')).toEqual(['cb', 'ca']);
+    await user.click(alphaRow);
+    expect(screen.queryByRole('dialog', { name: 'Alpha chats' })).toBeNull();
+  });
+
+  it('another app switches the pop-out to that app', async () => {
+    const user = setup();
+    await user.click(screen.getByRole('button', { name: /^Alpha/ }));
+    await user.click(screen.getByRole('button', { name: /^Beta/ }));
+    expect(screen.queryByRole('dialog', { name: 'Alpha chats' })).toBeNull();
+    expect(rowIds('app-popout')).toEqual(['cz']);
+  });
+
+  it('the filter narrows the chats by title', async () => {
+    const user = setup();
+    await user.click(screen.getByRole('button', { name: /^Alpha/ }));
+    await user.type(screen.getByRole('searchbox', { name: 'Find in Alpha' }), 'tidy');
+    expect(rowIds('app-popout')).toEqual(['cb']);
+    await user.clear(screen.getByRole('searchbox', { name: 'Find in Alpha' }));
+    await user.type(screen.getByRole('searchbox', { name: 'Find in Alpha' }), 'nothing like it');
+    expect(within(screen.getByTestId('app-popout')).getByText('No chats in Alpha match.')).toBeInTheDocument();
+  });
+
+  it('picking a chat opens it as a tab, without splitting the layout, and puts the pop-out away', async () => {
+    const user = setup();
+    await user.click(screen.getByRole('button', { name: /^Alpha/ }));
+    await user.click(within(screen.getByTestId('app-popout')).getByText('Tidy tests'));
+    const { activeChatId, paneState } = useOtherBenchStore.getState();
+    expect(activeChatId).toBe('cb');
+    expect(paneState.tabs).toEqual(['cb']);
+    expect(paneState.layout).toBe('single');
+    expect(screen.queryByTestId('app-popout')).toBeNull();
+    // The app of the chat on show is marked in the list.
+    expect(screen.getByRole('button', { name: /^Alpha/ })).toHaveAttribute('aria-current', 'true');
+  });
+
+  it('Esc puts the pop-out away and focus goes back to the app', async () => {
+    const user = setup();
+    await user.click(screen.getByRole('button', { name: /^Alpha/ }));
+    await user.keyboard('{Escape}');
+    expect(screen.queryByTestId('app-popout')).toBeNull();
+    await waitFor(() => expect(screen.getByRole('button', { name: /^Alpha/ })).toHaveFocus());
+  });
+
+  it('a click outside the sidebar puts it away', async () => {
+    const user = setup();
+    await user.click(screen.getByRole('button', { name: /^Alpha/ }));
+    fireEvent.pointerDown(document.body);
+    expect(screen.queryByTestId('app-popout')).toBeNull();
+  });
+
+  it('App home opens the app page; + New chat creates a chat in the app', async () => {
+    mockedCreate.mockResolvedValue(makeChat({ id: 'c-new', title: 'New Chat', appId: 'A', workspaceRoot: '/alpha' }));
+    const user = setup();
+    await user.click(screen.getByRole('button', { name: /^Alpha/ }));
+    await user.click(screen.getByRole('button', { name: 'App home' }));
+    expect(useOtherBenchStore.getState().activeChatId).toBe('app:A');
+    expect(screen.queryByTestId('app-popout')).toBeNull();
+    await user.click(screen.getByRole('button', { name: /^Alpha/ }));
+    await user.click(screen.getByTestId('app-popout-new-chat-A'));
+    expect(mockedCreate).toHaveBeenCalledWith({ appId: 'A' });
+  });
+
+  it('a chat waiting on the user is counted on its app and listed first under Needs you', async () => {
+    const user = setup({ appPendingApprovals: { r1: { chatId: 'cb', kind: 'tool' } } as never });
+    expect(screen.getByTestId('group-needs-you-A')).toHaveTextContent('1');
+    expect(screen.queryByTestId('group-needs-you-B')).toBeNull();
+    await user.click(screen.getByRole('button', { name: /^Alpha/ }));
+    const needsYou = within(screen.getByTestId('app-popout')).getByRole('region', { name: 'Needs you' });
+    expect(within(needsYou).getByTestId('chat-row-cb')).toBeInTheDocument();
+  });
+
+  it('a search shows the full list of matches instead', async () => {
+    mockedSearch.mockResolvedValue([]);
+    const user = setup();
+    await user.click(screen.getByRole('button', { name: /^Alpha/ }));
+    await user.type(screen.getByRole('searchbox', { name: 'Search chats' }), 'sse');
+    await waitFor(() => expect(rowIds('group-A')).toEqual(['ca']));
+    expect(screen.queryByTestId('app-popout')).toBeNull();
   });
 });

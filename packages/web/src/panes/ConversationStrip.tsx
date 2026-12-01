@@ -11,6 +11,7 @@ import { streamStatusText } from '../state/machines.js';
 import { useClaudeAccounts } from '../state/claudeAccounts.js';
 import { useChatMessages } from '../state/chatMessages.js';
 import { useOtherBenchStore } from '../state/store.js';
+import { ChatBreadcrumb } from './ChatBreadcrumb.js';
 
 const OUTLINE_USER_CHARS = 60;
 const OUTLINE_REPLY_CHARS = 80;
@@ -94,6 +95,8 @@ export function ConversationStrip({ chat, viewer, onGoTo }: ConversationStripPro
   const isNarrow = useMediaQuery(NARROW_BREAKPOINT);
   const [open, setOpen] = useState(readOpen);
   const accountName = useClaudeAccounts((s) => (chat.claudeAccount && chat.claudeAccount !== 'main' ? (s.accounts.find((a) => a.slug === chat.claudeAccount)?.name ?? chat.claudeAccount) : null));
+  // An app chat shows where it lives, App › Title ▾ (spec 2026-12-01-code-nav-design); any other chat just its title.
+  const app = useOtherBenchStore((s) => (chat.appId === null ? null : (s.apps.find((a) => a.id === chat.appId) ?? null)));
   const [pinError, setPinError] = useState<string | null>(null);
   if (useChanged([chat.id])) setPinError(null);
 
@@ -142,9 +145,13 @@ export function ConversationStrip({ chat, viewer, onGoTo }: ConversationStripPro
   return (
     <section aria-label="Conversation" className="flex max-h-[40%] min-h-0 shrink-0 flex-col border-b border-[var(--border)] bg-[var(--bg-raised)] text-sm">
       <div className="flex shrink-0 items-center gap-2 px-3 py-1">
-        <span title={chat.title} className="min-w-0 shrink truncate text-sm font-medium">
-          {chat.title}
-        </span>
+        {app ? (
+          <ChatBreadcrumb chat={chat} app={app} />
+        ) : (
+          <span title={chat.title} className="min-w-0 shrink truncate text-sm font-medium">
+            {chat.title}
+          </span>
+        )}
         {accountName && (
           <span aria-label="Claude account" className="shrink-0 rounded border border-[var(--account-colour,var(--border))] px-1.5 text-[0.6875rem] text-[var(--text-muted)]">
             {accountName}

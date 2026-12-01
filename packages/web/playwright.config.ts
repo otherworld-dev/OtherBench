@@ -63,6 +63,9 @@ export default defineConfig({
   use: {
     baseURL: BASE_URL,
     trace: 'retain-on-failure',
+    // Code mode's apps-only sidebar (spec 2026-12-01-code-nav-design) is on by default; the specs written for the
+    // full list switch it off here, and code-nav.spec.ts switches it back on for itself.
+    storageState: { cookies: [], origins: [{ origin: BASE_URL, localStorage: [{ name: 'otherbench.codeAppsOnly', value: 'false' }] }] },
   },
   // Requires `npm run build` (root or `-w @otherbench/server -w @otherbench/web`) to
   // have already produced packages/{server,web}/dist -- this only starts

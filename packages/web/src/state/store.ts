@@ -20,6 +20,7 @@ import {
   placeInPane,
   savePaneState,
   setLayout as setPaneLayout,
+  showAsTab as showAsPaneTab,
   setSplitSizes as setPaneSplitSizes,
   showChat,
   toggleMaximised as togglePaneMaximised,
@@ -276,6 +277,14 @@ export const useOtherBenchStore = create<OtherBenchState>()((set, get) => ({
     set((state) => {
       const view = inMode(state, modeOfTab(chatId, state.chats) ?? state.mode);
       return { ...view, overviewOpen: false, ...withPanes(openPaneTab(synced(view), chatId)) };
+    });
+    toastIfNoRoom(get().paneState, chatId);
+  },
+  showAsTab: (chatId) => {
+    if (sentElsewhere(modeOfTab(chatId, get().chats) ?? get().mode, { kind: 'tab', chatId })) return;
+    set((state) => {
+      const view = inMode(state, modeOfTab(chatId, state.chats) ?? state.mode);
+      return { ...view, overviewOpen: false, ...withPanes(showAsPaneTab(synced(view), chatId)) };
     });
     toastIfNoRoom(get().paneState, chatId);
   },
