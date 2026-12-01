@@ -34,8 +34,8 @@ async function send(page: Page, text: string): Promise<void> {
   await expect(page.getByLabel('streaming')).toHaveCount(0, { timeout: 15_000 });
 }
 
-// Skipped while the status tool is switched off (core CHAT_STATUS_OFFERED, 2026-11-23): chats aren't given it, so
-// `#status` has nothing to call. Take the skip off when it is switched back on.
+// Skipped while the status tool is done-only (core CHAT_STATUS_DONE_ONLY, 2026-12-01): this drives the full form
+// ("N left", then Done). Take the skip off when the full tool comes back.
 test.skip('the agent marks the chat: N left, then Done, then Your turn after a reply that says nothing', async ({ page, request }) => {
   const title = `Status ${suffix()}`;
   const { chatId } = await seed(request, title);
