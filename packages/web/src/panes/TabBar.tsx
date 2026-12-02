@@ -10,6 +10,7 @@ import { StatusWord } from '../components/StatusWord.js';
 import { tabShellClass, tabTintStyle } from '../components/tabStyles.js';
 import { useNow } from '../lib/useNow.js';
 import { chatStatus, useChatActivity } from '../state/chatStatus.js';
+import { doneAt, useTabTidy } from '../state/tabTidy.js';
 import { isAllAppsTab } from '../state/allAppsTab.js';
 import { parseAppTab } from '../state/appTab.js';
 import { openChatFromClick } from '../state/openChatFromClick.js';
@@ -66,6 +67,8 @@ const KIND_ICONS: Partial<Record<TabKind, typeof FileIcon>> = { file: FileIcon, 
  *
  * Hovering a tab lights its app's or project's heading in the sidebar.
  *
+ * In Code mode a Done chat's tab fades, and closes by itself the day after (state/tabTidy.ts).
+ *
  * Tabs of one app or project share a tint, and a file, app or project tab has a small icon
  * (spec 2026-11-29-tab-tints-design); the open tab has a line of the accent along its top.
  */
@@ -79,6 +82,7 @@ export function TabBar({ narrow }: { narrow: boolean }): JSX.Element | null {
   const activeChatId = useOtherBenchStore((s) => s.activeChatId);
   const activity = useChatActivity();
   const now = useNow(60_000);
+  const tidy = useTabTidy();
   const setActiveChatId = useOtherBenchStore((s) => s.setActiveChatId);
   const openTab = useOtherBenchStore((s) => s.openTab);
   const closeTab = useOtherBenchStore((s) => s.closeTab);
@@ -205,6 +209,7 @@ export function TabBar({ narrow }: { narrow: boolean }): JSX.Element | null {
           const chat = isChatTab(t.id) ? chats.find((c) => c.id === t.id) : undefined;
           const status = chat ? chatStatus(chat, activity, now) : null;
           const tint = tabTint(t.id, chats);
+          const faded = tidy && chat !== undefined && !active && doneAt(chat) !== null;
           const KindIcon = KIND_ICONS[tabKind(t.id)];
           return (
             <div
@@ -213,6 +218,7 @@ export function TabBar({ narrow }: { narrow: boolean }): JSX.Element | null {
               data-drop-before={dropBefore === t.id ? 'true' : undefined}
               data-active={active ? 'true' : undefined}
               data-tint={tint ?? undefined}
+              data-done={faded ? 'true' : undefined}
               style={tabTintStyle(tint)}
               draggable={renamingId !== t.id}
               onDragStart={(e) => {
@@ -235,7 +241,7 @@ export function TabBar({ narrow }: { narrow: boolean }): JSX.Element | null {
                 hoveredId.current = null;
                 setHoveredTabOwner(null);
               }}
-              className={`group flex max-w-[14rem] shrink-0 items-center ${tabShellClass(active, tint !== null)} ${dropBefore === t.id ? 'shadow-[inset_2px_0_0_var(--accent)]' : ''}`}
+              className={`group flex max-w-[14rem] shrink-0 items-center ${tabShellClass(active, tint !== null)} ${dropBefore === t.id ? 'shadow-[inset_2px_0_0_var(--accent)]' : ''} ${faded ? 'opacity-50 hover:opacity-100' : ''}`}
             >
               {renamingId === t.id && chat ? (
                 <span className="w-44 px-1 py-0.5">
