@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { AddonGuidedChats, AddonGuidedHandler } from '@otherbench/addon-api';
 import { fenceId, GUIDED_LIMITS, guidedInputProblem, type GuidedChat, type GuidedData } from '@otherbench/core/domain/guided.js';
-import type { GuidedTurn, TurnInput, TurnResult } from '@otherbench/core/domain/turn-types.js';
+import type { GuidedTurn, TurnEvent, TurnInput, TurnResult } from '@otherbench/core/domain/turn-types.js';
 import type { Store } from '@otherbench/core/ports/store.js';
 import type { ToolSpec } from '@otherbench/core/ports/tool-provider.js';
 import type { ResolvedProfile } from '@otherbench/core/types/config.js';
@@ -26,6 +26,8 @@ export interface GuidedRunnerDeps {
   store: Store;
   startTurn: (input: TurnInput) => Promise<TurnResult>;
   resolveProfile: (profileId: string) => Promise<ResolvedProfile>;
+  /** Told as replies start and end (TurnRunner's own events). */
+  onTurn?: (cb: (e: TurnEvent) => void) => () => void;
   /** Stops the chat's running replies (Stop's own cancel). */
   cancelRunning: (chatId: string, notice: string) => void;
   /** Closes the chat's engine session (its process), if it has one. */
@@ -102,7 +104,7 @@ export function createGuidedRunner(d: GuidedRunnerDeps): GuidedRunner {
           handlers.set(addon.id, map);
         },
 
-        createChat({ title, profileId, instructions, data, tools }) {
+        createChat({ title, profileId, instructions, data, tools, unattended = false }) {
           const problem = guidedInputProblem({ title, instructions, data, tools });
           if (problem !== null) throw new Error(problem);
           const profile = d.store.profiles.get(profileId);
@@ -133,6 +135,7 @@ export function createGuidedRunner(d: GuidedRunnerDeps): GuidedRunner {
               instructions,
               data: data.map((b) => ({ label: b.label, text: b.text })),
               tools: tools.map((t) => ({ name: t.name, description: t.description, parameters: structuredClone(t.parameters) })),
+              unattended: unattended === true,
             });
           });
           return { chatId };
@@ -148,8 +151,8 @@ export function createGuidedRunner(d: GuidedRunnerDeps): GuidedRunner {
           if (!chat) throw new Error('The guided chat is gone.');
           const profile = await d.resolveProfile(chat.profileId);
           const parentId = chatTip(d.store, chat.id, chat.headMessageId);
-          // Attended: the user is there to read it. A reply already running makes this throw (ChatBusyError): try later.
-          const result = await d.startTurn({ chatId, parentId, userParts: [{ type: 'text', text: guidedTurnText(row.addonName, text, data) }], profiles: [profile] });
+          // Attended unless the add-on works in it with nobody there. A reply already running makes this throw (ChatBusyError): try later.
+          const result = await d.startTurn({ chatId, parentId, userParts: [{ type: 'text', text: guidedTurnText(row.addonName, text, data) }], profiles: [profile], ...(row.unattended ? { unattended: true } : {}) });
           const messageId = result.assistantMessageIds[0];
           if (!messageId) throw new Error('The turn started without a reply.');
           return { messageId };
@@ -162,6 +165,17 @@ export function createGuidedRunner(d: GuidedRunnerDeps): GuidedRunner {
           d.cancelRunning(chatId, `This guided chat has ended: ${why}`);
           d.closeChats?.((id) => id === chatId);
           d.chatChanged(chatId);
+        },
+
+        onReplyEnded(cb) {
+          const off = d.onTurn?.((e) => {
+            if (e.type !== 'status' || e.status === 'streaming') return;
+            const chatId = d.store.messages.get(e.messageId)?.chatId;
+            // Its own chats only: nothing about any other chat's replies reaches an add-on.
+            if (chatId === undefined || d.store.guidedChats.get(chatId)?.addonId !== addon.id) return;
+            cb({ chatId, messageId: e.messageId, status: e.status });
+          });
+          return off ?? (() => undefined);
         },
 
         chatExists(chatId) {

@@ -50,6 +50,7 @@ const row = (over: Partial<GuidedChat> = {}): GuidedChat => ({
   addonId: 'helper',
   addonName: 'Helper',
   instructions: 'ADDON-INSTRUCTIONS',
+  unattended: false,
   data: [{ label: 'Steps', text: 'STEP-TEXT' }],
   tools: [{ name: 'mark_step', description: 'Mark a step.', parameters: { type: 'object', properties: {} } }],
   endedReason: null,

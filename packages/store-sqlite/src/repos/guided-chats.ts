@@ -9,6 +9,7 @@ interface Row {
   instructions: string;
   data_json: string;
   tools_json: string;
+  unattended: number;
   ended_reason: string | null;
   created_at: number;
 }
@@ -31,6 +32,7 @@ function fromRow(r: Row): GuidedChat {
     instructions: r.instructions,
     data: list<GuidedData>(r.data_json),
     tools: list<GuidedToolShape>(r.tools_json),
+    unattended: r.unattended === 1,
     endedReason: r.ended_reason,
     createdAt: r.created_at,
   };
@@ -40,10 +42,10 @@ function fromRow(r: Row): GuidedChat {
 export class SqliteGuidedChatStore implements GuidedChatStore {
   constructor(private readonly db: DatabaseSync) {}
 
-  add(row: Omit<GuidedChat, 'endedReason' | 'createdAt'> & { createdAt?: number }): void {
+  add(row: Omit<GuidedChat, 'endedReason' | 'createdAt' | 'unattended'> & { createdAt?: number; unattended?: boolean }): void {
     this.db
-      .prepare('INSERT INTO guided_chat (chat_id, addon_id, addon_name, instructions, data_json, tools_json, ended_reason, created_at) VALUES (?, ?, ?, ?, ?, ?, NULL, ?)')
-      .run(row.chatId, row.addonId, row.addonName, row.instructions, JSON.stringify(row.data), JSON.stringify(row.tools), row.createdAt ?? Date.now());
+      .prepare('INSERT INTO guided_chat (chat_id, addon_id, addon_name, instructions, data_json, tools_json, unattended, ended_reason, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, NULL, ?)')
+      .run(row.chatId, row.addonId, row.addonName, row.instructions, JSON.stringify(row.data), JSON.stringify(row.tools), row.unattended === true ? 1 : 0, row.createdAt ?? Date.now());
   }
 
   get(chatId: string): GuidedChat | null {

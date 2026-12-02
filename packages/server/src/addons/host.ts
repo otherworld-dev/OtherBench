@@ -2,7 +2,7 @@ import { mkdirSync } from 'node:fs';
 import { lookup as dnsLookup } from 'node:dns/promises';
 import { join } from 'node:path';
 import type { Context } from 'hono';
-import type { AddonGuidedChats, AddonHost, AddonJobGit, AddonJobRunner, AddonManifest, AddonRoutes } from '@otherbench/addon-api';
+import type { AddonGuidedChats, AddonHost, AddonJobGit, AddonJobRunner, AddonManifest, AddonRepoReader, AddonRoutes } from '@otherbench/addon-api';
 import type { GuidedRunner } from '../guided/runner.js';
 import type { App, Store } from '@otherbench/core/ports/store.js';
 import type { SecretStore } from '@otherbench/core/ports/secret-store.js';
@@ -47,7 +47,10 @@ export function makeAddonHost(d: AddonHostDeps, manifest: AddonManifest, onRoute
   let routesGiven = false;
   // Both are structurally the add-on API's types; these assignments are where a drift would fail the build.
   const jobs: AddonJobRunner = d.jobs;
-  const git: AddonJobGit = d.jobGitFor(manifest.branchPrefix ?? manifest.id);
+  const jobGit = d.jobGitFor(manifest.branchPrefix ?? manifest.id);
+  const git: AddonJobGit = jobGit;
+  // Only this machine's app folders, looked up afresh for every call.
+  const repo: AddonRepoReader = jobGit.repoReader(() => d.store.apps.list().flatMap((a) => d.appFolder(a) ?? []));
   // Its own guided chats only, under its own id and name.
   const guided: AddonGuidedChats | undefined = d.guided?.forAddon({ id: manifest.id, name: manifest.name });
   return {
@@ -65,6 +68,7 @@ export function makeAddonHost(d: AddonHostDeps, manifest: AddonManifest, onRoute
     machineName: () => d.store.nodes.self().name,
     jobs,
     git,
+    repo,
     ...(guided ? { guided } : {}),
     routes(app) {
       if (routesGiven) throw new Error('An add-on gives its routes once.');

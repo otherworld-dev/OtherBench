@@ -5,6 +5,7 @@ import { isCiConfigPath, jobGitProblem, plantedCommandIn, plantedCommandReason }
 import { appRepoGitArgs, hardenedGitArgs, UNSAFE_GIT_ENV } from '@otherbench/core/domain/hardened-git.js';
 import { ExecutableNotFoundError, resolveExecutable } from '@otherbench/tools/mcp/spawn.js';
 import { runProcess, type RunResult } from '../code/process.js';
+import { RepoReader } from './repo-reader.js';
 
 /**
  * Git on this machine for job folders (docs/features/jobs.md).
@@ -239,7 +240,8 @@ export class JobGit {
         why = `the app's repository has no remote called ${o.remote}`;
       } else {
         const tracking = `refs/remotes/${o.remote}/${o.baseBranch}`;
-        const fetched = await this.execApp(o.appRepo, ['fetch', '--no-tags', '--no-recurse-submodules', '--no-write-fetch-head', '--quiet', '--', o.remote, `+refs/heads/${o.baseBranch}:${tracking}`], FETCH_TIMEOUT_MS);
+        // --refmap= : the remote's configured refspecs (a mirror's could name local branches) have no say in what is written.
+        const fetched = await this.execApp(o.appRepo, ['fetch', '--refmap=', '--no-tags', '--no-recurse-submodules', '--no-write-fetch-head', '--quiet', '--', o.remote, `+refs/heads/${o.baseBranch}:${tracking}`], FETCH_TIMEOUT_MS);
         if (fetched.code === 0) {
           const sha = (await this.execApp(o.appRepo, ['rev-parse', '--verify', '--quiet', `${tracking}^{commit}`])).stdout.trim();
           if (COMMIT_ID.test(sha)) return { commit: sha, fetch: { ok: true, note: `${o.remote}/${o.baseBranch} at ${short(sha)}` } };
@@ -258,6 +260,16 @@ export class JobGit {
   private async execApp(appRepo: string, args: string[], timeoutMs = MINUTE, env: Record<string, string> = {}): Promise<RunResult> {
     const noHooks = this.ensureNoHooksDir();
     return this.run(this.git(), [...appRepoGitArgs(noHooks), '--no-pager', '-C', appRepo, ...args], { cwd: this.root, timeoutMs, env: { ...this.env(), ...env } });
+  }
+
+  /** Reads app repositories at a commit, from their objects only. `folders` are the ones it may read. */
+  repoReader(folders: () => readonly string[]): RepoReader {
+    return new RepoReader({
+      folders,
+      baseFor: (o) => this.baseFor(o),
+      // A partial clone must not fetch the objects it lacks: reading stays off the network.
+      git: (appRepo, args) => this.execApp(appRepo, args, MINUTE, { GIT_NO_LAZY_FETCH: '1' }),
+    });
   }
 
   /**

@@ -971,6 +971,7 @@ async function openContainer(options: ContainerOptions, onStoreClosed: () => voi
     store,
     startTurn: (input) => startTurn(container, input),
     resolveProfile: (id) => resolveProfile({ store, secrets }, id),
+    onTurn: (cb) => turnRunner.on(cb),
     cancelRunning: (chatId, notice) => {
       for (const messageId of turnRunner.runningIn(chatId)) turnRunner.cancel(messageId, notice);
     },
