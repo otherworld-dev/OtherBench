@@ -6,7 +6,8 @@ import { Menu } from '../../components/Menu.js';
 import { NO_PROJECT_KEY } from '../../state/sidebarGroups.js';
 import { groupSortOf, setGroupSort, type GroupSort } from '../../state/sidebarSort.js';
 import { useOtherBenchStore } from '../../state/store.js';
-import { focusLater, headingSelector, LIST_SELECTOR } from './focus.js';
+import { startTabRename } from '../../state/tabMenu.js';
+import { focusLater, headingSelector, LIST_SELECTOR, tabSelector } from './focus.js';
 import { appMenuItems, chatMenuItems, groupSortItem, projectMenuItems } from './menus.js';
 import type { AppHeadings } from './useAppHeadings.js';
 import type { ChatActions, ChatMenuAt } from './useChatActions.js';
@@ -46,6 +47,9 @@ export function SidebarMenus({
   paneTabs: string[];
 }): JSX.Element {
   const openTab = useOtherBenchStore((s) => s.openTab);
+  const closeTab = useOtherBenchStore((s) => s.closeTab);
+  // A menu opened from the chat's tab: it also closes tabs, renames in the tab, and hands focus back to the tab.
+  const fromTab = chatMenu?.fromTab === true;
   const openSchedules = useOtherBenchStore((s) => s.openSchedules);
   const openProjectPage = useOtherBenchStore((s) => s.openProjectPage);
   const openAppPage = useOtherBenchStore((s) => s.openAppPage);
@@ -92,12 +96,24 @@ export function SidebarMenus({
           key={`chat:${menuChat.id}`}
           label="Chat actions"
           position={chatMenu.position}
-          items={chatMenuItems(
+          items={[
+            ...(fromTab
+              ? [
+                  { id: 'close-tab', label: 'Close tab', onSelect: () => closeTab(menuChat.id) },
+                  {
+                    id: 'close-others',
+                    label: 'Close other tabs',
+                    disabled: paneTabs.every((id) => id === menuChat.id),
+                    onSelect: () => paneTabs.filter((id) => id !== menuChat.id).forEach(closeTab),
+                  },
+                ]
+              : []),
+            ...chatMenuItems(
             menuChat,
             orderedProjects,
             {
               openInTab: () => openTab(menuChat.id),
-              rename: () => setRenamingChatId(menuChat.id),
+              rename: () => (fromTab ? startTabRename(menuChat.id) : setRenamingChatId(menuChat.id)),
               setPinned: (pinned) => void setPinned(menuChat, pinned),
               setProjectPinned: (pinned) => void setProjectPinned(menuChat, pinned),
               reorder: (dir) => void reorderChat(menuChat, dir),
@@ -112,15 +128,17 @@ export function SidebarMenus({
               unarchive: () => void unarchiveChat(menuChat),
               requestDelete: () => setDeletingChatId(menuChat.id),
             },
-            menuPosition(menuChat),
+            fromTab ? null : menuPosition(menuChat),
             paneTabs.includes(menuChat.id),
             apps,
             appFolders
-          )}
+            // On its own tab, "Go to tab" has nowhere to go.
+          ).filter((item) => !(fromTab && item.id === 'tab')),
+          ]}
           onClose={(reason) => {
             setChatMenu(null);
             // Esc, Tab or a scroll: back to the opener. A click elsewhere keeps focus where the user put it.
-            if (reason === 'dismiss') focusLater(currentRowSelector(menuChat.id), LIST_SELECTOR);
+            if (reason === 'dismiss') focusLater(fromTab ? tabSelector(menuChat.id) : currentRowSelector(menuChat.id), LIST_SELECTOR);
           }}
         />
       )}

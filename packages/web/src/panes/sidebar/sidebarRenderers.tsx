@@ -3,6 +3,7 @@ import { projectDisplayName, type ProjectLookup } from '@otherbench/core/domain/
 import type { App, Chat } from '@otherbench/core/ports/store.js';
 import type { Profile } from '@otherbench/core/types/config.js';
 import { openChatFromClick } from '../../state/openChatFromClick.js';
+import { tintOf } from '../../state/tabTint.js';
 import { chatStatus, groupStatusSummary, isOnCard, type ChatActivity, type ChatStatus } from '../../state/chatStatus.js';
 import { expandGroupAlone, setGroupCollapsed } from '../../state/sidebarGroups.js';
 import { ChatRow, type DropPosition } from './ChatRow.js';
@@ -47,6 +48,8 @@ export interface SidebarRenderContext {
   onAppRowClick?: (appId: string) => void;
   /** The app of the chat (or app home) in the focused pane, marked in the apps-only sidebar. */
   currentAppId?: string | null;
+  /** Whose tab the pointer is on (`app:<id>` or `project:<id>`, state/tabHover.ts): that heading is lit. */
+  hoveredTabOwner?: string | null;
 }
 
 /**
@@ -83,6 +86,7 @@ export function sidebarRenderers({
   popoutAppId = null,
   onAppRowClick,
   currentAppId = null,
+  hoveredTabOwner = null,
 }: SidebarRenderContext): {
   renderGroup: (group: SidebarGroup) => JSX.Element;
   renderAppGroup: (group: CodeSidebarGroup) => JSX.Element;
@@ -105,6 +109,11 @@ export function sidebarRenderers({
     const opening = collapsedGroups.has(key);
     if (opening && oneProjectOpen && topLevelGroupKeys.includes(key)) expandGroupAlone(key, topLevelGroupKeys);
     else setGroupCollapsed(key, !opening);
+  }
+
+  /** The tint to light a heading in while the pointer is on one of its tabs, else null. */
+  function litTint(owner: string | null): number | null {
+    return owner !== null && owner === hoveredTabOwner ? tintOf(owner) : null;
   }
 
   function statusOf(chat: Chat): ChatStatus | null {
@@ -151,6 +160,7 @@ export function sidebarRenderers({
         onToggle={() => toggleGroup(group.key)}
         onDragTarget={(on) => setDropTarget((current) => (on ? group.key : current === group.key ? null : current))}
         onDropChat={(chatId) => void moveChat(chatId, projectId)}
+        highlightTint={litTint(projectId === null ? null : `project:${projectId}`)}
         {...(project
           ? projectGroupProps(project)
           : {
@@ -224,6 +234,7 @@ export function sidebarRenderers({
           if (app) void moveChatToApp(chatId, app.id);
         }}
         {...(app ? appGroupProps(app) : {})}
+        highlightTint={litTint(app ? `app:${app.id}` : null)}
         note={group.shownBecause === 'card' ? 'Shown because a chat needs you' : group.shownBecause === 'running' ? 'Shown because a chat is running' : undefined}
       >
         {visible.map((c) => renderRow(c, null, false))}
@@ -286,6 +297,7 @@ export function sidebarRenderers({
         active={popoutAppId === app.id || (popoutAppId === null && currentAppId === app.id)}
         popoutOpen={popoutAppId === app.id}
         needsYou={needsYou}
+        highlightTint={litTint(`app:${app.id}`)}
         note={group.shownBecause === 'card' ? 'Shown because a chat needs you' : group.shownBecause === 'running' ? 'Shown because a chat is running' : undefined}
       >
         {null}

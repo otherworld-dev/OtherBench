@@ -1,6 +1,7 @@
 import type { DragEvent, JSX, ReactNode } from 'react';
 import { PROJECT_NAME_MAX } from '@otherbench/core/domain/projects.js';
 import { InlineNameInput } from '../../components/InlineNameInput.js';
+import { tabTintStyle } from '../../components/tabStyles.js';
 import { groupDomId } from '../../state/sidebarGroups.js';
 import { CHAT_DRAG_MIME, isContextMenuKey, positionIn, type DropPosition, type MenuSource } from './ChatRow.js';
 
@@ -79,6 +80,8 @@ export interface ProjectGroupProps {
   popoutOpen?: boolean;
   /** How many of the group's chats need the user: an amber count before the chat count. */
   needsYou?: number;
+  /** The pointer is on one of this app's or project's tabs: the heading is lit in the tab's tint (1..6) meanwhile. */
+  highlightTint?: number | null;
 }
 
 function carriesChat(e: DragEvent): boolean {
@@ -99,6 +102,7 @@ export function ProjectGroup(props: ProjectGroupProps): JSX.Element {
   const { menuLabel = 'Project actions', reorder, renameLabel = 'Project name', renameMaxLength = PROJECT_NAME_MAX, openTitle = 'Open the project page' } = props;
   const { onClose, closeLabel = `Close ${name}`, note, popoutOpen, needsYou = 0 } = props;
   const flat = popoutOpen !== undefined;
+  const lit = props.highlightTint ?? null;
   const counted = count === 1 ? 'chat' : 'chats';
   const listId = `${groupDomId(groupKey)}-list`;
 
@@ -108,6 +112,8 @@ export function ProjectGroup(props: ProjectGroupProps): JSX.Element {
         data-testid={`group-heading-${groupKey}`}
         data-drop-active={dropActive ? 'true' : undefined}
         data-drop-position={reorder?.indicator ?? undefined}
+        data-tab-hover={lit !== null ? 'true' : undefined}
+        style={tabTintStyle(lit)}
         onDragOver={(e) => {
           if (carriesProject(e)) {
             // A project only lands among its siblings; anywhere else the drop does nothing.
@@ -142,7 +148,7 @@ export function ProjectGroup(props: ProjectGroupProps): JSX.Element {
           e.preventDefault();
           onDropChat(chatId);
         }}
-        className={`group/heading flex items-center gap-0.5 rounded ${dropActive ? 'bg-[var(--bg-sunken)] ring-2 ring-[var(--accent)]' : ''} ${
+        className={`group/heading flex items-center gap-0.5 rounded ${dropActive ? 'bg-[var(--bg-sunken)] ring-2 ring-[var(--accent)]' : lit !== null ? 'bg-[color-mix(in_srgb,var(--tab-tint)_22%,transparent)] ring-1 ring-[var(--tab-tint)]' : ''} ${
           reorder?.indicator === 'before' ? 'shadow-[inset_0_2px_0_var(--accent)]' : reorder?.indicator === 'after' ? 'shadow-[inset_0_-2px_0_var(--accent)]' : ''
         }`}
       >

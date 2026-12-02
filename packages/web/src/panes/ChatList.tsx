@@ -7,6 +7,8 @@ import { ALL_APPS_TAB_ID } from '../state/allAppsTab.js';
 import { closeAppPopout, toggleAppPopout, useAppPopout } from '../state/appPopout.js';
 import { parseAppTab } from '../state/appTab.js';
 import { useCodeAppsOnly } from '../state/codeAppsOnly.js';
+import { useHoveredTabOwner } from '../state/tabHover.js';
+import { onTabMenuRequest } from '../state/tabMenu.js';
 import { chatStatus, needsYouChats, useChatActivity } from '../state/chatStatus.js';
 import { useOneProjectOpen } from '../state/oneProjectOpen.js';
 import { NO_PROJECT_KEY, useCollapsedGroups } from '../state/sidebarGroups.js';
@@ -90,6 +92,7 @@ export function ChatList({ footer, wrapFooter = false }: { footer?: ReactNode; w
   const codeMode = mode === 'code';
   const [codeAppsOnly] = useCodeAppsOnly();
   const popoutAppId = useAppPopout();
+  const hoveredTabOwner = useHoveredTabOwner();
   const navRef = useRef<HTMLElement>(null);
   const collapsedGroups = useCollapsedGroups();
   const [oneProjectOpen] = useOneProjectOpen();
@@ -169,6 +172,20 @@ export function ChatList({ footer, wrapFooter = false }: { footer?: ReactNode; w
   });
   const { placeChat } = chat;
 
+  // A right-click on a chat's tab opens that chat's menu here, where its actions and the delete dialog live.
+  const { setProjectMenu, setNoProjectMenu } = project;
+  const { setAppMenu } = app;
+  useEffect(
+    () =>
+      onTabMenuRequest((chatId, position) => {
+        setProjectMenu(null);
+        setNoProjectMenu(null);
+        setAppMenu(null);
+        setChatMenu({ chatId, position, fromTab: true });
+      }),
+    [setProjectMenu, setNoProjectMenu, setAppMenu]
+  );
+
   // The chat under an open menu vanished (deleted or archived from elsewhere): close the menu, keep focus in the list.
   // Closed in the render that finds it gone; the focus, a side effect, waits for the commit (bumped, never reset).
   const [menuGoneCount, setMenuGoneCount] = useState(0);
@@ -211,6 +228,7 @@ export function ChatList({ footer, wrapFooter = false }: { footer?: ReactNode; w
     popoutAppId: popoutApp?.id ?? null,
     onAppRowClick: toggleAppPopout,
     currentAppId,
+    hoveredTabOwner,
   });
 
   /** Puts the pop-out away; from Esc or ✕ focus goes back to its app's line, from a click elsewhere it stays put. */

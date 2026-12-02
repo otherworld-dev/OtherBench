@@ -43,6 +43,8 @@ import { DEFAULT_PANE_STATE } from '../state/panes.js';
 import { resetAppPopoutForTests } from '../state/appPopout.js';
 import { resetCodeAppsOnlyForTests, setCodeAppsOnly } from '../state/codeAppsOnly.js';
 import { resetOneProjectOpenForTests, setOneProjectOpen } from '../state/oneProjectOpen.js';
+import { resetTabHoverForTests, setHoveredTabOwner } from '../state/tabHover.js';
+import { requestTabMenu, resetTabMenuForTests, useTabRename } from '../state/tabMenu.js';
 import { COLLAPSED_GROUPS_STORAGE_KEY, NO_PROJECT_KEY, resetSidebarGroupsForTests, setGroupCollapsed, UNKNOWN_APP_KEY } from '../state/sidebarGroups.js';
 import { resetGroupSortsForTests, setGroupSort } from '../state/sidebarSort.js';
 import { useOtherBenchStore } from '../state/store.js';
@@ -153,6 +155,8 @@ beforeEach(() => {
   resetCodeAppsOnlyForTests();
   setCodeAppsOnly(false);
   resetAppPopoutForTests();
+  resetTabMenuForTests();
+  resetTabHoverForTests();
   mockedHealth.mockResolvedValue({ status: 'ok', time: '', platform: 'linux' });
   // Like the server: PATCH returns the stored row with the body applied.
   // (These tests never patch folders, whose entries a server would store in another shape.)
@@ -2655,5 +2659,106 @@ describe('ChatList Code mode apps-only list (spec 2026-12-01-code-nav-design)', 
     await user.type(screen.getByRole('searchbox', { name: 'Search chats' }), 'sse');
     await waitFor(() => expect(rowIds('group-A')).toEqual(['ca']));
     expect(screen.queryByTestId('app-popout')).toBeNull();
+  });
+});
+
+describe("ChatList draws a tab's chat menu (state/tabMenu.ts)", () => {
+  function RenameProbe() {
+    return <span data-testid="tab-rename">{useTabRename() ?? 'none'}</span>;
+  }
+
+  function setup() {
+    setCodeAppsOnly(true);
+    useOtherBenchStore.setState({
+      mode: 'code',
+      apps: [makeApp({ id: 'A', name: 'Alpha', workspaceRoot: '/alpha' })],
+      appsLoaded: true,
+      chats: [makeChat({ id: 'ca', title: 'Fix SSE', appId: 'A' }), makeChat({ id: 'cb', title: 'Tidy tests', appId: 'A' })],
+      paneState: { ...DEFAULT_PANE_STATE, tabs: ['ca', 'cb'], panes: ['ca'] },
+      activeChatId: 'ca',
+    });
+    render(
+      <>
+        <ChatList />
+        <RenameProbe />
+      </>
+    );
+    return userEvent.setup();
+  }
+
+  const labels = (): (string | null)[] => within(screen.getByRole('menu', { name: 'Chat actions' })).getAllByRole('menuitem').map((i) => i.textContent);
+
+  it("opens the chat's menu where asked, with Close tab and Close other tabs on top and no Go to tab or Move up", () => {
+    setup();
+    // The chat has no row on show in the apps-only list; its menu still opens.
+    expect(screen.queryByTestId('chat-row-ca')).toBeNull();
+    act(() => requestTabMenu('ca', { x: 30, y: 20 }));
+    const items = labels();
+    expect(items.slice(0, 3)).toEqual(['Close tab', 'Close other tabs', 'Rename']);
+    expect(items).toEqual(expect.arrayContaining(['Pin', 'Archive', 'Delete…']));
+    expect(items).not.toContain('Go to tab');
+    expect(items).not.toContain('Move up');
+  });
+
+  it('Close tab and Close other tabs close tabs', async () => {
+    const user = setup();
+    act(() => requestTabMenu('ca', { x: 0, y: 0 }));
+    await user.click(screen.getByRole('menuitem', { name: 'Close other tabs' }));
+    expect(useOtherBenchStore.getState().paneState.tabs).toEqual(['ca']);
+    act(() => requestTabMenu('ca', { x: 0, y: 0 }));
+    expect(screen.getByRole('menuitem', { name: 'Close other tabs' })).toBeDisabled();
+    await user.click(screen.getByRole('menuitem', { name: 'Close tab' }));
+    expect(useOtherBenchStore.getState().paneState.tabs).toEqual([]);
+  });
+
+  it('Archive archives the chat; Delete… asks first', async () => {
+    const user = setup();
+    act(() => requestTabMenu('cb', { x: 0, y: 0 }));
+    await user.click(screen.getByRole('menuitem', { name: 'Archive' }));
+    await waitFor(() => expect(mockedPatch).toHaveBeenCalledWith('cb', { archivedAt: expect.any(Number) }));
+    act(() => requestTabMenu('ca', { x: 0, y: 0 }));
+    await user.click(screen.getByRole('menuitem', { name: 'Delete…' }));
+    expect(screen.getByRole('alertdialog')).toHaveTextContent("Delete 'Fix SSE'?");
+  });
+
+  it('Rename hands the rename to the tab', async () => {
+    const user = setup();
+    act(() => requestTabMenu('ca', { x: 0, y: 0 }));
+    await user.click(screen.getByRole('menuitem', { name: 'Rename' }));
+    expect(screen.getByTestId('tab-rename')).toHaveTextContent('ca');
+  });
+
+  it("a row's own menu is unchanged", async () => {
+    setCodeAppsOnly(false);
+    useOtherBenchStore.setState({ mode: 'code', apps: [makeApp({ id: 'A', name: 'Alpha' })], appsLoaded: true, chats: [makeChat({ id: 'ca', title: 'Fix SSE', appId: 'A' })] });
+    render(<ChatList />);
+    fireEvent.contextMenu(within(screen.getByTestId('chat-row-ca')).getByRole('button', { name: /Fix SSE/ }));
+    const items = labels();
+    expect(items[0]).toBe('Open in new tab');
+    expect(items).not.toContain('Close tab');
+  });
+});
+
+describe('ChatList lights the app or project of a hovered tab (state/tabHover.ts)', () => {
+  it("lights the app's line, in the apps-only list and the full one, and lets go when the pointer leaves", () => {
+    setCodeAppsOnly(true);
+    useOtherBenchStore.setState({ mode: 'code', apps: [makeApp({ id: 'A', name: 'Alpha' }), makeApp({ id: 'B', name: 'Beta' })], appsLoaded: true, chats: [makeChat({ id: 'ca', appId: 'A' })] });
+    render(<ChatList />);
+    expect(screen.getByTestId('group-heading-A')).not.toHaveAttribute('data-tab-hover');
+    act(() => setHoveredTabOwner('app:A'));
+    expect(screen.getByTestId('group-heading-A')).toHaveAttribute('data-tab-hover', 'true');
+    expect(screen.getByTestId('group-heading-B')).not.toHaveAttribute('data-tab-hover');
+    act(() => setCodeAppsOnly(false));
+    expect(screen.getByTestId('group-heading-A')).toHaveAttribute('data-tab-hover', 'true');
+    act(() => setHoveredTabOwner(null));
+    expect(screen.getByTestId('group-heading-A')).not.toHaveAttribute('data-tab-hover');
+  });
+
+  it("lights a chat's project in Chat mode", () => {
+    useOtherBenchStore.setState({ projects: [makeProject({ id: 'p-a', name: 'Planning' })], chats: [makeChat({ id: 'cp', projectId: 'p-a' })] });
+    render(<ChatList />);
+    act(() => setHoveredTabOwner('project:p-a'));
+    expect(screen.getByTestId('group-heading-p-a')).toHaveAttribute('data-tab-hover', 'true');
+    expect(screen.getByTestId(`group-heading-${NO_PROJECT_KEY}`)).not.toHaveAttribute('data-tab-hover');
   });
 });

@@ -9,7 +9,7 @@ import { BASE_URL } from '../playwright.config.js';
  *
  * The app and its chats are made through the API, as the native folder picker can't be driven.
  */
-test('apps-only sidebar, pop-out, breadcrumb and quick find', async ({ page, request }) => {
+test('apps-only sidebar, pop-out, breadcrumb, quick find and the tab menu',async ({ page, request }) => {
   const suffix = randomUUID().slice(0, 8);
   const name = `Nav App ${suffix}`;
   const created = await request.post(`${BASE_URL}/api/apps`, { data: { name, workspacePath: process.cwd(), githubRepo: null } });
@@ -63,4 +63,19 @@ test('apps-only sidebar, pop-out, breadcrumb and quick find', async ({ page, req
   await expect(find).toHaveCount(0);
   await expect(page.getByTestId(`tab-${chatIds[0]}`)).toBeVisible();
   await expect(page.getByTestId(`tab-${chatIds[1]}`)).toBeVisible();
+
+  // A right-click on a tab opens that chat's menu, with the tab's own actions on top; Rename edits in the tab.
+  await page.getByTestId(`tab-${chatIds[0]}`).click({ button: 'right' });
+  const menu = page.getByRole('menu', { name: 'Chat actions' });
+  await expect(menu.getByRole('menuitem', { name: 'Close tab' })).toBeVisible();
+  await expect(menu.getByRole('menuitem', { name: 'Archive' })).toBeVisible();
+  await menu.getByRole('menuitem', { name: 'Rename' }).click();
+  const field = page.getByTestId(`tab-${chatIds[0]}`).getByRole('textbox', { name: 'Chat title' });
+  await field.fill(`Renamed ${suffix}`);
+  await field.press('Enter');
+  await expect(page.getByTestId(`tab-${chatIds[0]}`)).toContainText(`Renamed ${suffix}`);
+  await page.getByTestId(`tab-${chatIds[0]}`).click({ button: 'right' });
+  await page.getByRole('menuitem', { name: 'Close other tabs' }).click();
+  await expect(page.getByTestId(`tab-${chatIds[1]}`)).toHaveCount(0);
+  await expect(page.getByTestId(`tab-${chatIds[0]}`)).toBeVisible();
 });
