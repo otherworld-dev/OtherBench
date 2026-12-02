@@ -34,7 +34,7 @@ describe('the main window with Code or the Overview undocked', () => {
     useOtherBenchStore.setState({
       mode: 'chat',
       paneState: chatPanes,
-      otherPaneState: codePanes,
+      awayPanes: { code: codePanes },
       activeChatId: 'plain-1',
       chats: [makeChat({ id: 'plain-1' }), makeChat({ id: 'plain-2' }), makeChat({ id: 'app-chat', appId: 'a' })],
       apps: [makeApp()],
@@ -56,7 +56,7 @@ describe('the main window with Code or the Overview undocked', () => {
     window.localStorage.setItem(CODE_PANE_STATE_STORAGE_KEY, JSON.stringify(fromCodeWindow));
     s().setUndocked([]);
     expect(s().mode).toBe('chat');
-    expect(s().otherPaneState).toMatchObject({ tabs: ['app-chat'], panes: ['app-chat'] });
+    expect(s().awayPanes.code).toMatchObject({ tabs: ['app-chat'], panes: ['app-chat'] });
   });
 
   it("sends an app chat to the Code window instead of opening it here", () => {

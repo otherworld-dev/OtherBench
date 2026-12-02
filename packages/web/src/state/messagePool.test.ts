@@ -30,7 +30,7 @@ describe('message pool pruning', () => {
   beforeEach(() => {
     window.localStorage.clear();
     useOtherBenchStore.setState(useOtherBenchStore.getInitialState(), true);
-    useOtherBenchStore.setState({ paneState: DEFAULT_PANE_STATE, otherPaneState: DEFAULT_PANE_STATE, activeChatId: null });
+    useOtherBenchStore.setState({ paneState: DEFAULT_PANE_STATE, awayPanes: { code: DEFAULT_PANE_STATE }, activeChatId: null });
   });
 
   it('forgets the chat viewed longest ago, with its extras and usage, keeping the active chat and the ones viewed last', () => {
@@ -100,7 +100,7 @@ describe('message pool pruning', () => {
     for (const id of ['pinned', 'other', 'viewer', 'code']) visit(id);
     useOtherBenchStore.setState({
       paneState: { ...DEFAULT_PANE_STATE, layout: 'columns-3', panes: ['pinned', viewTabId('viewer', { kind: 'browser' }), null], pinned: [0], focusedPane: 2 },
-      otherPaneState: { ...DEFAULT_PANE_STATE, panes: ['code'] },
+      awayPanes: { code: { ...DEFAULT_PANE_STATE, panes: ['code'] } },
       activeChatId: null,
     });
     for (let i = 0; i <= KEPT_RECENT_CHATS + 1; i++) visit(`c${i}`);

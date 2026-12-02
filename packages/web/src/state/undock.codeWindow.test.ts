@@ -31,7 +31,7 @@ describe('the undocked Code window', () => {
     store.useOtherBenchStore.setState({
       chats: [makeChat({ id: 'plain-1' }), makeChat({ id: 'app-chat', appId: 'a' })],
       paneState: DEFAULT_PANE_STATE,
-      otherPaneState: DEFAULT_PANE_STATE,
+      awayPanes: { chat: DEFAULT_PANE_STATE },
       activeChatId: null,
     });
   });
