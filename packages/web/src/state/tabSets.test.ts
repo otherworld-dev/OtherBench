@@ -152,6 +152,36 @@ describe('tab sets in the store', () => {
     expect(s().paneState.tabs).toEqual(['p1']);
   });
 
+  it('Add to set puts a chat in a set, or a new one, without going there', () => {
+    const id = s().createTabSet('One');
+    s().setMode('chat');
+    expect(s().addToTabSet(id, 'c1')).toMatchObject({ name: 'One' });
+    s().addToTabSet(id, 'p2');
+    s().addToTabSet(id, 'c1');
+    expect(s().mode).toBe('chat');
+    expect(s().awayPanes[`set:${id}`]).toMatchObject({ tabs: ['c1', 'p2'], panes: ['c1'] });
+    const made = s().addToTabSet(null, 'p1')!;
+    expect(names()).toEqual(['One', 'Set 1']);
+    expect(s().awayPanes[`set:${made.id}`]?.tabs).toEqual(['p1']);
+    s().setMode(`set:${id}`);
+    s().addToTabSet(id, 'c2');
+    expect(s().paneState).toMatchObject({ tabs: ['c1', 'p2', 'c2'], panes: ['c1'] });
+    expect(s().addToTabSet('gone', 'c1')).toBeNull();
+  });
+
+  it('Save these tabs as a set copies the tabs and layout, what shows included, and leaves the mode as it was', () => {
+    s().setLayout('columns-2');
+    s().setActiveChatId('p2');
+    const panes = s().paneState;
+    s().saveTabsAsSet();
+    expect(s().mode).toBe(`set:${s().tabSets[0]!.id}`);
+    expect(s().renamingTabSet).toBe(s().tabSets[0]!.id);
+    expect(s().paneState.layout).toBe('columns-2');
+    expect(new Set(s().paneState.tabs)).toEqual(new Set(['p1', 'p2']));
+    s().setMode('chat');
+    expect(s().paneState).toEqual(panes);
+  });
+
   it('the right column follows the focused tab', () => {
     s().openTabSets();
     expect(showsCodePanel(s())).toBe(false);

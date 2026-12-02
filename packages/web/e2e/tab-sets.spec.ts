@@ -67,6 +67,24 @@ test('a tab set mixes Chat and Code chats, and Chat and Code stay as they were',
     await expect(page.getByTestId(`tab-${plain}`)).toHaveCount(0);
   }
 
+  // From Chat, Add to set… makes a second set without leaving, then the tabs are saved as a third.
+  await modes.getByRole('button', { name: 'Chat' }).click();
+  await page.getByTestId(`chat-row-${plain}`).click();
+  await page.getByTestId(`chat-row-${plain}`).click({ button: 'right' });
+  await page.getByRole('menuitem', { name: 'Add to set…' }).click();
+  await expect(page.getByRole('menuitem', { name: `Mix ${suffix} (already in)` })).toBeDisabled();
+  await page.getByRole('menuitem', { name: 'New set' }).click();
+  await expect(page.getByText('Added to Set 1.')).toBeVisible();
+  await expect(modes.getByRole('button', { name: 'Chat' })).toHaveAttribute('aria-pressed', 'true');
+  await page.getByTestId(`chat-row-${plain}`).click({ button: 'right' });
+  await page.getByRole('menuitem', { name: 'Open in new tab' }).click();
+  await page.getByTestId(`tab-${plain}`).click({ button: 'right' });
+  await page.getByRole('menuitem', { name: 'Save these tabs as a set' }).click();
+  await page.getByRole('textbox', { name: 'Set name' }).fill(`Saved ${suffix}`);
+  await page.keyboard.press('Enter');
+  await expect(page.getByTestId('sets-list')).toContainText(`Saved ${suffix}`);
+  await expect(page.getByTestId(`set-member-${plain}`)).toBeVisible();
+
   // All four buttons can be read at the narrowest sidebar.
   await page.evaluate(() => window.localStorage.setItem('otherbench.sidebarWidth', '12.5'));
   await page.reload();

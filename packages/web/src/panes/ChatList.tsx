@@ -94,7 +94,7 @@ export function ChatList({ footer, wrapFooter = false }: { footer?: ReactNode; w
   const codeMode = mode === 'code';
   const inSet = !isModePlace(mode);
   const createTabSet = useOtherBenchStore((s) => s.createTabSet);
-  const [renamingSetId, setRenamingSetId] = useState<string | null>(null);
+  const setRenamingTabSet = useOtherBenchStore((s) => s.setRenamingTabSet);
   const [codeAppsOnly] = useCodeAppsOnly();
   const popoutAppId = useAppPopout();
   const hoveredTabOwner = useHoveredTabOwner();
@@ -276,7 +276,7 @@ export function ChatList({ footer, wrapFooter = false }: { footer?: ReactNode; w
         ) : inSet && !searching ? (
           // A search shows the usual matches from both modes instead.
           <>
-            <SetsList activity={activity} now={now} needsYouIds={queuedIds} renamingId={renamingSetId} setRenamingId={setRenamingSetId} />
+            <SetsList activity={activity} now={now} needsYouIds={queuedIds} />
             {error && (
               <p role="alert" className="px-2 py-2 text-xs text-[var(--danger)]">
                 {error}
@@ -354,7 +354,7 @@ export function ChatList({ footer, wrapFooter = false }: { footer?: ReactNode; w
           onto a second line; they stay in its accessible name. */}
       <div className={`@container flex items-stretch gap-1 border-t border-[var(--border)] p-2${wrapFooter ? ' flex-wrap' : ''}`}>
         {inSet ? (
-          <button type="button" onClick={() => setRenamingSetId(createTabSet())} title="New set" className="btn btn-primary flex-1 whitespace-nowrap px-2 py-1.5">
+          <button type="button" onClick={() => setRenamingTabSet(createTabSet())} title="New set" className="btn btn-primary flex-1 whitespace-nowrap px-2 py-1.5">
             + <span className="@max-[14.125rem]:sr-only">New set</span>
           </button>
         ) : codeMode ? (

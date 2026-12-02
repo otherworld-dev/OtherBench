@@ -237,6 +237,13 @@ export interface OtherBenchState {
   openTabSets(): void;
   /** Makes an empty set (or one holding `panes`) and shows it; returns its id. */
   createTabSet(name?: string, panes?: PaneState): string;
+  /** Adds a chat to the end of a set, or of a new one (null), without going there; returns the set. */
+  addToTabSet(id: string | null, chatId: string): TabSet | null;
+  /** Makes a set of the tabs open here, with their layout, shows it and asks for its name. Chat and Code keep theirs. */
+  saveTabsAsSet(): void;
+  /** The set whose name is being edited in the sidebar. */
+  renamingTabSet: string | null;
+  setRenamingTabSet(id: string | null): void;
   renameTabSet(id: string, name: string): void;
   /** A copy of the set, tabs and layout, just under it. */
   duplicateTabSet(id: string): void;

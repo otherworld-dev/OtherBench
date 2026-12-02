@@ -6,7 +6,10 @@ import { ConfirmDialog } from '../../components/ConfirmDialog.js';
 import { Menu } from '../../components/Menu.js';
 import { NO_PROJECT_KEY } from '../../state/sidebarGroups.js';
 import { groupSortOf, setGroupSort, type GroupSort } from '../../state/sidebarSort.js';
-import { useOtherBenchStore } from '../../state/store.js';
+import { toast } from '../../lib/toasts.js';
+import { isModePlace } from '../../state/mode.js';
+import { useOtherBenchStore, WINDOW_ROLE } from '../../state/store.js';
+import { setPlace } from '../../state/tabSets.js';
 import { startTabRename } from '../../state/tabMenu.js';
 import { focusLater, headingSelector, LIST_SELECTOR, tabSelector } from './focus.js';
 import { appMenuItems, chatMenuItems, groupSortItem, projectMenuItems } from './menus.js';
@@ -48,6 +51,18 @@ export function SidebarMenus({
   paneTabs: string[];
 }): JSX.Element {
   const openTab = useOtherBenchStore((s) => s.openTab);
+  const mode = useOtherBenchStore((s) => s.mode);
+  const tabSets = useOtherBenchStore((s) => s.tabSets);
+  const awayPanes = useOtherBenchStore((s) => s.awayPanes);
+  const saveTabsAsSet = useOtherBenchStore((s) => s.saveTabsAsSet);
+  // Sets live in the main window, so only it can change them.
+  const setsHere = WINDOW_ROLE === 'main';
+
+  function addToSet(chatId: string, setId: string | null): void {
+    const { addToTabSet, setMode } = useOtherBenchStore.getState();
+    const to = addToTabSet(setId, chatId);
+    if (to) toast({ text: `Added to ${to.name}.`, tone: 'ok', action: { label: 'Open set', run: () => setMode(setPlace(to.id)) } });
+  }
   // A menu opened from the chat's tab: it also closes tabs, renames in the tab, and hands focus back to the tab.
   const fromTab = chatMenu?.fromTab === true;
   const openSchedules = useOtherBenchStore((s) => s.openSchedules);
@@ -106,6 +121,7 @@ export function SidebarMenus({
                     disabled: paneTabs.every((id) => id === menuChat.id),
                     onSelect: () => closeTabs(paneTabs.filter((id) => id !== menuChat.id)),
                   },
+                  ...(setsHere && isModePlace(mode) ? [{ id: 'save-set', label: 'Save these tabs as a set', onSelect: saveTabsAsSet }] : []),
                 ]
               : []),
             ...chatMenuItems(
@@ -113,6 +129,7 @@ export function SidebarMenus({
             orderedProjects,
             {
               openInTab: () => openTab(menuChat.id),
+              addToSet: (setId) => addToSet(menuChat.id, setId),
               rename: () => (fromTab ? startTabRename(menuChat.id) : setRenamingChatId(menuChat.id)),
               setPinned: (pinned) => void setPinned(menuChat, pinned),
               setProjectPinned: (pinned) => void setProjectPinned(menuChat, pinned),
@@ -131,7 +148,8 @@ export function SidebarMenus({
             fromTab ? null : menuPosition(menuChat),
             paneTabs.includes(menuChat.id),
             apps,
-            appFolders
+            appFolders,
+            setsHere ? tabSets.map((t) => ({ ...t, has: (setPlace(t.id) === mode ? paneTabs : (awayPanes[setPlace(t.id)]?.tabs ?? [])).includes(menuChat.id) })) : null
             // On its own tab, "Go to tab" has nowhere to go.
           ).filter((item) => !(fromTab && item.id === 'tab')),
           ]}

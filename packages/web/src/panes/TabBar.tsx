@@ -20,7 +20,7 @@ import { parseAppTab } from '../state/appTab.js';
 import { openChatFromClick } from '../state/openChatFromClick.js';
 import { LAYOUTS, type Layout } from '../state/panes.js';
 import { isChatTab, parseProjectTab } from '../state/projectTab.js';
-import { useOtherBenchStore } from '../state/store.js';
+import { useOtherBenchStore, WINDOW_ROLE } from '../state/store.js';
 import { setHoveredTabOwner } from '../state/tabHover.js';
 import { tabKind, tabOwner, tabTint, type TabKind } from '../state/tabTint.js';
 import { CHAT_DRAG_MIME, isContextMenuKey } from './sidebar/ChatRow.js';
@@ -90,6 +90,7 @@ export function TabBar({ narrow }: { narrow: boolean }): JSX.Element | null {
   const setActiveChatId = useOtherBenchStore((s) => s.setActiveChatId);
   const openTab = useOtherBenchStore((s) => s.openTab);
   const mode = useOtherBenchStore((s) => s.mode);
+  const saveTabsAsSet = useOtherBenchStore((s) => s.saveTabsAsSet);
   const moveTab = useOtherBenchStore((s) => s.moveTab);
   const setLayout = useOtherBenchStore((s) => s.setLayout);
   const [dropBefore, setDropBefore] = useState<string | null | undefined>(undefined);
@@ -323,6 +324,7 @@ export function TabBar({ narrow }: { narrow: boolean }): JSX.Element | null {
                 disabled: paneState.tabs.every((id) => id === tabMenu.id),
                 onSelect: () => closeTabs(paneState.tabs.filter((id) => id !== tabMenu.id)),
               },
+              ...(inSet || WINDOW_ROLE !== 'main' ? [] : [{ id: 'save-set', label: 'Save these tabs as a set', onSelect: saveTabsAsSet }]),
             ]}
             onClose={(reason) => {
               setTabMenu(null);

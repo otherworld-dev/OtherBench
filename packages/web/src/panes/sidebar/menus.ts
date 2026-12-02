@@ -4,10 +4,13 @@ import type { MenuItem } from '../../components/Menu.js';
 import { codeSidebarAppOrder } from './model.js';
 import { NO_PROJECT_KEY } from '../../state/sidebarGroups.js';
 import type { GroupSort } from '../../state/sidebarSort.js';
+import type { TabSet } from '../../state/tabSets.js';
 
 export interface ChatMenuHandlers {
   /** Opens the chat as a tab (or goes to its tab) (#824). */
   openInTab(): void;
+  /** Adds the chat to a tab set, or to a new one (null) (spec 2026-12-02-tab-sets-design). */
+  addToSet(setId: string | null): void;
   rename(): void;
   /** Sets the pin state the menu item asked for (the opposite of the state the menu was built with). */
   setPinned(pinned: boolean): void;
@@ -45,6 +48,8 @@ export interface ChatMenuHandlers {
  * there are none. An app chat also gets "Move out of app", and in Move to project… nothing is checked (it isn't in
  * No project) and No project does the same as Move out of app: a null `projectId` alone wouldn't take it out of the
  * app, while a real project does (the server clears `appId`).
+ *
+ * `sets` (the tab sets, each with whether the chat is in it) adds "Add to set…"; null leaves it out, as an archived chat does.
  */
 export function chatMenuItems(
   chat: Chat,
@@ -53,7 +58,8 @@ export function chatMenuItems(
   position: { index: number; count: number } | null = null,
   isTab = false,
   apps: App[] = [],
-  folders: AppFolder[] = []
+  folders: AppFolder[] = [],
+  sets: readonly (TabSet & { has: boolean })[] | null = null
 ): MenuItem[] {
   const inApp = chat.appId !== null;
   const inListedProject = chat.projectId !== null && orderedProjects.some((p) => p.id === chat.projectId);
@@ -70,6 +76,18 @@ export function chatMenuItems(
   ];
   return [
     { id: 'tab', label: isTab ? 'Go to tab' : 'Open in new tab', onSelect: h.openInTab },
+    ...(sets === null || archived
+      ? []
+      : [
+          {
+            id: 'add-to-set',
+            label: 'Add to set…',
+            submenu: [
+              ...sets.map((s) => ({ id: s.id, label: s.has ? `${s.name} (already in)` : s.name, disabled: s.has, onSelect: () => h.addToSet(s.id) })),
+              { id: 'new-set', label: 'New set', onSelect: () => h.addToSet(null) },
+            ],
+          },
+        ]),
     { id: 'rename', label: 'Rename', onSelect: h.rename },
     ...(archived ? [] : [{ id: 'pin', label: chat.pinned ? 'Unpin' : 'Pin', onSelect: () => h.setPinned(!chat.pinned) }]),
     ...(archived || !inListedProject

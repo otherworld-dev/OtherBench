@@ -16,14 +16,14 @@ import { isContextMenuKey } from './ChatRow.js';
  * The sidebar in Sets (spec 2026-12-02-tab-sets-design): a line per set with how many of its chats need the user and
  * whether one is running, and under the open set its tabs, each with the app or project it lives in.
  */
-export function SetsList({ activity, now, needsYouIds, renamingId, setRenamingId }: {
+export function SetsList({ activity, now, needsYouIds }: {
   activity: ChatActivity;
   now: number;
   needsYouIds: ReadonlySet<string>;
-  renamingId: string | null;
-  setRenamingId: (id: string | null) => void;
 }): JSX.Element {
   const sets = useOtherBenchStore((s) => s.tabSets);
+  const renamingId = useOtherBenchStore((s) => s.renamingTabSet);
+  const setRenamingId = useOtherBenchStore((s) => s.setRenamingTabSet);
   const mode = useOtherBenchStore((s) => s.mode);
   const paneState = useOtherBenchStore((s) => s.paneState);
   const awayPanes = useOtherBenchStore((s) => s.awayPanes);

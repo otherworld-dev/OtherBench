@@ -605,6 +605,32 @@ export const useOtherBenchStore = create<OtherBenchState>()((set, get) => ({
     get().setMode(setPlace(id));
     return id;
   },
+  addToTabSet: (id, chatId) => {
+    const { tabSets } = get();
+    const to = id === null ? { id: makeClientId(), name: nextSetName(tabSets) } : tabSets.find((t) => t.id === id);
+    if (!to) return null;
+    const place = setPlace(to.id);
+    const add = (panes: PaneState): PaneState => {
+      if (panes.tabs.includes(chatId)) return panes;
+      const next = { ...panes, tabs: [...panes.tabs, chatId] };
+      // A set with nothing on show opens on it.
+      return panes.panes.every((p) => p === null) ? showChat(next, chatId) : next;
+    };
+    set((state) => ({
+      ...(id === null ? { tabSets: [...state.tabSets, to] } : {}),
+      ...(state.mode === place ? withPanes(add(synced(state))) : { awayPanes: { ...state.awayPanes, [place]: add(state.awayPanes[place] ?? DEFAULT_PANE_STATE) } }),
+    }));
+    return to;
+  },
+  saveTabsAsSet: () => {
+    const panes = synced(get());
+    // A pane may show a chat that isn't a tab; in a set it has to be one.
+    const shown = panes.panes.filter((id): id is string => id !== null);
+    const id = get().createTabSet(undefined, { ...panes, tabs: [...new Set([...panes.tabs, ...shown])] });
+    set({ renamingTabSet: id });
+  },
+  renamingTabSet: null,
+  setRenamingTabSet: (id) => set({ renamingTabSet: id }),
   renameTabSet: (id, name) => set((state) => ({ tabSets: state.tabSets.map((t) => (t.id === id ? { ...t, name } : t)) })),
   duplicateTabSet: (id) =>
     set((state) => {
