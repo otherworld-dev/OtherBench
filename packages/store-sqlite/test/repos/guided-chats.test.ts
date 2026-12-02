@@ -21,7 +21,13 @@ describe.each([
   it('keeps what a guided chat was given, open until ended', () => {
     const store = make();
     store.guidedChats.add(row('chat-1'));
-    expect(store.guidedChats.get('chat-1')).toEqual({ ...row('chat-1'), endedReason: null });
+    expect(store.guidedChats.get('chat-1')).toEqual({ ...row('chat-1'), unattended: false, endedReason: null });
+  });
+
+  it('keeps that its add-on works in it with nobody there', () => {
+    const store = make();
+    store.guidedChats.add({ ...row('chat-1'), unattended: true });
+    expect(store.guidedChats.get('chat-1')!.unattended).toBe(true);
   });
 
   it('gives null for any other chat', () => {

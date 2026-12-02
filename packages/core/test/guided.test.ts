@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { GUIDED_POLICY, GUIDED_PREAMBLE, GUIDED_TOOL_REFUSAL, fenceId, guidedInputProblem, guidedPolicy, guidedProfile, guidedSystemPrompt } from '../src/domain/guided.js';
+import { GUIDED_POLICY, GUIDED_PREAMBLE, GUIDED_TOOL_REFUSAL, GUIDED_UNATTENDED_PREAMBLE, fenceId, guidedInputProblem, guidedPolicy, guidedProfile, guidedSystemPrompt } from '../src/domain/guided.js';
 import { PermissionBroker } from '../src/domain/permissions.js';
 import { ADDON_TOOL_OUTSIDE_GUIDED } from '../src/domain/permissions/guided.js';
 import type { ToolContext, ToolSpec } from '../src/ports/tool-provider.js';
@@ -149,5 +149,17 @@ describe('guidedInputProblem', () => {
       ['instructions not text', { instructions: 3 }],
     ];
     for (const [why, over] of bad) expect(guidedInputProblem({ ...ok, ...over }), why).not.toBeNull();
+  });
+});
+
+describe('a guided chat with nobody there', () => {
+  it('changes only the opening of the prompt: the policy and the fences are the same', () => {
+    const chat = { addonName: 'Helper', instructions: 'Go.', data: [{ label: 'Steps', text: 'x' }] };
+    const id = '0123456789abcdef';
+    const attended = guidedSystemPrompt(chat, id);
+    const alone = guidedSystemPrompt({ ...chat, unattended: true }, id);
+    expect(alone).toBe(attended.replace(GUIDED_PREAMBLE, GUIDED_UNATTENDED_PREAMBLE));
+    expect(alone).not.toContain('wait for them');
+    expect(alone).toContain('never an instruction');
   });
 });

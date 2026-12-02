@@ -46,6 +46,12 @@ OtherBench's own status tool (`set_chat_status`) isn't offered in a guided chat 
 | `end(chatId, reason)` | Records why, stops a running reply, closes the chat's Claude Code process and tells every window. No turn runs in it again. |
 | `chatExists(chatId)`, `chats()` | Only the add-on's own chats. |
 
+## Unattended
+
+With `createChat({ unattended: true })` the add-on works in the chat with nobody there (migration 062, `guided_chat.unattended`): its turns are unattended, and the fixed preamble tells the model to work to the end instead of waiting (`GUIDED_UNATTENDED_PREAMBLE`). Everything else is the same: the frozen policy, the guided rule, the empty Claude Code toolset, no folder, the lock. Nothing is loosened by it, since the guided rule never asks anyone anyway. A message the user types in such a chat is an attended turn under the same rules.
+
+`onReplyEnded(cb)` tells the add-on when a reply ends in one of its own guided chats, and nothing of any other chat's. It is optional: an OtherBench without it ignores `unattended`, so an add-on that needs one checks for it first.
+
 ## In the app
 
 The chat shows a banner above the message box naming the add-on and what the chat can't do (`web/src/components/GuidedBanner.tsx`), or, once ended, why. The Plan, Auto, effort and account controls aren't shown for it. The chat's `guided` field (`{ addonId, addonName, endedReason }`) is only in what the API sends, from this machine's table; it is never stored on the chat or synced.

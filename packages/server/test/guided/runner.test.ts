@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import type { TurnInput, TurnResult } from '@otherbench/core/domain/turn.js';
+import type { TurnEvent, TurnInput, TurnResult } from '@otherbench/core/domain/turn.js';
 import { InMemoryStore } from '@otherbench/core/testing/fakes.js';
 import type { ResolvedProfile } from '@otherbench/core/types/config.js';
 import { createGuidedRunner, GUIDED_ADDON_NOT_RUNNING, guidedTurnText } from '../../src/guided/runner.js';
@@ -9,6 +9,7 @@ function setup() {
   store.connections.create({ id: 'cc', name: 'CC', kind: 'claude_code', baseUrl: null, secretRef: null, extraHeaders: {}, status: 'unknown', statusMessage: null, checkedAt: null });
   store.profiles.create({ id: 'p1', name: 'CC', description: null, colour: null, connectionId: 'cc', modelId: 'opus', systemPrompt: null, params: {}, toolPolicy: { fs: 'off', shell: false, mcpServerIds: [], approvalMode: 'always_ask' }, isDefault: true, archivedAt: null });
   const started: TurnInput[] = [];
+  const listeners = new Set<(e: TurnEvent) => void>();
   const deps = {
     store,
     startTurn: vi.fn(async (input: TurnInput): Promise<TurnResult> => {
@@ -16,12 +17,16 @@ function setup() {
       return { userMessageId: 'u1', assistantMessageIds: ['a1'] };
     }),
     resolveProfile: vi.fn(async (id: string) => ({ id }) as unknown as ResolvedProfile),
+    onTurn: (cb: (e: TurnEvent) => void) => {
+      listeners.add(cb);
+      return () => void listeners.delete(cb);
+    },
     cancelRunning: vi.fn(),
     closeChats: vi.fn(),
     chatChanged: vi.fn(),
   };
   const runner = createGuidedRunner(deps);
-  return { store, deps, runner, started };
+  return { store, deps, runner, started, emit: (e: TurnEvent) => [...listeners].forEach((l) => l(e)) };
 }
 
 const input = {
@@ -83,6 +88,36 @@ describe('GuidedRunner', () => {
     const text = (started[0]!.userParts[0] as { text: string }).text;
     expect(text.startsWith('(From the add-on "Helper") They answered.')).toBe(true);
     expect(text).toMatch(/<data id="([0-9a-f]{16})" label="Answer">\nLine 6 is £40\.\n<\/data id="\1">/);
+  });
+
+  it('starts unattended turns in a chat its add-on works in with nobody there', async () => {
+    const { runner, started, store } = setup();
+    const mine = runner.forAddon({ id: 'helper', name: 'Helper' });
+    const { chatId } = mine.createChat({ ...input, unattended: true });
+    expect(store.guidedChats.get(chatId)!.unattended).toBe(true);
+    await mine.startTurn({ chatId, text: 'Begin.' });
+    expect(started[0]!.unattended).toBe(true);
+  });
+
+  it("tells an add-on when a reply ends in its own chats, and nothing of any other chat's", () => {
+    const { runner, store, emit } = setup();
+    const mine = runner.forAddon({ id: 'helper', name: 'Helper' });
+    const theirs = runner.forAddon({ id: 'other', name: 'Other' });
+    const { chatId } = mine.createChat(input);
+    const other = theirs.createChat(input).chatId;
+    const heard: unknown[] = [];
+    const off = mine.onReplyEnded!((e) => heard.push(e));
+    const reply = (id: string, chat: string) => store.messages.create({ id, chatId: chat, parentId: null, role: 'assistant', parts: [], status: 'streaming', error: null, producedBy: null });
+    reply('m1', chatId);
+    reply('m2', other);
+    emit({ type: 'status', messageId: 'm1', status: 'streaming' });
+    emit({ type: 'status', messageId: 'm1', status: 'complete' });
+    emit({ type: 'status', messageId: 'm2', status: 'complete' });
+    emit({ type: 'status', messageId: 'gone', status: 'complete' });
+    expect(heard).toEqual([{ chatId, messageId: 'm1', status: 'complete' }]);
+    off();
+    emit({ type: 'status', messageId: 'm1', status: 'error' });
+    expect(heard).toHaveLength(1);
   });
 
   it('ends a chat: stops its reply, closes its process, tells the windows, and starts no more turns', async () => {

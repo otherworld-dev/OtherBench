@@ -5,6 +5,7 @@ import { isCiConfigPath, jobGitProblem, plantedCommandIn, plantedCommandReason }
 import { appRepoGitArgs, hardenedGitArgs, UNSAFE_GIT_ENV } from '@otherbench/core/domain/hardened-git.js';
 import { ExecutableNotFoundError, resolveExecutable } from '@otherbench/tools/mcp/spawn.js';
 import { runProcess, type RunResult } from '../code/process.js';
+import { RepoReader } from './repo-reader.js';
 
 /**
  * Git on this machine for job folders (docs/features/jobs.md).
@@ -258,6 +259,16 @@ export class JobGit {
   private async execApp(appRepo: string, args: string[], timeoutMs = MINUTE, env: Record<string, string> = {}): Promise<RunResult> {
     const noHooks = this.ensureNoHooksDir();
     return this.run(this.git(), [...appRepoGitArgs(noHooks), '--no-pager', '-C', appRepo, ...args], { cwd: this.root, timeoutMs, env: { ...this.env(), ...env } });
+  }
+
+  /** Reads app repositories at a commit, from their objects only. `folders` are the ones it may read. */
+  repoReader(folders: () => readonly string[]): RepoReader {
+    return new RepoReader({
+      folders,
+      baseFor: (o) => this.baseFor(o),
+      // A partial clone must not fetch the objects it lacks: reading stays off the network.
+      git: (appRepo, args) => this.execApp(appRepo, args, MINUTE, { GIT_NO_LAZY_FETCH: '1' }),
+    });
   }
 
   /**

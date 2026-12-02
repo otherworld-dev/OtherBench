@@ -62,7 +62,7 @@ const profile = (): ResolvedProfile =>
   });
 
 const guidedTurn = (addonId: string): GuidedTurn => ({
-  chat: { chatId: 'c', addonId, addonName: 'Helper', instructions: '', data: [], tools: [{ name: 'mark_step', description: 'd', parameters: { type: 'object' } }], endedReason: null, createdAt: 1 },
+  chat: { chatId: 'c', addonId, addonName: 'Helper', instructions: '', data: [], tools: [{ name: 'mark_step', description: 'd', parameters: { type: 'object' } }], unattended: false, endedReason: null, createdAt: 1 },
   tools: [{ name: 'mark_step', description: 'd', parameters: { type: 'object' }, risk: 'execute', source: 'addon', execute: async () => ({ ok: true }) }],
 });
 
