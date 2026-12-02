@@ -60,6 +60,7 @@ import { MIGRATION_058_USAGE_CONTEXT_TOKENS } from './058-usage-context-tokens.j
 import { MIGRATION_059_GUIDED_CHATS } from './059-guided-chats.js';
 import { MIGRATION_060_CHAT_LOCK } from './060-chat-lock.js';
 import { MIGRATION_061_ARTIFACT_VERSION_SOURCE_ATTACHMENT } from './061-artifact-version-source-attachment.js';
+import { MIGRATION_062_GUIDED_UNATTENDED } from './062-guided-unattended.js';
 import { newestBackup } from '../backup.js';
 import type { Migration } from './types.js';
 
@@ -127,6 +128,7 @@ export const MIGRATIONS: Migration[] = [
   MIGRATION_059_GUIDED_CHATS,
   MIGRATION_060_CHAT_LOCK,
   { version: 61, name: '061-artifact-version-source-attachment', sql: MIGRATION_061_ARTIFACT_VERSION_SOURCE_ATTACHMENT },
+  MIGRATION_062_GUIDED_UNATTENDED,
 ];
 
 /** The schema version a fully migrated database has: compared between machines before syncing. */

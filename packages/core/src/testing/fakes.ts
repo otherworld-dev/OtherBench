@@ -961,8 +961,8 @@ class InMemoryPushSubscriptionRepo implements PushSubscriptionRepo {
 /** Job chats (migration 051), in memory. */
 class InMemoryGuidedChatStore implements GuidedChatStore {
   private readonly rows = new Map<string, GuidedChat>();
-  add(row: Omit<GuidedChat, 'endedReason' | 'createdAt'> & { createdAt?: number }): void {
-    this.rows.set(row.chatId, structuredClone({ ...row, createdAt: row.createdAt ?? Date.now(), endedReason: null }));
+  add(row: Omit<GuidedChat, 'endedReason' | 'createdAt' | 'unattended'> & { createdAt?: number; unattended?: boolean }): void {
+    this.rows.set(row.chatId, structuredClone({ ...row, unattended: row.unattended === true, createdAt: row.createdAt ?? Date.now(), endedReason: null }));
   }
   get(chatId: string): GuidedChat | null {
     const row = this.rows.get(chatId);

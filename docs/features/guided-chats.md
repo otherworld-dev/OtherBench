@@ -1,6 +1,6 @@
 # Guided chats
 
-A guided chat is an ordinary, attended chat that an add-on (see [addons.md](addons.md)) opens to take the user through something they do themselves, at their own pace, such as a list of steps someone else wrote for them. Its only tools are the few the add-on gave it. OtherBench has no guided chats of its own and no settings for them; this page is about the rules every guided chat runs under, which OtherBench enforces whoever made the chat.
+A guided chat is an ordinary chat, attended unless its add-on made it otherwise (see Unattended below), that an add-on (see [addons.md](addons.md)) opens to take the user through something they do themselves, at their own pace, such as a list of steps someone else wrote for them. Its only tools are the few the add-on gave it. OtherBench has no guided chats of its own and no settings for them; this page is about the rules every guided chat runs under, which OtherBench enforces whoever made the chat.
 
 **The threat.** What the add-on hands in can carry text written by people neither the add-on nor the user vouches for (a list of steps drafted from emails, say). So the chat's content is treated as untrusted, and every limit below is enforced by OtherBench's own mechanisms (`TurnRunner`, the broker's guided rule, the engine's process options and the chat routes); none depends on the model or the add-on behaving. Unlike a job chat it has no folder and no sandbox, because it needs neither.
 
@@ -45,6 +45,12 @@ OtherBench's own status tool (`set_chat_status`) isn't offered in a guided chat 
 | `startTurn({ chatId, text, data? })` | An attended turn: the text marked as from the add-on, any data fenced as in the prompt. Refused for another add-on's chat, an ended one, and while a reply runs in it. |
 | `end(chatId, reason)` | Records why, stops a running reply, closes the chat's Claude Code process and tells every window. No turn runs in it again. |
 | `chatExists(chatId)`, `chats()` | Only the add-on's own chats. |
+
+## Unattended
+
+With `createChat({ unattended: true })` the add-on works in the chat with nobody there (migration 062, `guided_chat.unattended`): its turns are unattended, and the fixed preamble tells the model to work to the end instead of waiting (`GUIDED_UNATTENDED_PREAMBLE`). Everything else is the same: the frozen policy, the guided rule, the empty Claude Code toolset, no folder, the lock. Nothing is loosened by it, since the guided rule never asks anyone anyway. A message the user types in such a chat is an attended turn under the same rules.
+
+`onReplyEnded(cb)` tells the add-on when a reply ends in one of its own guided chats, and nothing of any other chat's. It is optional: an OtherBench without it ignores `unattended`, so an add-on that needs one checks for it first.
 
 ## In the app
 

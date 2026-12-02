@@ -7,7 +7,7 @@ import type { GuidedChat } from '../../domain/guided.js';
  */
 export interface GuidedChatStore {
   /** Marks a chat as a guided chat. Called before the chat's first turn. */
-  add(row: Omit<GuidedChat, 'endedReason' | 'createdAt'> & { createdAt?: number }): void;
+  add(row: Omit<GuidedChat, 'endedReason' | 'createdAt' | 'unattended'> & { createdAt?: number; unattended?: boolean }): void;
   /** The chat's row, or null for any other chat. */
   get(chatId: string): GuidedChat | null;
   /** One add-on's guided chats, oldest first. */

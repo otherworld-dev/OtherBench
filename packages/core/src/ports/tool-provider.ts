@@ -70,7 +70,7 @@ export interface ToolContext {
    * the model and never raise a card; any other call that would ask is refused
    * with `approval_unavailable` instead of waiting (the sandbox's network
    * cards included, spec 2026-10-12-sandbox-design "Unattended runs"). Set
-   * only by the schedule service, through `TurnInput.unattended`; it can only
+   * only by the schedule service and the job and guided runners, through `TurnInput.unattended`; it can only
    * take permissions away.
    */
   unattended?: boolean;

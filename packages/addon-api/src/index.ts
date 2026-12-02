@@ -95,6 +95,31 @@ export interface AddonJobGit {
   publish(o: { appRepo: string; folder: string; jobId: string; branch: string; headCommit: string; remote: string }): Promise<{ ok: true; already: boolean } | { ok: false; note: string }>;
 }
 
+/** One file of a commit. */
+export interface RepoFile {
+  path: string;
+  size: number;
+}
+
+/**
+ * Reading an app's repository at one commit, from git's own objects (docs/features/addons.md, "Reading a repository"):
+ * never the working tree, the index or a checkout, so work in progress there is neither read nor touched. Only the
+ * folders of `apps()` can be read. Files that usually hold secrets (`.env`, keys, certificates, credentials) are never
+ * listed, read or searched.
+ */
+export interface AddonRepoReader {
+  /** The branch's commit, fetched from `remote` into its remote-tracking ref first (the one thing written). `fetch.ok` false: the local branch was used, and why. */
+  open(o: { appRepo: string; remote: string; branch: string }): Promise<{ commit: string; fetch: { ok: boolean; note: string } }>;
+  /** Every ordinary file in the commit, in path order. Links and submodules are left out. */
+  files(appRepo: string, commit: string): Promise<RepoFile[]>;
+  /** A text file's content as committed. Throws for one that isn't in `files`, is binary, or is over 1 MB. */
+  read(appRepo: string, commit: string, path: string): Promise<string>;
+  /** Lines holding `text` as it is (any case), at most `max` (200). */
+  search(appRepo: string, commit: string, text: string, max?: number): Promise<{ path: string; line: number; text: string }[]>;
+  /** The newest tags in the app's repository, newest first. */
+  tags(appRepo: string, max?: number): Promise<{ name: string; date: string }[]>;
+}
+
 /** One tool an add-on gives a guided chat. `parameters` is a JSON schema of type "object". */
 export interface AddonGuidedToolSpec {
   /** Lower case words joined by single `_` (`mark_step`), 2 to 40 long, starting with a letter. At most 8 tools a chat. */
@@ -113,7 +138,7 @@ export interface AddonGuidedCall {
 export type AddonGuidedHandler = (args: unknown, call: AddonGuidedCall) => Promise<unknown>;
 
 /**
- * Guided chats (docs/features/guided-chats.md): ordinary, attended chats an add-on opens to take the user through
+ * Guided chats (docs/features/guided-chats.md): ordinary chats (attended, unless made `unattended`) an add-on opens to take the user through
  * something, whose only tools are the add-on's own. OtherBench enforces the rest, whatever the add-on or the model
  * does: no file, shell, web, browser, MCP, computer, other-chat or sub-agent tool, no folder, no Auto or Plan mode, no
  * memory, About you, app notes or project memory, and nothing in a message can give the chat more. The add-on's
@@ -126,10 +151,19 @@ export interface AddonGuidedChats {
    * keeps none across a restart. A tool with no handler answers that the add-on isn't ready.
    */
   handle(handlers: Record<string, AddonGuidedHandler>): void;
-  /** Makes a guided chat on this machine. Throws, making nothing, when what it is given doesn't check out. */
-  createChat(input: { title: string; profileId: string; instructions: string; data: { label: string; text: string }[]; tools: AddonGuidedToolSpec[] }): { chatId: string };
   /**
-   * A turn the add-on starts (an attended one: the user is there), its text marked as from the add-on and `data` fenced
+   * Makes a guided chat on this machine. Throws, making nothing, when what it is given doesn't check out. With
+   * `unattended`, the add-on works in it with nobody there: its turns are unattended and its prompt tells the model to
+   * work to the end. The rules are the same.
+   */
+  createChat(input: { title: string; profileId: string; instructions: string; data: { label: string; text: string }[]; tools: AddonGuidedToolSpec[]; unattended?: boolean }): { chatId: string };
+  /**
+   * Told each time a reply ends in one of this add-on's guided chats; returns an unsubscribe. Optional: an OtherBench
+   * without it ignores `unattended` and makes an attended chat, so an add-on that needs one checks for this first.
+   */
+  onReplyEnded?(cb: (e: { chatId: string; messageId: string; status: MessageStatus }) => void): () => void;
+  /**
+   * A turn the add-on starts (attended, unless the chat was made `unattended`), its text marked as from the add-on and `data` fenced
    * by OtherBench as information, as in the system prompt. Refused for a chat that isn't this add-on's or has ended,
    * and while a reply is running in it (try again later).
    */
@@ -161,6 +195,8 @@ export interface AddonHost {
   machineName(): string;
   readonly jobs: AddonJobRunner;
   readonly git: AddonJobGit;
+  /** Reading an app's repository. Optional: an OtherBench from before it has none, so an add-on checks for it. */
+  readonly repo?: AddonRepoReader;
   /** Guided chats. Optional: an OtherBench from before them has none, so an add-on checks for it. */
   readonly guided?: AddonGuidedChats;
   /**
