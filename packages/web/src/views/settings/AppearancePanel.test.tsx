@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { resetCodeAppsOnlyForTests } from '../../state/codeAppsOnly.js';
 import { resetOneProjectOpenForTests } from '../../state/oneProjectOpen.js';
+import { resetTabTidyForTests } from '../../state/tabTidy.js';
 import { resetTextSizeForTests } from '../../state/textSize.js';
 import { AppearancePanel } from './AppearancePanel.js';
 
@@ -12,6 +13,7 @@ beforeEach(() => {
   resetTextSizeForTests();
   resetOneProjectOpenForTests();
   resetCodeAppsOnlyForTests();
+  resetTabTidyForTests();
 });
 afterEach(cleanup);
 
@@ -46,5 +48,14 @@ describe('AppearancePanel', () => {
     await userEvent.click(box);
     expect(box).not.toBeChecked();
     expect(window.localStorage.getItem('otherbench.codeAppsOnly')).toBe('false');
+  });
+
+  it('has Tidy Done tabs on by default, and remembers switching it off', async () => {
+    render(<AppearancePanel />);
+    const box = screen.getByRole('checkbox', { name: 'Tidy Done tabs in Code mode' });
+    expect(box).toBeChecked();
+    await userEvent.click(box);
+    expect(box).not.toBeChecked();
+    expect(window.localStorage.getItem('otherbench.tabTidy')).toBe('false');
   });
 });

@@ -1,6 +1,7 @@
 import type { JSX } from 'react';
 import { useCodeAppsOnly } from '../../state/codeAppsOnly.js';
 import { useOneProjectOpen } from '../../state/oneProjectOpen.js';
+import { useTabTidySetting } from '../../state/tabTidy.js';
 import { TEXT_SIZE_STEPS, useTextSize } from '../../state/textSize.js';
 
 /** Display preferences. Text size is also reachable with Ctrl/Cmd + `=`, `-` and `0`. */
@@ -8,6 +9,7 @@ export function AppearancePanel(): JSX.Element {
   const [size, setSize] = useTextSize();
   const [oneProjectOpen, setOneProjectOpen] = useOneProjectOpen();
   const [codeAppsOnly, setCodeAppsOnly] = useCodeAppsOnly();
+  const [tabTidy, setTabTidy] = useTabTidySetting();
 
   return (
     <section className="max-w-xl space-y-4 text-sm">
@@ -44,6 +46,15 @@ export function AppearancePanel(): JSX.Element {
         </label>
         <p className="mt-1 text-[var(--text-muted)]">
           The Code sidebar shows one line per app. Click an app to see its chats beside the list; a chat you pick opens as a tab. Off, every app lists its chats under it.
+        </p>
+      </div>
+      <div>
+        <label className="flex items-center gap-2">
+          <input type="checkbox" checked={tabTidy} onChange={(e) => setTabTidy(e.target.checked)} />
+          Tidy Done tabs in Code mode
+        </label>
+        <p className="mt-1 text-[var(--text-muted)]">
+          A chat marked Done fades in the tab strip, and its tab closes by itself the next day. Pinned chats and chats in a pinned pane keep their tabs. The chat itself stays in its app.
         </p>
       </div>
     </section>
