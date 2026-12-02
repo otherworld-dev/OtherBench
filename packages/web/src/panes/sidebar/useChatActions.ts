@@ -25,7 +25,8 @@ export interface Section {
 }
 
 /** The chat menu while it's open: whose, and where. */
-export type ChatMenuAt = { chatId: string; position: { x: number; y: number } };
+/** `fromTab`: opened by a right-click on the chat's tab (state/tabMenu.ts), so the menu closes tabs too and renames in the tab. */
+export type ChatMenuAt = { chatId: string; position: { x: number; y: number }; fromTab?: true };
 
 /**
  * What the sidebar does to a chat from its row, its menu or a drop: file it under a project or an app, place it in a

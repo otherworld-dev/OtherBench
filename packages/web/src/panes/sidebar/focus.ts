@@ -27,6 +27,11 @@ export function rowSelector(chatId: string, kind: RowKind): string {
   return `[data-testid="${ROW_PREFIX[kind]}${chatId}"] [data-row-main]`;
 }
 
+/** A tab in the tab strip (panes/TabBar.tsx), where focus returns after a menu opened from it. */
+export function tabSelector(tabId: string): string {
+  return `[data-testid="tab-${tabId}"] [role="tab"]`;
+}
+
 export function headingSelector(projectId: string): string {
   return `[data-testid="group-heading-${projectId}"] [data-heading-main]`;
 }

@@ -1,7 +1,11 @@
-import { useMemo, useRef, useState, type DragEvent, type JSX, type KeyboardEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type DragEvent, type JSX, type KeyboardEvent } from 'react';
 import { projectDisplayNameById } from '@otherbench/core/domain/projects.js';
 import { AppsIcon, FileIcon, FolderIcon, PinIcon } from '../components/icons.js';
+import { InlineNameInput } from '../components/InlineNameInput.js';
 import { Menu } from '../components/Menu.js';
+import { toast } from '../lib/toasts.js';
+import { api } from '../state/api.js';
+import { endTabRename, requestTabMenu, useTabRename } from '../state/tabMenu.js';
 import { StatusWord } from '../components/StatusWord.js';
 import { tabShellClass, tabTintStyle } from '../components/tabStyles.js';
 import { useNow } from '../lib/useNow.js';
@@ -12,8 +16,9 @@ import { openChatFromClick } from '../state/openChatFromClick.js';
 import { LAYOUTS, type Layout } from '../state/panes.js';
 import { isChatTab, parseProjectTab } from '../state/projectTab.js';
 import { useOtherBenchStore } from '../state/store.js';
-import { tabKind, tabTint, type TabKind } from '../state/tabTint.js';
-import { CHAT_DRAG_MIME } from './sidebar/ChatRow.js';
+import { setHoveredTabOwner } from '../state/tabHover.js';
+import { tabKind, tabOwner, tabTint, type TabKind } from '../state/tabTint.js';
+import { CHAT_DRAG_MIME, isContextMenuKey } from './sidebar/ChatRow.js';
 import { itemName, parseViewTab } from '../viewer/items.js';
 
 /** `dataTransfer` type a dragged tab carries; its value is the chat id. */
@@ -55,6 +60,12 @@ const KIND_ICONS: Partial<Record<TabKind, typeof FileIcon>> = { file: FileIcon, 
  * the layout picker and is where a chat is dragged to become a tab; hidden only on a narrow
  * screen with no tabs, where there is no picker.
  *
+ * A right-click on a tab (or Shift+F10 on it) opens a menu: a chat's is its sidebar menu with Close tab and Close
+ * other tabs on top (the sidebar draws it, state/tabMenu.ts), and its Rename edits the title in the tab; any other
+ * tab's just closes tabs.
+ *
+ * Hovering a tab lights its app's or project's heading in the sidebar.
+ *
  * Tabs of one app or project share a tint, and a file, app or project tab has a small icon
  * (spec 2026-11-29-tab-tints-design); the open tab has a line of the accent along its top.
  */
@@ -78,6 +89,19 @@ export function TabBar({ narrow }: { narrow: boolean }): JSX.Element | null {
   // The layout picker is one button with a dropdown, rather than a button per layout, to save room.
   const [layoutMenu, setLayoutMenu] = useState<{ x: number; y: number } | null>(null);
   const layoutButton = useRef<HTMLButtonElement>(null);
+  // The menu of a tab that isn't a chat (a file, a project's or app's page): it only closes tabs.
+  const [tabMenu, setTabMenu] = useState<{ id: string; x: number; y: number } | null>(null);
+  const renamingId = useTabRename();
+  // The tab under the pointer. A tab closed from under it gets no mouseleave, so its app would stay lit.
+  const hoveredId = useRef<string | null>(null);
+  useEffect(() => {
+    if (hoveredId.current !== null && !paneState.tabs.includes(hoveredId.current)) {
+      hoveredId.current = null;
+      setHoveredTabOwner(null);
+    }
+  }, [paneState.tabs]);
+  useEffect(() => () => setHoveredTabOwner(null), []);
+  const upsertChat = useOtherBenchStore((s) => s.upsertChat);
   const currentLayout = LAYOUTS.find((l) => l.id === paneState.layout) ?? LAYOUTS[0]!;
 
   const tabs = useMemo(
@@ -107,7 +131,30 @@ export function TabBar({ narrow }: { narrow: boolean }): JSX.Element | null {
     setTimeout(() => tabRefs.current.get(id)?.focus(), 0);
   }
 
+  /** A tab's menu at `position`: a chat's is the sidebar's chat menu, any other tab's closes tabs. */
+  function openMenu(id: string, position: { x: number; y: number }): void {
+    if (isChatTab(id) && chats.some((c) => c.id === id)) requestTabMenu(id, position);
+    else setTabMenu({ id, ...position });
+  }
+
+  async function rename(id: string, title: string): Promise<void> {
+    endTabRename();
+    try {
+      upsertChat(await api.chats.patch(id, { title }));
+    } catch (err) {
+      console.error(`[otherbench-web] failed to rename chat ${id}:`, err);
+      toast({ text: "Couldn't rename the chat.", tone: 'error' });
+    }
+    setTimeout(() => tabRefs.current.get(id)?.focus(), 0);
+  }
+
   function onKeyDown(e: KeyboardEvent<HTMLButtonElement>, index: number): void {
+    if (isContextMenuKey(e)) {
+      e.preventDefault();
+      const r = e.currentTarget.getBoundingClientRect();
+      openMenu(tabs[index]!.id, { x: r.left + 16, y: r.bottom });
+      return;
+    }
     const next = e.key === 'ArrowRight' ? tabs[index + 1] : e.key === 'ArrowLeft' ? tabs[index - 1] : e.key === 'Home' ? tabs[0] : e.key === 'End' ? tabs.at(-1) : undefined;
     if (next) {
       e.preventDefault();
@@ -167,7 +214,7 @@ export function TabBar({ narrow }: { narrow: boolean }): JSX.Element | null {
               data-active={active ? 'true' : undefined}
               data-tint={tint ?? undefined}
               style={tabTintStyle(tint)}
-              draggable
+              draggable={renamingId !== t.id}
               onDragStart={(e) => {
                 e.dataTransfer.setData(TAB_DRAG_MIME, t.id);
                 e.dataTransfer.effectAllowed = 'move';
@@ -175,8 +222,34 @@ export function TabBar({ narrow }: { narrow: boolean }): JSX.Element | null {
               onDragEnd={() => setDropBefore(undefined)}
               onDragOver={(e) => onDragOver(e, t.id)}
               onDrop={(e) => onDrop(e, t.id)}
+              onContextMenu={(e) => {
+                e.preventDefault();
+                openMenu(t.id, { x: e.clientX, y: e.clientY });
+              }}
+              // The sidebar lights the tab's app or project while the pointer is on it (state/tabHover.ts).
+              onMouseEnter={() => {
+                hoveredId.current = t.id;
+                setHoveredTabOwner(tabOwner(t.id, chats));
+              }}
+              onMouseLeave={() => {
+                hoveredId.current = null;
+                setHoveredTabOwner(null);
+              }}
               className={`group flex max-w-[14rem] shrink-0 items-center ${tabShellClass(active, tint !== null)} ${dropBefore === t.id ? 'shadow-[inset_2px_0_0_var(--accent)]' : ''}`}
             >
+              {renamingId === t.id && chat ? (
+                <span className="w-44 px-1 py-0.5">
+                  <InlineNameInput
+                    initial={chat.title}
+                    label="Chat title"
+                    onCommit={(title) => void rename(t.id, title)}
+                    onCancel={() => {
+                      endTabRename();
+                      setTimeout(() => tabRefs.current.get(t.id)?.focus(), 0);
+                    }}
+                  />
+                </span>
+              ) : (
               <button
                 ref={(el) => {
                   if (el) tabRefs.current.set(t.id, el);
@@ -210,6 +283,7 @@ export function TabBar({ narrow }: { narrow: boolean }): JSX.Element | null {
                   </span>
                 )}
               </button>
+              )}
               <button
                 type="button"
                 aria-label={`Close tab ${t.title}`}
@@ -230,6 +304,25 @@ export function TabBar({ narrow }: { narrow: boolean }): JSX.Element | null {
             </div>
           );
         })}
+        {tabMenu && (
+          <Menu
+            label="Tab actions"
+            position={{ x: tabMenu.x, y: tabMenu.y }}
+            items={[
+              { id: 'close-tab', label: 'Close tab', onSelect: () => closeTab(tabMenu.id) },
+              {
+                id: 'close-others',
+                label: 'Close other tabs',
+                disabled: paneState.tabs.every((id) => id === tabMenu.id),
+                onSelect: () => paneState.tabs.filter((id) => id !== tabMenu.id).forEach(closeTab),
+              },
+            ]}
+            onClose={(reason) => {
+              setTabMenu(null);
+              if (reason === 'dismiss') tabRefs.current.get(tabMenu.id)?.focus();
+            }}
+          />
+        )}
         {tabs.length === 0 && <span className="px-2 pb-1 text-xs text-[var(--text-faint)]">Right-click a chat and choose Open in new tab, or drag one here.</span>}
       </div>
       {!narrow && (
