@@ -1,3 +1,4 @@
+import { realpathSync } from 'node:fs';
 import { resolve } from 'node:path';
 import type { AddonRepoReader, RepoFile } from '@otherbench/addon-api';
 import type { RunResult } from '../code/process.js';
@@ -16,9 +17,11 @@ const COMMIT = /^[0-9a-f]{40}([0-9a-f]{24})?$/;
 export function isSecretPath(path: string): boolean {
   const name = (path.split('/').pop() ?? '').toLowerCase();
   if (/^\.env($|[.-])/.test(name)) return !/\.(example|sample|template|dist)$/.test(name);
+  if (/(^\.envrc|.\.env|\.tfvars(\.json)?)$/.test(name)) return true;
+  if (/^wp-config.{0,40}\.php$/.test(name)) return name !== 'wp-config-sample.php';
   if (/\.(pem|key|p8|p12|pfx|jks|keystore|kdbx|ppk|asc|gpg|age|mobileprovision|token)$/.test(name)) return true;
-  if (/^(id_(rsa|dsa|ecdsa|ed25519).*|\.netrc|_netrc|\.npmrc|\.pypirc|\.htpasswd|\.git-credentials|\.pgpass|credentials(\..*)?|secrets?(\.(json|ya?ml|toml|ini|txt|env|properties))?|keystore\.properties|key\.properties|local\.properties|google-services\.json|service-?account.*\.json)$/.test(name)) return true;
-  return path.toLowerCase().split('/').some((s) => s === '.ssh' || s === '.aws' || s === '.gnupg' || s === '.git');
+  if (/^(id_(rsa|dsa|ecdsa|ed25519).*|\.netrc|_netrc|\.npmrc|\.pypirc|\.htpasswd|\.git-credentials|\.dockercfg|\.dockerconfigjson|auth\.json|appsettings(\..{1,60})?\.json|\.pgpass|credentials(\..*)?|secrets?(\.(json|ya?ml|toml|ini|txt|env|properties))?|keystore\.properties|key\.properties|local\.properties|google-services\.json|service-?account.*\.json)$/.test(name)) return true;
+  return path.toLowerCase().split('/').some((s) => s === '.ssh' || s === '.docker' || s === '.aws' || s === '.gnupg' || s === '.git');
 }
 
 export interface RepoReaderDeps {
@@ -41,7 +44,7 @@ export class RepoReader implements AddonRepoReader {
   }
 
   async open(o: { appRepo: string; remote: string; branch: string }): Promise<{ commit: string; fetch: { ok: boolean; note: string } }> {
-    this.#check(o.appRepo);
+    await this.#check(o.appRepo);
     return this.#d.baseFor({ appRepo: o.appRepo, remote: o.remote, baseBranch: o.branch });
   }
 
@@ -79,7 +82,7 @@ export class RepoReader implements AddonRepoReader {
   }
 
   async tags(appRepo: string, max = 30): Promise<{ name: string; date: string }[]> {
-    this.#check(appRepo);
+    await this.#check(appRepo);
     const count = Math.max(1, Math.min(TAGS_MAX, Math.floor(max) || 30));
     const out = await this.#run(appRepo, ['for-each-ref', '--sort=-creatordate', `--count=${count}`, '--format=%(refname:strip=2)%09%(creatordate:short)', 'refs/tags'], 'Listing tags');
     return out.split('\n').filter(Boolean).map((l) => {
@@ -89,7 +92,7 @@ export class RepoReader implements AddonRepoReader {
   }
 
   async #tree(appRepo: string, commit: string): Promise<(RepoFile & { sha: string })[]> {
-    this.#check(appRepo);
+    await this.#check(appRepo);
     if (!COMMIT.test(commit)) throw new Error('That is not a full commit id.');
     const out = await this.#run(appRepo, ['ls-tree', '-r', '-l', '-z', '--full-tree', commit], 'Listing the files');
     return out.split('\0').flatMap((entry) => {
@@ -107,8 +110,20 @@ export class RepoReader implements AddonRepoReader {
     return r.stdout;
   }
 
-  #check(appRepo: string): void {
+  /**
+   * The folder must be an app's, and the top of its own repository (as the Code tab's git asks too): in a folder inside
+   * a bigger one, git would read the whole of it.
+   */
+  async #check(appRepo: string): Promise<void> {
     const norm = (p: string): string => (process.platform === 'win32' ? resolve(p).toLowerCase() : resolve(p));
     if (!this.#d.folders().some((f) => norm(f) === norm(appRepo))) throw new Error("That folder isn't one of this machine's apps.");
+    const top = (await this.#run(appRepo, ['rev-parse', '--show-toplevel'], 'Finding the repository')).trim();
+    let same = false;
+    try {
+      same = top !== '' && norm(realpathSync.native(top)) === norm(realpathSync.native(appRepo));
+    } catch {
+      // Not there to compare: refused.
+    }
+    if (!same) throw new Error("The app's folder isn't the top folder of its repository, so it can't be read.");
   }
 }

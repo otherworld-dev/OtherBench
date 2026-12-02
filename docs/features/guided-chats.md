@@ -1,6 +1,6 @@
 # Guided chats
 
-A guided chat is an ordinary, attended chat that an add-on (see [addons.md](addons.md)) opens to take the user through something they do themselves, at their own pace, such as a list of steps someone else wrote for them. Its only tools are the few the add-on gave it. OtherBench has no guided chats of its own and no settings for them; this page is about the rules every guided chat runs under, which OtherBench enforces whoever made the chat.
+A guided chat is an ordinary chat, attended unless its add-on made it otherwise (see Unattended below), that an add-on (see [addons.md](addons.md)) opens to take the user through something they do themselves, at their own pace, such as a list of steps someone else wrote for them. Its only tools are the few the add-on gave it. OtherBench has no guided chats of its own and no settings for them; this page is about the rules every guided chat runs under, which OtherBench enforces whoever made the chat.
 
 **The threat.** What the add-on hands in can carry text written by people neither the add-on nor the user vouches for (a list of steps drafted from emails, say). So the chat's content is treated as untrusted, and every limit below is enforced by OtherBench's own mechanisms (`TurnRunner`, the broker's guided rule, the engine's process options and the chat routes); none depends on the model or the add-on behaving. Unlike a job chat it has no folder and no sandbox, because it needs neither.
 

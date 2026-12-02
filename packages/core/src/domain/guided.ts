@@ -1,5 +1,5 @@
 /**
- * Guided chats (docs/features/guided-chats.md): an attended chat an add-on
+ * Guided chats (docs/features/guided-chats.md): a chat (attended, unless `unattended`) an add-on
  * opens to take the user through something, whose only tools are the few the
  * add-on gave it.
  *

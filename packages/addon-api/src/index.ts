@@ -138,7 +138,7 @@ export interface AddonGuidedCall {
 export type AddonGuidedHandler = (args: unknown, call: AddonGuidedCall) => Promise<unknown>;
 
 /**
- * Guided chats (docs/features/guided-chats.md): ordinary, attended chats an add-on opens to take the user through
+ * Guided chats (docs/features/guided-chats.md): ordinary chats (attended, unless made `unattended`) an add-on opens to take the user through
  * something, whose only tools are the add-on's own. OtherBench enforces the rest, whatever the add-on or the model
  * does: no file, shell, web, browser, MCP, computer, other-chat or sub-agent tool, no folder, no Auto or Plan mode, no
  * memory, About you, app notes or project memory, and nothing in a message can give the chat more. The add-on's
@@ -163,7 +163,7 @@ export interface AddonGuidedChats {
    */
   onReplyEnded?(cb: (e: { chatId: string; messageId: string; status: MessageStatus }) => void): () => void;
   /**
-   * A turn the add-on starts (an attended one: the user is there), its text marked as from the add-on and `data` fenced
+   * A turn the add-on starts (attended, unless the chat was made `unattended`), its text marked as from the add-on and `data` fenced
    * by OtherBench as information, as in the system prompt. Refused for a chat that isn't this add-on's or has ended,
    * and while a reply is running in it (try again later).
    */

@@ -113,6 +113,37 @@ describe('RepoReader', () => {
     for (const bad of ['HEAD', 'dev', commit.slice(0, 7), '--all']) await expect(reader.files(app, bad)).rejects.toThrow(/full commit id/);
   });
 
+  it("refuses an app folder inside a bigger repository, and one that is in none", async () => {
+    const jg = new JobGit({ root: join(tmp, 'ob'), branchPrefix: 'test' });
+    const inside = jg.repoReader(() => [join(app, 'scripts'), tmp]);
+    for (const read of [() => inside.files(join(app, 'scripts'), commit), () => inside.read(join(app, 'scripts'), commit, 'CHANGELOG.md'), () => inside.search(join(app, 'scripts'), commit, 'deploy'), () => inside.tags(join(app, 'scripts')), () => inside.open({ appRepo: join(app, 'scripts'), remote: 'origin', branch: 'dev' })]) {
+      await expect(read()).rejects.toThrow(/top folder/);
+    }
+    await expect(inside.files(tmp, commit)).rejects.toThrow(/failed|top folder/);
+  });
+
+  it('reads an app folder that is a worktree', async () => {
+    const wt = join(tmp, 'wt');
+    git(app, 'worktree', 'add', '-q', '--detach', wt);
+    const reader2 = new JobGit({ root: join(tmp, 'ob'), branchPrefix: 'test' }).repoReader(() => [wt]);
+    expect((await reader2.files(wt, commit)).length).toBe(5);
+  });
+
+  it('moves no local branch, even when the remote is configured as a mirror', async () => {
+    const other = join(tmp, 'other');
+    git(tmp, 'clone', '-q', origin, other);
+    git(other, 'commit', '-q', '--allow-empty', '-m', 'newer');
+    git(other, 'push', '-q', 'origin', 'dev');
+    git(app, 'config', 'remote.origin.fetch', '+refs/heads/*:refs/heads/*');
+    git(app, 'checkout', '-q', '--detach');
+    const opened = await reader.open({ appRepo: app, remote: 'origin', branch: 'dev' });
+    expect(opened.commit).toBe(git(other, 'rev-parse', 'HEAD'));
+    expect(git(app, 'rev-parse', 'refs/heads/dev')).toBe(commit);
+    // Control: without --refmap= the same fetch moves it.
+    git(app, 'fetch', '-q', 'origin', '+refs/heads/dev:refs/remotes/origin/dev');
+    expect(git(app, 'rev-parse', 'refs/heads/dev')).toBe(opened.commit);
+  });
+
   it('lists tags', async () => {
     expect(await reader.tags(app)).toEqual([{ name: 'v1.0.0', date: expect.stringMatching(/^\d{4}-\d\d-\d\d$/) as string }]);
   });
@@ -120,7 +151,7 @@ describe('RepoReader', () => {
 
 describe('isSecretPath', () => {
   it('knows the usual secret files, in any folder and case', () => {
-    for (const p of ['.env', 'a/.ENV.production', 'x/server.pem', 'id_ed25519', 'deploy/id_rsa.pub', '.npmrc', 'android/keystore.properties', 'a/release.jks', '.ssh/config', 'secrets.yml', 'credentials.json', 'appstore.token', 'x/.git/config']) expect(isSecretPath(p), p).toBe(true);
-    for (const p of ['.env.example', 'src/environment.ts', 'docs/secrets-policy.md', 'src/keyboard.ts', 'package.json', 'tokenizer.py', 'a/.gitignore']) expect(isSecretPath(p), p).toBe(false);
+    for (const p of ['.env', 'a/.ENV.production', 'x/server.pem', 'id_ed25519', 'deploy/id_rsa.pub', '.npmrc', 'android/keystore.properties', 'a/release.jks', '.ssh/config', 'secrets.yml', 'credentials.json', 'appstore.token', 'x/.git/config', '.envrc', 'deploy/prod.env', 'infra/prod.tfvars', 'a/x.auto.tfvars.json', 'auth.json', '.docker/config.json', 'appsettings.json', 'src/appsettings.Production.json', 'web/wp-config.php']) expect(isSecretPath(p), p).toBe(true);
+    for (const p of ['.env.example', 'src/environment.ts', 'docs/secrets-policy.md', 'src/keyboard.ts', 'package.json', 'tokenizer.py', 'a/.gitignore', 'wp-config-sample.php', 'src/auth.ts', 'config.json', 'docker/config.json']) expect(isSecretPath(p), p).toBe(false);
   });
 });

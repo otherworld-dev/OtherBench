@@ -240,7 +240,8 @@ export class JobGit {
         why = `the app's repository has no remote called ${o.remote}`;
       } else {
         const tracking = `refs/remotes/${o.remote}/${o.baseBranch}`;
-        const fetched = await this.execApp(o.appRepo, ['fetch', '--no-tags', '--no-recurse-submodules', '--no-write-fetch-head', '--quiet', '--', o.remote, `+refs/heads/${o.baseBranch}:${tracking}`], FETCH_TIMEOUT_MS);
+        // --refmap= : the remote's configured refspecs (a mirror's could name local branches) have no say in what is written.
+        const fetched = await this.execApp(o.appRepo, ['fetch', '--refmap=', '--no-tags', '--no-recurse-submodules', '--no-write-fetch-head', '--quiet', '--', o.remote, `+refs/heads/${o.baseBranch}:${tracking}`], FETCH_TIMEOUT_MS);
         if (fetched.code === 0) {
           const sha = (await this.execApp(o.appRepo, ['rev-parse', '--verify', '--quiet', `${tracking}^{commit}`])).stdout.trim();
           if (COMMIT_ID.test(sha)) return { commit: sha, fetch: { ok: true, note: `${o.remote}/${o.baseBranch} at ${short(sha)}` } };

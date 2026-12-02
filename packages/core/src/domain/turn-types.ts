@@ -57,11 +57,12 @@ export interface TurnInput {
   userParts: Part[];
   profiles: ResolvedProfile[];
   /**
-   * A scheduled run with nobody watching (spec 2026-10-12-scheduled-tasks-design):
+   * A run with nobody watching (spec 2026-10-12-scheduled-tasks-design; a job's, docs/features/jobs.md; an unattended
+   * guided chat's, docs/features/guided-chats.md):
    * the request is marked unattended, so tool calls that would raise a card are
    * refused, and Claude Code's auto mode is off whatever the chat says
    * (unless `unattendedAuto`). Only
-   * the schedule service sets it; no route reads it from a request body.
+   * the schedule service and the job and guided runners set it; no route reads it from a request body.
    * `retry` and `regenerate` never set it: a person is pressing the button.
    */
   unattended?: boolean;
