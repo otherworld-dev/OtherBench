@@ -12,11 +12,12 @@ import type { IssueDetail, IssueSummary } from '@otherbench/core/types/code.js';
 import type { Bookmark, DeckBoardView, DeckCardDetail, WikiPage, WikiTree } from '@otherbench/core/types/nextcloud.js';
 import type { Overview } from '@otherbench/core/types/overview.js';
 import type { DockView } from '../desktop/windows.js';
-import type { Mode } from './mode.js';
+import type { Place } from './mode.js';
 import type { Layout, PaneState } from './panes.js';
 import type { MessageExtras } from './reducer.js';
 import type { PeersOverview } from './api.js';
 import type { AwayPanes } from './storePanes.js';
+import type { TabSet } from './tabSets.js';
 
 // The store's shape (`OtherBenchState`, created in store.ts) and the types its fields use.
 
@@ -224,12 +225,26 @@ export interface OtherBenchState {
   upsertAppFolder(folder: AppFolder): void;
   /** Removes a folder and, in the same update, frees its apps (`folderId: null`), as the server's DELETE does. */
   removeAppFolder(id: string): void;
-  /** Which half of the window is showing. Remembered per browser, never synced. */
-  mode: Mode;
+  /** What is showing: Chat mode, Code mode, or a tab set. Remembered per browser, never synced. */
+  mode: Place;
   /** The pane states of the places NOT showing (the other mode's, and tab sets'), put away until a switch brings one back as `paneState`. */
   awayPanes: AwayPanes;
   /** Switches mode: the showing pane state is put away as it is, and the other mode's comes back with its own active chat. */
-  setMode(mode: Mode): void;
+  setMode(mode: Place): void;
+  /** The tab sets, in sidebar order (state/tabSets.ts). Per device. */
+  tabSets: TabSet[];
+  /** Goes to the set last shown, else the first, else makes one. */
+  openTabSets(): void;
+  /** Makes an empty set (or one holding `panes`) and shows it; returns its id. */
+  createTabSet(name?: string, panes?: PaneState): string;
+  renameTabSet(id: string, name: string): void;
+  /** A copy of the set, tabs and layout, just under it. */
+  duplicateTabSet(id: string): void;
+  moveTabSet(id: string, by: -1 | 1): void;
+  /** Deletes the set, never its chats; showing, the window goes to the next set, or Chat mode with none left. Returns the undo. */
+  deleteTabSet(id: string): () => void;
+  /** Puts `closed` back among the set's tabs, in the order they had in `before`. */
+  putTabsBack(id: string, closed: readonly string[], before: readonly string[]): void;
   /** The Overview (what needs you across apps), or null until the first fetch. */
   overview: Overview | null;
   setOverview(overview: Overview): void;

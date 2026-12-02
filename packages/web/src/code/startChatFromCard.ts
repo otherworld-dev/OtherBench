@@ -3,6 +3,7 @@ import type { App } from '@otherbench/core/ports/store.js';
 import type { DeckCardDetail } from '@otherbench/core/types/nextcloud.js';
 import { api } from '../state/api.js';
 import { useFeatures } from '../state/features.js';
+import { showNewChat } from '../state/showNewChat.js';
 import { useOtherBenchStore } from '../state/store.js';
 import { sendStartCommand } from './sendStartCommand.js';
 
@@ -26,12 +27,12 @@ export function cardDraft(card: DeckCardDetail): string {
  */
 export async function startChatFromCard(app: App, card: DeckCardDetail, { onList = false }: { onList?: boolean } = {}): Promise<void> {
   const chat = await api.chats.create({ appId: app.id, title: `d${card.id} ${card.title}` });
-  const { upsertChat, prefillComposer, setActiveChatId, cacheDeckCard, setDeckView } = useOtherBenchStore.getState();
+  const { upsertChat, prefillComposer, cacheDeckCard, setDeckView } = useOtherBenchStore.getState();
   upsertChat(chat);
   cacheDeckCard(card);
   setDeckView(chat.id, { stackId: card.stackId, selected: onList ? null : card.id });
   const command = fillStartCommand(useFeatures.getState().deckStartCommand, '{card}', `d${card.id}`);
   if (command === null) prefillComposer(chat.id, cardDraft(card));
-  setActiveChatId(chat.id);
+  showNewChat(chat.id);
   if (command !== null) await sendStartCommand(chat, command);
 }

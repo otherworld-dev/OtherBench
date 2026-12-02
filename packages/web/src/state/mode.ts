@@ -19,16 +19,18 @@ export function isModePlace(place: Place): place is Mode {
 /** localStorage key: the mode showing. Per browser and never synced (the spec's "Which mode is showing" call). */
 export const MODE_STORAGE_KEY = 'otherbench.mode';
 
-/** The stored mode; anything missing, unreadable or unknown is Chat mode, where every existing user starts. */
-export function loadMode(): Mode {
+/** The stored place; anything missing, unreadable or unknown is Chat mode, where every existing user starts. A set is the caller's to check. */
+export function loadMode(): Place {
   try {
-    return window.localStorage.getItem(MODE_STORAGE_KEY) === 'code' ? 'code' : 'chat';
+    const stored = window.localStorage.getItem(MODE_STORAGE_KEY);
+    if (stored?.startsWith('set:')) return stored as Place;
+    return stored === 'code' ? 'code' : 'chat';
   } catch {
     return 'chat';
   }
 }
 
-export function saveMode(mode: Mode): void {
+export function saveMode(mode: Place): void {
   try {
     window.localStorage.setItem(MODE_STORAGE_KEY, mode);
   } catch {

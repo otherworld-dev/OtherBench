@@ -3,6 +3,7 @@ import type { App } from '@otherbench/core/ports/store.js';
 import type { IssueDetail } from '@otherbench/core/types/code.js';
 import { api } from '../state/api.js';
 import { useFeatures } from '../state/features.js';
+import { showNewChat } from '../state/showNewChat.js';
 import { useOtherBenchStore } from '../state/store.js';
 import { sendStartCommand } from './sendStartCommand.js';
 
@@ -31,13 +32,13 @@ export function issueDraft(issue: IssueDetail): string {
  */
 export async function startChatFromIssue(app: App, issue: IssueDetail, { onList = false }: { onList?: boolean } = {}): Promise<void> {
   const chat = await api.chats.create({ appId: app.id, title: `#${issue.number} ${issue.title}` });
-  const { upsertChat, prefillComposer, setActiveChatId, cacheIssue, setIssueView } = useOtherBenchStore.getState();
+  const { upsertChat, prefillComposer, cacheIssue, setIssueView } = useOtherBenchStore.getState();
   upsertChat(chat);
   cacheIssue(app.id, issue);
   setIssueView(chat.id, { state: issue.state, selected: onList ? null : issue.number });
   const command = fillStartCommand(useFeatures.getState().issueStartCommand, '{issue}', `#${issue.number}`);
   if (command === null) prefillComposer(chat.id, issueDraft(issue));
   // Shown in the pane, not made a tab, as the sidebar's "+ New chat" does.
-  setActiveChatId(chat.id);
+  showNewChat(chat.id);
   if (command !== null) await sendStartCommand(chat, command);
 }

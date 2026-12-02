@@ -1,5 +1,6 @@
 import { useEffect, useState, type JSX } from 'react';
 import { CodePanel } from './code/CodePanel.js';
+import { showsCodePanel } from './code/panelOwner.js';
 import { QuickFind } from './code/QuickFind.js';
 import { ErrorBoundary } from './components/ErrorBoundary.js';
 import { Toaster } from './components/Toaster.js';
@@ -159,7 +160,7 @@ function MainApp(): JSX.Element {
   const openSchedules = useOtherBenchStore((s) => s.openSchedules);
   const closeSchedules = useOtherBenchStore((s) => s.closeSchedules);
 
-  const mode = useOtherBenchStore((s) => s.mode);
+  const codePanel = useOtherBenchStore(showsCodePanel);
   const overviewOpen = useOtherBenchStore((s) => s.overviewOpen);
 
   // Sign-in mode only (spec 2026-10-12-remote-access §5); never in the desktop app.
@@ -298,7 +299,7 @@ function MainApp(): JSX.Element {
         {/* Code mode's right column is the Code panel (spec 2026-10-20-code-tab-design): Issues and Files
             follow the focused pane's app, so it is useful with no chat open (an app home), and its Chat tab
             holds this same Inspector. It shares the Inspector's collapsed preference: one right column. */}
-        {!isNarrow && !overviewOpen && mode === 'code' && (
+        {!isNarrow && !overviewOpen && codePanel && (
           // Its width is the user's (spec 2026-10-21-code-terminal-design): dragged on its left edge, at most 70% of the
           // window, and never squeezing the chat panes below CHAT_AREA_MIN_REM beside the sidebar (CODE_PANEL_CSS_WIDTH).
           <div className="relative h-full min-h-0 min-w-0" style={{ width: inspectorCollapsed ? undefined : CODE_PANEL_CSS_WIDTH }}>
@@ -310,7 +311,7 @@ function MainApp(): JSX.Element {
         )}
 
         {/* Wide layout: the inspector is a genuine third column, collapsible to a slim strip. */}
-        {!isNarrow && !overviewOpen && mode === 'chat' && (
+        {!isNarrow && !overviewOpen && !codePanel && (
           <div className="h-full min-h-0 min-w-0" style={{ width: inspectorCollapsed || !activeChat ? undefined : '20rem' }}>
             {/* With no chat there is nothing to inspect: the slim strip, whatever the saved choice. */}
             <ErrorBoundary what="the inspector" resetKey={activeChatId}>
@@ -337,9 +338,9 @@ function MainApp(): JSX.Element {
               onClick={() => setNarrowOverlayOpen(false)}
               className="absolute inset-0 z-10 bg-[#1e2124]/40"
             />
-            <div className={`absolute inset-y-0 right-0 z-20 shadow-lg ${mode === 'code' ? 'w-96 max-w-full' : 'w-80'}`}>
-              <ErrorBoundary what={mode === 'code' ? 'the Code panel' : 'the inspector'} resetKey={activeChatId} onClose={() => setNarrowOverlayOpen(false)}>
-                {mode === 'code' ? (
+            <div className={`absolute inset-y-0 right-0 z-20 shadow-lg ${codePanel ? 'w-96 max-w-full' : 'w-80'}`}>
+              <ErrorBoundary what={codePanel ? 'the Code panel' : 'the inspector'} resetKey={activeChatId} onClose={() => setNarrowOverlayOpen(false)}>
+                {codePanel ? (
                   <CodePanel collapsed={false} onToggleCollapsed={() => setNarrowOverlayOpen(false)} />
                 ) : (
                   <Inspector chat={activeChat} profile={activeProfile} collapsed={false} onToggleCollapsed={() => setNarrowOverlayOpen(false)} />

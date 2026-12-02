@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState, type JSX } from 'react';
+import { showsCodePanel } from '../code/panelOwner.js';
 import { contextLineOf } from '@otherbench/core/domain/context-lines.js';
 import { activePath, childrenOf, extendToTip } from '@otherbench/core/domain/tree.js';
 import type { Chat } from '@otherbench/core/ports/store.js';
@@ -91,7 +92,7 @@ export function ConversationStrip({ chat, viewer, onGoTo }: ConversationStripPro
   const overlayOpen = useOtherBenchStore((s) => s.inspectorOverlayOpen);
   const setOverlayOpen = useOtherBenchStore((s) => s.setInspectorOverlayOpen);
   // In Code mode the overlay is the Code panel, whose Chat tab holds the Inspector (spec 2026-10-20-code-tab-design).
-  const codeMode = useOtherBenchStore((s) => s.mode === 'code');
+  const codeMode = useOtherBenchStore(showsCodePanel);
   const isNarrow = useMediaQuery(NARROW_BREAKPOINT);
   const [open, setOpen] = useState(readOpen);
   const accountName = useClaudeAccounts((s) => (chat.claudeAccount && chat.claudeAccount !== 'main' ? (s.accounts.find((a) => a.slug === chat.claudeAccount)?.name ?? chat.claudeAccount) : null));

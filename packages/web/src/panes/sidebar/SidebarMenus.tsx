@@ -1,4 +1,5 @@
 import type { JSX } from 'react';
+import { closeTabs } from '../../state/closeTabs.js';
 import { projectParentOf, type ProjectLookup } from '@otherbench/core/domain/projects.js';
 import type { App, AppFolder, Chat, Project } from '@otherbench/core/ports/store.js';
 import { ConfirmDialog } from '../../components/ConfirmDialog.js';
@@ -47,7 +48,6 @@ export function SidebarMenus({
   paneTabs: string[];
 }): JSX.Element {
   const openTab = useOtherBenchStore((s) => s.openTab);
-  const closeTab = useOtherBenchStore((s) => s.closeTab);
   // A menu opened from the chat's tab: it also closes tabs, renames in the tab, and hands focus back to the tab.
   const fromTab = chatMenu?.fromTab === true;
   const openSchedules = useOtherBenchStore((s) => s.openSchedules);
@@ -99,12 +99,12 @@ export function SidebarMenus({
           items={[
             ...(fromTab
               ? [
-                  { id: 'close-tab', label: 'Close tab', onSelect: () => closeTab(menuChat.id) },
+                  { id: 'close-tab', label: 'Close tab', onSelect: () => closeTabs([menuChat.id]) },
                   {
                     id: 'close-others',
                     label: 'Close other tabs',
                     disabled: paneTabs.every((id) => id === menuChat.id),
-                    onSelect: () => paneTabs.filter((id) => id !== menuChat.id).forEach(closeTab),
+                    onSelect: () => closeTabs(paneTabs.filter((id) => id !== menuChat.id)),
                   },
                 ]
               : []),

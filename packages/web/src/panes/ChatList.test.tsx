@@ -2476,7 +2476,7 @@ describe('ChatList Overview switch', () => {
     });
     render(<ChatList />);
     const sw = screen.getByTestId('mode-switch');
-    expect(within(sw).getAllByRole('button').map((b) => b.textContent?.replace(/\d+$/, ''))).toEqual(['Chat', 'Code', 'Overview']);
+    expect(within(sw).getAllByRole('button').map((b) => b.textContent?.replace(/\d+$/, ''))).toEqual(['Chat', 'Code', 'Sets', 'Overview']);
     expect(within(sw).getByTestId('overview-count')).toHaveTextContent('4');
     expect(within(sw).getByRole('button', { name: /^Chat/ })).toHaveAttribute('aria-pressed', 'true');
     await userEvent.setup().click(within(sw).getByRole('button', { name: /^Overview/ }));

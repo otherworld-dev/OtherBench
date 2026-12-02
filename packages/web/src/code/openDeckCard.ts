@@ -3,7 +3,7 @@ import { toast } from '../lib/toasts.js';
 import { NARROW_BREAKPOINT } from '../lib/useMediaQuery.js';
 import { api } from '../state/api.js';
 import { useOtherBenchStore } from '../state/store.js';
-import { panelOwner } from './panelOwner.js';
+import { panelOwner, showsCodePanel } from './panelOwner.js';
 
 /**
  * A "Deck #N" in a message, clicked (spec 2026-10-22-nextcloud-tabs). In Code
@@ -16,7 +16,7 @@ import { panelOwner } from './panelOwner.js';
  */
 export async function openDeckCard(cardId: number): Promise<void> {
   const state = useOtherBenchStore.getState();
-  const at = state.mode === 'code' ? panelOwner(state) : null;
+  const at = showsCodePanel(state) ? panelOwner(state) : null;
   // An app without a board would show "no Deck board" rather than the card.
   if (at && at.app.deckBoardId !== null) {
     state.setCodePanelTab('deck');

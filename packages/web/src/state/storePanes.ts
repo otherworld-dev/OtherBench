@@ -41,8 +41,6 @@ export function toastIfNoRoom(panes: PaneState, chatId: string | null): void {
  * leaves the pane state of the mode it left, the way a deleted chat does.
  */
 
-export const otherMode = (mode: Mode): Mode => (mode === 'chat' ? 'code' : 'chat');
-
 /** Where a place's pane state is saved: Chat mode keeps the key every layout was saved under before Code mode. */
 export function paneStateKey(place: Place): string {
   if (place === 'chat') return PANE_STATE_STORAGE_KEY;
@@ -83,12 +81,29 @@ export function modeOfTab(id: string | null, chats: Chat[]): Mode | null {
   return chat ? modeOfChat(chat) : null;
 }
 
+/** Whether `id` is one of the place's: a tab, on show, or a viewer tab of such a chat. */
+function holdsTab(panes: PaneState, id: string): boolean {
+  const has = (x: string): boolean => panes.tabs.includes(x) || panes.panes.includes(x);
+  const chatId = parseViewTab(id)?.chatId;
+  return has(id) || (chatId !== undefined && has(chatId));
+}
+
+/**
+ * Where opening `id` lands (spec 2026-12-02-tab-sets-design, "Where an open goes"). From Chat or Code, the mode it
+ * lives in. While a tab set shows, the set keeps what is already in it, and takes what the user is `adding` to it
+ * (quick find, the breadcrumb, a drop on it); anything else goes to the mode it lives in.
+ */
+export function placeFor(state: ModeView & { chats: Chat[] }, id: string | null, adding: boolean): Place {
+  if (id !== null && !isModePlace(state.mode) && (adding || holdsTab(synced(state), id))) return state.mode;
+  return modeOfTab(id, state.chats) ?? state.mode;
+}
+
 /**
  * The store's mode fields with `mode` showing. A switch puts the showing pane
  * state away exactly as it is (synced with the active chat) and brings `mode`'s
  * back with its own focused pane's chat active; the same mode changes nothing.
  */
-export function inMode(state: ModeView, mode: Mode): ModeView {
+export function inMode(state: ModeView, mode: Place): ModeView {
   if (mode === state.mode) return { mode, paneState: state.paneState, awayPanes: state.awayPanes, activeChatId: state.activeChatId };
   const { [mode]: back = DEFAULT_PANE_STATE, ...away } = state.awayPanes;
   return { mode, paneState: back, awayPanes: { ...away, [state.mode]: synced(state) }, activeChatId: back.panes[back.focusedPane] ?? null };

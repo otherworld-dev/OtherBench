@@ -7,6 +7,8 @@ import { api } from '../state/api.js';
 import { openAppPopout } from '../state/appPopout.js';
 import { needsYouChats, useChatActivity } from '../state/chatStatus.js';
 import { useCodeAppsOnly } from '../state/codeAppsOnly.js';
+import { appTabId } from '../state/appTab.js';
+import { isModePlace } from '../state/mode.js';
 import { useOtherBenchStore } from '../state/store.js';
 import { appChats } from './sidebar/model.js';
 
@@ -23,7 +25,10 @@ export function ChatBreadcrumb({ chat, app }: { chat: Chat; app: App }): JSX.Ele
   const chats = useOtherBenchStore((s) => s.chats);
   const showAsTab = useOtherBenchStore((s) => s.showAsTab);
   const openAppHome = useOtherBenchStore((s) => s.openAppHome);
-  const [codeAppsOnly] = useCodeAppsOnly();
+  // A tab set has no app list for the chats to pop out beside: the app's home joins the set instead.
+  const inSet = useOtherBenchStore((s) => !isModePlace(s.mode));
+  const [appsOnlySetting] = useCodeAppsOnly();
+  const codeAppsOnly = appsOnlySetting && !inSet;
   const activity = useChatActivity();
   const now = useNow(60_000);
   const [menuAt, setMenuAt] = useState<{ x: number; y: number } | null>(null);
@@ -38,6 +43,7 @@ export function ChatBreadcrumb({ chat, app }: { chat: Chat; app: App }): JSX.Ele
 
   function showApp(): void {
     if (codeAppsOnly) openAppPopout(app.id);
+    else if (inSet) showAsTab(appTabId(app.id));
     else openAppHome(app.id);
   }
 

@@ -1,6 +1,8 @@
 import type { App, Chat } from '@otherbench/core/ports/store.js';
 import { appTabId, parseAppTab } from '../state/appTab.js';
+import { isModePlace, type Place } from '../state/mode.js';
 import { isChatTab } from '../state/projectTab.js';
+import { modeOfTab } from '../state/storePanes.js';
 import { isViewTab, parseViewTab } from '../viewer/items.js';
 
 /**
@@ -23,6 +25,11 @@ export function panelApp(activeId: string | null, chats: Chat[], apps: App[]): {
   const appId = chat?.appId ?? parseAppTab(activeId);
   const app = appId === null ? null : (apps.find((a) => a.id === appId) ?? null);
   return { chat, appId, app };
+}
+
+/** Whether the right column is the Code panel: in Code mode, and in a tab set while the focused tab is one of Code's. */
+export function showsCodePanel(state: { mode: Place; activeChatId: string | null; chats: Chat[] }): boolean {
+  return isModePlace(state.mode) ? state.mode === 'code' : modeOfTab(state.activeChatId, state.chats) === 'code';
 }
 
 /** Who owns the Issues, Deck and Wiki views shown for `app`: the focused chat when it's that app's, else the app home. */
