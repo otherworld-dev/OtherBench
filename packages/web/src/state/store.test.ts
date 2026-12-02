@@ -852,6 +852,8 @@ function makeApp(overrides: Partial<App> = {}): App {
 
 describe('Code mode: apps and a pane state per mode (spec 2026-10-20-code-tab-design)', () => {
   const s = () => useOtherBenchStore.getState();
+  /** The pane state of the mode not showing. */
+  const other = () => s().awayPanes[s().mode === 'chat' ? 'code' : 'chat']!;
   const chatPanes: PaneState = { ...DEFAULT_PANE_STATE, tabs: ['plain-1', 'plain-2'], layout: 'columns-2', panes: ['plain-1', 'plain-2'], focusedPane: 1, sizes: { 'columns-2/root': [2, 1] } };
 
   beforeEach(() => {
@@ -860,7 +862,7 @@ describe('Code mode: apps and a pane state per mode (spec 2026-10-20-code-tab-de
     useOtherBenchStore.setState({
       mode: 'chat',
       paneState: chatPanes,
-      otherPaneState: DEFAULT_PANE_STATE,
+      awayPanes: { code: DEFAULT_PANE_STATE },
       activeChatId: 'plain-2',
       chats: [makeChat({ id: 'plain-1' }), makeChat({ id: 'plain-2' }), makeChat({ id: 'app-chat', appId: 'a' }), makeChat({ id: 'app-chat-2', appId: 'a' })],
       apps: [makeApp()],
@@ -872,21 +874,21 @@ describe('Code mode: apps and a pane state per mode (spec 2026-10-20-code-tab-de
     expect(s().mode).toBe('code');
     expect(s().paneState).toEqual(DEFAULT_PANE_STATE);
     expect(s().activeChatId).toBeNull();
-    expect(s().otherPaneState).toEqual(chatPanes);
+    expect(other()).toEqual(chatPanes);
 
     s().openTab('app-chat');
     s().setMode('chat');
     expect(s().mode).toBe('chat');
     expect(s().paneState).toEqual(chatPanes);
     expect(s().activeChatId).toBe('plain-2');
-    expect(s().otherPaneState).toMatchObject({ tabs: ['app-chat'], panes: ['app-chat'] });
+    expect(other()).toMatchObject({ tabs: ['app-chat'], panes: ['app-chat'] });
   });
 
   it('setMode to the mode already showing changes nothing', () => {
     const before = s();
     s().setMode('chat');
     expect(s().paneState).toBe(before.paneState);
-    expect(s().otherPaneState).toBe(before.otherPaneState);
+    expect(other()).toBe(before.awayPanes.code);
   });
 
   it('opening an app chat from Chat mode switches to Code mode and leaves the chat pane state as it was', () => {
@@ -894,7 +896,7 @@ describe('Code mode: apps and a pane state per mode (spec 2026-10-20-code-tab-de
     expect(s().mode).toBe('code');
     expect(s().activeChatId).toBe('app-chat');
     expect(s().paneState.panes[s().paneState.focusedPane]).toBe('app-chat');
-    expect(s().otherPaneState).toEqual(chatPanes);
+    expect(other()).toEqual(chatPanes);
   });
 
   it('opening an ordinary chat from Code mode switches back to Chat mode, keeping the code pane state', () => {
@@ -905,7 +907,7 @@ describe('Code mode: apps and a pane state per mode (spec 2026-10-20-code-tab-de
     expect(s().activeChatId).toBe('plain-1');
     // The chat pane state already showed plain-1, so it is focused there, not opened twice.
     expect(s().paneState).toEqual({ ...chatPanes, focusedPane: 0 });
-    expect(s().otherPaneState).toEqual(code);
+    expect(other()).toEqual(code);
   });
 
   it('a viewer tab follows its chat, an app tab opens in Code mode and a project tab in Chat mode', () => {
@@ -931,7 +933,7 @@ describe('Code mode: apps and a pane state per mode (spec 2026-10-20-code-tab-de
     s().openTab('app-chat');
     expect(s().mode).toBe('code');
     expect(s().paneState.tabs).toEqual(['app-chat']);
-    expect(s().otherPaneState).toEqual(chatPanes);
+    expect(other()).toEqual(chatPanes);
   });
 
   it("openAppHome shows the app's home in Code mode's focused pane, without making it a tab", () => {
@@ -940,7 +942,7 @@ describe('Code mode: apps and a pane state per mode (spec 2026-10-20-code-tab-de
     expect(s().activeChatId).toBe('app:a');
     expect(s().paneState.panes).toEqual(['app:a']);
     expect(s().paneState.tabs).toEqual([]);
-    expect(s().otherPaneState).toEqual(chatPanes);
+    expect(other()).toEqual(chatPanes);
   });
 
   it('openAllApps shows apps:all in the focused pane and switches to Code mode', () => {
@@ -951,14 +953,14 @@ describe('Code mode: apps and a pane state per mode (spec 2026-10-20-code-tab-de
     expect(s().activeChatId).toBe(ALL_APPS_TAB_ID);
     expect(s().paneState.panes).toEqual([ALL_APPS_TAB_ID]);
     expect(s().paneState.tabs).toEqual([]);
-    expect(s().otherPaneState).toEqual(chatPanes);
+    expect(other()).toEqual(chatPanes);
   });
 
   it('the All apps page belongs to Code mode: opening it as a tab from Chat mode switches mode', () => {
     s().openTab(ALL_APPS_TAB_ID);
     expect(s().mode).toBe('code');
     expect(s().paneState.tabs).toEqual([ALL_APPS_TAB_ID]);
-    expect(s().otherPaneState).toEqual(chatPanes);
+    expect(other()).toEqual(chatPanes);
   });
 
   it('setApps, upsertApp and appsLoaded', () => {
@@ -989,7 +991,7 @@ describe('Code mode: apps and a pane state per mode (spec 2026-10-20-code-tab-de
     s().openTab('app:b');
     s().setMode('chat');
     s().setApps([makeApp({ id: 'b' })]);
-    expect(s().otherPaneState.tabs).toEqual(['app:b']);
+    expect(other().tabs).toEqual(['app:b']);
   });
 
   it('removeApp clears appId on its chats and drops its home tab and its chats from the code pane state', () => {
@@ -1002,7 +1004,7 @@ describe('Code mode: apps and a pane state per mode (spec 2026-10-20-code-tab-de
     expect(s().paneState.tabs).toEqual([]);
     expect(s().paneState.panes.every((p) => p === null)).toBe(true);
     expect(s().activeChatId).toBeNull();
-    expect(s().otherPaneState).toEqual(chatPanes);
+    expect(other()).toEqual(chatPanes);
   });
 
   it('removeApp from Chat mode cleans the inactive code pane state too', () => {
@@ -1010,7 +1012,7 @@ describe('Code mode: apps and a pane state per mode (spec 2026-10-20-code-tab-de
     s().openTab('app-chat');
     s().setMode('chat');
     s().removeApp('a');
-    expect(s().otherPaneState.tabs).toEqual([]);
+    expect(other().tabs).toEqual([]);
     expect(s().paneState).toEqual(chatPanes);
   });
 
@@ -1022,7 +1024,7 @@ describe('Code mode: apps and a pane state per mode (spec 2026-10-20-code-tab-de
 
     s().setMode('code');
     s().applyAppEvent({ type: 'chat-updated', chat: makeChat({ id: 'plain-1', appId: 'a' }) });
-    expect(s().otherPaneState).toMatchObject({ tabs: [], panes: [null, null] });
+    expect(other()).toMatchObject({ tabs: [], panes: [null, null] });
   });
 
   it('a chat-updated moving a chat out of its app takes it out of the code pane state, with its viewer tabs', () => {
@@ -1032,11 +1034,11 @@ describe('Code mode: apps and a pane state per mode (spec 2026-10-20-code-tab-de
     s().openTab('app-chat-2');
     s().applyAppEvent({ type: 'chat-updated', chat: makeChat({ id: 'app-chat', appId: null }) });
     expect(s().paneState.tabs).toEqual(['app-chat-2']);
-    expect(s().otherPaneState).toEqual(chatPanes);
+    expect(other()).toEqual(chatPanes);
 
     s().setMode('chat');
     s().upsertChat(makeChat({ id: 'app-chat-2', appId: null }));
-    expect(s().otherPaneState.tabs).toEqual([]);
+    expect(other().tabs).toEqual([]);
   });
 
   it('a chat-updated that keeps the chat in its mode leaves the pane states alone', () => {
@@ -1044,7 +1046,7 @@ describe('Code mode: apps and a pane state per mode (spec 2026-10-20-code-tab-de
     s().applyAppEvent({ type: 'chat-updated', chat: makeChat({ id: 'plain-2', title: 'Renamed' }) });
     s().applyAppEvent({ type: 'chat-updated', chat: makeChat({ id: 'app-chat', appId: 'b' }) });
     expect(s().paneState).toBe(before.paneState);
-    expect(s().otherPaneState).toBe(before.otherPaneState);
+    expect(other()).toBe(before.awayPanes.code);
   });
 
   it('a chat new to this window is never dropped from the pane showing it', () => {
@@ -1063,10 +1065,27 @@ describe('Code mode: apps and a pane state per mode (spec 2026-10-20-code-tab-de
     s().openTab('app-chat');
     expect(s().mode).toBe('code');
     s().applyAppEvent({ type: 'chat-deleted', chatId: 'plain-1' });
-    expect(s().otherPaneState.tabs).toEqual(['plain-2']);
+    expect(other().tabs).toEqual(['plain-2']);
     s().setMode('chat');
     s().removeChat('app-chat');
-    expect(s().otherPaneState.tabs).toEqual([]);
+    expect(other().tabs).toEqual([]);
+  });
+
+  it('a tab set put away survives mode switches and keeps a chat that moves, but not one deleted or a home whose app is gone', () => {
+    const set: PaneState = { ...DEFAULT_PANE_STATE, tabs: ['plain-1', 'app-chat', 'app:a'], panes: ['app-chat'] };
+    useOtherBenchStore.setState({ awayPanes: { code: DEFAULT_PANE_STATE, 'set:s1': set } });
+    s().setMode('code');
+    s().setMode('chat');
+    expect(s().awayPanes['set:s1']).toBe(set);
+    expect(Object.keys(s().awayPanes).sort()).toEqual(['code', 'set:s1']);
+    s().upsertChat(makeChat({ id: 'plain-1', appId: 'a' }));
+    expect(s().paneState.tabs).toEqual(['plain-2']);
+    expect(s().awayPanes['set:s1']).toBe(set);
+    s().removeApp('a');
+    expect(s().awayPanes['set:s1']).toMatchObject({ tabs: ['plain-1', 'app-chat'], panes: ['app-chat'] });
+    s().removeChat('app-chat');
+    expect(s().awayPanes['set:s1']).toMatchObject({ tabs: ['plain-1'], panes: [null] });
+    expect(JSON.parse(window.localStorage.getItem(PANE_STATE_STORAGE_KEY + '.set:s1')!)).toEqual(s().awayPanes['set:s1']);
   });
 
   it("removeProject closes a project's page in the inactive chat pane state", () => {
@@ -1074,7 +1093,7 @@ describe('Code mode: apps and a pane state per mode (spec 2026-10-20-code-tab-de
     s().openTab(projectTabId('p1'));
     s().setMode('code');
     s().removeProject('p1');
-    expect(s().otherPaneState.tabs).not.toContain(projectTabId('p1'));
+    expect(other().tabs).not.toContain(projectTabId('p1'));
   });
 
   it('codePanelTab starts on issues and is remembered per browser', () => {
@@ -1182,7 +1201,7 @@ describe('Code mode: apps and a pane state per mode (spec 2026-10-20-code-tab-de
     expect(fresh.mode).toBe('code');
     expect(fresh.paneState).toEqual(code);
     expect(fresh.activeChatId).toBe('app-chat');
-    expect(fresh.otherPaneState).toEqual(chatPanes);
+    expect(fresh.awayPanes.chat).toEqual(chatPanes);
   });
 });
 

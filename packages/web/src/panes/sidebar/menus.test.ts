@@ -19,7 +19,7 @@ function folder(id: string, name: string): AppFolder {
 }
 
 function chatHandlers(): ChatMenuHandlers {
-  return { openInTab: vi.fn(), rename: vi.fn(), setPinned: vi.fn(), setProjectPinned: vi.fn(), reorder: vi.fn(), moveTo: vi.fn(), moveToNewProject: vi.fn(), moveToApp: vi.fn(), moveOutOfApp: vi.fn(), exportAs: vi.fn(), schedule: vi.fn(), setMemoryExcluded: vi.fn(), archive: vi.fn(), unarchive: vi.fn(), requestDelete: vi.fn() };
+  return { openInTab: vi.fn(), addToSet: vi.fn(), rename: vi.fn(), setPinned: vi.fn(), setProjectPinned: vi.fn(), reorder: vi.fn(), moveTo: vi.fn(), moveToNewProject: vi.fn(), moveToApp: vi.fn(), moveOutOfApp: vi.fn(), exportAs: vi.fn(), schedule: vi.fn(), setMemoryExcluded: vi.fn(), archive: vi.fn(), unarchive: vi.fn(), requestDelete: vi.fn() };
 }
 
 describe('chatMenuItems and apps (spec 2026-10-20-code-tab-design, Goal 8)', () => {
@@ -59,6 +59,25 @@ describe('chatMenuItems and apps (spec 2026-10-20-code-tab-design, Goal 8)', () 
     expect(h.moveTo).not.toHaveBeenCalled();
     items.find((i) => i.id === 'move-out-app')!.onSelect!();
     expect(h.moveOutOfApp).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('chatMenuItems and tab sets (spec 2026-12-02-tab-sets-design)', () => {
+  const sets = [{ id: 's1', name: 'One', has: true }, { id: 's2', name: 'Two', has: false }];
+  const item = (over: Partial<Chat> = {}, h = chatHandlers()) => chatMenuItems(chat(over), [], h, null, false, [], [], sets).find((i) => i.id === 'add-to-set');
+
+  it('lists the sets, the ones already holding the chat disabled, and New set', () => {
+    const h = chatHandlers();
+    const submenu = item({}, h)!.submenu!;
+    expect(submenu.map((i) => [i.label, i.disabled ?? false])).toEqual([['One (already in)', true], ['Two', false], ['New set', false]]);
+    submenu[1]!.onSelect!();
+    submenu[2]!.onSelect!();
+    expect(vi.mocked(h.addToSet).mock.calls).toEqual([['s2'], [null]]);
+  });
+
+  it('is left out for an archived chat, and where there are no sets to offer (an undocked window)', () => {
+    expect(item({ archivedAt: 1 })).toBeUndefined();
+    expect(chatMenuItems(chat(), [], chatHandlers()).some((i) => i.id === 'add-to-set')).toBe(false);
   });
 });
 

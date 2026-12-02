@@ -21,6 +21,8 @@ import { ChatFilters } from './sidebar/ChatFilters.js';
 import type { DropPosition } from './sidebar/ChatRow.js';
 import { focusLater, headingSelector, LIST_SELECTOR } from './sidebar/focus.js';
 import { appChats, buildCodeSidebar, buildSidebar, liveApps } from './sidebar/model.js';
+import { isModePlace } from '../state/mode.js';
+import { SetsList } from './sidebar/SetsList.js';
 import { ModeSwitch } from './sidebar/ModeSwitch.js';
 import { PinDropZone } from './sidebar/PinDropZone.js';
 import { sidebarRenderers } from './sidebar/sidebarRenderers.js';
@@ -90,6 +92,9 @@ export function ChatList({ footer, wrapFooter = false }: { footer?: ReactNode; w
   const showAsTab = useOtherBenchStore((s) => s.showAsTab);
   const focusComposer = useOtherBenchStore((s) => s.focusComposer);
   const codeMode = mode === 'code';
+  const inSet = !isModePlace(mode);
+  const createTabSet = useOtherBenchStore((s) => s.createTabSet);
+  const setRenamingTabSet = useOtherBenchStore((s) => s.setRenamingTabSet);
   const [codeAppsOnly] = useCodeAppsOnly();
   const popoutAppId = useAppPopout();
   const hoveredTabOwner = useHoveredTabOwner();
@@ -242,7 +247,7 @@ export function ChatList({ footer, wrapFooter = false }: { footer?: ReactNode; w
     <nav ref={navRef} aria-label="Chats" data-chat-list="" tabIndex={-1} className="flex h-full w-full flex-col border-r border-[var(--border)] bg-[var(--bg-raised)]">
       <div className="border-b border-[var(--border)] p-2">
         <ModeSwitch />
-        {!codeMode && draggingChatId !== null && sidebar.pinned.length === 0 && !searching ? (
+        {!codeMode && !inSet && draggingChatId !== null && sidebar.pinned.length === 0 && !searching ? (
           <PinDropZone
             active={pinZoneActive}
             onActiveChange={setPinZoneActive}
@@ -268,6 +273,16 @@ export function ChatList({ footer, wrapFooter = false }: { footer?: ReactNode; w
       <div className="relative flex-1 overflow-y-auto px-1.5 py-1" data-testid="chat-list-scroll">
         {overviewOpen ? (
           <OverviewJumpList />
+        ) : inSet && !searching ? (
+          // A search shows the usual matches from both modes instead.
+          <>
+            <SetsList activity={activity} now={now} needsYouIds={queuedIds} />
+            {error && (
+              <p role="alert" className="px-2 py-2 text-xs text-[var(--danger)]">
+                {error}
+              </p>
+            )}
+          </>
         ) : (
           <>
           {codeMode && <AllAppsEntry active={activeChatId === ALL_APPS_TAB_ID} count={apps.length} onOpen={openAllApps} />}
@@ -338,7 +353,11 @@ export function ChatList({ footer, wrapFooter = false }: { footer?: ReactNode; w
       {/* An @container so the main button's words give way to a bare "+" in a narrow sidebar rather than wrap
           onto a second line; they stay in its accessible name. */}
       <div className={`@container flex items-stretch gap-1 border-t border-[var(--border)] p-2${wrapFooter ? ' flex-wrap' : ''}`}>
-        {codeMode ? (
+        {inSet ? (
+          <button type="button" onClick={() => setRenamingTabSet(createTabSet())} title="New set" className="btn btn-primary flex-1 whitespace-nowrap px-2 py-1.5">
+            + <span className="@max-[14.125rem]:sr-only">New set</span>
+          </button>
+        ) : codeMode ? (
           // In Code mode a new chat starts from its app's "+ New chat" row, so the main button makes an app. Folders are
           // made on the All apps page.
           <button type="button" onClick={() => openAppPage({ mode: 'create' })} title="New app" className="btn btn-primary flex-1 whitespace-nowrap px-2 py-1.5">

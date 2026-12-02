@@ -2,10 +2,10 @@ import { create } from 'zustand';
 import { chatsWorkingElsewhere } from './peerActivity.js';
 import type { Project } from '@otherbench/core/ports/store.js';
 import type { ReplyNote } from '@otherbench/core/types/notes.js';
-import { CLIENT_ID } from '../lib/clientId.js';
+import { CLIENT_ID, makeClientId } from '../lib/clientId.js';
 import { ALL_APPS_TAB_ID } from './allAppsTab.js';
 import { appTabId } from './appTab.js';
-import { loadMode, saveMode, type Mode } from './mode.js';
+import { isModePlace, loadMode, saveMode, type Place } from './mode.js';
 import { openIn, showWindow } from '../desktop/bridge.js';
 import { loadUndocked, windowForMode, windowRole, type DockView, type OpenRequest, type WindowRole } from '../desktop/windows.js';
 import {
@@ -14,6 +14,8 @@ import {
   forgetApp,
   forgetChat,
   forgetProject,
+  DEFAULT_PANE_STATE,
+  forgetPaneState,
   loadPaneState,
   moveTab as movePaneTab,
   openTab as openPaneTab,
@@ -25,13 +27,15 @@ import {
   showChat,
   toggleMaximised as togglePaneMaximised,
   togglePanePin as togglePanePinIn,
+  type PaneState,
 } from './panes.js';
 import { announceAccountEvent, reloadOnAccountEvent } from './claudeAccounts.js';
 import { pendingHandovers } from './handover.js';
 import { toast } from '../lib/toasts.js';
 import { prunePool } from './messagePool.js';
 import { applyEventToMessage, applyHelloBuffer, emptyExtras, replayEvents } from './reducer.js';
-import { forgetInBoth, inMode, inPanesOf, modeOfTab, movedModes, otherMode, paneStateKey, refiled, synced, toastIfNoRoom, withPanes } from './storePanes.js';
+import { loadLastTabSet, loadTabSets, nextSetName, saveLastTabSet, saveTabSets, setOfPlace, setPlace } from './tabSets.js';
+import { awayEntries, forgetEverywhere, inMode, movedModes, paneStateKey, placeFor, refiled, synced, toastIfNoRoom, withPanes, type AwayPanes } from './storePanes.js';
 import {
   DECK_VIEWS_STORAGE_KEY,
   loadCodePanelTab,
@@ -135,7 +139,7 @@ function failedToShow(target: WindowRole, err: unknown): void {
  * changes nothing here. The Overview window holds no mode, so everything it opens goes elsewhere.
  * Something handed over from another window is always opened here (`openHandedOver`).
  */
-export function sentElsewhere(mode: Mode, request: OpenRequest): boolean {
+export function sentElsewhere(mode: Place, request: OpenRequest): boolean {
   if (handedOver) return false;
   const target = windowForMode(mode, useOtherBenchStore.getState().undocked, WINDOW_ROLE);
   if (target === WINDOW_ROLE) return false;
@@ -147,16 +151,36 @@ export function sentElsewhere(mode: Mode, request: OpenRequest): boolean {
 }
 
 /** Brings forward the window holding `mode` when that isn't this one, and says so. */
-function shownElsewhere(mode: Mode, undocked: readonly DockView[]): boolean {
+function shownElsewhere(mode: Place, undocked: readonly DockView[]): boolean {
   const target = windowForMode(mode, undocked, WINDOW_ROLE);
   if (target === WINDOW_ROLE) return false;
   showWindow(target).catch((err: unknown) => failedToShow(target, err));
   return true;
 }
 
-const initialMode: Mode = WINDOW_ROLE === 'code' ? 'code' : holdsBoth(initialUndocked) ? loadMode() : 'chat';
+/** In a tab set whatever shows is one of its tabs, so `chatId` is made one; a mode's pane may hold a chat that isn't a tab. */
+function asMember(place: Place, panes: PaneState, chatId: string | null): PaneState {
+  if (isModePlace(place) || chatId === null || panes.tabs.includes(chatId) || !panes.panes.includes(chatId)) return panes;
+  return { ...panes, tabs: [...panes.tabs, chatId] };
+}
+
+const initialTabSets = loadTabSets();
+
+/** The place this window starts in: the one remembered, unless it is a set that has gone. */
+function startingPlace(): Place {
+  if (WINDOW_ROLE === 'code') return 'code';
+  if (!holdsBoth(initialUndocked)) return 'chat';
+  const place = loadMode();
+  return isModePlace(place) || initialTabSets.some((t) => setPlace(t.id) === place) ? place : 'chat';
+}
+
+const initialMode = startingPlace();
 const initialPanes = loadPaneState(paneStateKey(initialMode));
-const initialOtherPanes = loadPaneState(paneStateKey(otherMode(initialMode)));
+const initialAwayPanes: AwayPanes = Object.fromEntries(
+  (['chat', 'code', ...initialTabSets.map((t) => setPlace(t.id))] satisfies Place[])
+    .filter((place) => place !== initialMode)
+    .map((place) => [place, loadPaneState(paneStateKey(place))])
+);
 
 /** How many things need you across apps, for the badge: 0 until the Overview is first fetched. */
 export const selectOverviewTotal = (s: OtherBenchState): number => s.overview?.total ?? 0;
@@ -273,17 +297,19 @@ export const useOtherBenchStore = create<OtherBenchState>()((set, get) => ({
   activeChatId: initialPanes.panes[initialPanes.focusedPane] ?? null,
   paneState: initialPanes,
   openTab: (chatId) => {
-    if (sentElsewhere(modeOfTab(chatId, get().chats) ?? get().mode, { kind: 'tab', chatId })) return;
+    // Handed over from another window it isn't the user adding to the set showing in this one.
+    const adding = !handedOver;
+    if (sentElsewhere(placeFor(get(), chatId, adding), { kind: 'tab', chatId })) return;
     set((state) => {
-      const view = inMode(state, modeOfTab(chatId, state.chats) ?? state.mode);
+      const view = inMode(state, placeFor(state, chatId, adding));
       return { ...view, overviewOpen: false, ...withPanes(openPaneTab(synced(view), chatId)) };
     });
     toastIfNoRoom(get().paneState, chatId);
   },
   showAsTab: (chatId) => {
-    if (sentElsewhere(modeOfTab(chatId, get().chats) ?? get().mode, { kind: 'tab', chatId })) return;
+    if (sentElsewhere(placeFor(get(), chatId, true), { kind: 'tab', chatId })) return;
     set((state) => {
-      const view = inMode(state, modeOfTab(chatId, state.chats) ?? state.mode);
+      const view = inMode(state, placeFor(state, chatId, true));
       return { ...view, overviewOpen: false, ...withPanes(showAsPaneTab(synced(view), chatId)) };
     });
     toastIfNoRoom(get().paneState, chatId);
@@ -295,12 +321,12 @@ export const useOtherBenchStore = create<OtherBenchState>()((set, get) => ({
   focusPane: (index) => set((state) => withPanes(focusPaneIn(synced(state), index))),
   togglePanePin: (index) => set((state) => ({ paneState: togglePanePinIn(synced(state), index) })),
   placeChat: (index, chatId) => {
-    if (sentElsewhere(modeOfTab(chatId, get().chats) ?? get().mode, { kind: 'chat', chatId })) return;
+    if (sentElsewhere(placeFor(get(), chatId, true), { kind: 'chat', chatId })) return;
     set((state) => {
-      const view = inMode(state, modeOfTab(chatId, state.chats) ?? state.mode);
+      const view = inMode(state, placeFor(state, chatId, true));
       // Another mode's panes aren't the ones the user pointed at.
       const panes = view.mode === state.mode ? placeInPane(synced(view), index, chatId) : showChat(synced(view), chatId);
-      return { ...view, overviewOpen: false, ...withPanes(panes) };
+      return { ...view, overviewOpen: false, ...withPanes(asMember(view.mode, panes, chatId)) };
     });
   },
   setSplitSizes: (key, sizes) => set((state) => ({ paneState: setPaneSplitSizes(state.paneState, key, sizes) })),
@@ -323,7 +349,7 @@ export const useOtherBenchStore = create<OtherBenchState>()((set, get) => ({
       const { [chatId]: wikiView, ...wikiViews } = state.wikiViews;
       return {
         chats: state.chats.filter((c) => c.id !== chatId),
-        ...forgetInBoth(state, (p) => forgetChat(p, chatId)),
+        ...forgetEverywhere(state, (p) => forgetChat(p, chatId)),
         ...(view ? { issueViews } : {}),
         ...(deckView ? { deckViews } : {}),
         ...(wikiView ? { wikiViews } : {}),
@@ -331,10 +357,10 @@ export const useOtherBenchStore = create<OtherBenchState>()((set, get) => ({
     }),
   // Fills the focused pane (or, with that pinned, the next free one), or focuses the pane already showing the chat, in the chat's own mode.
   setActiveChatId: (chatId) => {
-    if (chatId !== null && sentElsewhere(modeOfTab(chatId, get().chats) ?? get().mode, { kind: 'chat', chatId })) return;
+    if (chatId !== null && sentElsewhere(placeFor(get(), chatId, false), { kind: 'chat', chatId })) return;
     set((state) => {
-      const view = inMode(state, modeOfTab(chatId, state.chats) ?? state.mode);
-      return { ...view, overviewOpen: false, ...withPanes(showChat(synced(view), chatId)) };
+      const view = inMode(state, placeFor(state, chatId, false));
+      return { ...view, overviewOpen: false, ...withPanes(asMember(view.mode, showChat(synced(view), chatId), chatId)) };
     });
     toastIfNoRoom(get().paneState, chatId);
   },
@@ -407,7 +433,7 @@ export const useOtherBenchStore = create<OtherBenchState>()((set, get) => ({
           return { chats, ...refiled(state, movedModes(state.chats[idx], event.chat)) };
         }
         case 'chat-deleted':
-          return { chats: state.chats.filter((c) => c.id !== event.chatId), ...forgetInBoth(state, (p) => forgetChat(p, event.chatId)) };
+          return { chats: state.chats.filter((c) => c.id !== event.chatId), ...forgetEverywhere(state, (p) => forgetChat(p, event.chatId)) };
         case 'approval-requested': {
           const { chatId, messageId, requestId, toolName, kind, at } = event;
           const summary = { chatId, messageId, requestId, toolName, ...(kind ? { kind } : {}), ...(at !== undefined ? { at } : {}) };
@@ -497,7 +523,7 @@ export const useOtherBenchStore = create<OtherBenchState>()((set, get) => ({
       // A project deleted elsewhere (another tab or machine) arrives as a list without it: its page closes too.
       const kept = new Set(projects.map((p) => p.id));
       const gone = state.projects.filter((p) => !kept.has(p.id));
-      return { projects, projectsLoaded: true, ...forgetInBoth(state, (panes) => gone.reduce((next, p) => forgetProject(next, p.id), panes)) };
+      return { projects, projectsLoaded: true, ...forgetEverywhere(state, (panes) => gone.reduce((next, p) => forgetProject(next, p.id), panes)) };
     }),
   upsertProject: (project) =>
     set((state) => {
@@ -512,7 +538,7 @@ export const useOtherBenchStore = create<OtherBenchState>()((set, get) => ({
       // Its sub-projects become top level, as on the server.
       projects: state.projects.filter((p) => p.id !== id).map((p) => (p.parentId === id ? { ...p, parentId: null } : p)),
       chats: state.chats.map((c) => (c.projectId === id ? { ...c, projectId: null } : c)),
-      ...forgetInBoth(state, (panes) => forgetProject(panes, id)),
+      ...forgetEverywhere(state, (panes) => forgetProject(panes, id)),
     })),
 
   apps: [],
@@ -522,7 +548,7 @@ export const useOtherBenchStore = create<OtherBenchState>()((set, get) => ({
       // An app deleted elsewhere (another tab or machine) arrives as a list without it: its home closes too.
       const kept = new Set(apps.map((a) => a.id));
       const gone = state.apps.filter((a) => !kept.has(a.id));
-      return { apps, appsLoaded: true, ...inPanesOf(state, 'code', (panes) => gone.reduce((next, a) => forgetApp(next, a.id), panes)) };
+      return { apps, appsLoaded: true, ...forgetEverywhere(state, (panes) => gone.reduce((next, a) => forgetApp(next, a.id), panes)) };
     }),
   upsertApp: (app) =>
     set((state) => {
@@ -539,7 +565,7 @@ export const useOtherBenchStore = create<OtherBenchState>()((set, get) => ({
       return {
         apps: state.apps.filter((a) => a.id !== id),
         chats: state.chats.map((c) => (c.appId === id ? { ...c, appId: null } : c)),
-        ...inPanesOf(state, 'code', (panes) => moved.reduce((next, chatId) => forgetChat(next, chatId), forgetApp(panes, id))),
+        ...forgetEverywhere(state, (panes, place) => (place === 'code' ? moved : []).reduce((next, chatId) => forgetChat(next, chatId), forgetApp(panes, id))),
       };
     }),
   appFolders: [],
@@ -558,11 +584,103 @@ export const useOtherBenchStore = create<OtherBenchState>()((set, get) => ({
       apps: state.apps.map((a) => (a.folderId === id ? { ...a, folderId: null } : a)),
     })),
   mode: initialMode,
-  otherPaneState: initialOtherPanes,
+  awayPanes: initialAwayPanes,
   setMode: (mode) => {
     if (shownElsewhere(mode, get().undocked)) return;
     set((state) => ({ ...inMode(state, mode), overviewOpen: false }));
   },
+  tabSets: initialTabSets,
+  openTabSets: () => {
+    const { tabSets, mode, setMode, createTabSet } = get();
+    const last = loadLastTabSet();
+    const set = tabSets.find((t) => setPlace(t.id) === mode) ?? tabSets.find((t) => t.id === last) ?? tabSets[0];
+    if (set) setMode(setPlace(set.id));
+    // Sets live in the main window: from another, this only brings it forward.
+    else if (WINDOW_ROLE !== 'main') shownElsewhere('chat', get().undocked);
+    else createTabSet();
+  },
+  createTabSet: (name, panes = DEFAULT_PANE_STATE) => {
+    const id = makeClientId();
+    set((state) => ({ tabSets: [...state.tabSets, { id, name: name ?? nextSetName(state.tabSets) }], awayPanes: { ...state.awayPanes, [setPlace(id)]: panes } }));
+    get().setMode(setPlace(id));
+    return id;
+  },
+  addToTabSet: (id, chatId) => {
+    const { tabSets } = get();
+    const to = id === null ? { id: makeClientId(), name: nextSetName(tabSets) } : tabSets.find((t) => t.id === id);
+    if (!to) return null;
+    const place = setPlace(to.id);
+    const add = (panes: PaneState): PaneState => {
+      if (panes.tabs.includes(chatId)) return panes;
+      const next = { ...panes, tabs: [...panes.tabs, chatId] };
+      // A set with nothing on show opens on it.
+      return panes.panes.every((p) => p === null) ? showChat(next, chatId) : next;
+    };
+    set((state) => ({
+      ...(id === null ? { tabSets: [...state.tabSets, to] } : {}),
+      ...(state.mode === place ? withPanes(add(synced(state))) : { awayPanes: { ...state.awayPanes, [place]: add(state.awayPanes[place] ?? DEFAULT_PANE_STATE) } }),
+    }));
+    return to;
+  },
+  saveTabsAsSet: () => {
+    const panes = synced(get());
+    // A pane may show a chat that isn't a tab; in a set it has to be one.
+    const shown = panes.panes.filter((id): id is string => id !== null);
+    const id = get().createTabSet(undefined, { ...panes, tabs: [...new Set([...panes.tabs, ...shown])] });
+    set({ renamingTabSet: id });
+  },
+  renamingTabSet: null,
+  setRenamingTabSet: (id) => set({ renamingTabSet: id }),
+  renameTabSet: (id, name) => set((state) => ({ tabSets: state.tabSets.map((t) => (t.id === id ? { ...t, name } : t)) })),
+  duplicateTabSet: (id) =>
+    set((state) => {
+      const at = state.tabSets.findIndex((t) => t.id === id);
+      const from = state.tabSets[at];
+      if (!from) return {};
+      const copy = { id: makeClientId(), name: `${from.name} copy` };
+      const panes = setPlace(id) === state.mode ? synced(state) : (state.awayPanes[setPlace(id)] ?? DEFAULT_PANE_STATE);
+      return { tabSets: state.tabSets.toSpliced(at + 1, 0, copy), awayPanes: { ...state.awayPanes, [setPlace(copy.id)]: panes } };
+    }),
+  moveTabSet: (id, by) =>
+    set((state) => {
+      const at = state.tabSets.findIndex((t) => t.id === id);
+      const moved = state.tabSets[at];
+      if (!moved || at + by < 0 || at + by >= state.tabSets.length) return {};
+      return { tabSets: state.tabSets.toSpliced(at, 1).toSpliced(at + by, 0, moved) };
+    }),
+  deleteTabSet: (id) => {
+    const place = setPlace(id);
+    const { tabSets, mode, awayPanes } = get();
+    const at = tabSets.findIndex((t) => t.id === id);
+    const gone = tabSets[at];
+    if (!gone) return () => {};
+    const wasShowing = mode === place;
+    const panes = wasShowing ? synced(get()) : (awayPanes[place] ?? DEFAULT_PANE_STATE);
+    const rest = tabSets.toSpliced(at, 1);
+    const next = rest[at] ?? rest.at(-1);
+    set((state) => {
+      const view = wasShowing ? inMode(state, next ? setPlace(next.id) : 'chat') : state;
+      const { [place]: _dropped, ...away } = view.awayPanes;
+      return { mode: view.mode, paneState: view.paneState, activeChatId: view.activeChatId, awayPanes: away, tabSets: rest };
+    });
+    return () => {
+      if (get().tabSets.some((t) => t.id === id)) return;
+      set((state) => ({ tabSets: state.tabSets.toSpliced(at, 0, gone), awayPanes: { ...state.awayPanes, [place]: panes } }));
+      if (wasShowing) get().setMode(place);
+    };
+  },
+  putTabsBack: (id, closed, before) =>
+    set((state) => {
+      const place = setPlace(id);
+      const back = (panes: PaneState): PaneState => {
+        const had = new Set([...panes.tabs, ...closed]);
+        const tabs = [...before.filter((t) => had.has(t)), ...panes.tabs.filter((t) => !before.includes(t))];
+        return { ...panes, tabs };
+      };
+      if (state.mode === place) return withPanes(back(synced(state)));
+      const away = state.awayPanes[place];
+      return away ? { awayPanes: { ...state.awayPanes, [place]: back(away) } } : {};
+    }),
   overview: null,
   setOverview: (overview) => set({ overview }),
   // Only the main window's choice is remembered; an undocked Overview isn't open in any other.
@@ -582,7 +700,7 @@ export const useOtherBenchStore = create<OtherBenchState>()((set, get) => ({
       // Code left: the main window goes back to Chat mode, Code's pane state put away as it was (already saved).
       // Code came back: its pane state is read again, as the Code window left it.
       const modes = codeOut && state.mode === 'code' ? inMode(state, 'chat') : {};
-      const codeBack = !codeOut && state.undocked.includes('code') && state.mode === 'chat' ? { otherPaneState: loadPaneState(paneStateKey('code')) } : {};
+      const codeBack = !codeOut && state.undocked.includes('code') && state.mode !== 'code' ? { awayPanes: { ...state.awayPanes, code: loadPaneState(paneStateKey('code')) } } : {};
       return { undocked: views, ...modes, ...codeBack, ...(views.includes('overview') ? { overviewOpen: false } : {}) };
     }),
   openAppHome: (appId) => {
@@ -958,8 +1076,22 @@ useOtherBenchStore.subscribe((state, previous) => {
   const switched = state.mode !== previous.mode;
   const both = holdsBoth(state.undocked);
   if (WINDOW_ROLE !== 'overview' && (switched || state.paneState !== previous.paneState)) savePaneState(state.paneState, paneStateKey(state.mode));
-  if (both && (switched || state.otherPaneState !== previous.otherPaneState)) savePaneState(state.otherPaneState, paneStateKey(otherMode(state.mode)));
+  if (state.awayPanes !== previous.awayPanes) {
+    for (const [place, panes] of awayEntries(state.awayPanes)) {
+      // A tab set is only ever in the main window, whichever window holds Code.
+      const saved = isModePlace(place) ? both : WINDOW_ROLE === 'main';
+      if (saved && panes !== previous.awayPanes[place]) savePaneState(panes, paneStateKey(place));
+    }
+  }
   if (both && switched) saveMode(state.mode);
+  if (WINDOW_ROLE === 'main') {
+    if (state.tabSets !== previous.tabSets) {
+      saveTabSets(state.tabSets);
+      for (const t of previous.tabSets) if (!state.tabSets.some((k) => k.id === t.id)) forgetPaneState(paneStateKey(setPlace(t.id)));
+    }
+    const showing = setOfPlace(state.mode);
+    if (switched && showing !== null) saveLastTabSet(showing);
+  }
   if (WINDOW_ROLE === 'main' && state.overviewOpen !== previous.overviewOpen) saveOverviewOpen(state.overviewOpen);
   if (state.codePanelTab !== previous.codePanelTab) saveCodePanelTab(state.codePanelTab);
   if (state.issueViews !== previous.issueViews) saveIssueViews(state.issueViews);
@@ -969,6 +1101,6 @@ useOtherBenchStore.subscribe((state, previous) => {
   if (state.sentNotes !== previous.sentNotes) saveSentNotes(state.sentNotes);
   // A chat switch or pane change (never a stream chunk): the message pool forgets chats nobody is looking at. Last,
   // since it sets the store again.
-  const panesChanged = state.paneState.panes !== previous.paneState.panes || state.otherPaneState.panes !== previous.otherPaneState.panes;
+  const panesChanged = state.paneState.panes !== previous.paneState.panes || state.awayPanes !== previous.awayPanes;
   if (state.activeChatId !== previous.activeChatId || panesChanged) state.pruneMessages();
 });

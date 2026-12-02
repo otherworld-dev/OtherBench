@@ -31,7 +31,7 @@ function chat(id: string, title: string, over: Partial<Chat> = {}): Chat {
   };
 }
 
-const label = (i: QuickFindItem): string => (i.kind === 'app' ? `app:${i.app.id}` : i.chat.id);
+const label = (i: QuickFindItem): string => (i.kind === 'app' ? `app:${i.app.id}` : i.kind === 'set' ? `set:${i.set.id}` : i.chat.id);
 const apps = [app('A', 'Markaloud'), app('B', 'Budget')];
 
 describe('quickFindResults (spec 2026-12-01-code-nav-design)', () => {
@@ -63,5 +63,14 @@ describe('quickFindResults (spec 2026-12-01-code-nav-design)', () => {
     const chats = [chat('c', 'Fix the Stripe webhook retries')];
     expect(quickFindResults(chats, apps, 'RETRIES stripe', new Set()).map(label)).toEqual(['c']);
     expect(quickFindResults(chats, apps, 'stripe portal', new Set())).toEqual([]);
+  });
+});
+
+describe('quickFindResults in Sets (spec 2026-12-02-tab-sets-design)', () => {
+  it('finds Chat-mode chats too, and the sets by name first', () => {
+    const chats = [chat('code', 'Budget fix', { updatedAt: 1 }), chat('plain', 'Budget plan', { appId: null, updatedAt: 2 })];
+    const sets = [{ id: 's1', name: 'Budget week' }, { id: 's2', name: 'Other' }];
+    expect(quickFindResults(chats, apps, 'budget', new Set(), sets).map(label)).toEqual(['set:s1', 'app:B', 'plain', 'code']);
+    expect(quickFindResults(chats, apps, '', new Set(), sets).map(label)).toEqual(['plain', 'code']);
   });
 });

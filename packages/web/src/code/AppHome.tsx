@@ -13,6 +13,7 @@ import { useFeatures } from '../state/features.js';
 import { useNow } from '../lib/useNow.js';
 import { chatStatus, isNeedsYou, useChatActivity } from '../state/chatStatus.js';
 import { openChatFromClick } from '../state/openChatFromClick.js';
+import { showNewChat } from '../state/showNewChat.js';
 import { useOtherBenchStore } from '../state/store.js';
 import { IssuesTab } from './IssuesTab.js';
 import { hasAppNotesContent } from '@otherbench/core/domain/app-notes.js';
@@ -200,7 +201,7 @@ function NewChat({ app }: { app: App }): JSX.Element {
     try {
       const chat = await api.chats.create({ appId: app.id });
       upsertChat(chat);
-      setActiveChatId(chat.id);
+      showNewChat(chat.id);
     } catch (err) {
       console.error(`[otherbench-web] failed to create a chat in app ${app.id}:`, err);
       setError(err instanceof ApiError ? err.message : "Couldn't create the chat. Please try again.");

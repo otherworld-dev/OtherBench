@@ -1,12 +1,12 @@
 import type { IssueState } from '../state/store.js';
-import type { Mode } from '../state/mode.js';
+import type { Place } from '../state/mode.js';
 
 /**
  * Undocked windows (desktop only): Code mode and the Overview can each have a
  * window of their own (desktop/src-tauri/src/docks.rs), so chat and code can
  * sit on separate screens. Each window knows which it is (its role) and which
  * views are undocked, and so which window holds each mode: Code mode is in the
- * Code window while it is undocked, and everything else is in the main one.
+ * Code window while it is undocked, and everything else (tab sets too) is in the main one.
  * Opening something that lives in another window hands it over (`OpenRequest`).
  */
 
@@ -71,7 +71,7 @@ export function saveUndocked(views: readonly DockView[]): void {
  * The window holding `mode`: Code mode's own window while it is undocked (and
  * always from inside it, before the shell's word arrives), else the main one.
  */
-export function windowForMode(mode: Mode, undocked: readonly DockView[], role: WindowRole): 'main' | 'code' {
+export function windowForMode(mode: Place, undocked: readonly DockView[], role: WindowRole): 'main' | 'code' {
   return mode === 'code' && (role === 'code' || undocked.includes('code')) ? 'code' : 'main';
 }
 

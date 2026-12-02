@@ -2476,7 +2476,7 @@ describe('ChatList Overview switch', () => {
     });
     render(<ChatList />);
     const sw = screen.getByTestId('mode-switch');
-    expect(within(sw).getAllByRole('button').map((b) => b.textContent?.replace(/\d+$/, ''))).toEqual(['Chat', 'Code', 'Overview']);
+    expect(within(sw).getAllByRole('button').map((b) => b.textContent?.replace(/\d+$/, ''))).toEqual(['Chat', 'Code', 'Sets', 'Overview']);
     expect(within(sw).getByTestId('overview-count')).toHaveTextContent('4');
     expect(within(sw).getByRole('button', { name: /^Chat/ })).toHaveAttribute('aria-pressed', 'true');
     await userEvent.setup().click(within(sw).getByRole('button', { name: /^Overview/ }));
@@ -2694,7 +2694,7 @@ describe("ChatList draws a tab's chat menu (state/tabMenu.ts)", () => {
     expect(screen.queryByTestId('chat-row-ca')).toBeNull();
     act(() => requestTabMenu('ca', { x: 30, y: 20 }));
     const items = labels();
-    expect(items.slice(0, 3)).toEqual(['Close tab', 'Close other tabs', 'Rename']);
+    expect(items.slice(0, 5)).toEqual(['Close tab', 'Close other tabs', 'Save these tabs as a set', expect.stringMatching(/^Add to set…/), 'Rename']);
     expect(items).toEqual(expect.arrayContaining(['Pin', 'Archive', 'Delete…']));
     expect(items).not.toContain('Go to tab');
     expect(items).not.toContain('Move up');

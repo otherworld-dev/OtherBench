@@ -46,7 +46,7 @@ export type PoolState = Pick<
   | 'appRunningTurns'
   | 'appPendingApprovals'
   | 'paneState'
-  | 'otherPaneState'
+  | 'awayPanes'
   | 'activeChatId'
   | 'viewedChats'
 >;
@@ -63,7 +63,7 @@ function shownChats(state: PoolState): string[] {
 }
 
 /**
- * The chats whose messages are never forgotten: in a pane of either mode (pinned or not) or followed by a thread,
+ * The chats whose messages are never forgotten: in a pane showing or of either mode (pinned or not; a put-away tab set's chats load again on return) or followed by a thread,
  * replying, with a card open (a reply's or a background helper's), or with messages queued for their replies.
  * Whether a chat is replying or has a card open is taken from the app-wide events, not from its loaded messages:
  * a chat no thread follows has no stream, so its messages stay as they were when it was left, a reply still marked
@@ -71,7 +71,7 @@ function shownChats(state: PoolState): string[] {
  */
 export function chatsInUse(state: PoolState, followedIds: ReadonlySet<string>): Set<string> {
   const ids = new Set(followedIds);
-  for (const id of [state.activeChatId, ...state.paneState.panes, ...state.otherPaneState.panes]) {
+  for (const id of [state.activeChatId, ...state.paneState.panes, ...(state.awayPanes.chat?.panes ?? []), ...(state.awayPanes.code?.panes ?? [])]) {
     const chatId = chatOfPane(id);
     if (chatId !== null) ids.add(chatId);
   }

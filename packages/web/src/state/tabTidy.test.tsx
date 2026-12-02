@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { Chat } from '@otherbench/core/ports/store.js';
 import type { ChatHead } from '@otherbench/core/types/overview.js';
 import { TabBar } from '../panes/TabBar.js';
+import type { Place } from './mode.js';
 import { DEFAULT_PANE_STATE, type PaneState } from './panes.js';
 import { useOtherBenchStore } from './store.js';
 import { doneAt, resetTabTidyForTests, setTabTidy, startOfDay, tabsToTidy, TAB_TIDY_STORAGE_KEY } from './tabTidy.js';
@@ -65,7 +66,7 @@ describe('TabBar with tab tidy', () => {
   });
   afterEach(cleanup);
 
-  function setup(mode: 'code' | 'chat', chats: Chat[], tabs: string[]): void {
+  function setup(mode: Place, chats: Chat[], tabs: string[]): void {
     useOtherBenchStore.setState({ mode, chats, paneState: panes(tabs), activeChatId: tabs.at(-1)!, appsLoaded: true });
     render(<TabBar narrow={false} />);
   }
@@ -77,6 +78,12 @@ describe('TabBar with tab tidy', () => {
     expect(useOtherBenchStore.getState().paneState.tabs).toEqual(['today', 'open']);
     expect(screen.getByTestId('tab-today').dataset.done).toBe('true');
     expect(screen.getByTestId('tab-open').dataset.done).toBeUndefined();
+  });
+
+  it('in a tab set fades a Done tab but never closes it', () => {
+    setup('set:s1', [chat('old', { head: head() }), chat('open')], ['old', 'open']);
+    expect(useOtherBenchStore.getState().paneState.tabs).toEqual(['old', 'open']);
+    expect(screen.getByTestId('tab-old').dataset.done).toBe('true');
   });
 
   it('leaves Chat mode alone', () => {

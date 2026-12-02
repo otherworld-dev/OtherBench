@@ -339,3 +339,12 @@ export function savePaneState(state: PaneState, key: string = PANE_STATE_STORAGE
     // storage blocked or full -- the layout still applies for this session.
   }
 }
+
+/** Drops the pane state saved under `key` (a deleted tab set's). */
+export function forgetPaneState(key: string): void {
+  try {
+    window.localStorage.removeItem(key);
+  } catch {
+    // storage blocked -- nothing was saved either.
+  }
+}

@@ -97,10 +97,11 @@ export function useTabTidy(): boolean {
   const chats = useOtherBenchStore((s) => s.chats);
   const closeTab = useOtherBenchStore((s) => s.closeTab);
   const now = useNow(60_000);
+  // A tab set's Done tabs fade but stay: the set is what the user chose to keep.
   const on = enabled && mode === 'code';
   useEffect(() => {
     if (!on) return;
     for (const id of tabsToTidy(paneState, chats, now)) closeTab(id);
   }, [on, paneState, chats, now, closeTab]);
-  return on;
+  return enabled && mode !== 'chat';
 }

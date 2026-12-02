@@ -9,6 +9,10 @@ import { endTabRename, requestTabMenu, useTabRename } from '../state/tabMenu.js'
 import { StatusWord } from '../components/StatusWord.js';
 import { tabShellClass, tabTintStyle } from '../components/tabStyles.js';
 import { useNow } from '../lib/useNow.js';
+import { openQuickFind } from '../code/quickFindOpen.js';
+import { closeTabs } from '../state/closeTabs.js';
+import { isModePlace } from '../state/mode.js';
+import { tabTitle } from '../state/openTabs.js';
 import { chatStatus, useChatActivity } from '../state/chatStatus.js';
 import { doneAt, useTabTidy } from '../state/tabTidy.js';
 import { isAllAppsTab } from '../state/allAppsTab.js';
@@ -16,7 +20,7 @@ import { parseAppTab } from '../state/appTab.js';
 import { openChatFromClick } from '../state/openChatFromClick.js';
 import { LAYOUTS, type Layout } from '../state/panes.js';
 import { isChatTab, parseProjectTab } from '../state/projectTab.js';
-import { useOtherBenchStore } from '../state/store.js';
+import { useOtherBenchStore, WINDOW_ROLE } from '../state/store.js';
 import { setHoveredTabOwner } from '../state/tabHover.js';
 import { tabKind, tabOwner, tabTint, type TabKind } from '../state/tabTint.js';
 import { CHAT_DRAG_MIME, isContextMenuKey } from './sidebar/ChatRow.js';
@@ -85,7 +89,8 @@ export function TabBar({ narrow }: { narrow: boolean }): JSX.Element | null {
   const tidy = useTabTidy();
   const setActiveChatId = useOtherBenchStore((s) => s.setActiveChatId);
   const openTab = useOtherBenchStore((s) => s.openTab);
-  const closeTab = useOtherBenchStore((s) => s.closeTab);
+  const mode = useOtherBenchStore((s) => s.mode);
+  const saveTabsAsSet = useOtherBenchStore((s) => s.saveTabsAsSet);
   const moveTab = useOtherBenchStore((s) => s.moveTab);
   const setLayout = useOtherBenchStore((s) => s.setLayout);
   const [dropBefore, setDropBefore] = useState<string | null | undefined>(undefined);
@@ -108,27 +113,22 @@ export function TabBar({ narrow }: { narrow: boolean }): JSX.Element | null {
   const upsertChat = useOtherBenchStore((s) => s.upsertChat);
   const currentLayout = LAYOUTS.find((l) => l.id === paneState.layout) ?? LAYOUTS[0]!;
 
+  const inSet = !isModePlace(mode);
   const tabs = useMemo(
     () =>
       paneState.tabs.flatMap((id) => {
-        const view = parseViewTab(id);
-        if (view) return [{ id, title: itemName(view.item) }];
-        // Once the project list has arrived, a project that isn't in it is really gone: keep its tab, closable.
-        const projectId = parseProjectTab(id);
-        if (projectId !== null) return [{ id, title: projectDisplayNameById(projects, projectId) ?? (projectsLoaded ? 'Missing project' : 'Loading…') }];
-        // An app's home (spec 2026-10-20-code-tab-design), named like a project's.
-        const appId = parseAppTab(id);
-        if (appId !== null) return [{ id, title: apps.find((a) => a.id === appId)?.name ?? (appsLoaded ? 'Missing app' : 'Loading…') }];
-        if (isAllAppsTab(id)) return [{ id, title: 'All apps' }];
-        const chat = chats.find((c) => c.id === id);
-        return chat ? [{ id: chat.id, title: chat.title }] : [];
+        const title = tabTitle(id, { chats, projects, projectsLoaded, apps, appsLoaded });
+        if (title === null) return [];
+        // An archived chat stays in its set but waits out of sight, back if it is unarchived.
+        if (inSet && !paneState.panes.includes(id) && (chats.find((c) => c.id === id)?.archivedAt ?? null) !== null) return [];
+        return [{ id, title }];
       }),
-    [paneState.tabs, chats, projects, projectsLoaded, apps, appsLoaded]
+    [paneState.tabs, paneState.panes, inSet, chats, projects, projectsLoaded, apps, appsLoaded]
   );
   const multi = !narrow && paneState.panes.length > 1;
   const paneOf = (chatId: string): number => (paneState.focusedPane >= 0 && chatId === activeChatId ? paneState.focusedPane : paneState.panes.indexOf(chatId));
 
-  if (tabs.length === 0 && narrow) return null;
+  if (tabs.length === 0 && narrow && !inSet) return null;
 
   function select(id: string): void {
     setActiveChatId(id);
@@ -165,7 +165,7 @@ export function TabBar({ narrow }: { narrow: boolean }): JSX.Element | null {
       select(next.id);
     } else if (e.key === 'Delete') {
       e.preventDefault();
-      closeTab(tabs[index]!.id);
+      closeTabs([tabs[index]!.id]);
     }
   }
 
@@ -294,7 +294,9 @@ export function TabBar({ narrow }: { narrow: boolean }): JSX.Element | null {
                 type="button"
                 aria-label={`Close tab ${t.title}`}
                 title={
-                  parseProjectTab(t.id) !== null
+                  inSet
+                    ? 'Take out of this set'
+                    : parseProjectTab(t.id) !== null
                     ? 'Close tab (the project stays in the sidebar)'
                     : parseAppTab(t.id) !== null
                       ? 'Close tab (the app stays in the sidebar)'
@@ -302,7 +304,7 @@ export function TabBar({ narrow }: { narrow: boolean }): JSX.Element | null {
                         ? 'Close tab (All apps stays in the sidebar)'
                         : 'Close tab (the chat stays in the sidebar)'
                 }
-                onClick={() => closeTab(t.id)}
+                onClick={() => closeTabs([t.id])}
                 className="mr-1 shrink-0 rounded px-1 text-xs text-[var(--text-muted)] opacity-60 hover:bg-[var(--bg-sunken)] hover:opacity-100 focus-visible:opacity-100"
               >
                 ✕
@@ -315,13 +317,14 @@ export function TabBar({ narrow }: { narrow: boolean }): JSX.Element | null {
             label="Tab actions"
             position={{ x: tabMenu.x, y: tabMenu.y }}
             items={[
-              { id: 'close-tab', label: 'Close tab', onSelect: () => closeTab(tabMenu.id) },
+              { id: 'close-tab', label: 'Close tab', onSelect: () => closeTabs([tabMenu.id]) },
               {
                 id: 'close-others',
                 label: 'Close other tabs',
                 disabled: paneState.tabs.every((id) => id === tabMenu.id),
-                onSelect: () => paneState.tabs.filter((id) => id !== tabMenu.id).forEach(closeTab),
+                onSelect: () => closeTabs(paneState.tabs.filter((id) => id !== tabMenu.id)),
               },
+              ...(inSet || WINDOW_ROLE !== 'main' ? [] : [{ id: 'save-set', label: 'Save these tabs as a set', onSelect: saveTabsAsSet }]),
             ]}
             onClose={(reason) => {
               setTabMenu(null);
@@ -329,7 +332,14 @@ export function TabBar({ narrow }: { narrow: boolean }): JSX.Element | null {
             }}
           />
         )}
-        {tabs.length === 0 && <span className="px-2 pb-1 text-xs text-[var(--text-faint)]">Right-click a chat and choose Open in new tab, or drag one here.</span>}
+        {tabs.length === 0 && (
+          <span className="px-2 pb-1 text-xs text-[var(--text-faint)]">{inSet ? 'Press + to add a chat to this set.' : 'Right-click a chat and choose Open in new tab, or drag one here.'}</span>
+        )}
+        {inSet && (
+          <button type="button" aria-label="Add a chat to this set" title="Add a chat to this set (Ctrl+K)" onClick={openQuickFind} className="shrink-0 rounded px-2 py-1 text-sm text-[var(--text-muted)] hover:bg-[var(--bg-sunken)] hover:text-[var(--text)]">
+            +
+          </button>
+        )}
       </div>
       {!narrow && (
         <div className="mb-1 flex shrink-0 items-center">
