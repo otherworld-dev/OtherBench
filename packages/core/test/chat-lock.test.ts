@@ -43,7 +43,7 @@ describe('chat locks (chat-lock.ts)', () => {
   });
 
   it('says a guided chat (or one with an unknown lock) is only listed under its app, and a job or ordinary chat is not', () => {
-    expect([guidedLock('helper'), 'from-the-future', JOB_LOCK, null, undefined].map((locked) => listedOnly({ locked } as never))).toEqual([true, true, false, false, false]);
+    expect([guidedLock('helper'), 'from-the-future', JOB_LOCK, null, undefined].map((locked) => listedOnly({ locked }))).toEqual([true, true, false, false, false]);
     expect(listedOnly(null)).toBe(false);
   });
 
