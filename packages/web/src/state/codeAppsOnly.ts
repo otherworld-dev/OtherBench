@@ -41,6 +41,11 @@ export function setCodeAppsOnly(value: boolean): void {
   listeners.forEach((l) => l());
 }
 
+/** Whether Code mode's sidebar lists apps only, read once (outside a component). */
+export function codeAppsOnly(): boolean {
+  return getSnapshot();
+}
+
 /** Whether Code mode's sidebar lists apps only, plus its setter. */
 export function useCodeAppsOnly(): [boolean, (value: boolean) => void] {
   return [useSyncExternalStore(subscribe, getSnapshot), setCodeAppsOnly];

@@ -3,6 +3,7 @@ import { projectParentOf, type ProjectLookup } from '@otherbench/core/domain/pro
 import type { Profile } from '@otherbench/core/types/config.js';
 import { api, type CreateChatBody } from '../../state/api.js';
 import { NO_PROJECT_KEY, setGroupCollapsed } from '../../state/sidebarGroups.js';
+import { showNewChat } from '../../state/showNewChat.js';
 import { useOtherBenchStore } from '../../state/store.js';
 import { errorText } from './errorText.js';
 
@@ -19,7 +20,6 @@ export function useCreateChat({
   lookup: ProjectLookup;
   setError: Dispatch<SetStateAction<string | null>>;
 }): { creating: boolean; createChat: (into?: { projectId: string } | { appId: string }) => Promise<void> } {
-  const setActiveChatId = useOtherBenchStore((s) => s.setActiveChatId);
   const upsertChat = useOtherBenchStore((s) => s.upsertChat);
   const [creating, setCreating] = useState(false);
 
@@ -54,8 +54,7 @@ export function useCreateChat({
     try {
       const chat = await api.chats.create(body);
       upsertChat(chat);
-      // Shown in the pane, not made a tab: only what the user asks to be a tab becomes one.
-      setActiveChatId(chat.id);
+      showNewChat(chat.id);
       useOtherBenchStore.getState().focusComposer(chat.id);
     } catch (err) {
       console.error('[otherbench-web] failed to create chat:', err);
