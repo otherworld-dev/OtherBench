@@ -2711,6 +2711,24 @@ describe("ChatList draws a tab's chat menu (state/tabMenu.ts)", () => {
     expect(useOtherBenchStore.getState().paneState.tabs).toEqual([]);
   });
 
+  it('Archive closes the tab too, and the pane takes the next tab', async () => {
+    const user = setup();
+    mockedPatch.mockImplementation(async (id, body) => ({ ...useOtherBenchStore.getState().chats.find((c) => c.id === id)!, ...body }) as Chat);
+    act(() => requestTabMenu('ca', { x: 0, y: 0 }));
+    await user.click(screen.getByRole('menuitem', { name: 'Archive' }));
+    await waitFor(() => expect(useOtherBenchStore.getState().paneState).toMatchObject({ tabs: ['cb'], panes: ['cb'] }));
+    expect(useOtherBenchStore.getState().activeChatId).toBe('cb');
+  });
+
+  it('Archive leaves the tab open when it fails', async () => {
+    const user = setup();
+    mockedPatch.mockRejectedValue(new Error('no'));
+    act(() => requestTabMenu('ca', { x: 0, y: 0 }));
+    await user.click(screen.getByRole('menuitem', { name: 'Archive' }));
+    await screen.findByText(/Couldn't archive the chat/);
+    expect(useOtherBenchStore.getState().paneState.tabs).toEqual(['ca', 'cb']);
+  });
+
   it('Archive archives the chat; Delete… asks first', async () => {
     const user = setup();
     act(() => requestTabMenu('cb', { x: 0, y: 0 }));

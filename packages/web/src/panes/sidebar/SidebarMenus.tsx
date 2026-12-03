@@ -141,7 +141,7 @@ export function SidebarMenus({
               exportAs: (format) => void exportChat(menuChat, format),
               schedule: () => openSchedules({ kind: 'chat', chatId: menuChat.id }),
               setMemoryExcluded: (excluded) => void setMemoryExcluded(menuChat, excluded),
-              archive: () => void archiveChat(menuChat),
+              archive: () => void archiveChat(menuChat, fromTab),
               unarchive: () => void unarchiveChat(menuChat),
               requestDelete: () => setDeletingChatId(menuChat.id),
             },
