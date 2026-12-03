@@ -97,6 +97,17 @@ describe.each([
     expect(s.chats.get('g')!.pinned).toBe(true);
   });
 
+  it('keeps a guided chat listed under an app there, until the app goes', () => {
+    const s = store();
+    s.apps.create({ id: 'app1', name: 'App' });
+    s.apps.create({ id: 'app2', name: 'Other' });
+    chat(s, 'filed', { locked: guidedLock('helper'), appId: 'app1' });
+    for (const patch of [{ appId: 'app2' }, { projectId: 'proj' }, { workspace: { kind: 'machine', nodeId: s.nodes.self().id, root: 'E:\\x' } }]) expect(() => s.chats.update('filed', patch as never)).toThrow(ChatLockedError);
+    s.apps.delete('app1');
+    expect(s.apps.get('app1')).toBeNull();
+    expect(s.chats.get('filed')).toMatchObject({ appId: null, locked: 'guided:helper', workspace: null });
+  });
+
   it('refuses moving a job chat or changing its folder, and leaves an ordinary chat alone', () => {
     const s = store();
     for (const patch of [{ runsOn: 'laptop' }, { workspace: { kind: 'machine', nodeId: s.nodes.self().id, root: 'E:\\other' } }]) expect(() => s.chats.update('j', patch as never)).toThrow(ChatLockedError);
@@ -130,6 +141,29 @@ describe('a locked chat across machines', () => {
     expect(() => b.store.chats.update('g', { runsOn: 'laptop' })).toThrow(ChatLockedError);
     expect(() => b.store.chats.update('j', { runsOn: 'laptop' })).toThrow(ChatLockedError);
     expect(() => b.store.chats.update('g', { autoMode: true })).toThrow(ChatLockedError);
+  });
+
+  it('is listed under its app on the other machine too, where only the app going takes it out', () => {
+    const a = node('pc');
+    const b = node('laptop');
+    seedProfile(a.store);
+    a.store.apps.create({ id: 'app1', name: 'App' });
+    a.store.apps.create({ id: 'app2', name: 'Other' });
+    chat(a.store, 'g', { locked: guidedLock('helper'), appId: 'app1' });
+    const toB = { seq: 0 };
+    const toA = { seq: 0 };
+    pull(a, b, toB);
+    expect(b.store.chats.get('g')).toMatchObject({ appId: 'app1', workspace: null });
+    expect(b.store.guidedChats.get('g')).toBeNull();
+    const change = chatChange(a, 'g');
+    b.store.sync.apply([forged(change, { app_id: 'app2' })]);
+    expect(b.store.chats.get('g')!.appId).toBe('app1');
+    // Deleted on the laptop: the chat leaves it there, and on the PC once that syncs.
+    b.store.apps.delete('app1');
+    expect(b.store.chats.get('g')!.appId).toBeNull();
+    pull(b, a, toA);
+    expect(a.store.apps.get('app1')).toBeNull();
+    expect(a.store.chats.get('g')).toMatchObject({ appId: null, locked: 'guided:helper', runsOn: 'pc', workspace: null });
   });
 
   it("can't be cleared or changed by a sync, however new its stamps", () => {

@@ -1,4 +1,5 @@
 import { cutAtContextLine } from './context-lines.js';
+import { listedOnly } from './chat-lock.js';
 import type { Chat, Project, Store } from '../ports/store.js';
 import type { ToolSpec } from '../ports/tool-provider.js';
 import type { CanonMessage } from '../types/messages.js';
@@ -178,6 +179,8 @@ export class TurnPromptBuilder {
    * nothing, same as a chat with no project.
    */
   projectChain(chat: Chat | null): Project[] {
+    // A guided chat's app is only where it is listed.
+    if (listedOnly(chat)) return [];
     const projectId = chat?.projectId ?? this.linkedProjectId(chat);
     const project = projectId ? this.store.projects.get(projectId) : null;
     if (!project) return [];
@@ -245,7 +248,7 @@ export class TurnPromptBuilder {
    * user changes the notes, so a fact saved mid-chat reaches the next turn.
    */
   withAppNotes(profile: ResolvedProfile, chat: Chat | null): ResolvedProfile {
-    const app = chat?.appId ? this.store.apps.get(chat.appId) : null;
+    const app = chat?.appId && !listedOnly(chat) ? this.store.apps.get(chat.appId) : null;
     if (!app) return profile;
     const block = appNotesPrompt(app.name, this.store.appNotes.get(app.id)?.body ?? emptyAppNotesBody());
     return { ...profile, systemPrompt: profile.systemPrompt ? `${profile.systemPrompt}\n\n${block}` : block };

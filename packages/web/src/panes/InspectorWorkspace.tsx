@@ -182,6 +182,13 @@ export function WorkspaceSection({ chat, profile }: { chat: Chat; profile: Profi
   // An app chat's folder is the app's folder (spec 2026-10-20-code-tab-design, "Calls I made"): the server
   // refuses a folder PATCH on it, and changing the app's folder moves every chat in it. So it's shown read-only,
   // with no control to change, clear or pick one; the app's form is where it changes.
+  if (chat.guided) {
+    return (
+      <p data-testid="workspace-section" className="text-sm text-[var(--text-muted)]">
+        No folder. A guided chat never has one{chat.appId ? ', and the app is only where it is listed' : ''}.
+      </p>
+    );
+  }
   if (chat.appId) {
     const where =
       status?.status === 'unresolved'

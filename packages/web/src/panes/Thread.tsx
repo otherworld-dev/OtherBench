@@ -771,7 +771,7 @@ export function Thread({ chat }: { chat: Chat | null }): JSX.Element {
           <ConversationStrip chat={chat} viewer={{ open: viewer.open, onToggle: () => setViewerOpen(chat.id, !viewer.open) }} onGoTo={goTo} />
           {/* An app chat's git bar (spec 2026-10-20-code-tab-design, Goals 2 and 6), never a Chat mode chat's. It gets the chat's whole
               tree, every branch and variant this window holds (GET /chats/:id/messages sends all of it), not just the path shown. */}
-          {chat.appId !== null && <GitBar chat={chat} messages={chatMessages} />}
+          {chat.appId !== null && !chat.guided && <GitBar chat={chat} messages={chatMessages} />}
           <div className="relative min-h-0 flex-1">
             {findOpen && (
               <FindBar query={findQuery} current={findIndex} total={matches.length} onQueryChange={search} onStep={stepFind} onClose={closeFind} inputRef={findInputRef} />

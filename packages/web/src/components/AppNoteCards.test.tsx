@@ -59,6 +59,13 @@ describe('TextWithNoteOffers', () => {
     expect(api.appNotes.addFact).not.toHaveBeenCalled();
   });
 
+  it('shows an offer as a plain line in a guided chat, whatever app it is listed under', () => {
+    useOtherBenchStore.setState({ chats: [{ id: 'chat-1', appId: 'app-1', guided: { addonId: 'helper', addonName: 'Helper', endedReason: null, here: true } } as Chat] });
+    render(<TextWithNoteOffers chatId="chat-1" text={'<save-note>Something</save-note>'} />);
+    expect(screen.getByText('Something')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Save' })).toBeNull();
+  });
+
   it('shows an offer as a plain line outside an app chat', () => {
     render(<TextWithNoteOffers chatId="chat-2" text={'<save-note>Something</save-note>'} />);
     expect(screen.getByText('Something')).toBeInTheDocument();

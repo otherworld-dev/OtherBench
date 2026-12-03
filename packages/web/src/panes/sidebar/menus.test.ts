@@ -42,6 +42,14 @@ describe('chatMenuItems and apps (spec 2026-10-20-code-tab-design, Goal 8)', () 
     expect(items.find((i) => i.id === 'move-app')!.submenu!.map((i) => i.label)).toEqual(['D', 'A', 'B', 'C']);
   });
 
+  it('offers no move for a guided chat, listed under an app or not', () => {
+    for (const appId of [null, 'B']) {
+      const items = chatMenuItems(chat({ appId, guided: { addonId: 'helper', addonName: 'Helper', endedReason: null, here: true } }), [project('p', 'P')], chatHandlers(), null, false, apps);
+      expect(items.filter((i) => i.id?.startsWith('move'))).toEqual([]);
+      expect(items.map((i) => i.label)).toEqual(['Open in new tab', 'Rename', 'Pin', "Don't add to memory", 'Schedule…', 'Export…', 'Archive', 'Delete…']);
+    }
+  });
+
   it('has no Move to app… while there are no apps', () => {
     expect(chatMenuItems(chat(), [], chatHandlers()).some((i) => i.id === 'move-app')).toBe(false);
   });

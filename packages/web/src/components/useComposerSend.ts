@@ -122,7 +122,7 @@ export function useComposerSend({
 
   /** Files `fact` in the app's notes and shows its card in this chat; the box empties once it's saved. */
   async function saveNoteFact(fact: string): Promise<void> {
-    if (!chat.appId) return;
+    if (!chat.appId || chat.guided) return;
     const appId = chat.appId;
     setSending(true);
     setSendError(null);

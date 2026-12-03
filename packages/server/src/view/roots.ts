@@ -1,6 +1,7 @@
 import { constants as fsConstants, existsSync } from 'node:fs';
 import { isAbsolute, resolve } from 'node:path';
 import { HTTPException } from 'hono/http-exception';
+import { listedOnly } from '@otherbench/core/domain/chat-lock.js';
 import { containPath, containPathIn, PathEscapeError } from '@otherbench/core/domain/paths.js';
 import { projectParentOf } from '@otherbench/core/domain/projects.js';
 import { mergeFolders, resolveFolders, resolveWorkspace } from '@otherbench/core/domain/workspace.js';
@@ -29,7 +30,8 @@ export function chatRoots(container: Container, chat: Chat): ChatRoots {
   // An app chat has no project of its own; its app's linked project lends it folders, the same chain its
   // turns use (TurnRunner.projectChain; spec 2026-10-20-code-tab-design, Goal 9 and "Turn context"), so the
   // viewer opens what the model can read.
-  const linked = chat.appId ? (container.store.apps.get(chat.appId)?.linkedProjectId ?? null) : null;
+  // A guided chat's app is only where it is listed, so it lends none.
+  const linked = chat.appId && !listedOnly(chat) ? (container.store.apps.get(chat.appId)?.linkedProjectId ?? null) : null;
   const projectId = chat.projectId ?? linked;
   const project = projectId ? container.store.projects.get(projectId) : null;
   // A sub-project's parent's folders open here too, as its chats' turns can use them (spec 2026-10-15-sub-projects-design §3).

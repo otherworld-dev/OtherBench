@@ -616,7 +616,10 @@ export class TurnRunner {
       // Read fresh per variant: a workspace, Auto or project-memory change
       // made between turns applies from the very next turn (and to a retry),
       // never mid-turn.
-      const chat = this.store.chats.get(chatId);
+      const stored = this.store.chats.get(chatId);
+      // A guided chat's app is only where it is listed, so its turn never sees one: nothing below can lend it the app's
+      // notes, or its linked project's instructions, memory or folders.
+      const chat = stored !== null && guidedLookup !== null ? { ...stored, appId: null, projectId: null } : stored;
       // Resolved on this machine at turn time, never read raw: a folder from
       // another machine, or a location with no path here, must not reach the
       // tools as if it were local (v2 spec §6).

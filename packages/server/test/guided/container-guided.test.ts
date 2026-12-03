@@ -6,6 +6,7 @@ import { guidedPolicy } from '@otherbench/core/domain/guided.js';
 import type { Chat } from '@otherbench/core/ports/store.js';
 import { createApp } from '../../src/app.js';
 import { createContainer, type Container } from '../../src/container.js';
+import { chatRoots } from '../../src/view/roots.js';
 
 let dir: string;
 let container: Container;
@@ -27,6 +28,7 @@ beforeEach(async () => {
       const { chatId } = host.guided.createChat({
         title: 'VAT fixes', profileId: url.searchParams.get('profile'), instructions: 'Take them through it.',
         data: [{ label: 'Steps', text: '1. Fix line 6.' }],
+        appId: url.searchParams.get('app'),
         tools: [{ name: 'mark_step', description: 'Mark a step done.', parameters: { type: 'object', properties: { n: { type: 'number' } } } }],
       });
       return new Response(JSON.stringify({ chatId, chats: host.guided.chats() }), { headers: { 'Content-Type': 'application/json' } });
@@ -52,8 +54,8 @@ afterEach(async () => {
   rmSync(dir, { recursive: true, force: true });
 });
 
-async function make(): Promise<string> {
-  const res = await createApp(container).request('/api/addons/helper/make?profile=p1');
+async function make(appId?: string): Promise<string> {
+  const res = await createApp(container).request(`/api/addons/helper/make?profile=p1${appId ? `&app=${appId}` : ''}`);
   expect(res.status).toBe(200);
   const body = (await res.json()) as { chatId: string; chats: { chatId: string; title: string; ended: boolean }[] };
   expect(body.chats).toEqual([{ chatId: body.chatId, title: 'VAT fixes', ended: false, endedReason: null }]);
@@ -86,6 +88,38 @@ describe('guided chats through a real container', () => {
     await expect(gated!.execute({ n: 1 }, { ...base, guided: { tools: ['mark_step'] } })).resolves.toEqual({ marked: true });
     expect((globalThis as { __guidedCalls?: unknown[] }).__guidedCalls).toEqual([{ args: { n: 1 }, chatId }]);
     expect(container.store.audit.list(chatId).map((a) => a.grantedBy)).toEqual(expect.arrayContaining(['guided', 'deny:guided']));
+  });
+
+  it('lists one under an app and gives it nothing of the app: no folder, notes, viewer roots, moves or handover', async () => {
+    const work = join(dir, 'work');
+    const extra = join(dir, 'extra');
+    const moved = join(dir, 'moved');
+    for (const d of [work, extra, moved]) mkdirSync(d);
+    writeFileSync(join(work, 'a.txt'), 'SECRET');
+    const app = createApp(container);
+    const send = (method: string, path: string, body?: unknown) => app.request(path, { method, headers: { 'Content-Type': 'application/json' }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
+    const self = container.store.nodes.self().id;
+    container.store.projects.create({ id: 'proj', name: 'Shop', workspaceRoot: null, defaultProfileId: null, instructions: 'PROJECT-INSTRUCTIONS' });
+    container.store.projects.update('proj', { folders: [{ workspace: { kind: 'machine', nodeId: self, root: extra }, access: 'readwrite' }] } as never);
+    for (const id of ['app-1', 'app-2']) container.store.apps.create({ id, name: id, workspace: { kind: 'machine', nodeId: self, root: work }, linkedProjectId: 'proj' });
+    const chatId = await make('app-1');
+    const view = (await (await send('GET', `/api/chats/${chatId}`)).json()) as Chat & { workspaceRoot: string | null };
+    expect(view).toMatchObject({ appId: 'app-1', workspaceRoot: null, guided: { addonId: 'helper', here: true } });
+    expect(chatRoots(container, container.store.chats.get(chatId)!)).toEqual({ workspaceRoot: null, folders: [], elsewhere: null });
+    expect((await send('POST', `/api/apps/app-1/notes/facts`, { text: 'from a guided chat', chatId })).status).toBe(409);
+    expect(container.store.appNotes.get('app-1')).toBeNull();
+    for (const body of [{ appId: 'app-2' }, { appId: 'app-1' }, { projectId: 'proj' }, { autoMode: true }, { planMode: true }, { workspacePath: work }]) expect((await send('PATCH', `/api/chats/${chatId}`, body)).status, JSON.stringify(body)).toBeGreaterThanOrEqual(400);
+    await expect(container.handover!.start(chatId, 'm1')).rejects.toMatchObject({ kind: 'guided_chat' });
+    // The app's folder moves its other chats and leaves this one.
+    expect((await send('PATCH', '/api/apps/app-1', { workspacePath: moved })).status).toBe(200);
+    expect(container.store.chats.get(chatId)).toMatchObject({ appId: 'app-1', workspace: null, projectId: null });
+    // Deleting the app works as ever, and the chat stays, guided.
+    expect((await send('DELETE', '/api/apps/app-1')).status).toBe(204);
+    expect(container.store.chats.get(chatId)).toMatchObject({ appId: null, workspace: null, locked: 'guided:helper' });
+    expect(container.guided!.turnFor(chatId)!.tools.map((x) => x.name)).toEqual(['mark_step']);
+    // And it deletes like any chat.
+    expect((await send('DELETE', `/api/chats/${chatId}`)).status).toBeLessThan(300);
+    expect(container.store.chats.get(chatId)).toBeNull();
   });
 
   it('refuses to move a guided chat to another machine, give it a folder or an app, or hand it over', async () => {

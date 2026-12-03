@@ -186,8 +186,14 @@ describe('Thread', () => {
     // Above the thread itself.
     expect(bar.compareDocumentPosition(screen.getByTestId('thread-scroll')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     unmount();
-    render(<ThreadForChat chatId="chat-2" />);
+    const second = render(<ThreadForChat chatId="chat-2" />);
     expect(screen.queryByTestId('git-bar')).toBeNull();
+    second.unmount();
+    // A guided chat is only listed under its app.
+    useOtherBenchStore.setState((s) => ({ chats: s.chats.map((c) => (c.id === 'chat-1' ? { ...c, guided: { addonId: 'helper', addonName: 'Helper', endedReason: null, here: true } } : c)) }));
+    render(<ThreadForChat chatId="chat-1" />);
+    expect(screen.queryByTestId('git-bar')).toBeNull();
+    expect(screen.getAllByTestId('read-only-chip').length).toBeGreaterThan(0);
   });
 
   it('draws a line under the last message a model API is sent as a summary, with the summary behind it, and none on a branch without one', () => {

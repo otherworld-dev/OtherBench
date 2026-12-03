@@ -165,7 +165,11 @@ function FactCardView({ chatId, card }: { chatId: string; card: FactCard }): JSX
 
 /** A reply's text with each `<save-note>` offer shown as a card, for an app chat; elsewhere the offers show as plain lines. */
 export function TextWithNoteOffers({ text, chatId }: { text: string; chatId: string }): JSX.Element {
-  const appId = useOtherBenchStore((s) => s.chats.find((c) => c.id === chatId)?.appId ?? null);
+  // A guided chat is only listed under its app, and offers nothing for its notes.
+  const appId = useOtherBenchStore((s) => {
+    const chat = s.chats.find((c) => c.id === chatId);
+    return chat && !chat.guided ? chat.appId : null;
+  });
   return (
     <>
       {splitNoteOffers(text).map((seg, i) =>

@@ -5,7 +5,7 @@ import { APP_FOLDER_NAME_MAX } from '@otherbench/core/domain/apps.js';
 import { APP_NOTES_MAX_CHARS } from '@otherbench/core/domain/app-notes.js';
 import { compareHlc, maxHlc } from '@otherbench/core/domain/hlc.js';
 import { MAX_WORKFLOW_GRAPH_BYTES, workflowImportProblem } from '@otherbench/core/domain/media-workflows.js';
-import { chatLockOf, lockedChatFields, mergeChatLock } from '@otherbench/core/domain/chat-lock.js';
+import { chatLockOf, leavesApp, lockedChatFields, mergeChatLock } from '@otherbench/core/domain/chat-lock.js';
 import { CHAT_FIELDS, PULL_SETTLE_MS, SYNC_TABLES, TOMBSTONE_KEEP_MS, connectionSecretRef, isSha256, isSyncTable, laterThrough, mergeChatFields, mergeRow, type ChangeBatch, type ChangeRow, type SyncRow, type SyncTable } from '@otherbench/core/domain/sync.js';
 import type { SyncApplyResult, SyncRepo } from '@otherbench/core/ports/store.js';
 import { attachmentBound, bindHistoryAttachments, MAX_HISTORY_ATTACHMENT_BYTES } from '@otherbench/core/domain/attachment-binding.js';
@@ -764,7 +764,8 @@ export class SqliteSyncRepo implements SyncRepo {
       }
       return true;
     };
-    const accept = (field: string, row: SyncRow): boolean => !lockedFields?.has(field) && acceptable(field, row);
+    // But one listed under an app may be taken out of it (its app was deleted on the other machine).
+    const accept = (field: string, row: SyncRow): boolean => (!lockedFields?.has(field) || leavesApp(field, row['app_id'] ?? null)) && acceptable(field, row);
     if (!local && !this.exists('profile', u.row['profile_id'])) return false;
     const merged = mergeChatFields(
       local ? { row: local, hlc: local['hlc'] as string, fieldHlc: JSON.parse((local['field_hlc'] as string) || '{}') as Record<string, string> } : null,

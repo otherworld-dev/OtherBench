@@ -104,11 +104,12 @@ export function createGuidedRunner(d: GuidedRunnerDeps): GuidedRunner {
           handlers.set(addon.id, map);
         },
 
-        createChat({ title, profileId, instructions, data, tools, unattended = false }) {
+        createChat({ title, profileId, instructions, data, tools, unattended = false, appId = null }) {
           const problem = guidedInputProblem({ title, instructions, data, tools });
           if (problem !== null) throw new Error(problem);
           const profile = d.store.profiles.get(profileId);
           if (!profile || profile.archivedAt !== null) throw new Error(`There is no profile "${profileId}" on this machine.`);
+          if (appId !== null && (typeof appId !== 'string' || !d.store.apps.get(appId))) throw new Error(`There is no app "${String(appId)}" on this machine.`);
           const chatId = randomUUID();
           // One unit: a chat that isn't recorded as guided must never exist, even for a moment.
           d.store.transaction(() => {
@@ -121,7 +122,8 @@ export function createGuidedRunner(d: GuidedRunnerDeps): GuidedRunner {
               pinned: false,
               archivedAt: null,
               projectId: null,
-              appId: null,
+              // Only where it is listed: no folder comes with it, and nothing of the app's (core chat-lock.ts listedOnly).
+              appId,
               autoMode: false,
               // What the add-on handed in is untrusted, so nothing from the chat reaches a memory note (memory skips it too).
               memoryExcluded: true,

@@ -1,6 +1,7 @@
 import type { DragEvent, JSX } from 'react';
 import type { Chat } from '@otherbench/core/ports/store.js';
 import { PinIcon } from '../../components/icons.js';
+import { ReadOnlyChip } from '../../components/ReadOnlyChip.js';
 import { InlineNameInput } from '../../components/InlineNameInput.js';
 import { StatusWord } from '../../components/StatusWord.js';
 import { formatAge, formatRelativeTime } from '../../lib/relativeTime.js';
@@ -188,6 +189,7 @@ export function ChatRow(props: ChatRowProps): JSX.Element {
           </span>
         )}
         <span className="min-w-0 truncate">{chat.title}</span>
+        <ReadOnlyChip chat={chat} />
         {projectName && (
           <span data-testid="row-project-name" title={projectName} className="ml-auto max-w-[45%] shrink-0 truncate pl-2 text-xs text-[var(--text-faint)]">
             <span className="sr-only">, in</span> {projectName}

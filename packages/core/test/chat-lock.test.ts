@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { chatLockOf, guidedLock, JOB_LOCK, lockedChangeProblem, lockedTurnProblem, mergeChatLock } from '../src/domain/chat-lock.js';
+import { chatLockOf, guidedLock, JOB_LOCK, listedOnly, lockedChangeProblem, lockedTurnProblem, mergeChatLock } from '../src/domain/chat-lock.js';
 import { TurnRunner } from '../src/domain/turn.js';
 import type { GuidedTurn } from '../src/domain/turn-types.js';
 import type { EngineEvent } from '../src/ports/chat-engine.js';
@@ -33,6 +33,18 @@ describe('chat locks (chat-lock.ts)', () => {
         expect(lockedChangeProblem(chat(locked), patch as never), JSON.stringify(patch)).toBeNull();
       }
     }
+  });
+
+  it('lets a guided chat listed under an app be taken out of it, and never put in another', () => {
+    const filed = { ...chat(guidedLock('helper')), appId: 'a' };
+    expect(lockedChangeProblem(filed, { appId: null })).toBeNull();
+    for (const patch of [{ appId: 'b' }, { appId: null, projectId: 'p' }, { appId: null, workspace: { kind: 'machine', nodeId: 'pc', root: 'E:\\x' } }, { appId: null, runsOn: 'laptop' }]) expect(lockedChangeProblem(filed, patch as never), JSON.stringify(patch)).not.toBeNull();
+    expect(lockedChangeProblem(chat(guidedLock('helper')), { appId: 'a' })).not.toBeNull();
+  });
+
+  it('says a guided chat (or one with an unknown lock) is only listed under its app, and a job or ordinary chat is not', () => {
+    expect([guidedLock('helper'), 'from-the-future', JOB_LOCK, null, undefined].map((locked) => listedOnly({ locked } as never))).toEqual([true, true, false, false, false]);
+    expect(listedOnly(null)).toBe(false);
   });
 
   it('refuses moving a job chat or changing its folders, and nothing else of it', () => {

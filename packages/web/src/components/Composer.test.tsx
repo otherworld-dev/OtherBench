@@ -1694,6 +1694,16 @@ describe('Composer: # in an app chat', () => {
     fact: { body: '## Build\n- uses vm-build-02\n', section: 'Build', line: '- uses vm-build-02', replaced: null, added: true },
   };
 
+  it('sends a one-line # message as a message in a guided chat listed under an app', async () => {
+    render(<Composer chat={makeChat({ appId: 'app-1', guided: { addonId: 'helper', addonName: 'Helper', endedReason: null, here: true } })} />);
+    const box = screen.getByRole('textbox', { name: /message/i });
+    fireEvent.change(box, { target: { value: '# uses vm-build-02' } });
+    expect(screen.queryByTestId('composer-note-hint')).toBeNull();
+    fireEvent.keyDown(box, { key: 'Enter' });
+    await waitFor(() => expect(mockedCreate).toHaveBeenCalled());
+    expect(api.appNotes.addFact).not.toHaveBeenCalled();
+  });
+
   it('saves a one-line # message to the notes instead of sending it, and shows its card', async () => {
     vi.mocked(api.appNotes.addFact).mockResolvedValue(saved);
     render(<Composer chat={makeChat({ appId: 'app-1' })} />);

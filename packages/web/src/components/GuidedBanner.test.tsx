@@ -14,6 +14,11 @@ describe('GuidedBanner', () => {
     expect(screen.getByTestId('guided-banner').textContent).toMatch(/Guided by Helper\..*only that add-on's own tools: no files, commands, web, browser or other chats/);
   });
 
+  it('says the app is only where it is listed, when it is in one', () => {
+    render(<GuidedBanner chat={{ ...chat({ addonId: 'helper', addonName: 'Helper', endedReason: null, here: true }), appId: 'a' }} />);
+    expect(screen.getByTestId('guided-banner').textContent).toMatch(/only where it is listed: it has none of its folder, tools, notes or instructions/);
+  });
+
   it('says why once its add-on ended it', () => {
     render(<GuidedBanner chat={chat({ addonId: 'helper', addonName: 'Helper', endedReason: 'it was taken back.', here: true })} />);
     expect(screen.getByTestId('guided-ended').textContent).toBe('This guided chat from Helper has ended: it was taken back.');

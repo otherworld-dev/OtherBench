@@ -28,7 +28,7 @@ export function GuidedBanner({ chat }: { chat: Chat }): JSX.Element | null {
   return (
     <div data-testid="guided-banner" role="note" className="mx-4 mb-2 rounded border border-[var(--border)] bg-[var(--bg-raised)] p-3 text-sm">
       <span className="font-medium">Guided by {guided.addonName}.</span>{' '}
-      <span className="text-[var(--text-muted)]">It can use only that add-on&apos;s own tools: no files, commands, web, browser or other chats, and none of your memory or notes.</span>
+      <span className="text-[var(--text-muted)]">It can use only that add-on&apos;s own tools: no files, commands, web, browser or other chats, and none of your memory or notes.{chat.appId ? ' The app is only where it is listed: it has none of its folder, tools, notes or instructions.' : ''}</span>
     </div>
   );
 }
