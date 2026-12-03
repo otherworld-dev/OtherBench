@@ -6,7 +6,7 @@ import { guidedPolicy, type GuidedChat } from '../src/domain/guided.js';
 import { toolContextFor } from '../src/domain/tool-context.js';
 import { TurnRunner } from '../src/domain/turn.js';
 import type { GuidedTurn } from '../src/domain/turn-types.js';
-import type { EngineEvent } from '../src/ports/chat-engine.js';
+import type { EngineEvent, EngineRequest } from '../src/ports/chat-engine.js';
 import type { ToolSpec } from '../src/ports/tool-provider.js';
 import { FakeChatEngine, FakeToolProvider, InMemoryStore } from '../src/testing/fakes.js';
 import type { ResolvedProfile } from '../src/types/config.js';
@@ -119,7 +119,7 @@ describe('TurnRunner in a guided chat', () => {
     const engine = new FakeChatEngine([finish]);
     const profile = { ...wideProfile(), connection: { ...wideProfile().connection, kind } } as ResolvedProfile;
     const runner = new TurnRunner(store, engine, { toolProvider: new FakeToolProvider({ store }), guidedFor: () => turnFor([]) });
-    // A first turn, a follow-up, an unattended one, and the first one's answer again (a regenerate: a new reply to the same message).
+    // A first turn, an unattended follow-up, a compare turn, a retry, a regenerate, and both kinds the agent starts itself.
     const first = await runner.run({ chatId: 'g-chat', parentId: null, userParts: [{ type: 'text', text: 'one' }], profiles: [profile] });
     await vi.waitFor(() => expect(store.messages.get(first.assistantMessageIds[0]!)!.status).toBe('complete'));
     const second = await runner.run({ chatId: 'g-chat', parentId: first.assistantMessageIds[0]!, userParts: [{ type: 'text', text: 'two' }], profiles: [profile], unattended: true, unattendedAuto: true });
@@ -128,8 +128,21 @@ describe('TurnRunner in a guided chat', () => {
     await vi.waitFor(() => expect(again.assistantMessageIds.every((id) => store.messages.get(id)!.status === 'complete')).toBe(true));
     store.messages.updateStatus(second.assistantMessageIds[0]!, 'error', { name: 'E', message: 'x' } as never);
     await runner.retry('g-chat', second.assistantMessageIds[0]!, profile);
-    await vi.waitFor(() => expect(engine.requests).toHaveLength(5));
-    for (const req of engine.requests) {
+    await vi.waitFor(() => expect(store.messages.get(second.assistantMessageIds[0]!)!.status).toBe('complete'));
+    const regenerated = await runner.regenerate({ chatId: 'g-chat', messageId: first.assistantMessageIds[0]!, profile });
+    await vi.waitFor(() => expect(store.messages.get(regenerated.assistantMessageId)!.status).toBe('complete'));
+    expect(engine.requests).toHaveLength(6);
+    const own: EngineRequest[] = [];
+    const stream = async function* (req: EngineRequest): AsyncGenerator<EngineEvent> {
+      own.push(req);
+      yield finish;
+    };
+    const self = await runner.runSelfStarted({ chatId: 'g-chat', parentId: first.assistantMessageIds[0]!, profile, notice: 'Carried on.', unattended: true, unattendedAuto: true, stream });
+    await vi.waitFor(() => expect(store.messages.get(self.assistantMessageId)!.status).toBe('complete'));
+    const follow = await runner.runFollowOn({ chatId: 'g-chat', parentId: self.assistantMessageId, userParts: [{ type: 'text', text: 'and' }], profile, stream });
+    await vi.waitFor(() => expect(store.messages.get(follow.assistantMessageId)!.status).toBe('complete'));
+    expect(own).toHaveLength(2);
+    for (const req of [...engine.requests, ...own]) {
       expect(req.workspaceRoot).toBeNull();
       expect(req.folders).toBeUndefined();
       expect(req.autoMode).toBe(false);

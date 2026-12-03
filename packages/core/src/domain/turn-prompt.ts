@@ -179,7 +179,7 @@ export class TurnPromptBuilder {
    * nothing, same as a chat with no project.
    */
   projectChain(chat: Chat | null): Project[] {
-    // A guided chat's app is only where it is listed.
+    // A guided chat's app or project is only where it is listed.
     if (listedOnly(chat)) return [];
     const projectId = chat?.projectId ?? this.linkedProjectId(chat);
     const project = projectId ? this.store.projects.get(projectId) : null;
@@ -188,9 +188,9 @@ export class TurnPromptBuilder {
     return parent ? [parent, project] : [project];
   }
 
-  /** The project an app chat's app links, if any (see `projectChain`). */
+  /** The project an app chat's app links, if any (see `projectChain`). None for a guided chat, whose app is only where it is listed. */
   private linkedProjectId(chat: Chat | null): string | null {
-    const app = chat?.appId ? this.store.apps.get(chat.appId) : null;
+    const app = chat?.appId && !listedOnly(chat) ? this.store.apps.get(chat.appId) : null;
     return app?.linkedProjectId ?? null;
   }
 

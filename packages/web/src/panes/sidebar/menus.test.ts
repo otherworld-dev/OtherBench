@@ -42,11 +42,13 @@ describe('chatMenuItems and apps (spec 2026-10-20-code-tab-design, Goal 8)', () 
     expect(items.find((i) => i.id === 'move-app')!.submenu!.map((i) => i.label)).toEqual(['D', 'A', 'B', 'C']);
   });
 
-  it('offers no move for a guided chat, listed under an app or not', () => {
-    for (const appId of [null, 'B']) {
-      const items = chatMenuItems(chat({ appId, guided: { addonId: 'helper', addonName: 'Helper', endedReason: null, here: true } }), [project('p', 'P')], chatHandlers(), null, false, apps);
-      expect(items.filter((i) => i.id?.startsWith('move'))).toEqual([]);
-      expect(items.map((i) => i.label)).toEqual(['Open in new tab', 'Rename', 'Pin', "Don't add to memory", 'Schedule…', 'Export…', 'Archive', 'Delete…']);
+  it('offers no move for a guided chat but out of the app it is listed under, gone or not', () => {
+    for (const appId of [null, 'B', 'gone']) {
+      const h = chatHandlers();
+      const items = chatMenuItems(chat({ appId, guided: { addonId: 'helper', addonName: 'Helper', endedReason: null, here: true } }), [project('p', 'P')], h, null, false, apps);
+      expect(items.filter((i) => i.id?.startsWith('move')).map((i) => i.id)).toEqual(appId === null ? [] : ['move-out-app']);
+      items.find((i) => i.id === 'move-out-app')?.onSelect!();
+      expect(h.moveOutOfApp).toHaveBeenCalledTimes(appId === null ? 0 : 1);
     }
   });
 

@@ -101,6 +101,19 @@ describe('GuidedRunner', () => {
     expect(store.chats.get(mine.createChat(input).chatId)!.appId).toBeNull();
   });
 
+  it('opens a closed app it lists a chat under, and leaves an open one unwritten', () => {
+    const { runner, store } = setup();
+    store.apps.create({ id: 'closed', name: 'Shop', open: false });
+    store.apps.create({ id: 'open', name: 'Other', updatedAt: 5 });
+    const mine = runner.forAddon({ id: 'helper', name: 'Helper' });
+    expect(() => mine.createChat({ ...input, appId: 'closed', tools: [] })).toThrow();
+    expect(store.apps.get('closed')!.open).toBe(false);
+    mine.createChat({ ...input, appId: 'closed' });
+    mine.createChat({ ...input, appId: 'open' });
+    expect(store.apps.get('closed')!.open).toBe(true);
+    expect(store.apps.get('open')!.updatedAt).toBe(5);
+  });
+
   it('starts unattended turns in a chat its add-on works in with nobody there', async () => {
     const { runner, started, store } = setup();
     const mine = runner.forAddon({ id: 'helper', name: 'Helper' });

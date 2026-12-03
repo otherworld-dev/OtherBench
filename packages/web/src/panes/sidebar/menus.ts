@@ -99,7 +99,7 @@ export function chatMenuItems(
           { id: 'down', label: 'Move down', disabled: position.index >= position.count - 1, onSelect: () => h.reorder(1) },
         ]
       : []),
-    // A guided chat stays where its add-on put it.
+    // A guided chat stays where its add-on put it, or can be taken out of that app (below).
     ...(chat.guided ? [] : [{
       id: 'move',
       label: 'Move to project…',
@@ -126,7 +126,7 @@ export function chatMenuItems(
             submenu: codeSidebarAppOrder(apps, folders).map((a) => ({ id: a.id, label: a.name, checked: chat.appId === a.id, onSelect: () => h.moveToApp(a.id) })),
           },
         ]),
-    ...(inApp && !chat.guided ? [{ id: 'move-out-app', label: 'Move out of app', onSelect: h.moveOutOfApp }] : []),
+    ...(inApp ? [{ id: 'move-out-app', label: 'Move out of app', onSelect: h.moveOutOfApp }] : []),
     ...memory,
     ...(archived ? [] : [{ id: 'schedule', label: 'Schedule…', onSelect: h.schedule }]),
     {

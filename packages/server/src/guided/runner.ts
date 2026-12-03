@@ -109,10 +109,13 @@ export function createGuidedRunner(d: GuidedRunnerDeps): GuidedRunner {
           if (problem !== null) throw new Error(problem);
           const profile = d.store.profiles.get(profileId);
           if (!profile || profile.archivedAt !== null) throw new Error(`There is no profile "${profileId}" on this machine.`);
-          if (appId !== null && (typeof appId !== 'string' || !d.store.apps.get(appId))) throw new Error(`There is no app "${String(appId)}" on this machine.`);
+          const app = typeof appId === 'string' ? d.store.apps.get(appId) : null;
+          if (appId !== null && !app) throw new Error(`There is no app "${String(appId)}" on this machine.`);
           const chatId = randomUUID();
           // One unit: a chat that isn't recorded as guided must never exist, even for a moment.
           d.store.transaction(() => {
+            // Opened in the Code sidebar, as for any chat made in an app (routes/chats.ts openApp), or it couldn't be found there.
+            if (app && !app.open) d.store.apps.update(app.id, { open: true, updatedAt: Date.now() });
             d.store.chats.create({
               id: chatId,
               title: title.trim(),

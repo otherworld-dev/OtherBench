@@ -7,6 +7,7 @@ import { SqliteChatRepo } from './chats.js';
 import { SqliteIssueTickRepo } from './issue-ticks.js';
 import { selfIdOf } from './nodes.js';
 import { clockOf, type SyncClock } from './clock.js';
+import { atomic } from './util.js';
 
 function appMapping(selfId: () => string): CrudMapping<App> {
   return {
@@ -90,13 +91,16 @@ export class SqliteAppRepo implements AppRepo {
    * Its chats keep existing. `chat.app_id` has no foreign key (migration 029),
    * so it is cleared here through the chat repo's `update`, which stamps the
    * field and logs the change: other machines would otherwise only see the
-   * app's deletion and keep chats pointing at it.
+   * app's deletion and keep chats pointing at it. All of it or none: a chat
+   * that refuses leaves every chat in the app and the app where it was.
    */
   delete(id: string): void {
-    const chats = this.db.prepare('SELECT id FROM chat WHERE app_id = ?').all(id) as { id: string }[];
-    for (const chat of chats) this.chats.update(chat.id, { appId: null });
-    // Its issue ticks (migration 033) go too, each as a tombstone of its own.
-    this.issueTicks.deleteForApp(id);
-    this.crud.delete(id);
+    atomic(this.db, () => {
+      const chats = this.db.prepare('SELECT id FROM chat WHERE app_id = ?').all(id) as { id: string }[];
+      for (const chat of chats) this.chats.update(chat.id, { appId: null });
+      // Its issue ticks (migration 033) go too, each as a tombstone of its own.
+      this.issueTicks.deleteForApp(id);
+      this.crud.delete(id);
+    });
   }
 }
