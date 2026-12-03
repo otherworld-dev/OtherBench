@@ -4,6 +4,7 @@ import { showsCodePanel } from '../code/panelOwner.js';
 import { useToasts } from '../lib/toasts.js';
 import { viewTabId } from '../viewer/items.js';
 import { appTabId } from './appTab.js';
+import { resetCodeAppsOnlyForTests, setCodeAppsOnly } from './codeAppsOnly.js';
 import { closeTabs } from './closeTabs.js';
 import { MODE_STORAGE_KEY } from './mode.js';
 import { DEFAULT_PANE_STATE, PANE_STATE_STORAGE_KEY } from './panes.js';
@@ -24,6 +25,7 @@ const names = (): string[] => s().tabSets.map((t) => t.name);
 
 beforeEach(() => {
   window.localStorage.clear();
+  resetCodeAppsOnlyForTests();
   useOtherBenchStore.setState(useOtherBenchStore.getInitialState(), true);
   useToasts.setState({ toasts: [] });
   useOtherBenchStore.setState({
@@ -93,10 +95,20 @@ describe('tab sets in the store', () => {
     expect(s().paneState.tabs).toEqual(['c1', 'p2']);
   });
 
-  it('from Chat and Code a chat just started still goes to its mode, not a tab', () => {
+  it("an app's chat just started is a tab in Code mode while its sidebar lists apps only", () => {
     showNewChat('c2');
     expect(s().mode).toBe('code');
-    expect(s().paneState.tabs).toEqual(['c1']);
+    expect(s().paneState).toMatchObject({ tabs: ['c1', 'c2'], panes: ['c2'], layout: 'single' });
+  });
+
+  it('a Chat mode chat just started shows in the pane, not as a tab, and an app chat likewise when its row is in the sidebar', () => {
+    showNewChat('p2');
+    expect(s().mode).toBe('chat');
+    expect(s().paneState).toMatchObject({ tabs: ['p1'], panes: ['p2'] });
+    setCodeAppsOnly(false);
+    showNewChat('c2');
+    expect(s().mode).toBe('code');
+    expect(s().paneState).toMatchObject({ tabs: ['c1'], panes: ['c2'] });
   });
 
   it('closing tabs takes them out of the set, with an Undo that puts them back in place', () => {
