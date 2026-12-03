@@ -78,4 +78,11 @@ test('apps-only sidebar, pop-out, breadcrumb, quick find and the tab menu',async
   await page.getByRole('menuitem', { name: 'Close other tabs' }).click();
   await expect(page.getByTestId(`tab-${chatIds[1]}`)).toHaveCount(0);
   await expect(page.getByTestId(`tab-${chatIds[0]}`)).toBeVisible();
+
+  // A new chat in the app is a tab beside the ones already open.
+  await nav.getByTestId(`group-heading-${appId}`).getByRole('button', { name: new RegExp(`^${name}`) }).click();
+  await popout.getByRole('button', { name: `New chat in ${name}` }).click();
+  await expect(popout).toHaveCount(0);
+  await expect(page.getByTestId('tab-bar').getByRole('tab', { name: 'New chat' })).toBeVisible();
+  await expect(page.getByTestId(`tab-${chatIds[0]}`)).toBeVisible();
 });
