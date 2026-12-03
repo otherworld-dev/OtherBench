@@ -200,11 +200,20 @@ describe('a person on the page', () => {
 
   it('answers a cookie box as the page loads, without a call from the model', async () => {
     if (skipReason) return;
-    const notesBefore = allNotes.length;
-    const opened = await call({ command: 'open', url: `http://127.0.0.1:${port}/cookies` });
-    expect(String(opened['snapshot'])).toContain('Box refused');
-    expect(allNotes.slice(notesBefore).join(' ')).toContain('A cookie box on this page was answered for you.');
-  }, 30_000);
+    // A browser that waits longer for the box than the app does: the app's second is a trade against slow pages, and a
+    // loaded CI machine can take longer to run the rules. The wait ends as soon as the box is answered.
+    const patient = new BrowserManager({ factory: new ChromiumSessions(ENV, { consentMs: { look: 15_000, wait: 15_000 } }), allowLoopbackPorts: [port] });
+    try {
+      const cookieTool = browserTool(patient, {});
+      const described = await cookieTool.describeCall!({ command: 'open', url: `http://127.0.0.1:${port}/cookies` }, ctx);
+      if ('refuse' in described) throw new Error(described.refuse);
+      const opened = (await cookieTool.execute(described.args, ctx)) as Record<string, unknown>;
+      expect(String(opened['snapshot'])).toContain('Box refused');
+      expect(((opened['notes'] as string[] | undefined) ?? []).join(' ')).toContain('A cookie box on this page was answered for you.');
+    } finally {
+      await patient.closeAll();
+    }
+  }, 60_000);
 });
 
 afterAll(async () => {

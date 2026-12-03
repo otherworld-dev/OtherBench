@@ -104,6 +104,8 @@ async function within(work: Promise<unknown>, ms: number): Promise<boolean> {
 export interface ChromiumSessionsOptions {
   launch?: (options: LaunchOptions) => Promise<Browser>;
   closeTimeoutMs?: number;
+  /** How long a new page's result waits for a cookie box to turn up, and at most for it to be answered. Default `CONSENT_LOOK_MS` and `CONSENT_WAIT_MS`. */
+  consentMs?: { look: number; wait: number };
   /** Kills the browser process with this id (default: process.kill). */
   kill?: (pid: number) => void;
   /** Where sign-ins and cookie choices are kept between chats; without one, every browser starts empty. */
@@ -152,7 +154,7 @@ export class ChromiumSessions implements SessionFactory {
       context.setDefaultTimeout(ACTION_TIMEOUT_MS);
       context.setDefaultNavigationTimeout(NAVIGATION_TIMEOUT_MS);
       const page = await context.newPage();
-      const session = new PageSession(context, page, this.options.closeTimeoutMs ?? CLOSE_TIMEOUT_MS, this.visible, profile && saved ? { profile, generation, before: saved } : null);
+      const session = new PageSession(context, page, this.options.closeTimeoutMs ?? CLOSE_TIMEOUT_MS, this.visible, profile && saved ? { profile, generation, before: saved } : null, this.options.consentMs);
       await answerCookieBoxes(context, session.consent);
       if (this.visible) await session.park();
       return session;
@@ -314,7 +316,8 @@ class PageSession implements BrowserSession {
     private readonly page: Page,
     private readonly closeTimeoutMs: number,
     readonly visible: boolean,
-    private readonly link: ProfileLink | null
+    private readonly link: ProfileLink | null,
+    private readonly consentMs = { look: CONSENT_LOOK_MS, wait: CONSENT_WAIT_MS }
   ) {
     // One tab only, unless a person has the window: anything else that opens is closed and reported.
     context.on('page', (other) => {
@@ -443,8 +446,8 @@ class PageSession implements BrowserSession {
 
   async settle(): Promise<void> {
     await this.page.waitForLoadState('load', { timeout: SETTLE_MS }).catch(() => undefined);
-    const until = Date.now() + CONSENT_WAIT_MS;
-    const looking = (): boolean => !this.consentAnswered && Date.now() < this.navigatedAt + CONSENT_LOOK_MS;
+    const until = Date.now() + this.consentMs.wait;
+    const looking = (): boolean => !this.consentAnswered && Date.now() < this.navigatedAt + this.consentMs.look;
     while ((this.consentBusy || looking()) && Date.now() < until) await new Promise((r) => setTimeout(r, 50));
   }
 
