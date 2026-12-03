@@ -248,6 +248,8 @@ export interface OtherBenchState {
   /** A copy of the set, tabs and layout, just under it. */
   duplicateTabSet(id: string): void;
   moveTabSet(id: string, by: -1 | 1): void;
+  /** Puts the set before or after another, as a drag drops it. */
+  dropTabSet(id: string, targetId: string, position: 'before' | 'after'): void;
   /** Deletes the set, never its chats; showing, the window goes to the next set, or Chat mode with none left. Returns the undo. */
   deleteTabSet(id: string): () => void;
   /** Puts `closed` back among the set's tabs, in the order they had in `before`. */
