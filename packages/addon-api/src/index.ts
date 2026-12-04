@@ -92,7 +92,11 @@ export interface AddonJobGit {
   commits(folder: string, base: string, head: string): Promise<CommitSummary[]>;
   diffstat(folder: string, base: string, head: string): Promise<DiffStat>;
   fetchInto(o: { appRepo: string; folder: string; branch: string }): Promise<string>;
-  publish(o: { appRepo: string; folder: string; jobId: string; branch: string; headCommit: string; remote: string }): Promise<{ ok: true; already: boolean } | { ok: false; note: string }>;
+  /**
+   * Pushes a finished job's branch, create-only. `branchJobId`: for a continued job, the first job of its chain, whose
+   * folder and branch it works in; the add-on must know the chain from its own records. Left out, the branch is `jobId`'s own.
+   */
+  publish(o: { appRepo: string; folder: string; jobId: string; branchJobId?: string; branch: string; headCommit: string; remote: string }): Promise<{ ok: true; already: boolean } | { ok: false; note: string }>;
 }
 
 /** One file of a commit. */
