@@ -26,7 +26,11 @@ import { systemProgram, windowsFolder } from '../src/system-program.js';
   afterEach(() => {
     process.chdir(cwd);
     if (kept !== undefined) process.env['NoDefaultCurrentDirectoryInExePath'] = kept;
-    rmSync(dir, { recursive: true, force: true, maxRetries: 5 });
+    try {
+      rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+    } catch {
+      // Windows can hold a program's file a while after it has run; what is left is in the temporary folder.
+    }
   });
 
   it('are full paths that exist', () => {
