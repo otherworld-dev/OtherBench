@@ -90,6 +90,30 @@ describe('GuidedRunner', () => {
     expect(text).toMatch(/<data id="([0-9a-f]{16})" label="Answer">\nLine 6 is £40\.\n<\/data id="\1">/);
   });
 
+  it('lists a chat under one of the apps here, and refuses any other, making nothing', () => {
+    const { runner, store } = setup();
+    store.apps.create({ id: 'app-1', name: 'Shop' });
+    const mine = runner.forAddon({ id: 'helper', name: 'Helper' });
+    for (const appId of ['nope', '', 5, {}]) expect(() => mine.createChat({ ...input, appId: appId as never }), JSON.stringify(appId)).toThrow(/no app/);
+    expect(store.chats.list()).toEqual([]);
+    const { chatId } = mine.createChat({ ...input, appId: 'app-1' });
+    expect(store.chats.get(chatId)).toMatchObject({ appId: 'app-1', workspace: null, projectId: null, locked: 'guided:helper', memoryExcluded: true, autoMode: false });
+    expect(store.chats.get(mine.createChat(input).chatId)!.appId).toBeNull();
+  });
+
+  it('opens a closed app it lists a chat under, and leaves an open one unwritten', () => {
+    const { runner, store } = setup();
+    store.apps.create({ id: 'closed', name: 'Shop', open: false });
+    store.apps.create({ id: 'open', name: 'Other', updatedAt: 5 });
+    const mine = runner.forAddon({ id: 'helper', name: 'Helper' });
+    expect(() => mine.createChat({ ...input, appId: 'closed', tools: [] })).toThrow();
+    expect(store.apps.get('closed')!.open).toBe(false);
+    mine.createChat({ ...input, appId: 'closed' });
+    mine.createChat({ ...input, appId: 'open' });
+    expect(store.apps.get('closed')!.open).toBe(true);
+    expect(store.apps.get('open')!.updatedAt).toBe(5);
+  });
+
   it('starts unattended turns in a chat its add-on works in with nobody there', async () => {
     const { runner, started, store } = setup();
     const mine = runner.forAddon({ id: 'helper', name: 'Helper' });

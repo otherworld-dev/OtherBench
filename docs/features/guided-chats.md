@@ -16,7 +16,7 @@ A row in `guided_chat` (migration 059, local: no sync triggers) naming the chat,
 
 The prompt is built from no chat, so no app notes or project instructions or memory reach it, and the profile's own prompt doesn't either. There are no extra folders, no Auto, no Plan mode, and no handover (the handover service refuses it, and so does `TurnRunner`). A guided chat never feeds a memory note: `createChat` marks it kept out of memory, and both memory services skip any chat with a `guided_chat` row.
 
-The chat routes refuse to move a guided chat to another machine, to give it a folder, extra folders, an app or a project, or to switch on Auto or Plan mode (409): elsewhere it would have no guided row, a folder, app or project would give it what the rules keep out, and Auto and Plan mode are never used in it. Other chats can't send it work (`message_chats` doesn't list it and refuses it, from this machine or a paired one): only its user and its add-on start its turns.
+The chat routes refuse to move a guided chat to another machine, to give it a folder, extra folders, another app or a project, or to switch on Auto or Plan mode (409): elsewhere it would have no guided row, a folder, app or project would give it what the rules keep out, and Auto and Plan mode are never used in it. Other chats can't send it work (`message_chats` doesn't list it and refuses it, from this machine or a paired one): only its user and its add-on start its turns.
 
 ## Its tools and the guided rule
 
@@ -51,6 +51,18 @@ OtherBench's own status tool (`set_chat_status`) isn't offered in a guided chat 
 With `createChat({ unattended: true })` the add-on works in the chat with nobody there (migration 062, `guided_chat.unattended`): its turns are unattended, and the fixed preamble tells the model to work to the end instead of waiting (`GUIDED_UNATTENDED_PREAMBLE`). Everything else is the same: the frozen policy, the guided rule, the empty Claude Code toolset, no folder, the lock. Nothing is loosened by it, since the guided rule never asks anyone anyway. A message the user types in such a chat is an attended turn under the same rules.
 
 `onReplyEnded(cb)` tells the add-on when a reply ends in one of its own guided chats, and nothing of any other chat's. It is optional: an OtherBench without it ignores `unattended`, so an add-on that needs one checks for it first.
+
+## Listed under an app
+
+With `createChat({ appId })` (an id from `apps()`; any other throws and nothing is made) the chat is listed under that app in the Code tab, its sidebar and its tabs. It uses `chat.app_id`, so there is no schema change and it syncs like any app chat's. That is all the app does: the chat has no folder, and nothing of the app's reaches it.
+
+- **A turn never sees the app.** `TurnRunner` runs every guided turn (first, follow-up, regenerated, retried, unattended, self-started, either engine) on a copy of the chat with no app or project, so no notes, linked project's instructions, memory or folders can come from it; the prompt is the guided one anyway, the folder must still be null, and the policy, tools and broker rule are those of every guided chat.
+- **Nor does anything else that looks at a chat's app.** `listedOnly` (core `chat-lock.ts`, from the synced lock, so on every machine) is asked by the prompt builders (app notes, the linked project), the viewer's folders (`view/roots.ts`) and the app notes route, which takes no fact from a guided chat. A `<save-note>` offer shows as plain text, a `# fact` is sent as a message, and there is no git bar.
+- **It can be taken out of the app, and never put in one or moved to another**, by any route, caller or sync (`leavesApp`); **Move out of app** in its menu does it. So deleting an app works as ever, here or on a paired machine: the chat stays, in no app, also where the app's deletion came from a machine that didn't have the chat (`takeLockedChatsOut`). The one exception to "never put in one" is a chat that reached a machine before its app did: it takes the app it was made with when the chat next changes, while its app stamp there is still empty (`joinsItsApp`). Changing the app's folder leaves it alone.
+- Making it opens the app in the Code sidebar if it was closed.
+- It is marked **Read-only** in the list, its tab and above its thread, and its banner says the app is only where it is listed.
+
+A paired machine on a build from before this has the same schema, so it syncs; there the chat is listed under the app too and is refused every turn as before. But deleting that app there fails, and fails the same way each time: that build moves the app's chats out one at a time with nothing to undo it, so some ordinary chats may already have left the app while the app and the guided chat stay. Deleting the app on an updated machine leaves the old one's copy of the chat pointing at no app until it is updated and **Move out of app** is used on it. So update every machine before listing chats under apps.
 
 ## In the app
 

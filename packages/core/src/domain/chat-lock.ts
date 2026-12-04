@@ -38,7 +38,9 @@ export function mergeChatLock(local: string | null | undefined, incoming: string
 /**
  * The chat fields (core sync CHAT_FIELDS) a locked chat never takes a change to, by its kind. A job chat stays on the
  * machine that made it, in its job folder; a guided chat (or one with a marker this build doesn't know) stays there
- * with no folder, app or project, and no Auto or Plan mode.
+ * with no folder or project, and no Auto or Plan mode. One its add-on filed under an app when it was made may be taken
+ * out of it (the app deleted, say: `leavesApp`), and never put in one or moved to another: the app is only where it is
+ * listed (`listedOnly`).
  */
 export function lockedChatFields(lock: ChatLock): ReadonlySet<string> {
   if (lock.kind === 'job') return JOB_FIELDS;
@@ -46,6 +48,21 @@ export function lockedChatFields(lock: ChatLock): ReadonlySet<string> {
 }
 const JOB_FIELDS: ReadonlySet<string> = new Set(['runsOn', 'workspace', 'folders']);
 const GUIDED_FIELDS: ReadonlySet<string> = new Set(['runsOn', 'workspace', 'folders', 'appId', 'projectId', 'autoMode', 'planMode']);
+
+/** Whether a change to a locked field only takes the chat out of the app it is listed under: always allowed, by any caller or a sync. */
+export function leavesApp(field: string, value: unknown): boolean {
+  return field === 'appId' && value === null;
+}
+
+/**
+ * Whether a chat's app (or project) is only where it is listed, and lends it nothing: any locked chat but a job's, whose
+ * own rules say. Everything that gives a chat something of its app's (notes, the linked project's instructions, memory
+ * and folders, the viewer's folders) asks this, on every machine, beside TurnRunner's own guided rule.
+ */
+export function listedOnly(chat: Pick<Chat, 'locked'> | null | undefined): boolean {
+  const lock = chatLockOf(chat?.locked);
+  return lock !== null && lock.kind !== 'job';
+}
 
 /** Raised by the chat store for a change a locked chat never takes. */
 export class ChatLockedError extends Error {
@@ -76,7 +93,7 @@ export function lockedChangeProblem(current: Pick<Chat, 'locked' | LockedKey>, p
   if (changes('runsOn')) return `${what} stays on the machine that made it.`;
   if (changes('workspace')) return `${what}'s folder can't be changed.`;
   if (changes('folders', listEmpty)) return `${what} can't be given extra folders.`;
-  if (changes('appId')) return `${what} can't be moved into an app.`;
+  if (!leavesApp('appId', patch.appId) && changes('appId')) return `${what} can't be moved into an app.`;
   if (changes('projectId')) return `${what} can't be moved into a project.`;
   if (changes('autoMode', off)) return `${what} has no Auto mode.`;
   if (changes('planMode', off)) return `${what} has no Plan mode.`;

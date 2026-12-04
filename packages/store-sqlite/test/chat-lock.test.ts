@@ -97,6 +97,17 @@ describe.each([
     expect(s.chats.get('g')!.pinned).toBe(true);
   });
 
+  it('keeps a guided chat listed under an app there, until the app goes', () => {
+    const s = store();
+    s.apps.create({ id: 'app1', name: 'App' });
+    s.apps.create({ id: 'app2', name: 'Other' });
+    chat(s, 'filed', { locked: guidedLock('helper'), appId: 'app1' });
+    for (const patch of [{ appId: 'app2' }, { projectId: 'proj' }, { workspace: { kind: 'machine', nodeId: s.nodes.self().id, root: 'E:\\x' } }]) expect(() => s.chats.update('filed', patch as never)).toThrow(ChatLockedError);
+    s.apps.delete('app1');
+    expect(s.apps.get('app1')).toBeNull();
+    expect(s.chats.get('filed')).toMatchObject({ appId: null, locked: 'guided:helper', workspace: null });
+  });
+
   it('refuses moving a job chat or changing its folder, and leaves an ordinary chat alone', () => {
     const s = store();
     for (const patch of [{ runsOn: 'laptop' }, { workspace: { kind: 'machine', nodeId: s.nodes.self().id, root: 'E:\\other' } }]) expect(() => s.chats.update('j', patch as never)).toThrow(ChatLockedError);
@@ -130,6 +141,146 @@ describe('a locked chat across machines', () => {
     expect(() => b.store.chats.update('g', { runsOn: 'laptop' })).toThrow(ChatLockedError);
     expect(() => b.store.chats.update('j', { runsOn: 'laptop' })).toThrow(ChatLockedError);
     expect(() => b.store.chats.update('g', { autoMode: true })).toThrow(ChatLockedError);
+  });
+
+  it('is listed under its app on the other machine too, where only the app going takes it out', () => {
+    const a = node('pc');
+    const b = node('laptop');
+    seedProfile(a.store);
+    a.store.apps.create({ id: 'app1', name: 'App' });
+    a.store.apps.create({ id: 'app2', name: 'Other' });
+    chat(a.store, 'g', { locked: guidedLock('helper'), appId: 'app1' });
+    const toB = { seq: 0 };
+    const toA = { seq: 0 };
+    pull(a, b, toB);
+    expect(b.store.chats.get('g')).toMatchObject({ appId: 'app1', workspace: null });
+    expect(b.store.guidedChats.get('g')).toBeNull();
+    const change = chatChange(a, 'g');
+    b.store.sync.apply([forged(change, { app_id: 'app2' })]);
+    expect(b.store.chats.get('g')!.appId).toBe('app1');
+    // Deleted on the laptop: the chat leaves it there, and on the PC once that syncs.
+    b.store.apps.delete('app1');
+    expect(b.store.chats.get('g')!.appId).toBeNull();
+    pull(b, a, toA);
+    expect(a.store.apps.get('app1')).toBeNull();
+    expect(a.store.chats.get('g')).toMatchObject({ appId: null, locked: 'guided:helper', runsOn: 'pc', workspace: null });
+  });
+
+  describe('arriving before its app', () => {
+    function early(): { a: Node; b: Node; fromA: { seq: number }; change: () => Extract<ChangeRow, { op: 'upsert' }> } {
+      const a = node('pc');
+      const b = node('laptop');
+      seedProfile(a.store);
+      a.store.apps.create({ id: 'app1', name: 'App' });
+      a.store.apps.create({ id: 'app2', name: 'Other' });
+      chat(a.store, 'g', { locked: guidedLock('helper'), appId: 'app1' });
+      const rows = a.store.sync.changesSince(0, 1000).rows;
+      b.store.sync.apply(rows.filter((r) => r.tbl !== 'app'));
+      expect(b.store.chats.get('g')!.appId).toBeNull();
+      const apps = rows.filter((r) => r.tbl === 'app');
+      b.store.sync.apply(apps);
+      expect(b.store.chats.get('g')!.appId).toBeNull();
+      return { a, b, fromA: { seq: 0 }, change: () => chatChange(a, 'g') };
+    }
+
+    it('joins it when the chat next changes, and then takes no other', () => {
+      const { a, b, change } = early();
+      a.store.chats.update('g', { title: 'Renamed' });
+      b.store.sync.apply([change()]);
+      expect(b.store.chats.get('g')).toMatchObject({ appId: 'app1', title: 'Renamed', runsOn: 'pc' });
+      b.store.sync.apply([forged(change(), { app_id: 'app2' }, 'pc')]);
+      expect(b.store.chats.get('g')!.appId).toBe('app1');
+    });
+
+    it('is not put in an app by another lock, another machine, or a move stamped elsewhere', () => {
+      const { b, change } = early();
+      const genuine = change();
+      b.store.sync.apply([forged(genuine, { app_id: 'app2' }, 'rogue')]);
+      b.store.sync.apply([{ ...genuine, row: { ...genuine.row, app_id: 'app2', locked: guidedLock('other') } }]);
+      b.store.sync.apply([{ ...genuine, row: { ...genuine.row, app_id: 'app2', locked: null } }]);
+      b.store.sync.apply([{ ...genuine, row: { ...genuine.row, app_id: 'app2', runs_on: 'rogue' } }]);
+      expect(b.store.chats.get('g')!.appId).toBeNull();
+      expect(() => b.store.chats.update('g', { appId: 'app1' })).toThrow(ChatLockedError);
+      b.store.sync.apply([genuine]);
+      expect(b.store.chats.get('g')!.appId).toBe('app1');
+    });
+
+    it('is never put back on once taken out, and never moved on the machine that made it', () => {
+      const { a, b, change } = early();
+      const genuine = change();
+      a.store.chats.update('g', { appId: null });
+      b.store.sync.apply([change()]);
+      b.store.sync.apply([genuine]);
+      expect(b.store.chats.get('g')!.appId).toBeNull();
+      a.store.sync.apply([forged(genuine, { app_id: 'app2' }, 'pc')]);
+      expect(a.store.chats.get('g')!.appId).toBeNull();
+    });
+
+    it('reaches a third machine through it, which joins it the same way', () => {
+      const { a, b, change } = early();
+      const c = node('third');
+      pull(b, c);
+      expect(c.store.chats.get('g')!.appId).toBeNull();
+      a.store.chats.update('g', { title: 'Renamed' });
+      c.store.sync.apply([change()]);
+      expect(c.store.chats.get('g')!.appId).toBe('app1');
+    });
+  });
+
+  it("leaves its app when the app's deletion comes from a machine that never had the chat", () => {
+    const a = node('pc');
+    const b = node('laptop');
+    seedProfile(a.store);
+    a.store.apps.create({ id: 'app1', name: 'App' });
+    const fromA = { seq: 0 };
+    const fromB = { seq: 0 };
+    pull(a, b, fromA);
+    chat(a.store, 'g', { locked: guidedLock('helper'), appId: 'app1' });
+    chat(a.store, 'plain', { appId: 'app1' });
+    b.store.apps.delete('app1');
+    pull(b, a, fromB);
+    expect(a.store.apps.get('app1')).toBeNull();
+    expect(a.store.chats.get('g')).toMatchObject({ appId: null, locked: 'guided:helper' });
+    // An ordinary chat can be moved anywhere, so it is left as it was.
+    expect(a.store.chats.get('plain')!.appId).toBe('app1');
+    pull(a, b, fromA);
+    pull(b, a, fromB);
+    expect(b.store.chats.get('g')!.appId).toBeNull();
+    expect(a.store.chats.get('g')!.appId).toBeNull();
+    const stamp = (n: Node): string => (JSON.parse((n.db.prepare('SELECT field_hlc FROM chat WHERE id = ?').get('g') as { field_hlc: string }).field_hlc) as Record<string, string>)['appId']!;
+    expect(stamp(a)).toBe(stamp(b));
+  });
+
+  it('can be taken out of an app that is already gone', () => {
+    const a = node('pc');
+    seedProfile(a.store);
+    a.store.apps.create({ id: 'app1', name: 'App' });
+    chat(a.store, 'g', { locked: guidedLock('helper'), appId: 'app1' });
+    a.db.prepare("DELETE FROM app WHERE id = 'app1'").run();
+    a.store.chats.update('g', { appId: null });
+    expect(a.store.chats.get('g')!.appId).toBeNull();
+  });
+
+  it("leaves every chat and the app where they were when one chat won't leave", () => {
+    const a = node('pc');
+    seedProfile(a.store);
+    a.store.apps.create({ id: 'app1', name: 'App' });
+    for (const id of ['c1', 'c2', 'c3']) chat(a.store, id, { appId: 'app1' });
+    a.db.exec("CREATE TRIGGER stuck BEFORE UPDATE OF app_id ON chat WHEN OLD.id = 'c2' BEGIN SELECT RAISE(ABORT, 'stuck'); END");
+    const changes = a.store.sync.changesSince(0, 1000).nextSeq;
+    const check = (): void => {
+      expect(a.store.apps.get('app1')).not.toBeNull();
+      expect(['c1', 'c2', 'c3'].map((id) => a.store.chats.get(id)!.appId)).toEqual(['app1', 'app1', 'app1']);
+      expect(a.store.sync.changesSince(0, 1000).nextSeq).toBe(changes);
+    };
+    expect(() => a.store.apps.delete('app1')).toThrow(/stuck/);
+    check();
+    // Inside a caller's transaction that carries on, too.
+    a.store.transaction(() => expect(() => a.store.apps.delete('app1')).toThrow(/stuck/));
+    check();
+    a.db.exec('DROP TRIGGER stuck');
+    a.store.apps.delete('app1');
+    expect(a.store.apps.get('app1')).toBeNull();
   });
 
   it("can't be cleared or changed by a sync, however new its stamps", () => {

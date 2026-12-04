@@ -6,7 +6,7 @@ import { guidedPolicy, type GuidedChat } from '../src/domain/guided.js';
 import { toolContextFor } from '../src/domain/tool-context.js';
 import { TurnRunner } from '../src/domain/turn.js';
 import type { GuidedTurn } from '../src/domain/turn-types.js';
-import type { EngineEvent } from '../src/ports/chat-engine.js';
+import type { EngineEvent, EngineRequest } from '../src/ports/chat-engine.js';
 import type { ToolSpec } from '../src/ports/tool-provider.js';
 import { FakeChatEngine, FakeToolProvider, InMemoryStore } from '../src/testing/fakes.js';
 import type { ResolvedProfile } from '../src/types/config.js';
@@ -110,6 +110,48 @@ describe('TurnRunner in a guided chat', () => {
     expect(toolCtx.unattendedAuto).toBeUndefined();
     await expect(req.tools[0]!.execute({ n: 1 }, toolCtx)).resolves.toEqual({ ok: true });
     expect(calls).toEqual([{ n: 1 }]);
+  });
+
+  it.each([['an API model', 'mock'], ['Claude Code', 'claude_code']] as const)('lends a chat listed under an app nothing of the app, on any turn, with %s', async (_n, kind) => {
+    const store = knowingStore();
+    store.projects.update('proj', { folders: [{ workspace: { kind: 'machine', nodeId: store.nodes.self().id, root: otherDir }, access: 'readwrite' }] } as never);
+    store.apps.update('app-1', { workspace: { kind: 'machine', nodeId: store.nodes.self().id, root: otherDir } });
+    const engine = new FakeChatEngine([finish]);
+    const profile = { ...wideProfile(), connection: { ...wideProfile().connection, kind } } as ResolvedProfile;
+    const runner = new TurnRunner(store, engine, { toolProvider: new FakeToolProvider({ store }), guidedFor: () => turnFor([]) });
+    // A first turn, an unattended follow-up, a compare turn, a retry, a regenerate, and both kinds the agent starts itself.
+    const first = await runner.run({ chatId: 'g-chat', parentId: null, userParts: [{ type: 'text', text: 'one' }], profiles: [profile] });
+    await vi.waitFor(() => expect(store.messages.get(first.assistantMessageIds[0]!)!.status).toBe('complete'));
+    const second = await runner.run({ chatId: 'g-chat', parentId: first.assistantMessageIds[0]!, userParts: [{ type: 'text', text: 'two' }], profiles: [profile], unattended: true, unattendedAuto: true });
+    await vi.waitFor(() => expect(store.messages.get(second.assistantMessageIds[0]!)!.status).toBe('complete'));
+    const again = await runner.run({ chatId: 'g-chat', parentId: first.assistantMessageIds[0]!, userParts: [{ type: 'text', text: 'two' }], profiles: [profile, profile] });
+    await vi.waitFor(() => expect(again.assistantMessageIds.every((id) => store.messages.get(id)!.status === 'complete')).toBe(true));
+    store.messages.updateStatus(second.assistantMessageIds[0]!, 'error', { name: 'E', message: 'x' } as never);
+    await runner.retry('g-chat', second.assistantMessageIds[0]!, profile);
+    await vi.waitFor(() => expect(store.messages.get(second.assistantMessageIds[0]!)!.status).toBe('complete'));
+    const regenerated = await runner.regenerate({ chatId: 'g-chat', messageId: first.assistantMessageIds[0]!, profile });
+    await vi.waitFor(() => expect(store.messages.get(regenerated.assistantMessageId)!.status).toBe('complete'));
+    expect(engine.requests).toHaveLength(6);
+    const own: EngineRequest[] = [];
+    const stream = async function* (req: EngineRequest): AsyncGenerator<EngineEvent> {
+      own.push(req);
+      yield finish;
+    };
+    const self = await runner.runSelfStarted({ chatId: 'g-chat', parentId: first.assistantMessageIds[0]!, profile, notice: 'Carried on.', unattended: true, unattendedAuto: true, stream });
+    await vi.waitFor(() => expect(store.messages.get(self.assistantMessageId)!.status).toBe('complete'));
+    const follow = await runner.runFollowOn({ chatId: 'g-chat', parentId: self.assistantMessageId, userParts: [{ type: 'text', text: 'and' }], profile, stream });
+    await vi.waitFor(() => expect(store.messages.get(follow.assistantMessageId)!.status).toBe('complete'));
+    expect(own).toHaveLength(2);
+    for (const req of [...engine.requests, ...own]) {
+      expect(req.workspaceRoot).toBeNull();
+      expect(req.folders).toBeUndefined();
+      expect(req.autoMode).toBe(false);
+      expect(req.plan).toBeUndefined();
+      expect(req.profile.toolPolicy).toEqual(guidedPolicy());
+      expect(req.tools.map((x) => `${x.source}:${x.name}`)).toEqual(['addon:mark_step']);
+      const sent = JSON.stringify(req, (k, v: unknown) => (k === 'tools' || k === 'guided' ? undefined : v));
+      for (const users of ['PROFILE-PROMPT', 'APP-NOTE', 'PROJECT-INSTRUCTIONS', 'PROJECT-MEMORY', 'GLOBAL-NOTE', 'ABOUT-YOU', 'app-1', otherDir.replaceAll('\\', '\\\\')]) expect(sent, users).not.toContain(users);
+    }
   });
 
   it("refuses a gated guided tool called outside its chat's context", async () => {

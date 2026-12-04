@@ -1,3 +1,4 @@
+import { ReadOnlyChip } from '../components/ReadOnlyChip.js';
 import { useEffect, useMemo, useState, type JSX } from 'react';
 import { showsCodePanel } from '../code/panelOwner.js';
 import { contextLineOf } from '@otherbench/core/domain/context-lines.js';
@@ -153,6 +154,7 @@ export function ConversationStrip({ chat, viewer, onGoTo }: ConversationStripPro
             {chat.title}
           </span>
         )}
+        <ReadOnlyChip chat={chat} />
         {accountName && (
           <span aria-label="Claude account" className="shrink-0 rounded border border-[var(--account-colour,var(--border))] px-1.5 text-[0.6875rem] text-[var(--text-muted)]">
             {accountName}

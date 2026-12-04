@@ -99,7 +99,8 @@ export function chatMenuItems(
           { id: 'down', label: 'Move down', disabled: position.index >= position.count - 1, onSelect: () => h.reorder(1) },
         ]
       : []),
-    {
+    // A guided chat stays where its add-on put it, or can be taken out of that app (below).
+    ...(chat.guided ? [] : [{
       id: 'move',
       label: 'Move to project…',
       submenu: [
@@ -115,8 +116,8 @@ export function chatMenuItems(
           : { id: NO_PROJECT_KEY, label: 'No project', checked: !inListedProject, onSelect: () => h.moveTo(null) },
         { id: 'new-project', label: 'New project…', onSelect: h.moveToNewProject },
       ],
-    },
-    ...(apps.length === 0
+    }]),
+    ...(apps.length === 0 || chat.guided
       ? []
       : [
           {

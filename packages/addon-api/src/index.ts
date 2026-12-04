@@ -155,8 +155,11 @@ export interface AddonGuidedChats {
    * Makes a guided chat on this machine. Throws, making nothing, when what it is given doesn't check out. With
    * `unattended`, the add-on works in it with nobody there: its turns are unattended and its prompt tells the model to
    * work to the end. The rules are the same.
+   *
+   * With `appId` (an id from `apps()`; any other throws) it is listed under that app in the Code tab. That is all the app
+   * gives it: no folder, notes, instructions, memory or tools. An OtherBench from before this ignores it.
    */
-  createChat(input: { title: string; profileId: string; instructions: string; data: { label: string; text: string }[]; tools: AddonGuidedToolSpec[]; unattended?: boolean }): { chatId: string };
+  createChat(input: { title: string; profileId: string; instructions: string; data: { label: string; text: string }[]; tools: AddonGuidedToolSpec[]; unattended?: boolean; appId?: string | null }): { chatId: string };
   /**
    * Told each time a reply ends in one of this add-on's guided chats; returns an unsubscribe. Optional: an OtherBench
    * without it ignores `unattended` and makes an attended chat, so an add-on that needs one checks for this first.

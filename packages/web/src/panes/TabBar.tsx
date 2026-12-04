@@ -1,3 +1,4 @@
+import { ReadOnlyChip } from '../components/ReadOnlyChip.js';
 import { useEffect, useMemo, useRef, useState, type DragEvent, type JSX, type KeyboardEvent } from 'react';
 import { projectDisplayNameById } from '@otherbench/core/domain/projects.js';
 import { AppsIcon, FileIcon, FolderIcon, PinIcon } from '../components/icons.js';
@@ -283,6 +284,7 @@ export function TabBar({ narrow }: { narrow: boolean }): JSX.Element | null {
                   </span>
                 )}
                 <span className="truncate">{t.title}</span>
+                <ReadOnlyChip chat={chats.find((c) => c.id === t.id)} />
                 {multi && pane !== -1 && (
                   <span data-testid={`tab-pane-${t.id}`} className="shrink-0 rounded bg-[var(--bg-sunken)] px-1 text-[0.65rem] tabular-nums" aria-label={`in pane ${pane + 1}`}>
                     {pane + 1}

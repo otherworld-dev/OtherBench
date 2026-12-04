@@ -152,7 +152,7 @@ export function CodePanel({ collapsed, onToggleCollapsed }: { collapsed: boolean
         ) : tab === 'notes' ? (
           <NotesTab key={app.id} app={app} />
         ) : (
-          <FilesTab key={app.id} app={app} chatId={chat?.appId === app.id ? chat.id : null} />
+          <FilesTab key={app.id} app={app} chatId={chat?.appId === app.id && !chat.guided ? chat.id : null} />
         )}
       </div>
     );

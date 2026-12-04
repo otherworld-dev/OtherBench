@@ -3,9 +3,9 @@ import { artifactTitleOk, isArtifactKind, isArtifactLanguage, isArtifactSlug, MA
 import { parseLiveSpec } from '@otherbench/core/domain/live-artifacts.js';
 import { APP_FOLDER_NAME_MAX } from '@otherbench/core/domain/apps.js';
 import { APP_NOTES_MAX_CHARS } from '@otherbench/core/domain/app-notes.js';
-import { compareHlc, maxHlc } from '@otherbench/core/domain/hlc.js';
+import { compareHlc, encodeHlc, maxHlc, parseHlc } from '@otherbench/core/domain/hlc.js';
 import { MAX_WORKFLOW_GRAPH_BYTES, workflowImportProblem } from '@otherbench/core/domain/media-workflows.js';
-import { chatLockOf, lockedChatFields, mergeChatLock } from '@otherbench/core/domain/chat-lock.js';
+import { chatLockOf, JOB_LOCK, leavesApp, lockedChatFields, mergeChatLock } from '@otherbench/core/domain/chat-lock.js';
 import { CHAT_FIELDS, PULL_SETTLE_MS, SYNC_TABLES, TOMBSTONE_KEEP_MS, connectionSecretRef, isSha256, isSyncTable, laterThrough, mergeChatFields, mergeRow, type ChangeBatch, type ChangeRow, type SyncRow, type SyncTable } from '@otherbench/core/domain/sync.js';
 import type { SyncApplyResult, SyncRepo } from '@otherbench/core/ports/store.js';
 import { attachmentBound, bindHistoryAttachments, MAX_HISTORY_ATTACHMENT_BYTES } from '@otherbench/core/domain/attachment-binding.js';
@@ -204,6 +204,12 @@ function pendingMentions(partsJson: string): string[] {
  * a power cut could hold; the numbers are 64-bit, so a million a start is never missed.
  */
 const SEQ_GAP_PER_START = 1_000_000;
+
+/** Whether `stamp` was made on the machine `nodeId`. */
+function stampedBy(stamp: string, nodeId: string): boolean {
+  const { ms, counter } = parseHlc(stamp);
+  return stamp === encodeHlc(ms, counter, nodeId);
+}
 
 export class SqliteSyncRepo implements SyncRepo {
   private readonly columnCache = new Map<string, string[]>();
@@ -764,10 +770,24 @@ export class SqliteSyncRepo implements SyncRepo {
       }
       return true;
     };
-    const accept = (field: string, row: SyncRow): boolean => !lockedFields?.has(field) && acceptable(field, row);
+    const localFieldHlc = local ? (JSON.parse((local['field_hlc'] as string) || '{}') as Record<string, string>) : {};
+    // A chat that came before its app takes the app it was made with once the app is here: only while its own stamp is
+    // still the empty one it was left with (mergeChatFields), from a row with its lock and machine, as that machine
+    // stamped it. After that (or once it is taken out) the stamp is a real one, so no later change puts it in an app.
+    const joinsItsApp = (field: string, row: SyncRow): boolean =>
+      field === 'appId' &&
+      local !== null &&
+      localFieldHlc['appId'] === '' &&
+      row['locked'] === local['locked'] &&
+      row['runs_on'] === local['runs_on'] &&
+      typeof local['runs_on'] === 'string' &&
+      stampedBy(u.fieldHlc?.['appId'] ?? u.hlc, local['runs_on']);
+    // And one listed under an app may be taken out of it (its app was deleted on the other machine).
+    const accept = (field: string, row: SyncRow): boolean =>
+      (!lockedFields?.has(field) || leavesApp(field, row['app_id'] ?? null) || joinsItsApp(field, row)) && acceptable(field, row);
     if (!local && !this.exists('profile', u.row['profile_id'])) return false;
     const merged = mergeChatFields(
-      local ? { row: local, hlc: local['hlc'] as string, fieldHlc: JSON.parse((local['field_hlc'] as string) || '{}') as Record<string, string> } : null,
+      local ? { row: local, hlc: local['hlc'] as string, fieldHlc: localFieldHlc } : null,
       { row: u.row, hlc: u.hlc, fieldHlc: u.fieldHlc ?? {} },
       accept
     );
@@ -811,9 +831,24 @@ export class SqliteSyncRepo implements SyncRepo {
     }
   }
 
+  /**
+   * Locked chats (but a job's, which moves like any other) still in an app that has gone: nothing could move them to
+   * another, so they are in none. Stamped with the deletion, so every machine ends up with the same row.
+   */
+  private takeLockedChatsOut(appId: string, hlc: string): void {
+    const chats = this.db.prepare('SELECT id, hlc, field_hlc FROM chat WHERE app_id = ? AND locked IS NOT NULL AND locked <> ?').all(appId, JOB_LOCK) as { id: string; hlc: string; field_hlc: string }[];
+    for (const chat of chats) {
+      const fieldHlc = JSON.parse(chat.field_hlc || '{}') as Record<string, string>;
+      fieldHlc['appId'] = maxHlc(fieldHlc['appId'] ?? chat.hlc, hlc);
+      this.db.prepare('UPDATE chat SET app_id = NULL, field_hlc = ?, hlc = ? WHERE id = ?').run(JSON.stringify(fieldHlc), maxHlc(chat.hlc, hlc), chat.id);
+    }
+  }
+
   /** Delete wins: the row goes (with everything that cascades from it), and its tombstone keeps it gone. */
   private applyDelete(d: ChangeRow): boolean {
     const tbl = d.tbl;
+    // The machine that deleted the app may not have had every chat listed under it.
+    if (tbl === 'app') this.takeLockedChatsOut(d.id, d.hlc);
     const local = this.select(tbl, d.id);
     if (!local) {
       const existing = this.tombstone(tbl, d.id);

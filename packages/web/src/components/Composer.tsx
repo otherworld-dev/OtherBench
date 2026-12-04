@@ -79,7 +79,7 @@ export function Composer({ chat, parentId, continuesFrom = null, onPrimaryProfil
   const { attachments, setAttachments, dragOver, removeError, setRemoveError, uploadError, uploadFiles, handleDragOver, handleDragLeave, handleDrop, handlePaste, removeAttachment } =
     useComposerAttachments(chat.id);
   // A one-line `# fact` in an app chat: saved to the app's notes on send rather than sent (see saveNoteFact).
-  const noteFact = chat.appId && attachments.length === 0 ? factFromMessage(text) : null;
+  const noteFact = chat.appId && !chat.guided && attachments.length === 0 ? factFromMessage(text) : null;
   const appName = useOtherBenchStore((s) => (chat.appId ? (s.apps.find((a) => a.id === chat.appId)?.name ?? null) : null));
   const [noteReturned, setNoteReturned] = useState(false);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
