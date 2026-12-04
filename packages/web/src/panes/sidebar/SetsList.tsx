@@ -10,7 +10,10 @@ import { isChatTab } from '../../state/projectTab.js';
 import { useOtherBenchStore } from '../../state/store.js';
 import { requestTabMenu } from '../../state/tabMenu.js';
 import { setPlace, TAB_SET_NAME_MAX, type TabSet } from '../../state/tabSets.js';
-import { isContextMenuKey } from './ChatRow.js';
+import { isContextMenuKey, positionIn, type DropPosition } from './ChatRow.js';
+
+/** `dataTransfer` type a dragged set carries; its value is the set id. */
+export const SET_DRAG_MIME = 'application/x-otherbench-tab-set';
 
 /**
  * The sidebar in Sets (spec 2026-12-02-tab-sets-design): a line per set with how many of its chats need the user and
@@ -38,6 +41,9 @@ export function SetsList({ activity, now, needsYouIds }: {
   const renameTabSet = useOtherBenchStore((s) => s.renameTabSet);
   const duplicateTabSet = useOtherBenchStore((s) => s.duplicateTabSet);
   const moveTabSet = useOtherBenchStore((s) => s.moveTabSet);
+  const dropTabSet = useOtherBenchStore((s) => s.dropTabSet);
+  const [draggingId, setDraggingId] = useState<string | null>(null);
+  const [drop, setDrop] = useState<{ id: string; position: DropPosition } | null>(null);
   const [menu, setMenu] = useState<{ id: string; x: number; y: number } | null>(null);
   const names = { chats, projects, projectsLoaded, apps, appsLoaded };
 
@@ -61,7 +67,30 @@ export function SetsList({ activity, now, needsYouIds }: {
           const waiting = members.filter((id) => needsYouIds.has(id)).length;
           const running = members.some((id) => activity.working.has(id));
           return (
-            <li key={set.id} data-testid={`set-${set.id}`}>
+            <li
+              key={set.id}
+              data-testid={`set-${set.id}`}
+              data-drop-position={drop?.id === set.id ? drop.position : undefined}
+              onDragOver={(e) => {
+                if (!Array.from(e.dataTransfer.types).includes(SET_DRAG_MIME) || draggingId === set.id) return;
+                e.preventDefault();
+                e.dataTransfer.dropEffect = 'move';
+                const position = positionIn(e);
+                if (drop?.id !== set.id || drop.position !== position) setDrop({ id: set.id, position });
+              }}
+              onDragLeave={(e) => {
+                if (e.relatedTarget instanceof Node && e.currentTarget.contains(e.relatedTarget)) return;
+                setDrop((now) => (now?.id === set.id ? null : now));
+              }}
+              onDrop={(e) => {
+                const dragged = e.dataTransfer.getData(SET_DRAG_MIME);
+                setDrop(null);
+                if (dragged === '') return;
+                e.preventDefault();
+                dropTabSet(dragged, set.id, positionIn(e));
+              }}
+              className={drop?.id !== set.id ? '' : drop.position === 'before' ? 'shadow-[inset_0_2px_0_var(--accent)]' : 'shadow-[inset_0_-2px_0_var(--accent)]'}
+            >
               {renamingId === set.id ? (
                 <div className="px-2 py-1">
                   <InlineNameInput
@@ -84,6 +113,16 @@ export function SetsList({ activity, now, needsYouIds }: {
                   <button
                     type="button"
                     data-set-row={set.id}
+                    draggable
+                    onDragStart={(e) => {
+                      e.dataTransfer.setData(SET_DRAG_MIME, set.id);
+                      e.dataTransfer.effectAllowed = 'move';
+                      setDraggingId(set.id);
+                    }}
+                    onDragEnd={() => {
+                      setDraggingId(null);
+                      setDrop(null);
+                    }}
                     data-row-main={members.length > 0 ? '' : undefined}
                     aria-current={open ? 'true' : undefined}
                     onClick={() => setMode(setPlace(set.id))}

@@ -151,8 +151,9 @@ describe('loadAddons', () => {
 
   it('fails an add-on whose main never finishes loading, and still loads the next one', async () => {
     addon('hangs', {}, 'await new Promise(() => {});\nexport function activate() {}');
-    addon('next', {}, 'export function activate() {}');
-    const loaded = await loadAddons({ addonsDir, makeHost: fakeHost, activateTimeoutMs: 50 });
+    // The limit is for every add-on, so the good one must not be slow to load, nor the limit so short it trips on a busy machine.
+    await loadedAhead(addon('next', {}, 'export function activate() {}'));
+    const loaded = await loadAddons({ addonsDir, makeHost: fakeHost, activateTimeoutMs: 500 });
     expect(loaded.find((a) => a.id === 'hangs')).toMatchObject({ status: 'failed', error: expect.stringMatching(/didn't finish loading/) });
     expect(loaded.find((a) => a.id === 'next')).toMatchObject({ status: 'loaded' });
   });

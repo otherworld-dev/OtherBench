@@ -648,6 +648,15 @@ export const useOtherBenchStore = create<OtherBenchState>()((set, get) => ({
       if (!moved || at + by < 0 || at + by >= state.tabSets.length) return {};
       return { tabSets: state.tabSets.toSpliced(at, 1).toSpliced(at + by, 0, moved) };
     }),
+  dropTabSet: (id, targetId, position) =>
+    set((state) => {
+      const moved = state.tabSets.find((t) => t.id === id);
+      if (!moved || id === targetId || !state.tabSets.some((t) => t.id === targetId)) return {};
+      const rest = state.tabSets.filter((t) => t.id !== id);
+      const at = rest.findIndex((t) => t.id === targetId) + (position === 'after' ? 1 : 0);
+      const tabSets = rest.toSpliced(at, 0, moved);
+      return tabSets.every((t, i) => t === state.tabSets[i]) ? {} : { tabSets };
+    }),
   deleteTabSet: (id) => {
     const place = setPlace(id);
     const { tabSets, mode, awayPanes } = get();

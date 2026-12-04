@@ -39,7 +39,8 @@ function makeManager(store: InMemoryStore): McpServerManager {
   return manager;
 }
 
-async function waitFor(predicate: () => boolean, timeoutMs = 5000): Promise<void> {
+// Most waits are for a real server process to start, which can pass 5 s under a full run; the test's own limit is 20 s.
+async function waitFor(predicate: () => boolean, timeoutMs = 15_000): Promise<void> {
   await vi.waitFor(
     () => {
       if (!predicate()) throw new Error('condition not met yet');
