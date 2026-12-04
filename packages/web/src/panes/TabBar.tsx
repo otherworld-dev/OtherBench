@@ -72,7 +72,7 @@ const KIND_ICONS: Partial<Record<TabKind, typeof FileIcon>> = { file: FileIcon, 
  *
  * Hovering a tab lights its app's or project's heading in the sidebar.
  *
- * In Code mode a Done chat's tab fades, and closes by itself the day after (state/tabTidy.ts).
+ * In Code mode a Done chat's tab fades (state/tabTidy.ts); it never closes by itself.
  *
  * Tabs of one app or project share a tint, and a file, app or project tab has a small icon
  * (spec 2026-11-29-tab-tints-design); the open tab has a line of the accent along its top.

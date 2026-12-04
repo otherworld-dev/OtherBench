@@ -50,9 +50,9 @@ describe('AppearancePanel', () => {
     expect(window.localStorage.getItem('otherbench.codeAppsOnly')).toBe('false');
   });
 
-  it('has Tidy Done tabs on by default, and remembers switching it off', async () => {
+  it('has Fade Done tabs on by default, and remembers switching it off', async () => {
     render(<AppearancePanel />);
-    const box = screen.getByRole('checkbox', { name: 'Tidy Done tabs in Code mode' });
+    const box = screen.getByRole('checkbox', { name: 'Fade Done tabs in Code mode' });
     expect(box).toBeChecked();
     await userEvent.click(box);
     expect(box).not.toBeChecked();
