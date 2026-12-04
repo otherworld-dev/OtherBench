@@ -5,6 +5,7 @@ import type { Chat } from '@otherbench/core/ports/store.js';
 import { saveFile } from '../../lib/saveFile.js';
 import { api, type ChatPatchBody } from '../../state/api.js';
 import { setChatPinned } from '../../state/chatActions.js';
+import { closeTabs } from '../../state/closeTabs.js';
 import { modeOfChat } from '../../state/mode.js';
 import { NO_PROJECT_KEY } from '../../state/sidebarGroups.js';
 import { useOtherBenchStore } from '../../state/store.js';
@@ -300,12 +301,17 @@ export function useChatActions({
     focusLater(currentRowSelector(chat.id), LIST_SELECTOR);
   }
 
-  /** Hides the chat from the sidebar (spec §3: reuses `archivedAt`). */
-  async function archiveChat(chat: Chat): Promise<void> {
+  /**
+   * Hides the chat from the sidebar (spec §3: reuses `archivedAt`). `fromTab`: archived from its tab's menu, which in
+   * Code mode closes the tab as well; a tab set keeps it, hidden, for when the chat is unarchived.
+   */
+  async function archiveChat(chat: Chat, fromTab = false): Promise<void> {
     const next = neighbourSelector(chat.id);
     // eslint-disable-next-line react-hooks/purity -- runs from the menu's Archive, never in render; the compiler assumes chatMenuItems, called while rendering, may call the actions it is handed.
     const updated = await patchChat(chat, { archivedAt: Date.now() }, "Couldn't archive the chat");
     if (!updated) return;
+    // Before the pane is emptied, so it takes the next tab as Close tab does.
+    if (fromTab && useOtherBenchStore.getState().mode === 'code') closeTabs([chat.id]);
     if (useOtherBenchStore.getState().activeChatId === chat.id) setActiveChatId(null);
     focusLater(next, LIST_SELECTOR);
   }
