@@ -759,7 +759,9 @@ function racerScript(): string {
     scriptPath,
     `const { parentPort, workerData } = require('node:worker_threads');
 const { renameSync, symlinkSync, rmdirSync, rmSync, lstatSync, existsSync } = require('node:fs');
-const { sub, stash, outsideDir, until } = workerData;
+const { sub, stash, outsideDir, until, shared } = workerData;
+// [0] the test has seen enough and the race is to stop; [1] swaps landed so far.
+const flags = new Int32Array(shared);
 let swaps = 0;
 const errors = Object.create(null);
 function note(step, err) { const k = step + ':' + (err && err.code ? err.code : 'ERR'); errors[k] = (errors[k] || 0) + 1; }
@@ -783,11 +785,12 @@ function normalise() {
   try { renameSync(stash, sub); } catch (e) { note('restore', e); }
 }
 
-while (Date.now() < until) {
+while (Atomics.load(flags, 0) === 0 && Date.now() < until) {
   normalise();
   try { renameSync(sub, stash); } catch (e) { note('stash', e); continue; }
   try { symlinkSync(outsideDir, sub, 'junction'); } catch (e) { note('junction', e); continue; }
   swaps++;
+  Atomics.store(flags, 1, swaps);
   try { rmdirSync(sub); } catch (e) { note('unlink-junction', e); continue; }
   try { renameSync(stash, sub); } catch (e) { note('restore', e); }
 }
@@ -804,27 +807,42 @@ interface RaceReport {
   errors: Record<string, number>;
 }
 
-/** Runs `attempt` in a loop while a racer toggles the tree; resolves with what the racer achieved. */
-async function underRacer(setup: RaceSetup, durationMs: number, attempt: () => Promise<void>): Promise<RaceReport> {
-  const until = Date.now() + durationMs;
+/**
+ * Runs `attempt` in a loop while a racer toggles the tree; resolves with what the racer achieved. It races for
+ * `RACE_MS`, and on past it (to `RACE_MAX_MS`) until there have been more than `floor` attempts and a swap has landed:
+ * a busy machine gets a longer race, never a thinner one. The caller still asserts both.
+ */
+async function underRacer(setup: RaceSetup, floor: number, attempt: () => Promise<void>): Promise<RaceReport> {
+  const start = Date.now();
+  const until = start + RACE_MAX_MS;
+  const shared = new SharedArrayBuffer(8);
+  const flags = new Int32Array(shared);
   const worker = new Worker(racerScript(), {
-    workerData: { sub: setup.sub, stash: setup.stash, outsideDir: setup.outsideDir, until },
+    workerData: { sub: setup.sub, stash: setup.stash, outsideDir: setup.outsideDir, until, shared },
   });
   const report = new Promise<RaceReport>((resolvePromise, rejectPromise) => {
     worker.once('message', (m: RaceReport) => resolvePromise(m));
     worker.once('error', rejectPromise);
   });
 
-  while (Date.now() < until) {
+  let attempts = 0;
+  const enough = (): boolean => Date.now() >= start + RACE_MS && attempts > floor && Atomics.load(flags, 1) > 0;
+  while (Date.now() < until && !enough()) {
+    attempts++;
     await attempt();
   }
 
+  Atomics.store(flags, 0, 1);
   const result = await report;
   await worker.terminate();
   return result;
 }
 
 const RACE_MS = 3000;
+const RACE_MAX_MS = 20_000;
+/** More attempts than this, or a race with no leak in it proves nothing. */
+const ATTEMPTS_FLOOR = 100;
+const PACED_ATTEMPTS_FLOOR = 20;
 
 describe('under a real, unhooked concurrent racer', () => {
   let setup: RaceSetup;
@@ -842,7 +860,7 @@ describe('under a real, unhooked concurrent racer', () => {
     async () => {
       let attempts = 0;
       let leaks = 0;
-      const race = await underRacer(setup, RACE_MS, async () => {
+      const race = await underRacer(setup, ATTEMPTS_FLOOR, async () => {
         attempts++;
         const result = (await readFileTool.execute({ path: 'sub/inside.txt' }, ctx())) as Record<string, unknown>;
         if (typeof result.content === 'string' && result.content.includes(ATTACKER_MARKER)) leaks++;
@@ -852,9 +870,9 @@ describe('under a real, unhooked concurrent racer', () => {
       // barely ran, a zero leak count proves nothing at all.
       expect({ ...race, attempts, leaks }).toMatchObject({ leaks: 0 });
       expect(race.swaps).toBeGreaterThan(0);
-      expect(attempts).toBeGreaterThan(100);
+      expect(attempts).toBeGreaterThan(ATTEMPTS_FLOOR);
     },
-    RACE_MS + 20_000
+    RACE_MAX_MS + 20_000
   );
 
   it(
@@ -862,7 +880,7 @@ describe('under a real, unhooked concurrent racer', () => {
     async () => {
       let attempts = 0;
       const payload = 'WRITTEN-BY-A-CONTAINED-TOOL';
-      const race = await underRacer(setup, RACE_MS, async () => {
+      const race = await underRacer(setup, PACED_ATTEMPTS_FLOOR, async () => {
         attempts++;
         // A millisecond of breathing room per attempt: write_file holds a
         // handle inside `sub` and recreates it via mkdir -p, and a
@@ -885,9 +903,9 @@ describe('under a real, unhooked concurrent racer', () => {
       // enough that a race which never happened cannot masquerade as a race
       // that found nothing.
       expect(race.swaps).toBeGreaterThan(0);
-      expect(attempts).toBeGreaterThan(20);
+      expect(attempts).toBeGreaterThan(PACED_ATTEMPTS_FLOOR);
     },
-    RACE_MS + 20_000
+    RACE_MAX_MS + 20_000
   );
 
   it(
@@ -902,7 +920,7 @@ describe('under a real, unhooked concurrent racer', () => {
       // regression fence, not a claim of safety.
       let attempts = 0;
       let leaks = 0;
-      const race = await underRacer(setup, RACE_MS, async () => {
+      const race = await underRacer(setup, ATTEMPTS_FLOOR, async () => {
         attempts++;
         const result = (await listDirTool.execute({ path: 'sub' }, ctx())) as Record<string, unknown>;
         const entries = (result.entries as { name: string }[] | undefined) ?? [];
@@ -912,10 +930,10 @@ describe('under a real, unhooked concurrent racer', () => {
       const rate = leaks / attempts;
       expect({ ...race, attempts, leaks, rate }).toMatchObject({});
       expect(race.swaps).toBeGreaterThan(0);
-      expect(attempts).toBeGreaterThan(100);
+      expect(attempts).toBeGreaterThan(ATTEMPTS_FLOOR);
       expect(rate).toBeLessThan(0.005);
     },
-    RACE_MS + 20_000
+    RACE_MAX_MS + 20_000
   );
 });
 

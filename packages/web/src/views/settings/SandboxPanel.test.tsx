@@ -142,11 +142,23 @@ describe('SandboxPanel polling', () => {
       vi.advanceTimersByTime(SANDBOX_POLL_MS);
     });
   const SETTING_UP = status({ state: 'setting_up', log: ['▶ Check WSL'] });
+  /**
+   * Draws the panel with its first status in and its poll running. Inside act, so the effect that starts the poll has
+   * run too: waiting for the log to show isn't enough, as React draws it before running effects, and a tick that comes
+   * between the two moves no timer.
+   */
+  async function renderPolling(): Promise<ReturnType<typeof render>> {
+    let view!: ReturnType<typeof render>;
+    await act(async () => {
+      view = render(<SandboxPanel />);
+    });
+    expect(screen.getByTestId('sandbox-log')).toBeInTheDocument();
+    return view;
+  }
 
   it('shows a failed poll and clears it on the next good one', async () => {
     sandbox.status.mockResolvedValue(SETTING_UP);
-    render(<SandboxPanel />);
-    await screen.findByTestId('sandbox-log');
+    await renderPolling();
     sandbox.status.mockRejectedValueOnce(new Error('network'));
     await tick();
     expect(await screen.findByRole('alert')).toHaveTextContent("That didn't work");
@@ -156,8 +168,7 @@ describe('SandboxPanel polling', () => {
 
   it('stops polling once the state leaves setting_up', async () => {
     sandbox.status.mockResolvedValueOnce(SETTING_UP).mockResolvedValue(READY);
-    render(<SandboxPanel />);
-    await screen.findByTestId('sandbox-log');
+    await renderPolling();
     await tick();
     await screen.findByTestId('sandbox-versions');
     expect(sandbox.status).toHaveBeenCalledTimes(2);
@@ -168,8 +179,7 @@ describe('SandboxPanel polling', () => {
 
   it('stops polling when the panel goes away', async () => {
     sandbox.status.mockResolvedValue(SETTING_UP);
-    const { unmount } = render(<SandboxPanel />);
-    await screen.findByTestId('sandbox-log');
+    const { unmount } = await renderPolling();
     unmount();
     await tick();
     await tick();

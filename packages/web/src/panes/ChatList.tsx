@@ -232,6 +232,12 @@ export function ChatList({ footer, wrapFooter = false }: { footer?: ReactNode; w
     app,
     popoutAppId: popoutApp?.id ?? null,
     onAppRowClick: toggleAppPopout,
+    onRowSelect: inSet
+      ? (chatId) => (click) => {
+          showAsTab(chatId);
+          if (click.detail > 0) focusComposer(chatId);
+        }
+      : undefined,
     currentAppId,
     hoveredTabOwner,
   });
@@ -259,7 +265,7 @@ export function ChatList({ footer, wrapFooter = false }: { footer?: ReactNode; w
             type="search"
             value={query}
             onChange={(e) => void runSearch(e.target.value)}
-            placeholder="Search chats..."
+            placeholder={inSet ? 'Search chats to add...' : 'Search chats...'}
             aria-label="Search chats"
             className="w-full rounded-sm border border-[var(--border-strong)] bg-[var(--bg)] px-2 py-1.5 text-sm outline-none focus:border-[var(--accent)] focus-visible:ring-1 focus-visible:ring-[var(--accent)]"
           />
@@ -274,7 +280,7 @@ export function ChatList({ footer, wrapFooter = false }: { footer?: ReactNode; w
         {overviewOpen ? (
           <OverviewJumpList />
         ) : inSet && !searching ? (
-          // A search shows the usual matches from both modes instead.
+          // A search shows the usual matches from both modes instead; choosing one adds it to the set.
           <>
             <SetsList activity={activity} now={now} needsYouIds={queuedIds} />
             {error && (

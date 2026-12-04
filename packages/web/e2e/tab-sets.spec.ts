@@ -85,6 +85,18 @@ test('a tab set mixes Chat and Code chats, and Chat and Code stay as they were',
   await expect(page.getByTestId('sets-list')).toContainText(`Saved ${suffix}`);
   await expect(page.getByTestId(`set-member-${plain}`)).toBeVisible();
 
+  // Dragged with the mouse, Saved goes above Mix, and a search result joins the open set.
+  const heading = (name: string) => page.getByTestId('sets-list').getByRole('button', { name, exact: true });
+  await heading(`Saved ${suffix}`).dragTo(heading(`Mix ${suffix}`), { targetPosition: { x: 20, y: 3 } });
+  await expect(page.getByTestId('sets-list').locator('[data-set-row]').first()).toContainText(`Saved ${suffix}`);
+  const search = page.getByRole('searchbox', { name: 'Search chats' });
+  await search.fill(`Codeside ${suffix}`);
+  await page.getByTestId(`chat-row-${code}`).click();
+  await expect(modes.getByRole('button', { name: 'Sets' })).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByTestId(`tab-${code}`)).toBeVisible();
+  await search.fill('');
+  await expect(page.getByTestId(`set-member-${code}`)).toBeVisible();
+
   // All four buttons can be read at the narrowest sidebar.
   await page.evaluate(() => window.localStorage.setItem('otherbench.sidebarWidth', '12.5'));
   await page.reload();

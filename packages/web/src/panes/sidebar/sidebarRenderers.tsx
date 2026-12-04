@@ -45,6 +45,8 @@ export interface SidebarRenderContext {
   app: AppHeadings;
   /** Code mode's apps-only sidebar: the app whose chats are popped out, and what clicking an app's row does. */
   popoutAppId?: string | null;
+  /** What choosing a row does in place of opening its chat: in a tab set, a search result joins the set. */
+  onRowSelect?: ((chatId: string) => (click: { detail: number }) => void) | undefined;
   onAppRowClick?: (appId: string) => void;
   /** The app of the chat (or app home) in the focused pane, marked in the apps-only sidebar. */
   currentAppId?: string | null;
@@ -85,6 +87,7 @@ export function sidebarRenderers({
   app: { appGroupProps },
   popoutAppId = null,
   onAppRowClick,
+  onRowSelect,
   currentAppId = null,
   hoveredTabOwner = null,
 }: SidebarRenderContext): {
@@ -316,7 +319,7 @@ export function sidebarRenderers({
         chat={chat}
         status={statusOf(chat)}
         active={chat.id === activeChatId}
-        onSelect={onSelect ?? ((click) => openChatFromClick(chat.id, click))}
+        onSelect={onSelect ?? onRowSelect?.(chat.id) ?? ((click) => openChatFromClick(chat.id, click))}
         onDragStart={() => setDraggingChatId(chat.id)}
         onDragEnd={() => {
           setDropTarget(null);

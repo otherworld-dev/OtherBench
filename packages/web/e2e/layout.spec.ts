@@ -31,6 +31,13 @@ async function fillThread(page: Page): Promise<void> {
 }
 
 async function expectPanesBounded(page: Page): Promise<void> {
+  // No "streaming" label is also true just before a reply starts, so wait for the thread itself to fill.
+  await expect
+    .poll(() => page.evaluate(() => {
+      const el = document.querySelector('[data-testid="thread-scroll"]');
+      return el !== null && el.scrollHeight > el.clientHeight;
+    }))
+    .toBe(true);
   const m = await page.evaluate(() => {
     const bottom = (sel: string): number => document.querySelector(sel)!.getBoundingClientRect().bottom;
     const scroller = document.querySelector('[data-testid="thread-scroll"]') as HTMLElement;
