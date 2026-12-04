@@ -2,6 +2,7 @@ import { execFile, spawn, type ChildProcess } from 'node:child_process';
 import { promisify } from 'node:util';
 import type { ToolContext, ToolSpec } from '@otherbench/core/ports/tool-provider.js';
 import { withoutServerSecrets } from '@otherbench/core/domain/child-env.js';
+import { systemProgram } from './system-program.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -122,7 +123,7 @@ export function parseRunCommandArgs(args: unknown): { command: string; timeoutMs
 // command containing nested double quotes.
 function buildSpawnInvocation(command: string): { file: string; args: string[]; verbatim: boolean } {
   if (process.platform === 'win32') {
-    return { file: 'cmd.exe', args: ['/d', '/s', '/c', `"${command}"`], verbatim: true };
+    return { file: systemProgram('cmd.exe'), args: ['/d', '/s', '/c', `"${command}"`], verbatim: true };
   }
   return { file: '/bin/sh', args: ['-c', command], verbatim: false };
 }
@@ -158,7 +159,7 @@ async function terminate(child: ChildProcess, graceMs: number): Promise<void> {
   if (!child.pid) return;
 
   if (process.platform === 'win32') {
-    await execFileAsync('taskkill', ['/pid', String(child.pid), '/t']).catch(() => {});
+    await execFileAsync(systemProgram('taskkill.exe'), ['/pid', String(child.pid), '/t']).catch(() => {});
   } else {
     try {
       process.kill(-child.pid, 'SIGTERM');
@@ -171,7 +172,7 @@ async function terminate(child: ChildProcess, graceMs: number): Promise<void> {
   if (child.exitCode !== null || child.signalCode !== null) return;
 
   if (process.platform === 'win32') {
-    await execFileAsync('taskkill', ['/pid', String(child.pid), '/t', '/f']).catch(() => {});
+    await execFileAsync(systemProgram('taskkill.exe'), ['/pid', String(child.pid), '/t', '/f']).catch(() => {});
   } else {
     try {
       process.kill(-child.pid, 'SIGKILL');

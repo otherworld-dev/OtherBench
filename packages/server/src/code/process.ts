@@ -2,6 +2,7 @@ import { execFile, spawn, type ChildProcess } from 'node:child_process';
 import { StringDecoder } from 'node:string_decoder';
 import { withoutServerSecrets } from '@otherbench/core/domain/child-env.js';
 import { ExecutableNotFoundError, resolveExecutable } from '@otherbench/tools/mcp/spawn.js';
+import { systemProgram } from '@otherbench/tools/system-program.js';
 
 /**
  * A small process runner for the Code tab's git service (spec
@@ -123,7 +124,7 @@ export async function runProcess(
 async function terminate(child: ChildProcess): Promise<void> {
   if (!child.pid) return;
   if (process.platform === 'win32') {
-    await new Promise<void>((done) => execFile('taskkill', ['/pid', String(child.pid), '/t', '/f'], { windowsHide: true }, () => done()));
+    await new Promise<void>((done) => execFile(systemProgram('taskkill.exe'), ['/pid', String(child.pid), '/t', '/f'], { windowsHide: true }, () => done()));
     return;
   }
   try {
