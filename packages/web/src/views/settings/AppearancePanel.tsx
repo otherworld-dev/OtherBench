@@ -51,10 +51,10 @@ export function AppearancePanel(): JSX.Element {
       <div>
         <label className="flex items-center gap-2">
           <input type="checkbox" checked={tabTidy} onChange={(e) => setTabTidy(e.target.checked)} />
-          Tidy Done tabs in Code mode
+          Fade Done tabs in Code mode
         </label>
         <p className="mt-1 text-[var(--text-muted)]">
-          A chat marked Done fades in the tab strip, and its tab closes by itself the next day. Pinned chats and chats in a pinned pane keep their tabs. The chat itself stays in its app.
+          A chat marked Done fades in the tab strip. Its tab stays until you close it.
         </p>
       </div>
     </section>
