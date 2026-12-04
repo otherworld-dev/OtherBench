@@ -106,7 +106,7 @@ export const DIFF_TRUNCATED_MARKER = '... diff truncated';
 const NOT_A_REPO = 'Not a git repository (the app folder must be the top folder of its repository)';
 
 let gitExe: string | undefined;
-/** Resolved once per process: `where` is a synchronous spawn, too slow to repeat for every call. */
+/** Resolved once per process: a walk of PATH on disk, too slow to repeat for every call. */
 function gitExecutable(): string {
   if (gitExe === undefined) {
     try {

@@ -60,8 +60,8 @@ const GH_MISSING = 'The GitHub CLI (gh) is not installed, or is not on the PATH.
 /**
  * The default Runner: `gh` run from a neutral folder (every call passes
  * --repo). The executable is resolved once per runner and the path reused, as
- * git.ts does for git: on Windows resolveExecutable is a synchronous `where`
- * spawn, too slow to repeat for every issue-list refresh (spec
+ * git.ts does for git: on Windows resolveExecutable walks PATH on disk, too
+ * slow to repeat for every issue-list refresh (spec
  * 2026-10-20-code-tab-design, Goal 3). A gh that is not found is not cached, so
  * installing it later works without restarting the server. `resolve` is
  * injectable for tests.
