@@ -786,6 +786,7 @@ export class TurnRunner {
       // Said once, on the reply to the message that carried the file.
       const seededNow = seeded.filter((f) => f.messageId === userMessageId);
       const cutNow = cut.filter((f) => f.messageId === userMessageId);
+      const unreadNow = unread.filter((f) => f.messageId === userMessageId);
       // The LIVE emit of this notice is deliberately deferred to inside the
       // loop below (its first iteration), NOT fired here -- see the comment
       // at that call site for why emitting it this early loses a real race
@@ -798,7 +799,7 @@ export class TurnRunner {
       const notices = [
         ...(variant.notice ? [variant.notice] : []),
         ...(degraded.length > 0 ? [degradedAttachmentsNotice(degraded, profile.modelId)] : []),
-        ...(unread.length > 0 ? [unreadFilesNotice(unread, profile.modelId)] : []),
+        ...(unreadNow.length > 0 ? [unreadFilesNotice(unreadNow, profile.modelId)] : []),
         ...(seededNow.length > 0 ? [seededNotice(seededNow, profile.modelId)] : []),
         ...(cutNow.length > 0 ? [cutFilesNotice(cutNow, profile.modelId)] : []),
       ];

@@ -1410,6 +1410,25 @@ describe('TurnRunner sends attached files to the model as text', () => {
     const notice = events.find((e): e is TurnEvent & { type: 'notice' } => e.type === 'notice');
     expect(notice?.text).toBe(`OtherBench couldn't read "a.pptx", "b.bin" as text, so m didn't get them.`);
   });
+
+  it('says a file was unread once, on the reply to the message that carried it, not on later replies', async () => {
+    const store = chatWith(makeAttachment({ id: 'a', chatId: 'chat-1', filename: 'part.STEP', mime: 'application/octet-stream', extractedText: null }));
+    const engine = new FakeChatEngine([finish, finish]);
+    const runner = new TurnRunner(store, engine);
+    const events: TurnEvent[] = [];
+    runner.on((e) => events.push(e));
+    const profile = makeResolvedProfile({ modelId: 'm' });
+    const first = await runner.run({ chatId: 'chat-1', parentId: null, userParts: [file('a', 'application/octet-stream', 'part.STEP')], profiles: [profile] });
+    await flush();
+    expect(events.filter((e) => e.type === 'notice')).toHaveLength(1);
+
+    const second = await runner.run({ chatId: 'chat-1', parentId: first.assistantMessageIds[0]!, userParts: [{ type: 'text', text: 'and now?' }], profiles: [profile] });
+    await flush();
+    expect(events.filter((e) => e.type === 'notice')).toHaveLength(1);
+    expect(store.messages.get(second.assistantMessageIds[0]!)!.parts.filter((p) => p.type === 'notice')).toEqual([]);
+    // The model is still told, in the old message's place.
+    expect(JSON.stringify(engine.requests[1]!.messages)).toContain(`couldn't be read as text, so it wasn't sent.`);
+  });
 });
 
 // ---------------------------------------------------------------------------

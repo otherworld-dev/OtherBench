@@ -206,6 +206,8 @@ export function degradeImagesForVision(
  * (a variant that has the artifact tool), one OtherBench copied into an
  * artifact is sent as `seededFileText` and listed in `seeded`; every other
  * cut text is sent as it is and listed in `cut`, for the reply's notice.
+ * `unread`, `seeded` and `cut` name the message each file is on, so the
+ * notice can be said once, on the reply to that message.
  */
 export function filesForModel(
   store: Store,
@@ -214,11 +216,11 @@ export function filesForModel(
   artifacts?: { chatId: string; onBranch: (messageId: string) => boolean }
 ): {
   messages: CanonMessage[];
-  unread: { attachmentId: string; filename: string }[];
+  unread: { messageId: string; attachmentId: string; filename: string }[];
   seeded: { messageId: string; filename: string; slug: string }[];
   cut: { messageId: string; filename: string }[];
 } {
-  const unread: { attachmentId: string; filename: string }[] = [];
+  const unread: { messageId: string; attachmentId: string; filename: string }[] = [];
   const seeded: { messageId: string; filename: string; slug: string }[] = [];
   const cut: { messageId: string; filename: string }[] = [];
   const seen = new Set<string>();
@@ -259,9 +261,12 @@ export function filesForModel(
         }
         return { type: 'text', text: fencedFileText(filename, attachment.extractedText) };
       }
-      if (!seen.has(part.attachmentId)) {
-        seen.add(part.attachmentId);
-        unread.push({ attachmentId: part.attachmentId, filename });
+      // Once for each message that carries it: the reply's notice is about its own message's files.
+      const key = `${message.id}
+${part.attachmentId}`;
+      if (!seen.has(key)) {
+        seen.add(key);
+        unread.push({ messageId: message.id, attachmentId: part.attachmentId, filename });
       }
       const mime = part.mime.replace(/[^\w.+/-]/g, '');
       return { type: 'text', text: `[Attached file "${fileLabel(filename)}" (${mime}) couldn't be read as text, so it wasn't sent.]` };
