@@ -138,6 +138,16 @@ describe('the release commit, merge and tag', () => {
   });
 });
 
+describe('reading for a release', () => {
+  it('says where a remote branch is, and the history since the last version tag', async () => {
+    expect(await releaser.remoteHead({ appId: 'app-1', remote: 'origin', branch: 'dev' })).toBe(devAt());
+    expect(await releaser.remoteHead({ appId: 'app-1', remote: 'origin', branch: 'nope' })).toBeNull();
+    await expect(releaser.remoteHead({ appId: 'app-1', remote: 'nowhere', branch: 'dev' })).rejects.toThrow(/no remote/);
+    await prepared();
+    expect(await releaser.history({ releaseId: ID })).toEqual({ lastTag: 'v1.0.0', commits: [{ subject: 'feat: a', body: '' }] });
+  });
+});
+
 describe('pushing a release', () => {
   async function made(): Promise<{ folder: string; oldDev: string; oldMain: string }> {
     const oldDev = devAt();

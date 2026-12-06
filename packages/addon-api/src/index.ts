@@ -118,6 +118,13 @@ export interface AddonReleaser {
    * `mainBranch` as the remote has it). Changes nothing outside the copy but private refs of the app's repository.
    */
   prepare(o: { appId: string; releaseId: string; remote: string; devBranch: string; mainBranch: string; commit: string }): Promise<{ folder: string; mainCommit: string | null }>;
+  /** Reads where one of the app's remotes has a branch (null: it hasn't one), changing nothing: is it there, and reachable. */
+  remoteHead(o: { appId: string; remote: string; branch: string }): Promise<string | null>;
+  /**
+   * The copy's history on the working branch since the newest version tag on it (`v1.2.3` or `1.2.3`): that tag, and
+   * each commit's subject and body, newest first, at most 500.
+   */
+  history(o: { releaseId: string }): Promise<{ lastTag: string | null; commits: { subject: string; body: string }[] }>;
   /** Runs one release command in the copy, if it is approved as it is now. */
   run(o: { appId: string; releaseId: string; commandId: string; signal?: AbortSignal }): Promise<{ ok: boolean; summary: string }>;
   /** Commits exactly these paths of the copy (files, or folders); anything else changed is refused. */

@@ -166,6 +166,29 @@ export function createReleaser(d: ReleaserDeps): AddonReleaser {
       return { folder: dest, mainCommit: mainAt };
     },
 
+    async remoteHead(o) {
+      const repo = appRepo(o.appId);
+      if (!isSafeBranchName(o.branch)) throw new ReleaseError('That is not a branch OtherBench accepts.');
+      await checkRemote(repo, o.remote);
+      const ref = `refs/heads/${o.branch}`;
+      return (await remoteRefs(repo, o.remote, [ref])).get(ref) ?? null;
+    },
+
+    async history(o) {
+      const folder = folderOf(o.releaseId);
+      const [devBranch] = (await must(copy(folder, ['config', '--get', 'otherbench.releaseBranches']), 'Reading the branches')).trim().split(' ');
+      if (!devBranch) throw new ReleaseError("The release's copy doesn't say its branches.");
+      const tags = (await must(copy(folder, ['tag', '--merged', `refs/heads/${devBranch}`, '--sort=-v:refname', '--list', 'v[0-9]*', '[0-9]*']), 'Listing version tags')).split(/\r?\n/).map((t) => t.trim()).filter((t) => TAG.test(t));
+      const lastTag = tags[0] ?? null;
+      const range = lastTag ? `refs/tags/${lastTag}..refs/heads/${devBranch}` : `refs/heads/${devBranch}`;
+      const out = await must(copy(folder, ['log', '--no-merges', '-n', '500', '--format=%s%x1f%b%x1e', range]), 'Reading the history');
+      const commits = out.split('\x1e').map((e) => e.replace(/^\s+/, '')).filter(Boolean).map((e) => {
+        const [subject = '', body = ''] = e.split('\x1f');
+        return { subject: subject.trim().slice(0, 300), body: body.trim().slice(0, 2000) };
+      });
+      return { lastTag, commits };
+    },
+
     async run(o) {
       const c = d.commands.get(o.commandId);
       if (!c || c.appId !== o.appId) return { ok: false, summary: 'There is no such release command for this app.' };
