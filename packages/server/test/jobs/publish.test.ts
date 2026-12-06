@@ -171,6 +171,80 @@ describe('publishing a job branch', () => {
     expect(fetch?.slice(fetch.indexOf('--') + 1)).toEqual([join(folder, '.git'), `refs/heads/${BRANCH}:refs/heads/${BRANCH}`]);
   });
 
+  describe("a continued job, on its first job's branch", () => {
+    const CHILD = 'cmwcontinued0000001';
+    const more = (): string => {
+      writeFileSync(join(folder, 'a.txt'), 'one\ntwo\nfixed\n');
+      git(folder, '-c', 'core.hooksPath=/nonexistent', 'commit', '-q', '-am', 'continued work');
+      return git(folder, 'rev-parse', 'HEAD');
+    };
+    const ask = (over: Partial<Parameters<JobGit['publish']>[0]> = {}): Parameters<JobGit['publish']>[0] => ({ appRepo: app, folder, jobId: CHILD, branchJobId: JOB, branch: BRANCH, headCommit: head, remote: 'origin', ...over });
+
+    it('is pushed at its own commit, under its own private ref, and is "already there" the second time', async () => {
+      const tip = more();
+      const before = appState();
+      expect(await jg.publish(ask({ headCommit: tip }))).toEqual({ ok: true, already: false });
+      expect(remoteRef(`refs/heads/${BRANCH}`)).toBe(tip);
+      expect(git(tmp, `--git-dir=${remote}`, 'for-each-ref', '--format=%(refname)').split('\n').sort()).toEqual(['refs/heads/dev', `refs/heads/${BRANCH}`].sort());
+      expect(git(app, 'rev-parse', `refs/otherbench-jobs/test/${CHILD}`)).toBe(tip);
+      expect(appState()).toEqual(before);
+      expect(readdirSync(markers)).toEqual([]);
+      expect(await jg.publish(ask({ headCommit: tip }))).toEqual({ ok: true, already: true });
+    });
+
+    it('is refused before any git runs when the branch, the first job or the folder is not right', async () => {
+      const run = vi.fn();
+      const guarded = new JobGit({ root: join(tmp, 'ob'), branchPrefix: 'test', run });
+      const OTHER = 'cmwsomeotherjob0001';
+      const cases: Partial<Parameters<JobGit['publish']>[0]>[] = [
+        { branchJobId: undefined }, // today's rule: a job's own branch only
+        { branchJobId: CHILD },
+        { branchJobId: OTHER },
+        { branchJobId: OTHER, branch: `test/${OTHER}` }, // consistent, but not this folder's job
+        { branch: `test/${OTHER}` },
+        { branch: `test/${CHILD}` },
+        { branch: `other/${JOB}` },
+        { branch: 'dev' },
+        { branchJobId: '' },
+        { branchJobId: '../main' },
+        { branchJobId: `${JOB}/x`, branch: `${BRANCH}/x` },
+        { jobId: 'Bad Id' },
+        { folder: join(tmp, 'jobs', OTHER) },
+        { folder: join(folder, 'inside') },
+      ];
+      for (const over of cases) expect(await guarded.publish(ask(over)), JSON.stringify(over)).toMatchObject({ ok: false });
+      expect(run).not.toHaveBeenCalled();
+      expect(remoteRef(`refs/heads/${BRANCH}`)).toBeNull();
+    });
+
+    it('is refused when the branch moved after its result was sent', async () => {
+      more();
+      expect(await jg.publish(ask())).toMatchObject({ ok: false, note: expect.stringMatching(/moved after the result was sent/) });
+      expect(remoteRef(`refs/heads/${BRANCH}`)).toBeNull();
+    });
+
+    it('is refused on a remote the app repository does not have', async () => {
+      expect(await jg.publish(ask({ remote: 'gitea' }))).toMatchObject({ ok: false, note: expect.stringMatching(/no remote called gitea/) });
+    });
+
+    it('is refused when the first job put CI config in one of its commits', async () => {
+      mkdirSync(join(folder, '.github', 'workflows'), { recursive: true });
+      writeFileSync(join(folder, '.github', 'workflows', 'leak.yml'), 'on: push\n');
+      git(folder, '-c', 'core.hooksPath=/nonexistent', 'add', '.github');
+      git(folder, '-c', 'core.hooksPath=/nonexistent', 'commit', '-q', '-m', 'first job');
+      const tip = more();
+      expect(await jg.publish(ask({ headCommit: tip }))).toMatchObject({ ok: false, note: expect.stringContaining('.github/workflows/leak.yml') });
+      expect(remoteRef(`refs/heads/${BRANCH}`)).toBeNull();
+    });
+
+    it('is refused when the first job was already published, and the remote branch stays where it was', async () => {
+      expect(await jg.publish({ appRepo: app, folder, jobId: JOB, branch: BRANCH, headCommit: head, remote: 'origin' })).toEqual({ ok: true, already: false });
+      const tip = more();
+      expect(await jg.publish(ask({ headCommit: tip }))).toMatchObject({ ok: false, note: expect.stringMatching(/never overwrites/) });
+      expect(remoteRef(`refs/heads/${BRANCH}`)).toBe(head);
+    });
+  });
+
   it('refuses a job folder whose .git sends git elsewhere', async () => {
     writeFileSync(join(folder, '.git', 'commondir'), '../../elsewhere\n');
     const r = await jg.publish({ appRepo: app, folder, jobId: JOB, branch: BRANCH, headCommit: head, remote: 'origin' });

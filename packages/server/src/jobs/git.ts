@@ -1,5 +1,5 @@
 import { appendFileSync, lstatSync, mkdirSync, readdirSync, rmSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { withoutServerSecrets } from '@otherbench/core/domain/child-env.js';
 import { isCiConfigPath, jobGitProblem, plantedCommandIn, plantedCommandReason } from '@otherbench/core/domain/job.js';
 import { appRepoGitArgs, hardenedGitArgs, UNSAFE_GIT_ENV } from '@otherbench/core/domain/hardened-git.js';
@@ -410,11 +410,22 @@ export class JobGit {
    * back before success is claimed. `remote` must be one of the app
    * repository's own remotes; the branch is OtherBench's own (`<prefix>/<id>`),
    * and nothing here takes a ref, remote or URL from the job.
+   *
+   * A continued job works in its first job's folder, on its first job's
+   * branch: `branchJobId` is that first job, and the branch must be exactly its
+   * own. That the two are one chain is the caller's to know, from its own
+   * records; checked here is that the folder is the one made for that job (it
+   * has its name). The private ref stays the published job's.
    */
-  async publish(o: { appRepo: string; folder: string; jobId: string; branch: string; headCommit: string; remote: string }): Promise<{ ok: true; already: boolean } | { ok: false; note: string }> {
+  async publish(o: { appRepo: string; folder: string; jobId: string; branchJobId?: string; branch: string; headCommit: string; remote: string }): Promise<{ ok: true; already: boolean } | { ok: false; note: string }> {
     const fail = (note: string): { ok: false; note: string } => ({ ok: false, note: scrubCredentials(note).slice(0, 1000) });
     if (!/^[a-z0-9]{10,40}$/.test(o.jobId)) return fail('The job id is not one OtherBench accepts.');
-    if (!isSafeBranchName(o.branch) || o.branch !== this.jobBranchFor(o.jobId)) return fail(`"${o.branch}" is not a job branch.`);
+    const owner = o.branchJobId ?? o.jobId;
+    if (owner !== o.jobId) {
+      if (!/^[a-z0-9]{10,40}$/.test(owner)) return fail("The id of the branch's job is not one OtherBench accepts.");
+      if (basename(o.folder) !== owner) return fail(`The job folder isn't the one made for ${owner}, whose branch this is.`);
+    }
+    if (!isSafeBranchName(o.branch) || o.branch !== this.jobBranchFor(owner)) return fail(`"${o.branch}" is not a job branch.`);
     if (!COMMIT_ID.test(o.headCommit) || o.headCommit.length !== 40) return fail('The commit to push is not a full commit id.');
     if (!isSafeRemoteName(o.remote)) return fail(`"${o.remote}" is not a remote name OtherBench accepts.`);
     const remotes = (await this.execApp(o.appRepo, ['remote'])).stdout.split(/\r?\n/).map((r) => r.trim());
