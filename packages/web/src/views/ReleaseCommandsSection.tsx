@@ -29,8 +29,14 @@ export function ReleaseCommandsSection({ appId }: { appId: string }): JSX.Elemen
     }
   }
   useEffect(() => {
-    void load();
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- loads once per app; `load` is recreated every render
+    let gone = false;
+    api.releaseCommands.list(appId).then(
+      (r) => !gone && setCommands(r.commands),
+      (err: unknown) => !gone && setError(message(err, "Couldn't load the release commands."))
+    );
+    return () => {
+      gone = true;
+    };
   }, [appId]);
 
   return (
