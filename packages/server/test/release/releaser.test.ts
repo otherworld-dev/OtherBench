@@ -1,0 +1,246 @@
+import { execFileSync } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import type { AddonReleaser } from '@otherbench/addon-api';
+import { releaseCommandHash } from '@otherbench/core/domain/release-commands.js';
+import { InMemoryStore } from '@otherbench/core/testing/fakes.js';
+import { createReleaser } from '../../src/release/releaser.js';
+
+const ID = 'rel0000000001';
+let tmp: string;
+let store: InMemoryStore;
+let releaser: AddonReleaser;
+let origin: string;
+let app: string;
+
+const git = (cwd: string, ...a: string[]): string => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'init.defaultBranch=main', ...a], { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+const head = (repo: string, ref: string): string | null => {
+  try {
+    return git(repo, 'rev-parse', '--verify', '--quiet', ref);
+  } catch {
+    return null;
+  }
+};
+
+beforeEach(() => {
+  tmp = mkdtempSync(join(tmpdir(), 'otherbench-release-'));
+  origin = join(tmp, 'origin.git');
+  app = join(tmp, 'app');
+  git(tmp, 'init', '-q', '--bare', origin);
+  git(tmp, 'clone', '-q', origin, app);
+  writeFileSync(join(app, 'package.json'), '{"version":"1.0.0"}\n');
+  writeFileSync(join(app, 'CHANGELOG.md'), '# Changes\n');
+  git(app, 'add', '.');
+  git(app, 'commit', '-q', '-m', 'one');
+  git(app, 'push', '-q', 'origin', 'HEAD:main');
+  git(app, 'checkout', '-q', '-b', 'dev');
+  writeFileSync(join(app, 'a.txt'), 'feature\n');
+  git(app, 'add', '.');
+  git(app, 'commit', '-q', '-m', 'feat: a');
+  git(app, 'push', '-q', 'origin', 'dev');
+  git(app, 'tag', 'v1.0.0', 'main');
+  git(app, 'push', '-q', 'origin', 'v1.0.0');
+  store = new InMemoryStore();
+  store.apps.create({ id: 'app-1', name: 'App', workspace: { kind: 'machine', nodeId: store.nodes.self().id, root: app } } as never);
+  const noHooks = join(tmp, 'no-hooks');
+  mkdirSync(noHooks);
+  releaser = createReleaser({ root: join(tmp, 'releases'), appFolder: (id) => (id === 'app-1' ? app : null), commands: store.releaseCommands, sandbox: null, noHooksDir: () => noHooks });
+});
+afterEach(() => rmSync(tmp, { recursive: true, force: true, maxRetries: 5 }));
+
+const devAt = (): string => head(origin, 'refs/heads/dev')!;
+const mainAt = (): string => head(origin, 'refs/heads/main')!;
+async function prepared(): Promise<{ folder: string; mainCommit: string | null }> {
+  return releaser.prepare({ appId: 'app-1', releaseId: ID, remote: 'origin', devBranch: 'dev', mainBranch: 'main', commit: devAt() });
+}
+function command(over: Partial<Parameters<InMemoryStore['releaseCommands']['create']>[1]> = {}): string {
+  const id = `c${store.releaseCommands.list().length + 1}`;
+  const c = store.releaseCommands.create(id, { appId: 'app-1', name: 'Check', purpose: 'check', place: 'pc', command: 'echo checked> out.txt', subfolder: '', timeoutMinutes: 1, ...over });
+  store.releaseCommands.approve(id, releaseCommandHash(c));
+  return id;
+}
+
+describe('a release copy', () => {
+  it('is made only from the approved commit, and touches nothing of the app but private refs', async () => {
+    writeFileSync(join(app, 'dirty.txt'), 'work in progress\n');
+    const before = [git(app, 'status', '--porcelain'), git(app, 'branch', '--show-current'), head(app, 'refs/heads/main')];
+    const { folder, mainCommit } = await prepared();
+    expect(mainCommit).toBe(mainAt());
+    expect(readFileSync(join(folder, 'a.txt'), 'utf8')).toBe('feature\n');
+    expect(git(folder, 'remote')).toBe('');
+    expect([git(app, 'status', '--porcelain'), git(app, 'branch', '--show-current'), head(app, 'refs/heads/main')]).toEqual(before);
+    await expect(prepared()).rejects.toThrow(/never started twice/);
+  });
+
+  it('is refused when the remote has moved, or the remote or branches are odd', async () => {
+    const old = devAt();
+    writeFileSync(join(app, 'b.txt'), 'later\n');
+    git(app, 'add', '.');
+    git(app, 'commit', '-q', '-m', 'later');
+    git(app, 'push', '-q', 'origin', 'dev');
+    await expect(releaser.prepare({ appId: 'app-1', releaseId: ID, remote: 'origin', devBranch: 'dev', mainBranch: 'main', commit: old })).rejects.toThrow(/not the approved/);
+    expect(existsSync(join(tmp, 'releases', ID))).toBe(false);
+    for (const o of [{ remote: 'nope' }, { remote: '--upload-pack=x' }, { devBranch: 'main' }, { commit: 'abc' }, { releaseId: '../x' }, { appId: 'app-2' }]) {
+      await expect(releaser.prepare({ appId: 'app-1', releaseId: 'rel0000000002', remote: 'origin', devBranch: 'dev', mainBranch: 'main', commit: devAt(), ...o }), JSON.stringify(o)).rejects.toThrow();
+    }
+  });
+});
+
+describe('release commands', () => {
+  it('run only when approved exactly as they are, in the copy', async () => {
+    const { folder } = await prepared();
+    const id = command();
+    expect(await releaser.run({ appId: 'app-1', releaseId: ID, commandId: id })).toMatchObject({ ok: true });
+    expect(readFileSync(join(folder, 'out.txt'), 'utf8').trim()).toBe('checked');
+    store.releaseCommands.update(id, { command: 'echo changed> out.txt' });
+    expect(await releaseCommandsRun(id)).toMatchObject({ ok: false, summary: expect.stringMatching(/not approved/) });
+    expect(readFileSync(join(folder, 'out.txt'), 'utf8').trim()).toBe('checked');
+    // Put back as it was: still not approved. A change always needs approving again.
+    store.releaseCommands.update(id, { command: 'echo checked> out.txt' });
+    expect((await releaseCommandsRun(id)).ok).toBe(false);
+    // An edit that changes nothing that runs (the name) keeps an approval.
+    const kept = command();
+    store.releaseCommands.update(kept, { name: 'Renamed' });
+    expect((await releaseCommandsRun(kept)).ok).toBe(true);
+    const unapproved = store.releaseCommands.create('raw', { appId: 'app-1', name: 'Raw', purpose: 'build', place: 'pc', command: 'echo x', subfolder: '', timeoutMinutes: 1 }).id;
+    expect(await releaseCommandsRun(unapproved)).toMatchObject({ ok: false });
+    expect(await releaser.run({ appId: 'app-2', releaseId: ID, commandId: id })).toMatchObject({ ok: false });
+    expect(releaser.commands('app-1').map((c) => [c.id, c.approved])).toEqual([[id, false], [kept, true], ['raw', false]]);
+  });
+
+  it('fail on a non-zero exit, and run in their folder', async () => {
+    const { folder } = await prepared();
+    mkdirSync(join(folder, 'web'));
+    expect(await releaseCommandsRun(command({ command: 'exit 3' }))).toMatchObject({ ok: false, summary: expect.stringContaining('exited with 3') });
+    expect((await releaseCommandsRun(command({ command: 'cd > where.txt', subfolder: 'web' }))).ok).toBe(true);
+    expect(readFileSync(join(folder, 'web', 'where.txt'), 'utf8').trim().toLowerCase()).toBe(join(folder, 'web').toLowerCase());
+    expect((await releaseCommandsRun(command({ subfolder: 'missing' }))).ok).toBe(false);
+  });
+});
+const releaseCommandsRun = (commandId: string) => releaser.run({ appId: 'app-1', releaseId: ID, commandId });
+
+describe('the release commit, merge and tag', () => {
+  it('commit only the release files, then merge and tag in the copy', async () => {
+    const { folder } = await prepared();
+    writeFileSync(join(folder, 'package.json'), '{"version":"1.1.0"}\n');
+    writeFileSync(join(folder, 'stray.txt'), 'no\n');
+    await expect(releaser.commit({ releaseId: ID, paths: ['package.json', 'stray.txt/..'], message: 'x' })).rejects.toThrow();
+    const { commit } = await releaser.commit({ releaseId: ID, paths: ['package.json', 'CHANGELOG.md'], message: 'chore: release 1.1.0' });
+    expect(git(folder, 'show', '--name-only', '--format=', commit)).toBe('package.json');
+    await expect(releaser.commit({ releaseId: ID, paths: ['package.json'], message: 'again' })).rejects.toThrow(/Nothing changed/);
+    await expect(releaser.mergeAndTag({ releaseId: ID, message: 'Merge', tag: 'v1.0.0', tagMessage: 'x' })).rejects.toThrow(/already exists/);
+    await expect(releaser.mergeAndTag({ releaseId: ID, message: 'Merge', tag: 'latest', tagMessage: 'x' })).rejects.toThrow(/version tag/);
+    const { merge } = await releaser.mergeAndTag({ releaseId: ID, message: 'Merge dev into main for v1.1.0', tag: 'v1.1.0', tagMessage: 'v1.1.0' });
+    expect(git(folder, 'rev-list', '--parents', '-n', '1', merge).split(' ')).toHaveLength(3);
+    expect(git(folder, 'rev-parse', 'v1.1.0^{commit}')).toBe(merge);
+  });
+});
+
+describe('pushing a release', () => {
+  async function made(): Promise<{ folder: string; oldDev: string; oldMain: string }> {
+    const oldDev = devAt();
+    const oldMain = mainAt();
+    const { folder } = await prepared();
+    writeFileSync(join(folder, 'package.json'), '{"version":"1.1.0"}\n');
+    await releaser.commit({ releaseId: ID, paths: ['package.json'], message: 'chore: release 1.1.0' });
+    await releaser.mergeAndTag({ releaseId: ID, message: 'Merge', tag: 'v1.1.0', tagMessage: 'v1.1.0' });
+    return { folder, oldDev, oldMain };
+  }
+
+  it('sends the branches and the tag together, and reads them back; again is already done', async () => {
+    const { folder, oldDev, oldMain } = await made();
+    const r = await releaser.push({ appId: 'app-1', releaseId: ID, remote: 'origin', branches: [{ name: 'dev', old: oldDev }, { name: 'main', old: oldMain }], tag: 'v1.1.0' });
+    expect(r).toEqual({ ok: true, already: false });
+    expect(mainAt()).toBe(head(folder, 'refs/heads/main'));
+    expect(devAt()).toBe(head(folder, 'refs/heads/dev'));
+    expect(head(origin, 'refs/tags/v1.1.0^{commit}')).toBe(mainAt());
+    expect(await releaser.push({ appId: 'app-1', releaseId: ID, remote: 'origin', branches: [{ name: 'dev', old: oldDev }, { name: 'main', old: oldMain }], tag: 'v1.1.0' })).toEqual({ ok: true, already: true });
+  });
+
+  it('sends nothing when a branch is not where the caller says, or the tag is there already', async () => {
+    const { oldDev, oldMain } = await made();
+    expect(await releaser.push({ appId: 'app-1', releaseId: ID, remote: 'origin', branches: [{ name: 'dev', old: oldDev }, { name: 'main', old: oldDev }], tag: 'v1.1.0' })).toMatchObject({ ok: false, note: expect.stringMatching(/not .* as expected/) });
+    expect([devAt(), mainAt(), head(origin, 'refs/tags/v1.1.0')]).toEqual([oldDev, oldMain, null]);
+    // Someone else's tag of that name on the remote: never replaced.
+    git(app, 'tag', 'v1.1.0', oldDev);
+    git(app, 'push', '-q', 'origin', 'v1.1.0');
+    expect(await releaser.push({ appId: 'app-1', releaseId: ID, remote: 'origin', branches: [], tag: 'v1.1.0' })).toMatchObject({ ok: false, note: expect.stringMatching(/already has a tag/) });
+    expect(head(origin, 'refs/tags/v1.1.0^{commit}')).toBe(oldDev);
+  });
+
+  it('never forces: a remote branch that moved on is left as it is', async () => {
+    const { oldDev, oldMain } = await made();
+    // The remote's main moves on to something the release doesn't hold; the caller still says the old one.
+    git(app, 'checkout', '-q', 'main');
+    git(app, 'pull', '-q', 'origin', 'main');
+    writeFileSync(join(app, 'hotfix.txt'), 'x\n');
+    git(app, 'add', '.');
+    git(app, 'commit', '-q', '-m', 'hotfix');
+    git(app, 'push', '-q', 'origin', 'main');
+    const moved = mainAt();
+    expect(await releaser.push({ appId: 'app-1', releaseId: ID, remote: 'origin', branches: [{ name: 'dev', old: oldDev }, { name: 'main', old: oldMain }] })).toMatchObject({ ok: false });
+    expect(mainAt()).toBe(moved);
+    expect(devAt()).toBe(oldDev);
+  });
+
+  it('runs none of the app\'s hooks when pushing', async () => {
+    const { oldDev, oldMain } = await made();
+    const ran = join(tmp, 'hook-ran');
+    for (const hook of ['pre-push', 'reference-transaction', 'post-checkout']) writeFileSync(join(app, '.git', 'hooks', hook), `#!/bin/sh\necho ${hook} >> "${ran.replace(/\\/g, '/')}"\n`, { mode: 0o755 });
+    expect((await releaser.push({ appId: 'app-1', releaseId: ID, remote: 'origin', branches: [{ name: 'dev', old: oldDev }, { name: 'main', old: oldMain }], tag: 'v1.1.0' })).ok).toBe(true);
+    expect(existsSync(ran)).toBe(false);
+  });
+
+  it('sends nothing when the remote moves between reading it and pushing', async () => {
+    const oldDev = devAt();
+    const oldMain = mainAt();
+    const noHooks = join(tmp, 'no-hooks');
+    let moved = false;
+    const racing = createReleaser({
+      root: join(tmp, 'releases'),
+      appFolder: () => app,
+      commands: store.releaseCommands,
+      sandbox: null,
+      noHooksDir: () => noHooks,
+      run: async (cmd, args, opts) => {
+        if (args.includes('push') && !moved) {
+          moved = true;
+          // In that moment someone moves the remote's dev back to an older commit. The release's dev is still a
+          // fast-forward of that, so only the lease (on the commit the caller said) stops it going.
+          git(app, 'push', '-q', '-f', 'origin', `${oldMain}:refs/heads/dev`);
+        }
+        return (await import('../../src/code/process.js')).runProcess(cmd, args, opts);
+      },
+    });
+    await racing.prepare({ appId: 'app-1', releaseId: ID, remote: 'origin', devBranch: 'dev', mainBranch: 'main', commit: oldDev });
+    const folder = join(tmp, 'releases', ID);
+    writeFileSync(join(folder, 'package.json'), '{"version":"1.1.0"}\n');
+    await racing.commit({ releaseId: ID, paths: ['package.json'], message: 'release' });
+    await racing.mergeAndTag({ releaseId: ID, message: 'Merge', tag: 'v1.1.0', tagMessage: 'v1.1.0' });
+    const theirs = await (async () => {
+      const r = await racing.push({ appId: 'app-1', releaseId: ID, remote: 'origin', branches: [{ name: 'dev', old: oldDev }, { name: 'main', old: oldMain }], tag: 'v1.1.0' });
+      return r;
+    })();
+    expect(theirs.ok).toBe(false);
+    expect(devAt()).toBe(oldMain);
+    expect(mainAt()).toBe(oldMain);
+    expect(head(origin, 'refs/tags/v1.1.0')).toBeNull();
+  });
+
+  it('commits nothing but the release files, even with something else made ready in the copy', async () => {
+    const { folder } = await prepared();
+    writeFileSync(join(folder, 'package.json'), '{"version":"1.1.0"}\n');
+    writeFileSync(join(folder, 'planted.txt'), 'x\n');
+    git(folder, 'add', 'planted.txt');
+    await expect(releaser.commit({ releaseId: ID, paths: ['package.json'], message: 'release' })).rejects.toThrow(/not release files \(planted.txt\)/);
+  });
+
+  it('is cleaned up after, copy and private refs', async () => {
+    await made();
+    await releaser.discard({ appId: 'app-1', releaseId: ID });
+    expect(existsSync(join(tmp, 'releases', ID))).toBe(false);
+    expect(git(app, 'for-each-ref', 'refs/otherbench-release/')).toBe('');
+  });
+});

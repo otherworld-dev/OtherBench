@@ -39,6 +39,7 @@ import { memoryRoutes } from './routes/memory.js';
 import { projectsRoutes } from './routes/projects.js';
 import { sandboxRoutes } from './routes/sandbox.js';
 import { schedulesRoutes } from './routes/schedules.js';
+import { releaseCommandsRoutes } from './routes/release-commands.js';
 import { settingsRoutes } from './routes/settings.js';
 import { mcpSignInRoutes, oauthRedirectUri } from './routes/mcp-sign-in.js';
 import { oauthCallbackRoutes } from './routes/oauth-callback.js';
@@ -167,6 +168,8 @@ export function createApp(container: Container, options: AppOptions = {}): Hono 
   authed.route('/', terminalStatusRoutes(container, options.terminals === true));
   if (options.terminals === true) authed.route('/', terminalsRoutes(container));
   authed.route('/settings', settingsRoutes(container, options.corsOrigins ?? []));
+  // Release commands (docs/features/release-commands.md): saved and approved at this machine; changed only from here.
+  authed.route('/release-commands', releaseCommandsRoutes(container));
   // Add-ons installed on this machine (docs/features/addons.md): the list, and each loaded one's own routes. An add-on's
   // settings change only at this machine (the desktop app's token, or a server that takes no sign-ins).
   container.atThisMachine = (c) => remote === null || (token !== null && tokenMatches(c.req.header('Authorization'), token));

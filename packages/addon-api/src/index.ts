@@ -95,6 +95,45 @@ export interface AddonJobGit {
   publish(o: { appRepo: string; folder: string; jobId: string; branch: string; headCommit: string; remote: string }): Promise<{ ok: true; already: boolean } | { ok: false; note: string }>;
 }
 
+/** One of an app's release commands, as saved at this machine (never its text: that is OtherBench's to show). */
+export interface AddonReleaseCommand {
+  id: string;
+  name: string;
+  purpose: 'check' | 'build' | 'sign' | 'publish';
+  place: 'sandbox' | 'pc';
+  /** Approved at this machine, exactly as it is now. Only an approved one runs. */
+  approved: boolean;
+}
+
+/**
+ * Releasing an app (docs/features/release-commands.md). A release works in its own copy of the app, in the add-on's
+ * own data folder; only `push` sends anything anywhere, and only fast-forward from the commits it is told the remote
+ * has, with a tag only if the remote hasn't one of that name. The commands it runs are the app's release commands,
+ * saved and approved at this machine in OtherBench's own settings: an add-on can't add, change or approve one.
+ */
+export interface AddonReleaser {
+  commands(appId: string): AddonReleaseCommand[];
+  /**
+   * Checks `remote` has `devBranch` at exactly `commit`, then makes the release's copy of the app on it (with
+   * `mainBranch` as the remote has it). Changes nothing outside the copy but private refs of the app's repository.
+   */
+  prepare(o: { appId: string; releaseId: string; remote: string; devBranch: string; mainBranch: string; commit: string }): Promise<{ folder: string; mainCommit: string | null }>;
+  /** Runs one release command in the copy, if it is approved as it is now. */
+  run(o: { appId: string; releaseId: string; commandId: string; signal?: AbortSignal }): Promise<{ ok: boolean; summary: string }>;
+  /** Commits exactly these paths of the copy (files, or folders); anything else changed is refused. */
+  commit(o: { releaseId: string; paths: string[]; message: string }): Promise<{ commit: string }>;
+  /** Merges the working branch into the released one in the copy (never fast-forward) and tags the merge. */
+  mergeAndTag(o: { releaseId: string; message: string; tag: string; tagMessage: string }): Promise<{ merge: string }>;
+  /**
+   * Pushes the copy's branches and tag to one of the app's remotes in one go: each branch only from `old` (null: the
+   * remote has none), never forced; the tag only if the remote has none of that name. Read back afterwards.
+   * `already`: the remote had all of it.
+   */
+  push(o: { appId: string; releaseId: string; remote: string; branches: { name: string; old: string | null }[]; tag?: string }): Promise<{ ok: true; already: boolean } | { ok: false; note: string }>;
+  /** Removes the copy and its private refs. */
+  discard(o: { appId: string; releaseId: string }): Promise<void>;
+}
+
 /** One file of a commit. */
 export interface RepoFile {
   path: string;
@@ -200,6 +239,8 @@ export interface AddonHost {
   readonly git: AddonJobGit;
   /** Reading an app's repository. Optional: an OtherBench from before it has none, so an add-on checks for it. */
   readonly repo?: AddonRepoReader;
+  /** Releasing apps. Optional: an OtherBench from before it has none, so an add-on checks for it. */
+  readonly release?: AddonReleaser;
   /** Guided chats. Optional: an OtherBench from before them has none, so an add-on checks for it. */
   readonly guided?: AddonGuidedChats;
   /**

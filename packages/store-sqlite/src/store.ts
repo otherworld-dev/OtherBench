@@ -28,6 +28,7 @@ import { SqlitePushSubscriptionRepo } from './repos/push-subscriptions.js';
 import { SqliteChatSendRepo } from './repos/chat-sends.js';
 import { SqliteJobChatStore } from './repos/job-chats.js';
 import { SqliteGuidedChatStore } from './repos/guided-chats.js';
+import { SqliteReleaseCommandStore } from './repos/release-commands.js';
 import { SqliteScheduleRepo } from './repos/schedules.js';
 import { SqliteSettingsRepo } from './repos/settings.js';
 import { SqliteUsageRepo } from './repos/usage.js';
@@ -71,6 +72,7 @@ export class SqliteStore implements Store {
   readonly chatSends: ChatSendRepo;
   readonly jobChats: JobChatStore;
   readonly guidedChats: GuidedChatStore;
+  readonly releaseCommands: SqliteReleaseCommandStore;
 
   /** `options.now`: the wall clock row stamps are read from, `Date.now` unless a test fixes it. */
   constructor(
@@ -110,6 +112,7 @@ export class SqliteStore implements Store {
     this.chatSends = new SqliteChatSendRepo(db);
     this.jobChats = new SqliteJobChatStore(db);
     this.guidedChats = new SqliteGuidedChatStore(db);
+    this.releaseCommands = new SqliteReleaseCommandStore(db);
   }
 
   transaction<T>(fn: () => T): T {

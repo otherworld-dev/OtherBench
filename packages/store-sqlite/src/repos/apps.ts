@@ -100,6 +100,8 @@ export class SqliteAppRepo implements AppRepo {
       for (const chat of chats) this.chats.update(chat.id, { appId: null });
       // Its issue ticks (migration 033) go too, each as a tombstone of its own.
       this.issueTicks.deleteForApp(id);
+      // Its release commands too: local, so no tombstone.
+      this.db.prepare('DELETE FROM release_command WHERE app_id = ?').run(id);
       this.crud.delete(id);
     });
   }

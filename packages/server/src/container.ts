@@ -1094,6 +1094,7 @@ async function openContainer(options: ContainerOptions, onStoreClosed: () => voi
           emit: (e) => events.emit(e),
           atThisMachine: (c) => container.atThisMachine?.(c) ?? false,
           dataRoot: join(dataDir, 'addon-data'),
+          sandbox,
           appFolder: (app) => {
             const folder = workspaceResolver(container)(app.workspace);
             return folder.status === 'ok' ? folder.root : null;
