@@ -5,7 +5,7 @@ OtherBench does the work. The add-on decides when each step may run, and only fr
 
 ## Release commands
 
-Each app can have release commands: its checks, build, signing and publishing. Each has a name, what it is for
+They are set in the app's Edit page, under Release commands: each shows exactly what runs, with Approve as shown. Each app can have release commands: its checks, build, signing and publishing. Each has a name, what it is for
 (`check`, `build`, `sign` or `publish`), where it runs, an optional folder inside the app, and a time limit.
 
 - **Where it runs:** `sandbox` is OtherBench's Linux sandbox with no network. `pc` is this machine, as you, with your
@@ -41,5 +41,4 @@ for a release: put what it checks in a `check` command.
 
 ## Not built yet
 
-- The settings page for release commands (the routes are there).
 - The add-on's per-app recipe that turns its steps into these calls.
