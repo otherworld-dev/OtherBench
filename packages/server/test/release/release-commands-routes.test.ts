@@ -55,7 +55,7 @@ describe('release command routes', () => {
     expect((await send('POST', '/nope/approve', { hash: 'a'.repeat(64) })).status).toBe(404);
   });
 
-  it('are changed only at this machine, but read from anywhere', async () => {
+  it('are seen and changed only at this machine', async () => {
     const here = setup();
     const { id, hash } = (await here.send('POST', '/', NEW)).json.command;
     const away = setup(false);
@@ -64,7 +64,7 @@ describe('release command routes', () => {
     expect((await away.send('PATCH', `/${id}`, { name: 'x' })).status).toBe(403);
     expect((await away.send('POST', `/${id}/approve`, { hash })).status).toBe(403);
     expect((await away.send('DELETE', `/${id}`)).status).toBe(403);
-    expect((await away.send('GET', '/')).status).toBe(200);
+    expect((await away.send('GET', '/')).status).toBe(403);
   });
 
   it('go with their app', async () => {

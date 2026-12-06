@@ -1,8 +1,9 @@
-import { existsSync, lstatSync, mkdirSync, realpathSync, rmSync } from 'node:fs';
-import { dirname, join, relative, resolve } from 'node:path';
+import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import type { AddonReleaser, AddonReleaseCommand } from '@otherbench/addon-api';
 import { withoutServerSecrets } from '@otherbench/core/domain/child-env.js';
 import { appRepoGitArgs, hardenedGitArgs, UNSAFE_GIT_ENV } from '@otherbench/core/domain/hardened-git.js';
+import { jobGitProblem } from '@otherbench/core/domain/job.js';
 import { isReleaseCommandApproved, subfolderProblem } from '@otherbench/core/domain/release-commands.js';
 import type { Sandbox } from '@otherbench/core/ports/sandbox.js';
 import type { ReleaseCommandStore } from '@otherbench/core/ports/store.js';
@@ -96,7 +97,11 @@ export function createReleaser(d: ReleaserDeps): AddonReleaser {
     if (!folder) throw new ReleaseError("The app has no folder on this machine.");
     return folder;
   };
-  /** The release's copy: directly in the root, a real folder, never a link. */
+  /**
+   * The release's copy: directly in the root, a real folder, never a link, and a `.git` that sends git nowhere else
+   * (no commondir, worktree config or the like: a command in the sandbox could write those, and they would point this
+   * machine's git at config of its choosing, with its filters and merge drivers).
+   */
   const folderOf = (releaseId: string, exists = true): string => {
     if (!RELEASE_ID.test(releaseId)) throw new ReleaseError('That is not a release id OtherBench accepts.');
     const folder = join(d.root, releaseId);
@@ -107,8 +112,43 @@ export function createReleaser(d: ReleaserDeps): AddonReleaser {
     } catch {
       throw new ReleaseError('There is no copy of the app for this release.');
     }
-    if (!st.isDirectory() || st.isSymbolicLink() || !lstatSync(join(folder, '.git')).isDirectory()) throw new ReleaseError("The release's copy is not a plain folder, so it isn't used.");
+    if (!st.isDirectory() || st.isSymbolicLink()) throw new ReleaseError("The release's copy is not a plain folder, so it isn't used.");
+    const problem = jobGitProblem(folder);
+    if (problem !== null) throw new ReleaseError(`The release's copy was changed where OtherBench doesn't let it be, so it isn't used: ${problem}`);
     return folder;
+  };
+
+  /**
+   * What OtherBench made for a release, kept beside the copy (never in it: nothing a command runs can change it). Every
+   * later step goes by these commits, never by what the copy's refs say, since a command can move those.
+   */
+  interface State {
+    appId: string;
+    devBranch: string;
+    mainBranch: string;
+    /** The working branch as OtherBench last left it: the approved commit, then its own release commit. */
+    dev: string;
+    /** The released branch as the remote had it, and the merge OtherBench made on it. */
+    mainCommit: string | null;
+    main: string | null;
+    tag: string | null;
+    tagObject: string | null;
+  }
+  const stateFile = (releaseId: string): string => join(d.root, `${releaseId}.release.json`);
+  const stateOf = (releaseId: string): State => {
+    folderOf(releaseId, false);
+    let s: State;
+    try {
+      s = JSON.parse(readFileSync(stateFile(releaseId), 'utf8')) as State;
+    } catch {
+      throw new ReleaseError('There is no record of this release here.');
+    }
+    if (!isSafeBranchName(s.devBranch) || !isSafeBranchName(s.mainBranch) || !COMMIT.test(s.dev)) throw new ReleaseError("This release's record doesn't check out.");
+    return s;
+  };
+  const saveState = (releaseId: string, s: State): void => writeFileSync(stateFile(releaseId), JSON.stringify(s));
+  const forApp = (s: State, appId: string): void => {
+    if (s.appId !== appId) throw new ReleaseError('That release is not one of this app.');
   };
   const privateRef = (releaseId: string, what: string): string => `refs/otherbench-release/${releaseId}/${what}`;
 
@@ -162,7 +202,7 @@ export function createReleaser(d: ReleaserDeps): AddonReleaser {
         const v = (await app(repo, ['config', '--get', key])).stdout.trim();
         if (v) await must(copy(dest, ['config', key, v]), `Setting ${key}`);
       }
-      await must(copy(dest, ['config', 'otherbench.releaseBranches', `${o.devBranch} ${o.mainBranch}`]), 'Recording the branches');
+      saveState(o.releaseId, { appId: o.appId, devBranch: o.devBranch, mainBranch: o.mainBranch, dev: o.commit, mainCommit: mainAt, main: null, tag: null, tagObject: null });
       return { folder: dest, mainCommit: mainAt };
     },
 
@@ -176,11 +216,12 @@ export function createReleaser(d: ReleaserDeps): AddonReleaser {
 
     async history(o) {
       const folder = folderOf(o.releaseId);
-      const [devBranch] = (await must(copy(folder, ['config', '--get', 'otherbench.releaseBranches']), 'Reading the branches')).trim().split(' ');
-      if (!devBranch) throw new ReleaseError("The release's copy doesn't say its branches.");
-      const tags = (await must(copy(folder, ['tag', '--merged', `refs/heads/${devBranch}`, '--sort=-v:refname', '--list', 'v[0-9]*', '[0-9]*']), 'Listing version tags')).split(/\r?\n/).map((t) => t.trim()).filter((t) => TAG.test(t));
+      const s = stateOf(o.releaseId);
+      // A release's tag is on the merge into the released branch, which the working branch never has: both are looked at.
+      const listed = async (on: string): Promise<string[]> => (await must(copy(folder, ['tag', '--merged', on, '--list', 'v[0-9]*', '[0-9]*']), 'Listing version tags')).split(/\r?\n/).map((t) => t.trim()).filter((t) => TAG.test(t));
+      const tags = [...new Set([...(await listed(s.dev)), ...(s.mainCommit ? await listed(s.mainCommit) : [])])].filter((t) => !t.includes('-')).sort(byVersion);
       const lastTag = tags[0] ?? null;
-      const range = lastTag ? `refs/tags/${lastTag}..refs/heads/${devBranch}` : `refs/heads/${devBranch}`;
+      const range = lastTag ? `refs/tags/${lastTag}..${s.dev}` : s.dev;
       const out = await must(copy(folder, ['log', '--no-merges', '-n', '500', '--format=%s%x1f%b%x1e', range]), 'Reading the history');
       const commits = out.split('\x1e').map((e) => e.replace(/^\s+/, '')).filter(Boolean).map((e) => {
         const [subject = '', body = ''] = e.split('\x1f');
@@ -194,9 +235,13 @@ export function createReleaser(d: ReleaserDeps): AddonReleaser {
       if (!c || c.appId !== o.appId) return { ok: false, summary: 'There is no such release command for this app.' };
       if (!isReleaseCommandApproved(c)) return { ok: false, summary: `"${c.name}" is not approved as it is now, so it was not run. Approve it at this machine first.` };
       const folder = folderOf(o.releaseId);
+      forApp(stateOf(o.releaseId), o.appId);
       if (subfolderProblem(c.subfolder) !== null) return { ok: false, summary: 'Its folder is not one OtherBench accepts.' };
-      const cwd = c.subfolder === '' ? folder : join(folder, ...c.subfolder.split('/'));
-      if (!existsSync(cwd) || relative(realpathSync.native(folder), realpathSync.native(cwd)).startsWith('..')) return { ok: false, summary: `The folder ${c.subfolder} is not in the app.` };
+      if (!existsSync(join(folder, ...c.subfolder.split('/')))) return { ok: false, summary: `The folder ${c.subfolder} is not in the app.` };
+      // Where it really is, links followed: inside the copy, on its drive, or it doesn't run.
+      const cwd = realpathSync.native(join(folder, ...c.subfolder.split('/')));
+      const rel = relative(realpathSync.native(folder), cwd);
+      if (rel.startsWith('..') || isAbsolute(rel)) return { ok: false, summary: `The folder ${c.subfolder} is not in the app.` };
       const timeoutMs = c.timeoutMinutes * MINUTE;
       if (c.place === 'sandbox') {
         if (!d.sandbox) return { ok: false, summary: 'There is no sandbox on this machine, so it could not run.' };
@@ -217,6 +262,12 @@ export function createReleaser(d: ReleaserDeps): AddonReleaser {
 
     async commit(o) {
       const folder = folderOf(o.releaseId);
+      const s = stateOf(o.releaseId);
+      if (s.main !== null) throw new ReleaseError('This release was already merged, so nothing more is committed.');
+      // On the working branch, where OtherBench left it: a command may have moved it.
+      const head = (await copy(folder, ['rev-parse', '--verify', '--quiet', 'HEAD'])).stdout.trim();
+      const on = (await copy(folder, ['symbolic-ref', '--quiet', 'HEAD'])).stdout.trim();
+      if (head !== s.dev || on !== `refs/heads/${s.devBranch}`) throw new ReleaseError(`The copy is not on ${s.devBranch} at ${s.dev.slice(0, 7)} any more, so nothing was committed.`);
       const paths = o.paths.map((p) => p.replace(/\\/g, '/'));
       if (paths.length === 0 || paths.length > 50 || paths.some((p) => p === '' || subfolderProblem(p) !== null)) throw new ReleaseError('The paths to commit are not ones OtherBench accepts.');
       const message = checkedMessage(o.message);
@@ -226,26 +277,38 @@ export function createReleaser(d: ReleaserDeps): AddonReleaser {
       const outside = staged.filter((f) => !paths.some((p) => f === p || f.startsWith(`${p}/`)));
       if (outside.length > 0) throw new ReleaseError(`The commit would hold files that are not release files (${outside.slice(0, 5).join(', ')}).`);
       await must(copy(folder, ['commit', '-q', '--no-verify', '--no-gpg-sign', '-m', message]), 'Committing the release files');
-      return { commit: (await must(copy(folder, ['rev-parse', 'HEAD']), 'Reading the commit')).trim() };
+      const made = (await must(copy(folder, ['rev-parse', 'HEAD']), 'Reading the commit')).trim();
+      // The commit itself, not the index: one parent, the one before, and only the release files changed.
+      const parents = (await must(copy(folder, ['rev-list', '--parents', '-n', '1', made]), 'Reading the commit')).trim().split(' ').slice(1);
+      const changed = (await must(copy(folder, ['diff-tree', '--no-commit-id', '--no-renames', '--name-only', '-r', '-z', s.dev, made]), 'Reading the commit')).split('\0').filter(Boolean);
+      if (parents.length !== 1 || parents[0] !== s.dev || changed.some((f) => !paths.some((p) => f === p || f.startsWith(`${p}/`)))) throw new ReleaseError('The release commit holds more than the release files, so it is not used.');
+      saveState(o.releaseId, { ...s, dev: made });
+      return { commit: made };
     },
 
     async mergeAndTag(o) {
       const folder = folderOf(o.releaseId);
       if (!TAG.test(o.tag)) throw new ReleaseError(`"${o.tag.slice(0, 60)}" is not a version tag OtherBench accepts.`);
-      const [devBranch, mainBranch] = (await must(copy(folder, ['config', '--get', 'otherbench.releaseBranches']), 'Reading the branches')).trim().split(' ');
-      if (!devBranch || !mainBranch) throw new ReleaseError("The release's copy doesn't say its branches.");
+      const s = stateOf(o.releaseId);
+      if (s.main !== null) throw new ReleaseError('This release was already merged and tagged.');
+      if (s.mainCommit === null) throw new ReleaseError(`There is no ${s.mainBranch} to merge into.`);
       const exists = (await copy(folder, ['rev-parse', '--verify', '--quiet', `refs/tags/${o.tag}`])).stdout.trim();
       if (exists) throw new ReleaseError(`The tag ${o.tag} already exists, so it was not made again.`);
-      const hasMain = (await copy(folder, ['rev-parse', '--verify', '--quiet', `refs/heads/${mainBranch}`])).stdout.trim() !== '';
-      if (!hasMain) throw new ReleaseError(`There is no ${mainBranch} to merge into.`);
-      await must(copy(folder, ['checkout', '-q', mainBranch]), `Checking out ${mainBranch}`);
-      const merged = await copy(folder, ['merge', '--no-ff', '--no-edit', '--no-verify', '-m', checkedMessage(o.message), devBranch]);
+      // From the commits OtherBench has on record, whatever the copy's branches say now.
+      await must(copy(folder, ['checkout', '-q', '-f', '-B', s.mainBranch, s.mainCommit]), `Checking out ${s.mainBranch}`);
+      const merged = await copy(folder, ['merge', '--no-ff', '--no-edit', '--no-verify', '-m', checkedMessage(o.message), s.dev]);
       if (merged.code !== 0) {
         await copy(folder, ['merge', '--abort']);
-        throw new ReleaseError(`Merging ${devBranch} into ${mainBranch} failed, so nothing was tagged: ${(merged.stdout || merged.stderr).trim().split(/\r?\n/).slice(-2).join(' ')}`);
+        throw new ReleaseError(`Merging ${s.devBranch} into ${s.mainBranch} failed, so nothing was tagged: ${(merged.stdout || merged.stderr).trim().split(/\r?\n/).slice(-2).join(' ')}`);
       }
-      await must(copy(folder, ['tag', '-a', '--no-sign', '-m', checkedMessage(o.tagMessage), '--', o.tag, 'HEAD']), `Tagging ${o.tag}`);
-      return { merge: (await must(copy(folder, ['rev-parse', 'HEAD']), 'Reading the merge')).trim() };
+      const merge = (await must(copy(folder, ['rev-parse', 'HEAD']), 'Reading the merge')).trim();
+      const parents = (await must(copy(folder, ['rev-list', '--parents', '-n', '1', merge]), 'Reading the merge')).trim().split(' ').slice(1);
+      if (parents.length !== 2 || parents[0] !== s.mainCommit || parents[1] !== s.dev) throw new ReleaseError('The merge is not of the two branches as OtherBench had them, so it is not used.');
+      await must(copy(folder, ['tag', '-a', '--no-sign', '-m', checkedMessage(o.tagMessage), '--', o.tag, merge]), `Tagging ${o.tag}`);
+      const tagObject = (await must(copy(folder, ['rev-parse', '--verify', `refs/tags/${o.tag}`]), `Reading ${o.tag}`)).trim();
+      if ((await must(copy(folder, ['rev-parse', '--verify', `${tagObject}^{commit}`]), `Reading ${o.tag}`)).trim() !== merge) throw new ReleaseError(`The tag ${o.tag} is not on the merge.`);
+      saveState(o.releaseId, { ...s, main: merge, tag: o.tag, tagObject });
+      return { merge };
     },
 
     async push(o) {
@@ -253,16 +316,25 @@ export function createReleaser(d: ReleaserDeps): AddonReleaser {
       try {
         const repo = appRepo(o.appId);
         const folder = folderOf(o.releaseId);
+        const s = stateOf(o.releaseId);
+        forApp(s, o.appId);
         await checkRemote(repo, o.remote);
         if (o.branches.length === 0 && !o.tag) return fail('Nothing to push.');
+        if (new Set(o.branches.map((b) => b.name)).size !== o.branches.length) return fail('A branch is named twice.');
         for (const b of o.branches) if (!isSafeBranchName(b.name) || (b.old !== null && !COMMIT.test(b.old))) return fail('The branches to push are not ones OtherBench accepts.');
-        if (o.tag !== undefined && !TAG.test(o.tag)) return fail('The tag is not one OtherBench accepts.');
-        // What goes: the copy's own branches and tag, taken into the app's repository under private refs first.
+        if (o.tag !== undefined && (!TAG.test(o.tag) || o.tag !== s.tag || !s.tagObject)) return fail('The tag is not the one this release made.');
+        // What goes: only the commits OtherBench made for this release, never what the copy's refs say.
         const tips = new Map<string, string>();
-        for (const b of o.branches) tips.set(b.name, (await must(copy(folder, ['rev-parse', '--verify', `refs/heads/${b.name}^{commit}`]), `Reading ${b.name}`)).trim());
-        const tagObject = o.tag ? (await must(copy(folder, ['rev-parse', '--verify', `refs/tags/${o.tag}`]), `Reading ${o.tag}`)).trim() : null;
+        for (const b of o.branches) {
+          const tip = b.name === s.devBranch ? s.dev : b.name === s.mainBranch ? s.main : null;
+          if (tip === null) return fail(`${b.name} is not a branch this release made, so nothing was pushed.`);
+          // Only forward: the commit the remote has now must be in what goes, or the push would throw work away.
+          if (b.old !== null && (await copy(folder, ['merge-base', '--is-ancestor', b.old, tip])).code !== 0) return fail(`${b.name} would not be a fast-forward of ${b.old.slice(0, 7)}, so nothing was pushed.`);
+          tips.set(b.name, tip);
+        }
+        const tagObject = o.tag ? s.tagObject : null;
         const gitDir = join(folder, '.git');
-        const specs = [...o.branches.map((b) => `+refs/heads/${b.name}:${privateRef(o.releaseId, `out/${b.name}`)}`), ...(o.tag ? [`+refs/tags/${o.tag}:${privateRef(o.releaseId, `out-tag/${o.tag}`)}`] : [])];
+        const specs = [...o.branches.map((b) => `+${tips.get(b.name)}:${privateRef(o.releaseId, `out/${b.name}`)}`), ...(o.tag && tagObject ? [`+${tagObject}:${privateRef(o.releaseId, `out-tag/${o.tag}`)}`] : [])];
         await must(app(repo, ['fetch', '--no-tags', '--no-write-fetch-head', '--no-recurse-submodules', '--quiet', '--', gitDir, ...specs], 5 * MINUTE), 'Taking the release into the app');
         // The remote first: each branch where the caller says it is (or already where it is going), the tag new.
         const refs = [...o.branches.map((b) => `refs/heads/${b.name}`), ...(o.tag ? [`refs/tags/${o.tag}`] : [])];
@@ -312,8 +384,17 @@ export function createReleaser(d: ReleaserDeps): AddonReleaser {
       // Only the copy, directly in the root, never through a link.
       const parent = resolve(dirname(folder));
       if (parent === resolve(d.root) && existsSync(folder) && !lstatSync(folder).isSymbolicLink()) rmSync(folder, { recursive: true, force: true, maxRetries: 5 });
+      rmSync(stateFile(o.releaseId), { force: true });
     },
   };
+}
+
+/** Newest version first. */
+function byVersion(a: string, b: string): number {
+  const v = (t: string): number[] => t.replace(/^v/, '').split(/[-+]/)[0]!.split('.').map(Number);
+  const [x, y] = [v(a), v(b)];
+  for (let i = 0; i < 3; i++) if (x[i] !== y[i]) return y[i]! - x[i]!;
+  return 0;
 }
 
 function summary(ok: boolean, timedOut: boolean, code: number | string | null, output: string): { ok: boolean; summary: string } {

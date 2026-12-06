@@ -20,7 +20,7 @@ export function releaseCommandsRoutes(container: Container): Hono {
   const app = new Hono();
   const store = (): Container['store']['releaseCommands'] => container.store.releaseCommands;
   const here = (c: Context): void => {
-    if (!(container.atThisMachine?.(c) ?? false)) throw new HTTPException(403, { message: 'Release commands can only be changed at this machine.' });
+    if (!(container.atThisMachine?.(c) ?? false)) throw new HTTPException(403, { message: 'Release commands can only be seen or changed at this machine.' });
   };
   const view = (r: ReleaseCommand) => ({ ...r, hash: releaseCommandHash(r), approved: isReleaseCommandApproved(r) });
   const found = (id: string): ReleaseCommand => {
@@ -29,7 +29,9 @@ export function releaseCommandsRoutes(container: Container): Hono {
     return r;
   };
 
+  // Read only at this machine too: a command's text may hold something the user wouldn't want another machine to see.
   app.get('/', (c) => {
+    here(c);
     const appId = c.req.query('appId');
     return c.json({ commands: store().list(appId || undefined).map(view) });
   });

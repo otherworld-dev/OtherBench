@@ -50,10 +50,11 @@ export function isReleaseCommandApproved(c: ReleaseCommand): boolean {
 /** Why these fields can't be saved, or null. */
 export function releaseCommandProblem(f: Partial<ReleaseCommandFields>): string | null {
   const L = RELEASE_COMMAND_LIMITS;
-  if (typeof f.name !== 'string' || f.name.trim() === '' || f.name.length > L.name || /[\r\n\0]/.test(f.name)) return `A name is 1 to ${L.name} characters on one line.`;
+  if (typeof f.name !== 'string' || f.name.trim() === '' || f.name.length > L.name || /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(f.name)) return `A name is 1 to ${L.name} characters on one line.`;
   if (!RELEASE_COMMAND_PURPOSES.includes(f.purpose as ReleaseCommandPurpose)) return `What it is for is one of: ${RELEASE_COMMAND_PURPOSES.join(', ')}.`;
   if (!RELEASE_COMMAND_PLACES.includes(f.place as ReleaseCommandPlace)) return `Where it runs is one of: ${RELEASE_COMMAND_PLACES.join(', ')}.`;
-  if (typeof f.command !== 'string' || f.command.trim() === '' || f.command.length > L.command || /[\r\n\0]/.test(f.command)) return `A command is 1 to ${L.command} characters on one line.`;
+  // No control or invisible character: what is shown to approve must be all that runs.
+  if (typeof f.command !== 'string' || f.command.trim() === '' || f.command.length > L.command || /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(f.command)) return `A command is 1 to ${L.command} characters on one line, with no control or invisible characters.`;
   if (typeof f.subfolder !== 'string' || subfolderProblem(f.subfolder) !== null) return subfolderProblem(String(f.subfolder ?? '')) ?? 'The folder is not one OtherBench accepts.';
   if (typeof f.timeoutMinutes !== 'number' || !Number.isInteger(f.timeoutMinutes) || f.timeoutMinutes < L.minMinutes || f.timeoutMinutes > L.maxMinutes) return `A time limit is a whole number of minutes from ${L.minMinutes} to ${L.maxMinutes}.`;
   return null;

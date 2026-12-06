@@ -148,6 +148,79 @@ describe('reading for a release', () => {
   });
 });
 
+describe('a copy a command has changed', () => {
+  it('is not used once its .git sends git elsewhere', async () => {
+    const { folder } = await prepared();
+    // As a command in the sandbox could: point git at a config of its own, with a filter that runs a program.
+    mkdirSync(join(tmp, 'evil'));
+    writeFileSync(join(tmp, 'evil', 'config'), `[filter "x"]\n\tclean = node -e "require('fs').writeFileSync('${join(tmp, 'RAN').replace(/\\/g, '/')}','x')"\n`);
+    writeFileSync(join(folder, '.git', 'commondir'), '../../evil\n');
+    writeFileSync(join(folder, '.gitattributes'), '* filter=x\n');
+    writeFileSync(join(folder, 'package.json'), '{"version":"1.1.0"}\n');
+    await expect(releaser.commit({ releaseId: ID, paths: ['package.json', '.gitattributes'], message: 'release' })).rejects.toThrow(/commondir/);
+    await expect(releaser.mergeAndTag({ releaseId: ID, message: 'm', tag: 'v1.1.0', tagMessage: 't' })).rejects.toThrow(/commondir/);
+    expect(existsSync(join(tmp, 'RAN'))).toBe(false);
+  });
+
+  it('pushes only what OtherBench made, whatever the copy\'s branches say now', async () => {
+    const oldDev = devAt();
+    const oldMain = mainAt();
+    const { folder } = await prepared();
+    writeFileSync(join(folder, 'package.json'), '{"version":"1.1.0"}\n');
+    const { commit } = await releaser.commit({ releaseId: ID, paths: ['package.json'], message: 'release' });
+    // A command moves dev on and plants a commit: neither goes anywhere.
+    writeFileSync(join(folder, 'planted.txt'), 'x\n');
+    git(folder, 'add', 'planted.txt');
+    git(folder, 'commit', '-q', '-m', 'planted');
+    const { merge } = await releaser.mergeAndTag({ releaseId: ID, message: 'Merge', tag: 'v1.1.0', tagMessage: 'v1.1.0' });
+    expect(git(folder, 'show', '--name-only', '--format=', merge + '^2')).toBe('package.json');
+    expect((await releaser.push({ appId: 'app-1', releaseId: ID, remote: 'origin', branches: [{ name: 'dev', old: oldDev }, { name: 'main', old: oldMain }], tag: 'v1.1.0' })).ok).toBe(true);
+    expect([devAt(), mainAt()]).toEqual([commit, merge]);
+    expect(git(origin, 'ls-tree', '--name-only', 'main')).not.toContain('planted.txt');
+  });
+
+  it('pushes no branch but its own two, to no app but its own, and never backwards', async () => {
+    const oldDev = devAt();
+    const oldMain = mainAt();
+    const { folder } = await prepared();
+    writeFileSync(join(folder, 'package.json'), '{"version":"1.1.0"}\n');
+    await releaser.commit({ releaseId: ID, paths: ['package.json'], message: 'release' });
+    await releaser.mergeAndTag({ releaseId: ID, message: 'Merge', tag: 'v1.1.0', tagMessage: 'v1.1.0' });
+    expect(await releaser.push({ appId: 'app-1', releaseId: ID, remote: 'origin', branches: [{ name: 'feature/private', old: null }] })).toMatchObject({ ok: false, note: expect.stringContaining('not a branch this release made') });
+    store.apps.create({ id: 'app-2', name: 'Other', workspace: { kind: 'machine', nodeId: store.nodes.self().id, root: app } } as never);
+    expect(await releaser.push({ appId: 'app-2', releaseId: ID, remote: 'origin', branches: [{ name: 'dev', old: oldDev }] })).toMatchObject({ ok: false });
+    expect(await releaser.push({ appId: 'app-1', releaseId: ID, remote: 'origin', branches: [], tag: 'v9.9.9' })).toMatchObject({ ok: false, note: expect.stringContaining('not the one this release made') });
+    // The remote's main moves on; a caller that names its new tip would only get a push that throws that work away.
+    git(app, 'checkout', '-q', 'main');
+    git(app, 'pull', '-q', 'origin', 'main');
+    writeFileSync(join(app, 'theirs.txt'), 'x\n');
+    git(app, 'add', 'theirs.txt');
+    git(app, 'commit', '-q', '-m', 'theirs');
+    git(app, 'push', '-q', 'origin', 'main');
+    const theirs = mainAt();
+    expect(await releaser.push({ appId: 'app-1', releaseId: ID, remote: 'origin', branches: [{ name: 'main', old: theirs }] })).toMatchObject({ ok: false, note: expect.stringContaining('not be a fast-forward') });
+    expect(mainAt()).toBe(theirs);
+    expect(devAt()).toBe(oldDev);
+    expect(oldMain).not.toBe(theirs);
+  });
+
+  it('finds the last version on the released branch too, where its tag is', async () => {
+    // As after a release: v1.1.0 on a merge into main that dev doesn't have.
+    git(app, 'checkout', '-q', 'main');
+    git(app, 'pull', '-q', 'origin', 'main');
+    git(app, 'merge', '-q', '--no-ff', '-m', 'Merge dev', 'origin/dev');
+    git(app, 'tag', '-a', '-m', 'v1.1.0', 'v1.1.0');
+    git(app, 'push', '-q', 'origin', 'main', 'v1.1.0');
+    git(app, 'checkout', '-q', 'dev');
+    writeFileSync(join(app, 'c.txt'), 'x\n');
+    git(app, 'add', 'c.txt');
+    git(app, 'commit', '-q', '-m', 'fix: after');
+    git(app, 'push', '-q', 'origin', 'dev');
+    await prepared();
+    expect(await releaser.history({ releaseId: ID })).toEqual({ lastTag: 'v1.1.0', commits: [{ subject: 'fix: after', body: '' }] });
+  });
+});
+
 describe('pushing a release', () => {
   async function made(): Promise<{ folder: string; oldDev: string; oldMain: string }> {
     const oldDev = devAt();
