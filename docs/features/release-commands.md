@@ -18,6 +18,8 @@ They are set in the app's Edit page, under Release commands: each shows exactly 
   limit and its purpose (`releaseCommandHash`, core `domain/release-commands.ts`). The approve route takes the hash the
   page showed and refuses it if the command changed since. Changing any of those afterwards drops the approval, even
   back to what it was; renaming it doesn't.
+- They can only be seen, as well as changed, at this machine: a command's text may hold something private.
+- A command's text can hold no control or invisible character, so what is shown to approve is all that runs.
 - An app's commands go when the app is deleted on this machine.
 
 ## What an add-on gets (`host.release`)
@@ -34,6 +36,11 @@ app, `<add-on data>/releases/<release id>`; the app's own folder, branches and w
 | `mergeAndTag` | Merges the working branch into the released one in the copy (never fast-forward) and tags the merge with an annotated version tag (`v1.2.3`). Refuses a tag that already exists, and aborts a merge that conflicts. |
 | `push` | Sends the copy's branches and tag to one of the app's remotes in one atomic push. Each branch only from the commit the caller says the remote has, never forced, so only fast-forward; the tag only if the remote has none of that name. It reads the remote first and after; what the remote already has is `already`. |
 | `discard` | Removes the copy and its private refs. |
+
+What OtherBench made for each release (its app, its two branches, the commits it made, its tag) is kept beside the
+copy, never in it, and every later step goes by that record rather than by the copy's own refs, which a command could
+move. So only those two branches go, only the commits OtherBench made, and each only as a fast-forward of what the
+remote has. A copy whose `.git` has been made to send git elsewhere (`commondir`, worktree config) is not used again.
 
 Git on the app's repository uses your own credentials, but none of the repository's hooks, monitor or credential
 prompts; git on a copy reads nothing of the copy's. So a `pre-push` hook of the app (a gate script, say) does not run
