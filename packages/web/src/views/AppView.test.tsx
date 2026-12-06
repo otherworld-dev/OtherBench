@@ -14,6 +14,7 @@ vi.mock('../state/api.js', async (importOriginal) => {
       apps: { ...actual.api.apps, create: vi.fn(), patch: vi.fn(), detectRepo: vi.fn() },
       nextcloud: { ...actual.api.nextcloud, boards: vi.fn(), collectives: vi.fn(), collectivePages: vi.fn(), detectLinks: vi.fn() },
       health: vi.fn(async () => ({ status: 'ok', time: '', platform: 'linux' })),
+      releaseCommands: { ...actual.api.releaseCommands, list: vi.fn(async () => ({ commands: [] })) },
     },
   };
 });

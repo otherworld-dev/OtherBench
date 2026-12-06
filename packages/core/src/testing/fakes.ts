@@ -76,6 +76,7 @@ import type {
   ChatSendRepo,
   JobChatStore,
   GuidedChatStore,
+  ReleaseCommandStore,
   NewChatSend,
   RemoteSession,
   RemoteSessionRepo,
@@ -99,6 +100,7 @@ import type { Peer } from '../types/peer.js';
 import type { Location, LocationPath, NodeInfo } from '../types/workspace.js';
 import { asksUser, QUESTION_TAIL } from '../domain/overview.js';
 import type { GuidedChat } from '../domain/guided.js';
+import { releaseCommandHash, type ReleaseCommand, type ReleaseCommandFields } from '../domain/release-commands.js';
 import { ChatLockedError, lockedChangeProblem } from '../domain/chat-lock.js';
 import { agentStatusOf } from '../domain/chat-status-tool.js';
 import { UserAsks } from '../domain/user-asks.js';
@@ -959,6 +961,42 @@ class InMemoryPushSubscriptionRepo implements PushSubscriptionRepo {
 }
 
 /** Job chats (migration 051), in memory. */
+class InMemoryReleaseCommandStore implements ReleaseCommandStore {
+  private readonly rows = new Map<string, ReleaseCommand>();
+  list(appId?: string): ReleaseCommand[] {
+    return [...this.rows.values()].filter((r) => appId === undefined || r.appId === appId).sort((a, b) => a.createdAt - b.createdAt || a.id.localeCompare(b.id)).map((r) => structuredClone(r));
+  }
+  get(id: string): ReleaseCommand | null {
+    const r = this.rows.get(id);
+    return r ? structuredClone(r) : null;
+  }
+  create(id: string, f: ReleaseCommandFields): ReleaseCommand {
+    const at = Date.now();
+    this.rows.set(id, { id, ...f, approvedHash: null, approvedAt: null, createdAt: at, updatedAt: at });
+    return this.get(id)!;
+  }
+  update(id: string, f: Partial<Omit<ReleaseCommandFields, 'appId'>>): ReleaseCommand {
+    const cur = this.rows.get(id);
+    if (!cur) throw new Error(`There is no release command "${id}".`);
+    const next = { ...cur, ...f, updatedAt: Date.now() };
+    const keep = cur.approvedHash !== null && cur.approvedHash === releaseCommandHash(next);
+    this.rows.set(id, { ...next, approvedHash: keep ? cur.approvedHash : null, approvedAt: keep ? cur.approvedAt : null });
+    return this.get(id)!;
+  }
+  approve(id: string, hash: string): ReleaseCommand | null {
+    const cur = this.rows.get(id);
+    if (!cur || hash !== releaseCommandHash(cur)) return null;
+    this.rows.set(id, { ...cur, approvedHash: hash, approvedAt: Date.now() });
+    return this.get(id);
+  }
+  delete(id: string): void {
+    this.rows.delete(id);
+  }
+  deleteForApp(appId: string): void {
+    for (const r of [...this.rows.values()]) if (r.appId === appId) this.rows.delete(r.id);
+  }
+}
+
 class InMemoryGuidedChatStore implements GuidedChatStore {
   private readonly rows = new Map<string, GuidedChat>();
   add(row: Omit<GuidedChat, 'endedReason' | 'createdAt' | 'unattended'> & { createdAt?: number; unattended?: boolean }): void {
@@ -1995,6 +2033,7 @@ export class InMemoryStore implements Store {
   readonly chatSends: ChatSendRepo = new InMemoryChatSendRepo();
   readonly jobChats: JobChatStore = new InMemoryJobChatStore();
   readonly guidedChats: GuidedChatStore = new InMemoryGuidedChatStore();
+  readonly releaseCommands: ReleaseCommandStore = new InMemoryReleaseCommandStore();
 
   /** `selfNodeId` is this store's machine; two stores with different ids stand in for two machines. */
   constructor(selfNodeId = 'node-self') {
@@ -2029,7 +2068,7 @@ export class InMemoryStore implements Store {
     this.projects = projects;
     const appNotes = new InMemoryAppNotesRepo((id) => this.apps.get(id) !== null);
     this.appNotes = appNotes;
-    const apps = new InMemoryAppRepo(this.chats, this.issueTicks, selfNodeId, (id) => appNotes.removeApp(id));
+    const apps = new InMemoryAppRepo(this.chats, this.issueTicks, selfNodeId, (id) => (appNotes.removeApp(id), this.releaseCommands.deleteForApp(id)));
     this.apps = apps;
     this.appFolders = new InMemoryAppFolderRepo(apps);
     this.locations = new InMemoryLocationRepo((id) => {

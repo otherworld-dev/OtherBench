@@ -5,6 +5,7 @@ import { compareProjects, projectDisplayName, projectLookup, projectParentOf } f
 import type { App, Project } from '@otherbench/core/ports/store.js';
 import { DEFAULT_COLLECTIVE, type ProjectLinksSuggestion } from '@otherbench/core/types/nextcloud.js';
 import { ConfirmDialog } from '../components/ConfirmDialog.js';
+import { ReleaseCommandsSection } from './ReleaseCommandsSection.js';
 import { isDesktop, pickFolder } from '../desktop/bridge.js';
 import { useChanged } from '../lib/useChanged.js';
 import { useServerPlatform, validateWorkspaceRoot } from '../lib/workspaceRoot.js';
@@ -651,6 +652,9 @@ function AppForm({ app, returnFocus, onClose }: { app: App | null; returnFocus?:
             </select>
             <p className={HINT}>New chats in this app, and chats moved into it, start with it.</p>
           </div>
+
+          {/* Saved on their own, not with the form: each is approved as it is. */}
+          {!creating && app && <ReleaseCommandsSection appId={app.id} />}
         </div>
       </div>
 

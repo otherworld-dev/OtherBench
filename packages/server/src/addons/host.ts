@@ -2,7 +2,7 @@ import { mkdirSync } from 'node:fs';
 import { lookup as dnsLookup } from 'node:dns/promises';
 import { join } from 'node:path';
 import type { Context } from 'hono';
-import type { AddonGuidedChats, AddonHost, AddonJobGit, AddonJobRunner, AddonManifest, AddonRepoReader, AddonRoutes } from '@otherbench/addon-api';
+import type { AddonGuidedChats, AddonHost, AddonReleaser, AddonJobGit, AddonJobRunner, AddonManifest, AddonRepoReader, AddonRoutes } from '@otherbench/addon-api';
 import type { GuidedRunner } from '../guided/runner.js';
 import type { App, Store } from '@otherbench/core/ports/store.js';
 import type { SecretStore } from '@otherbench/core/ports/secret-store.js';
@@ -10,6 +10,8 @@ import type { AppEvent } from '@otherbench/core/types/events.js';
 import type { JobGit } from '../jobs/git.js';
 import { appDefaultProfileId } from '../profile-resolution.js';
 import type { JobRunner } from '../jobs/runner.js';
+import type { Sandbox } from '@otherbench/core/ports/sandbox.js';
+import { createReleaser } from '../release/releaser.js';
 
 export interface AddonHostDeps {
   store: Store;
@@ -27,6 +29,8 @@ export interface AddonHostDeps {
   appFolder: (app: App) => string | null;
   fetch?: typeof fetch;
   lookup?: (host: string) => Promise<{ address: string; family: number }[]>;
+  /** For release commands run in the sandbox; null without one. */
+  sandbox?: Sandbox | null;
 }
 
 /** A secret key an add-on may use: no separators, so it never reaches another add-on's names or OtherBench's own. */
@@ -53,6 +57,17 @@ export function makeAddonHost(d: AddonHostDeps, manifest: AddonManifest, onRoute
   const repo: AddonRepoReader = jobGit.repoReader(() => d.store.apps.list().flatMap((a) => d.appFolder(a) ?? []));
   // Its own guided chats only, under its own id and name.
   const guided: AddonGuidedChats | undefined = d.guided?.forAddon({ id: manifest.id, name: manifest.name });
+  // Releases work in the add-on's own data folder, and run only the app's approved release commands.
+  const release: AddonReleaser = createReleaser({
+    root: join(dataFolder, 'releases'),
+    appFolder: (appId) => {
+      const app = d.store.apps.get(appId);
+      return app ? d.appFolder(app) : null;
+    },
+    commands: d.store.releaseCommands,
+    sandbox: d.sandbox ?? null,
+    noHooksDir: () => jobGit.ensureNoHooksDir(),
+  });
   return {
     id: manifest.id,
     dataFolder,
@@ -69,6 +84,7 @@ export function makeAddonHost(d: AddonHostDeps, manifest: AddonManifest, onRoute
     jobs,
     git,
     repo,
+    release,
     ...(guided ? { guided } : {}),
     routes(app) {
       if (routesGiven) throw new Error('An add-on gives its routes once.');
