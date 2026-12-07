@@ -81,6 +81,10 @@ export const locationsApi = {
   list: () => request<LocationView[]>('/locations'),
   create: (body: { name: string; path?: string | null }) => post<LocationView>('/locations', body),
   rename: (id: string, name: string) => patch<LocationView>(`/locations/${id}`, { name }),
+  /** Paths in chats starting with it open from this machine's folder for the location; null removes it. */
+  setChatPrefix: (id: string, chatPrefix: string | null) => patch<LocationView>(`/locations/${id}`, { chatPrefix }),
+  /** The file on this machine a path clicked in a chat names through a location's chat prefix, or null. */
+  mentioned: (path: string) => request<{ path: string | null }>(`/locations/mentioned?path=${encodeURIComponent(path)}`),
   /** This machine's path for it; null removes it. */
   setPath: (id: string, path: string | null) => put<LocationView>(`/locations/${id}/path`, { path }),
   delete: (id: string) => del(`/locations/${id}`),

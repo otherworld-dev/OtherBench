@@ -36,6 +36,9 @@ export function viewerActionsFor(chatId: string): ViewerActions {
 /** A line reference after a file name (`app.ts:42`, `app.ts:42-51`, `app.ts:42:7`): not part of the name. */
 const LINE_REF = /:\d+(?:[-:]\d+)?$/;
 
+/** From a root but no drive (`/Admin/x.md`): not a full path on Windows, but maybe one in a location (a Nextcloud path). */
+const ROOTED_NO_DRIVE = /^[\\/]/;
+
 /** A drive (`C:\`) or a root (`/`). */
 const ABSOLUTE = /^(?:[A-Za-z]:[\\/]|[\\/])/;
 
@@ -55,6 +58,9 @@ const NOT_LOCAL = /^[\\/]{2}|\?/;
  * A network path is refused: just looking one up makes Windows connect to
  * that server and offer it the user's sign-in, and a message's text can come
  * from anywhere. One that isn't here (another machine's, or gone) gets a toast.
+ * A path from a root with no drive (`/Admin/x.md`, a Nextcloud path) opens
+ * from a location whose chat prefix it starts with, when the file is there
+ * (the server keeps it inside the location's folder).
  */
 export async function openMentioned(chatId: string, mentioned: string, reveal = false): Promise<void> {
   const path = mentioned.replace(LINE_REF, '');
@@ -62,8 +68,16 @@ export async function openMentioned(chatId: string, mentioned: string, reveal = 
     toast({ text: `${mentioned} isn't a file on this computer, so it isn't shown from a chat.`, tone: 'error' });
     return;
   }
+  let full = path;
+  if (ROOTED_NO_DRIVE.test(path)) {
+    // A location's chat prefix maps it to the file here (Settings -> Locations); used only when that file is there.
+    const mapped = await api.locations.mentioned(path).then(
+      (r) => r.path,
+      () => null
+    );
+    if (mapped !== null) full = mapped;
+  }
   try {
-    let full = path;
     if (!ABSOLUTE.test(path)) {
       const workspace = (await api.view.roots(chatId)).roots.find((r) => r.workspace);
       if (!workspace) throw new Error('This chat has no workspace.');
@@ -71,6 +85,7 @@ export async function openMentioned(chatId: string, mentioned: string, reveal = 
     }
     if ((await openMentionedPath(full, reveal)) === 'missing') toast({ text: `${mentioned} isn't there yet, so its folder is open in ${fileManager()}.`, tone: 'ok' });
   } catch {
-    toast({ text: `Couldn't find ${mentioned} on this machine.`, tone: 'error' });
+    const hint = ROOTED_NO_DRIVE.test(path) ? ' If it is in a synced folder, give that location a chat prefix in Settings → Locations.' : '';
+    toast({ text: `Couldn't find ${mentioned} on this machine.${hint}`, tone: 'error' });
   }
 }

@@ -10,7 +10,7 @@ vi.mock('../../state/api.js', async (importOriginal) => {
       health: vi.fn(),
       node: { get: vi.fn() },
       projects: { list: vi.fn() },
-      locations: { list: vi.fn(), create: vi.fn(), rename: vi.fn(), setPath: vi.fn(), delete: vi.fn() },
+      locations: { list: vi.fn(), create: vi.fn(), rename: vi.fn(), setPath: vi.fn(), setChatPrefix: vi.fn(), delete: vi.fn() },
     },
   };
 });
@@ -38,6 +38,7 @@ beforeEach(() => {
   vi.mocked(api.locations.create).mockReset();
   vi.mocked(api.locations.rename).mockReset();
   vi.mocked(api.locations.setPath).mockReset();
+  vi.mocked(api.locations.setChatPrefix).mockReset();
   vi.mocked(api.locations.delete).mockReset().mockResolvedValue(undefined);
 });
 
@@ -54,6 +55,26 @@ describe('LocationsPanel', () => {
     const g = screen.getByTestId('location-git');
     expect(within(g).getByText('not set here')).toBeInTheDocument();
     expect(within(g).getByRole('button', { name: 'Set' })).toBeInTheDocument();
+  });
+
+  it('sets and removes the chat prefix that clicked paths in chats are found under', async () => {
+    vi.mocked(api.locations.setChatPrefix).mockImplementation(async (_id, chatPrefix) => {
+      const { chatPrefix: _old, ...rest } = { ...nextcloud, chatPrefix: '' };
+      void _old;
+      return chatPrefix === null ? rest : { ...rest, chatPrefix };
+    });
+    const user = userEvent.setup();
+    render(<LocationsPanel />);
+    const nc = await screen.findByTestId('location-nc');
+    expect(within(nc).getByText('none')).toBeInTheDocument();
+    await user.click(within(nc).getByRole('button', { name: 'Set chat prefix' }));
+    await user.type(within(nc).getByRole('textbox', { name: 'Nextcloud chat path prefix' }), '/');
+    await user.click(within(nc).getByRole('button', { name: 'Save chat prefix' }));
+    expect(api.locations.setChatPrefix).toHaveBeenCalledWith('nc', '/');
+    expect(await within(nc).findByText('/')).toBeInTheDocument();
+    await user.click(within(nc).getByRole('button', { name: 'Remove chat prefix' }));
+    expect(api.locations.setChatPrefix).toHaveBeenLastCalledWith('nc', null);
+    expect(await within(nc).findByText('none')).toBeInTheDocument();
   });
 
   it("reloads when another machine's changes arrive", async () => {

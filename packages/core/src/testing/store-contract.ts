@@ -739,6 +739,12 @@ export function runStoreContract(
         expect(store.locations.get('nope')).toBeNull();
         expect(store.locations.update('loc-a', { name: 'Code' })).toEqual({ id: 'loc-a', name: 'Code' });
         expect(() => store.locations.update('nope', { name: 'x' })).toThrow(Error);
+        // A chat prefix is kept by a rename and removed with null.
+        expect(store.locations.update('loc-a', { chatPrefix: '/' })).toEqual({ id: 'loc-a', name: 'Code', chatPrefix: '/' });
+        expect(store.locations.update('loc-a', { name: 'Work' })).toEqual({ id: 'loc-a', name: 'Work', chatPrefix: '/' });
+        expect(store.locations.get('loc-a')).toEqual({ id: 'loc-a', name: 'Work', chatPrefix: '/' });
+        expect(store.locations.update('loc-a', { chatPrefix: null })).toEqual({ id: 'loc-a', name: 'Work' });
+        expect(store.locations.get('loc-a')).toEqual({ id: 'loc-a', name: 'Work' });
         store.locations.delete('loc-a');
         expect(store.locations.get('loc-a')).toBeNull();
         expect(() => store.locations.delete('loc-a')).not.toThrow();

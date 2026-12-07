@@ -41,6 +41,11 @@ export interface FolderView extends ExtraFolder {
 export interface Location {
   id: string;
   name: string;
+  /**
+   * Paths in chats that start with this open from this machine's folder for the location when clicked, e.g. `/`
+   * for a Nextcloud whose paths (`/Admin/x.md`) are written from its root. Absent when not set.
+   */
+  chatPrefix?: string;
 }
 
 /** Where `locationId` is on `nodeId`. Each machine writes only its own rows. */

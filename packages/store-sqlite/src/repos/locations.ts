@@ -6,9 +6,13 @@ import { clockOf, type SyncClock } from './clock.js';
 
 const mapping: CrudMapping<Location> = {
   table: 'location',
-  columns: ['id', 'name'],
-  toRow: (l) => [l.id, l.name],
-  fromRow: (row) => ({ id: row.id as string, name: row.name as string }),
+  columns: ['id', 'name', 'chat_prefix'],
+  toRow: (l) => [l.id, l.name, l.chatPrefix ?? null],
+  fromRow: (row) => ({
+    id: row.id as string,
+    name: row.name as string,
+    ...(typeof row.chat_prefix === 'string' ? { chatPrefix: row.chat_prefix } : {}),
+  }),
 };
 
 function pathFromRow(row: Record<string, unknown>): LocationPath {
@@ -37,11 +41,16 @@ export class SqliteLocationRepo implements LocationRepo {
   }
 
   create(l: Location): Location {
-    return this.crud.create({ id: l.id, name: l.name });
+    return this.crud.create({ id: l.id, name: l.name, ...(l.chatPrefix !== undefined ? { chatPrefix: l.chatPrefix } : {}) });
   }
 
-  update(id: string, patch: Partial<Omit<Location, 'id'>>): Location {
-    return this.crud.update(id, patch);
+  /** `chatPrefix: null` removes it. */
+  update(id: string, patch: { name?: string; chatPrefix?: string | null }): Location {
+    const { chatPrefix, ...rest } = patch;
+    this.crud.update(id, chatPrefix === undefined ? rest : { ...rest, chatPrefix: chatPrefix ?? undefined });
+    const updated = this.crud.get(id);
+    if (!updated) throw new Error(`location: not found: ${id}`);
+    return updated;
   }
 
   /**

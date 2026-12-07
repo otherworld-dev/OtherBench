@@ -1,7 +1,7 @@
-import { mkdir, mkdtemp, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { describe, it, expect, afterEach, beforeEach } from 'vitest';
+import { describe, it, expect, afterEach, beforeEach, vi } from 'vitest';
 import { TurnRunner } from '@otherbench/core/domain/turn.js';
 import { InMemoryStore, FakeSecretStore, FakeChatEngine } from '@otherbench/core/testing/fakes.js';
 import type { Chat } from '@otherbench/core/ports/store.js';
@@ -284,5 +284,45 @@ describe('turns in a chat whose folder does not resolve here', () => {
     expect(store.messages.roots('remote')).toEqual([]);
     expect(engine.requests).toEqual([]);
     expect((await send('POST', '/api/chats/remote/regenerate', { messageId: 'm' })).status).toBe(409);
+  });
+});
+
+describe('a location chat prefix (paths clicked in chats)', () => {
+  it('is set, normalised, refused when it could leave the folder, and removed', async () => {
+    const id = await createNextcloud();
+    expect(await json(await send('PATCH', `/api/locations/${id}`, { chatPrefix: '\\Admin\\' }))).toMatchObject({ chatPrefix: '/Admin' });
+    expect((await send('PATCH', `/api/locations/${id}`, { chatPrefix: '/Admin/../..' })).status).toBe(400);
+    expect((await send('PATCH', `/api/locations/${id}`, { chatPrefix: 'C:\\x' })).status).toBe(400);
+    expect(await json(await send('PATCH', `/api/locations/${id}`, { chatPrefix: null }))).not.toHaveProperty('chatPrefix');
+  });
+
+  it("finds a clicked Nextcloud path in this machine's folder, only when the file is there and inside it", async () => {
+    const id = await createNextcloud();
+    await mkdir(join(nextcloud, 'Admin', 'Marketing'), { recursive: true });
+    await writeFile(join(nextcloud, 'Admin', 'Marketing', 'notes.md'), 'x');
+    await writeFile(join(dataDir, 'secret.txt'), 'x');
+    const mentioned = async (path: string): Promise<string | null> =>
+      (await json<{ path: string | null }>(await send('GET', `/api/locations/mentioned?path=${encodeURIComponent(path)}`))).path;
+
+    expect(await mentioned('/Admin/Marketing/notes.md')).toBeNull();
+    await send('PATCH', `/api/locations/${id}`, { chatPrefix: '/' });
+    expect(await mentioned('/Admin/Marketing/notes.md')).toBe(join(nextcloud, 'Admin', 'Marketing', 'notes.md'));
+    expect(await mentioned('/admin/marketing/NOTES.md')).not.toBeNull();
+    expect(await mentioned('/Admin/Marketing/missing.md')).toBeNull();
+    expect(await mentioned('/Admin/Marketing')).toBeNull();
+    expect(await mentioned('/../secret.txt')).toBeNull();
+    expect(await mentioned('/Admin/../../secret.txt')).toBeNull();
+    expect((await send('GET', '/api/locations/mentioned')).status).toBe(400);
+  });
+
+  it('uses only a folder set at this machine, never one filled in by another', async () => {
+    const id = await createNextcloud();
+    await send('PATCH', `/api/locations/${id}`, { chatPrefix: '/' });
+    await mkdir(join(nextcloud, 'Admin'), { recursive: true });
+    await writeFile(join(nextcloud, 'Admin', 'notes.md'), 'x');
+    // As if sync had filled the folder in: there for this machine, but not set here.
+    vi.spyOn(container.store.locations, 'pathsSetHere').mockReturnValue([]);
+    const body = await json<{ path: string | null }>(await send('GET', `/api/locations/mentioned?path=${encodeURIComponent('/Admin/notes.md')}`));
+    expect(body.path).toBeNull();
   });
 });
