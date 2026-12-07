@@ -126,6 +126,17 @@ describe('/api/settings', () => {
     expect(container.store.settings.get()).toMatchObject({ deckStartCommand: '', issueStartCommand: '/start {issue}' });
   });
 
+  it('the chat agenda starts off; PATCH turns it on and tells every window, and refuses a non-boolean', async () => {
+    expect(container.store.settings.get().chatAgenda).toBe(false);
+    const seen: string[] = [];
+    container.events!.subscribe((e) => seen.push(e.type));
+    expect((await send('PATCH', '/api/settings', { chatAgenda: 'yes' })).status).toBe(400);
+    expect(container.store.settings.get().chatAgenda).toBe(false);
+    expect((await send('PATCH', '/api/settings', { chatAgenda: true })).status).toBe(200);
+    expect(container.store.settings.get().chatAgenda).toBe(true);
+    expect(seen).toEqual(['settings-changed']);
+  });
+
   it('PATCH refuses a start command that is not a string or is too long, writing nothing', async () => {
     expect((await send('PATCH', '/api/settings', { deckStartCommand: 5 })).status).toBe(400);
     expect((await send('PATCH', '/api/settings', { issueStartCommand: 'x'.repeat(501) })).status).toBe(400);
@@ -138,7 +149,7 @@ describe('/api/settings', () => {
     container.events!.subscribe((e) => seen.push(e.type));
     const res = await send('PATCH', '/api/settings', { githubEnabled: false, nextcloudEnabled: false });
     expect(res.status).toBe(200);
-    expect(await res.json()).toEqual({ memoryProfileId: null, githubEnabled: false, nextcloudEnabled: false, peerComputerControl: false, peerScheduleControl: false, peerChatSends: false, handoverEnabled: true, handoverThresholdTokens: 300_000, deckStartCommand: '', issueStartCommand: '' });
+    expect(await res.json()).toEqual({ memoryProfileId: null, githubEnabled: false, nextcloudEnabled: false, peerComputerControl: false, peerScheduleControl: false, peerChatSends: false, handoverEnabled: true, handoverThresholdTokens: 300_000, deckStartCommand: '', issueStartCommand: '', chatAgenda: false });
     expect(seen).toEqual(['settings-changed']);
     await send('PATCH', '/api/settings', { githubEnabled: false });
     expect(seen).toEqual(['settings-changed']);

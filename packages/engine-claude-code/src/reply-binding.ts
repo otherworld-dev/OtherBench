@@ -2,6 +2,7 @@ import { ARTIFACT_TOOL } from '@otherbench/core/domain/artifacts.js';
 import { RECALL_TOOL } from '@otherbench/core/domain/recall.js';
 import { PLAN_TOOL, runPlanCommand } from '@otherbench/core/domain/thread-tools.js';
 import { runStatusCommand, STATUS_TOOL } from '@otherbench/core/domain/chat-status-tool.js';
+import { AGENDA_TOOL, runAgendaCommand } from '@otherbench/core/domain/chat-agenda-tool.js';
 import { toolContextFor } from '@otherbench/core/domain/tool-context.js';
 import type { EngineRequest } from '@otherbench/core/ports/chat-engine.js';
 import type { AskInput, ToolContext, ToolSpec } from '@otherbench/core/ports/tool-provider.js';
@@ -57,6 +58,8 @@ export async function prepareReply(
     plan: req.plan !== undefined && askUser !== undefined,
     // Nor OtherBench's status tool in a guided chat (decided 2026-11-28): only the add-on's tools.
     status: deps.chatStatusTool === true && req.guided === undefined,
+    // The chat agenda, as TurnRunner decided for this turn (never set for a guided, job or handover turn).
+    agenda: req.agenda === true && req.guided === undefined,
     relay: relay.hash,
   };
   const tickets = new ApprovalTickets();
@@ -102,6 +105,7 @@ export async function prepareReply(
     ...(recallTool && own.recall ? { recall: (args: unknown) => recallTool({ chatId: req.chatId }, args) } : {}),
     ...(own.plan && askUser ? { plan: (args: unknown) => runPlanCommand(askUser, gateCtx, args) } : {}),
     ...(own.status ? { status: async (args: unknown) => runStatusCommand(args) } : {}),
+    ...(own.agenda ? { agenda: async (args: unknown) => runAgendaCommand(args) } : {}),
     // The current reply's spec for that tool, not the one the process started
     // with (an edit to the sandbox allowlist or the browser's blocked sites
     // applies without a new process), and only if it is the kind of tool the
@@ -133,6 +137,7 @@ export function replyMapper(live: LiveProcess, req: EngineRequest, helpers: Help
   if (live.recallTool) renames.set(live.recallTool, RECALL_TOOL);
   if (live.planTool) renames.set(live.planTool, PLAN_TOOL);
   if (live.statusTool) renames.set(live.statusTool, STATUS_TOOL);
+  if (live.agendaTool) renames.set(live.agendaTool, AGENDA_TOOL);
   for (const [claudeName, apiName] of live.relayNames) renames.set(claudeName, apiName);
   const relayedResult = (id: string): unknown => {
     const held = results.get(id);

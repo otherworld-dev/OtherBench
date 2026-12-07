@@ -146,6 +146,8 @@ export interface TurnBinding {
   recall?: (args: unknown) => Promise<unknown>;
   /** Runs a propose_plan call for this reply (spec 2026-10-12-thread-cards-design); absent when the reply isn't planning. */
   plan?: (args: unknown) => Promise<unknown>;
+  /** Runs a set_chat_agenda call for this reply; absent when the reply isn't offered it. */
+  agenda?: (args: unknown) => Promise<unknown>;
   /** Runs a set_chat_status call for this reply; absent when the engine has no status tool. */
   status?: (args: unknown) => Promise<unknown>;
   /** Runs a relayed MCP tool's (already approved) call for this reply, with the reply's tool context. */
@@ -172,6 +174,8 @@ export interface OtherBenchServerSwitches {
   plan: boolean;
   /** set_chat_status (spec 2026-11-15-chat-done-status-design): on whenever the engine has it. */
   status: boolean;
+  /** set_chat_agenda (spec 2026-12-07-chat-agenda-design): while Settings has it on, in chats not made by another chat. */
+  agenda: boolean;
   /** `buildRelay(...).hash` of the relayed MCP tools; '' for none (relay.ts). */
   relay: string;
 }
@@ -201,6 +205,8 @@ export class LiveProcess {
   planTool: string | null = null;
   /** Claude Code's name for this process's set_chat_status tool, or null when its OtherBench server has none. */
   statusTool: string | null = null;
+  /** Claude Code's name for this process's set_chat_agenda tool, or null when its OtherBench server has none. */
+  agendaTool: string | null = null;
   /** Claude Code's name for each relayed MCP tool on this process's OtherBench server -> the API model's name for it. */
   relayNames = new Map<string, string>();
   readonly stderr: string[] = [];
@@ -504,7 +510,7 @@ export function liveKey(options: Options, connection: { backend: string; token: 
   // The permission mode is left out: Auto is switched on a live process (LiveProcess.switchMode), as VS Code does.
   const { cwd, additionalDirectories, model, tools, disallowedTools, systemPrompt, strictMcpConfig, thinking, effort, settingSources, settings } = options;
   return createHash('sha256')
-    .update(JSON.stringify({ connection, artifacts: own.artifacts, recall: own.recall, plan: own.plan, relay: own.relay, cwd, additionalDirectories, model, tools, disallowedTools, systemPrompt, strictMcpConfig, thinking, effort, settingSources, settings }))
+    .update(JSON.stringify({ connection, artifacts: own.artifacts, recall: own.recall, plan: own.plan, agenda: own.agenda, relay: own.relay, cwd, additionalDirectories, model, tools, disallowedTools, systemPrompt, strictMcpConfig, thinking, effort, settingSources, settings }))
     .digest('hex');
 }
 

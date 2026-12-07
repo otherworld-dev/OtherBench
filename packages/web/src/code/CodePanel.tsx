@@ -2,6 +2,7 @@ import { useEffect, useId, useLayoutEffect, useRef, useState, type JSX, type Key
 import { useChanged } from '../lib/useChanged.js';
 import { Menu } from '../components/Menu.js';
 import { tabShellClass } from '../components/tabStyles.js';
+import { AgendaView } from '../components/AgendaView.js';
 import { Inspector } from '../panes/Inspector.js';
 import { useFeatures } from '../state/features.js';
 import { useOtherBenchStore, type CodePanelTab } from '../state/store.js';
@@ -30,6 +31,8 @@ const WITH_TERMINAL: { id: CodePanelTab; label: string }[] = [...BASE_TABS.slice
 /** The tabs that use GitHub or Nextcloud, left out while it is turned off (Settings, Features). */
 const GITHUB_TABS: ReadonlySet<CodePanelTab> = new Set(['issues']);
 const NEXTCLOUD_TABS: ReadonlySet<CodePanelTab> = new Set(['deck', 'wiki', 'links']);
+/** The chat agenda (spec 2026-12-07-chat-agenda-design): first in the strip, so it never falls into More tabs; only while Settings has it on. */
+const AGENDA_TAB: { id: CodePanelTab; label: string } = { id: 'agenda', label: 'Agenda' };
 /** Width kept for the "»" button, and the gap between tabs, when working out how many tabs fit. */
 const OVERFLOW_BUTTON_PX = 32;
 const TAB_GAP_PX = 2;
@@ -56,7 +59,8 @@ export function CodePanel({ collapsed, onToggleCollapsed }: { collapsed: boolean
   const terminals = useTerminalStatus()?.available === true;
   const github = useFeatures((s) => s.github);
   const nextcloud = useFeatures((s) => s.nextcloud);
-  const TABS = (terminals ? WITH_TERMINAL : BASE_TABS).filter((t) => (github || !GITHUB_TABS.has(t.id)) && (nextcloud || !NEXTCLOUD_TABS.has(t.id)));
+  const agenda = useFeatures((s) => s.chatAgenda);
+  const TABS = [...(agenda ? [AGENDA_TAB] : []), ...(terminals ? WITH_TERMINAL : BASE_TABS)].filter((t) => (github || !GITHUB_TABS.has(t.id)) && (nextcloud || !NEXTCLOUD_TABS.has(t.id)));
   // A saved Terminal tab on a server without terminals (or before that's known) shows the first tab; one turned off shows Files.
   const tab: CodePanelTab = TABS.some((t) => t.id === savedTab) ? savedTab : savedTab === 'terminal' ? (TABS[0]?.id ?? 'files') : 'files';
   const tabRefs = useRef(new Map<CodePanelTab, HTMLButtonElement>());
@@ -124,7 +128,14 @@ export function CodePanel({ collapsed, onToggleCollapsed }: { collapsed: boolean
   }
 
   let body: JSX.Element;
-  if (tab === 'chat') {
+  if (tab === 'agenda') {
+    // The focused chat's, like the Chat tab; an app home has no chat, and AgendaView says so.
+    body = (
+      <div className="h-full min-h-0 overflow-y-auto p-3">
+        <AgendaView key={chat?.id ?? 'none'} chatId={chat?.id ?? null} />
+      </div>
+    );
+  } else if (tab === 'chat') {
     // The Inspector brings its own header; its ✕ collapses this whole panel, as it collapses itself in Chat mode.
     body = <Inspector chat={chat} profile={profile} collapsed={false} onToggleCollapsed={onToggleCollapsed} />;
   } else if (!app) {

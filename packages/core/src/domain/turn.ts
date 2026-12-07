@@ -17,6 +17,7 @@ import { isCompareSet } from './tree.js';
 import { translateForNode } from './path-translate.js';
 import { PLAN_MODE_NOTE, PLAN_TOOL, createPlanGate } from './thread-tools.js';
 import { isHandoverRequest } from './handover.js';
+import { AGENDA_TOOL, chatOriginOf } from './chat-agenda-tool.js';
 import { mergeFolders, resolveFolders, resolveWorkspace } from './workspace.js';
 import { appendDelta, applySubagentEvent } from './parts.js';
 import type { SubagentEvent } from './parts.js';
@@ -164,6 +165,20 @@ export class TurnRunner {
    * that fails counts as a job chat with no folder (''), which then refuses to
    * run: a job chat must never run as an ordinary one because a read failed.
    */
+  /**
+   * Whether this chat's turns are offered `set_chat_agenda`: the Settings switch is on, and the chat wasn't made by
+   * another chat's agent (its first message isn't a `message_chats` delivery). A read that fails counts as no.
+   */
+  private agendaOffered(chatId: string): boolean {
+    try {
+      if (this.store.settings.get().chatAgenda !== true) return false;
+      return chatOriginOf(this.store.messages.roots(chatId).slice(0, 1))?.kind !== 'sent';
+    } catch (err) {
+      console.error(`[TurnRunner] could not tell whether chat ${chatId} gets the agenda tool:`, err);
+      return false;
+    }
+  }
+
   /** Whether a job chat's prompt gets its app's knowledge. A lookup that fails counts as no. */
   private jobAppContextOf(chatId: string): boolean {
     try {
@@ -707,7 +722,10 @@ export class TurnRunner {
       // Claude Code runs its own sub-agents (Task/Agent); OtherBench's tool is for API profiles only.
       const offered = profile.connection.kind === 'claude_code' ? usable.filter((t) => t.source !== 'subagent') : usable;
       // propose_plan only while the chat's Plan mode is on (spec 2026-10-12-thread-cards-design §4).
-      const tools = planMode ? offered : offered.filter((t) => !(t.source === 'thread' && t.name === PLAN_TOOL));
+      // set_chat_agenda (spec 2026-12-07-chat-agenda-design) only while Settings has it on, and never in a job, guided
+      // or handover summary turn, or in a chat another chat's agent made (that chat's agenda is its sender's).
+      const agenda = !job && !isGuided && !handover && this.agendaOffered(chatId);
+      const tools = offered.filter((t) => !(t.source === 'thread' && ((t.name === PLAN_TOOL && !planMode) || (t.name === AGENDA_TOOL && !agenda))));
       // One gate per reply: compare variants, retries and the next message each start closed.
       const plan = planMode && tools.some((t) => t.source === 'thread' && t.name === PLAN_TOOL) ? createPlanGate() : undefined;
       const canRecall = tools.some((t) => t.source === 'recall');
@@ -886,6 +904,7 @@ export class TurnRunner {
         ...(effort ? { effort } : {}),
         ...(plan ? { plan } : {}),
         ...(handover ? { handover: true } : {}),
+        ...(agenda ? { agenda: true } : {}),
         latestMessageForSession: (sessionId: string) => this.store.messages.latestBySession(chatId, sessionId)?.id ?? null,
       });
       const request = buildRequest();

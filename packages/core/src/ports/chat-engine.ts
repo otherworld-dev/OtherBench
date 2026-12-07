@@ -97,6 +97,11 @@ export interface EngineRequest {
   effort?: ClaudeEffort;
   /** The Claude account this turn runs on (`Chat.claudeAccount`, resolved). Only the Claude Code engine reads it; unset is main. */
   claudeAccount?: ClaudeAccountRef;
+  /**
+   * Offer `set_chat_agenda` (spec 2026-12-07-chat-agenda-design). Set only by `TurnRunner`: Settings has the agenda on
+   * and the chat wasn't made by another chat's agent. API engines get it as a listed tool instead; Claude Code reads this.
+   */
+  agenda?: boolean;
   /** This reply's plan approval when the chat's Plan mode is on (TurnRunner makes one per reply); copied onto every ToolContext. */
   plan?: PlanGate;
   /**

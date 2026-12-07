@@ -13,6 +13,7 @@ import {
   runTodoCommand,
   type AskFn,
 } from '@otherbench/core/domain/thread-tools.js';
+import { AGENDA_TOOL, AGENDA_TOOL_DESCRIPTION, AGENDA_TOOL_PARAMETERS, runAgendaCommand } from '@otherbench/core/domain/chat-agenda-tool.js';
 import { CHAT_STATUS_OFFERED, runStatusCommand, STATUS_TOOL, STATUS_TOOL_DESCRIPTION, STATUS_TOOL_PARAMETERS } from '@otherbench/core/domain/chat-status-tool.js';
 import type { ToolSpec } from '@otherbench/core/ports/tool-provider.js';
 
@@ -37,6 +38,11 @@ export function statusTool(): ToolSpec {
   return { name: STATUS_TOOL, description: STATUS_TOOL_DESCRIPTION, parameters: STATUS_TOOL_PARAMETERS, risk: 'read', source: 'thread', execute: async (args) => runStatusCommand(args) };
 }
 
+/** `set_chat_agenda` (spec 2026-12-07-chat-agenda-design): stores nothing; the views read the call. TurnRunner drops it unless Settings has it on. */
+export function agendaTool(): ToolSpec {
+  return { name: AGENDA_TOOL, description: AGENDA_TOOL_DESCRIPTION, parameters: AGENDA_TOOL_PARAMETERS, risk: 'read', source: 'thread', execute: async (args) => runAgendaCommand(args) };
+}
+
 export function threadTools(askUser: AskFn): ToolSpec[] {
-  return [todoTool(), askTool(askUser), planTool(askUser), ...(CHAT_STATUS_OFFERED ? [statusTool()] : [])];
+  return [todoTool(), askTool(askUser), planTool(askUser), ...(CHAT_STATUS_OFFERED ? [statusTool()] : []), agendaTool()];
 }

@@ -23,6 +23,7 @@ import { stringField } from './fields.js';
 import { UNATTENDED_REASON } from './modes.js';
 import { SUBAGENT_CHATS_REFUSAL } from '../chat-sends.js';
 import { STATUS_TOOL, SUBAGENT_STATUS_REFUSAL } from '../chat-status-tool.js';
+import { AGENDA_TOOL, SUBAGENT_AGENDA_REFUSAL } from '../chat-agenda-tool.js';
 
 /** A media call made from inside a sub-agent, or a helper Claude Code's own agent started. */
 export const SUBAGENT_MEDIA_REFUSAL = "Sub-agents can't generate images or video.";
@@ -128,6 +129,7 @@ export function sourceDecision(store: Store, tool: ToolSpec, args: unknown, poli
     case 'thread':
       if (ctx.subagent) return { kind: 'deny', reason: SUBAGENT_THREAD_REFUSAL };
       if (ctx.shownSubagent && tool.name === STATUS_TOOL) return { kind: 'deny', reason: SUBAGENT_STATUS_REFUSAL };
+      if (ctx.shownSubagent && tool.name === AGENDA_TOOL) return { kind: 'deny', reason: SUBAGENT_AGENDA_REFUSAL };
       return { kind: 'allow', grantedBy: 'policy' };
 
     // Sub-agents (spec 2026-10-12-api-subagents-design): the call itself has

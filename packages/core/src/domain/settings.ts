@@ -15,6 +15,7 @@ export const DEFAULT_APP_SETTINGS: Readonly<AppSettings> = {
   peerChatSends: false,
   handoverEnabled: true,
   handoverThresholdTokens: 300_000,
+  chatAgenda: false,
   deckStartCommand: '',
   issueStartCommand: '',
 };

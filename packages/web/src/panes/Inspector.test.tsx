@@ -7,6 +7,7 @@ import type { CanonMessage } from '@otherbench/core/types/messages.js';
 import type { UsageRollup } from '@otherbench/core/domain/usage-rollup.js';
 import type { Profile } from '@otherbench/core/types/config.js';
 import { Inspector } from './Inspector.js';
+import { useFeatures } from '../state/features.js';
 import { useOtherBenchStore } from '../state/store.js';
 import { COLLAPSED_GROUPS_STORAGE_KEY, groupDomId, resetSidebarGroupsForTests } from '../state/sidebarGroups.js';
 import { INSPECTOR_SECTIONS_STORAGE_KEY, resetInspectorSectionsForTests } from '../state/inspectorSections.js';
@@ -1204,6 +1205,25 @@ describe('Inspector other folders', () => {
     render(<Inspector chat={{ ...withFolders([]), runsOn: 'node-pc' }} profile={makeProfile()} collapsed={false} onToggleCollapsed={vi.fn()} />);
     expect(within(foldersSection()).queryByRole('button', { name: 'Choose…' })).toBeNull();
     mockedIsDesktop.mockReturnValue(false);
+  });
+});
+
+describe('Inspector Agenda', () => {
+  beforeEach(() => {
+    mockedUsageGet.mockReset().mockResolvedValue(makeRollup());
+  });
+  afterEach(() => {
+    cleanup();
+    useFeatures.setState({ chatAgenda: false });
+  });
+
+  it('shows the Agenda section in Chat mode only while the chat agenda is on', () => {
+    useFeatures.setState({ chatAgenda: false });
+    const { rerender } = render(<Inspector chat={makeChat()} profile={makeProfile()} collapsed={false} onToggleCollapsed={() => {}} />);
+    expect(screen.queryByRole('heading', { name: 'Agenda' })).toBeNull();
+    act(() => useFeatures.setState({ chatAgenda: true }));
+    rerender(<Inspector chat={makeChat()} profile={makeProfile()} collapsed={false} onToggleCollapsed={() => {}} />);
+    expect(screen.getByRole('heading', { name: 'Agenda' })).toBeInTheDocument();
   });
 });
 
