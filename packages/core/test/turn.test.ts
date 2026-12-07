@@ -3265,3 +3265,46 @@ describe('TurnRunner: a long attached text file becomes an artifact', () => {
     }
   });
 });
+
+describe('TurnRunner and the chat agenda', () => {
+  const agendaSpec = { name: 'set_chat_agenda', description: '', parameters: { type: 'object', properties: {} }, risk: 'read' as const, source: 'thread' as const, execute: async () => null };
+  const finish: EngineEvent = { type: 'finish', usage: { tokensIn: 1, tokensOut: 1, tokensCached: 0, tokensReasoning: 0 }, finishReason: 'stop' };
+  const turn = async (store: InMemoryStore, parentId: string | null = null): Promise<EngineRequest> => {
+    const engine = new FakeChatEngine([finish]);
+    const result = await new TurnRunner(store, engine, { toolProvider: new FakeToolProvider({ tools: [agendaSpec] }) }).run({
+      chatId: 'chat-1', parentId, userParts: [{ type: 'text', text: 'go' }], profiles: [makeResolvedProfile()],
+    });
+    await vi.waitFor(() => expect(store.messages.get(result.assistantMessageIds[0]!)!.status).toBe('complete'));
+    return engine.requests[0]!;
+  };
+  const names = (req: EngineRequest): string[] => req.tools.map((t) => t.name);
+
+  it('offers set_chat_agenda only while Settings has it on, and tells Claude Code with agenda', async () => {
+    const store = new InMemoryStore();
+    store.chats.create({ id: 'chat-1', title: 'T', profileId: 'profile-1', headMessageId: null, workspaceRoot: null, pinned: false, archivedAt: null });
+    const off = await turn(store);
+    expect(names(off)).not.toContain('set_chat_agenda');
+    expect(off.agenda).toBeUndefined();
+    store.settings.update({ chatAgenda: true });
+    const on = await turn(store);
+    expect(names(on)).toContain('set_chat_agenda');
+    expect(on.agenda).toBe(true);
+  });
+
+  it("doesn't offer it in a chat another chat's agent made, but does in a handed-over chat", async () => {
+    const store = new InMemoryStore();
+    store.settings.update({ chatAgenda: true });
+    store.chats.create({ id: 'chat-1', title: 'T', profileId: 'profile-1', headMessageId: null, workspaceRoot: null, pinned: false, archivedAt: null });
+    store.messages.create({ id: 'sent', chatId: 'chat-1', parentId: null, role: 'user', parts: [{ type: 'chat-link', kind: 'from', chats: [{ chatId: 'p', title: 'P' }], sendIds: ['s'] }, { type: 'text', text: 'do x' }], status: 'complete', error: null, producedBy: null });
+    store.messages.create({ id: 'sent-reply', chatId: 'chat-1', parentId: 'sent', role: 'assistant', parts: [{ type: 'text', text: 'ok' }], status: 'complete', error: null, producedBy: null });
+    const sent = await turn(store, 'sent-reply');
+    expect(names(sent)).not.toContain('set_chat_agenda');
+    expect(sent.agenda).toBeUndefined();
+
+    const other = new InMemoryStore();
+    other.settings.update({ chatAgenda: true });
+    other.chats.create({ id: 'chat-1', title: 'T (continued)', profileId: 'profile-1', headMessageId: null, workspaceRoot: null, pinned: false, archivedAt: null });
+    other.messages.create({ id: 'h', chatId: 'chat-1', parentId: null, role: 'assistant', parts: [{ type: 'handover', direction: 'from', chatId: 'old', title: 'T' }, { type: 'text', text: 'summary' }], status: 'complete', error: null, producedBy: null });
+    expect(names(await turn(other, 'h'))).toContain('set_chat_agenda');
+  });
+});

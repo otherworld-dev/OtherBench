@@ -7,6 +7,7 @@ import { ARTIFACT_KINDS, ARTIFACT_TOOL, ARTIFACT_TOOL_DESCRIPTION } from '@other
 import { RECALL_TOOL, RECALL_TOOL_DESCRIPTION } from '@otherbench/core/domain/recall.js';
 import { PLAN_TOOL, PLAN_TOOL_DESCRIPTION, PLAN_TOOL_PARAMETERS } from '@otherbench/core/domain/thread-tools.js';
 import { STATUS_TOOL, STATUS_TOOL_DESCRIPTION, STATUS_TOOL_PARAMETERS } from '@otherbench/core/domain/chat-status-tool.js';
+import { AGENDA_TOOL, AGENDA_TOOL_DESCRIPTION, AGENDA_TOOL_PARAMETERS } from '@otherbench/core/domain/chat-agenda-tool.js';
 
 const SHAPE = {
   command: z.enum(['create', 'update', 'rewrite', 'view', 'search']),
@@ -146,6 +147,17 @@ export function otherBenchStatusTool(current: Current): OtherBenchServerTool {
     name: STATUS_TOOL,
     description: STATUS_TOOL_DESCRIPTION,
     inputSchema: STATUS_TOOL_PARAMETERS,
+    alwaysLoad: true,
+    call: (args) => answerText(current, args, 'No OtherBench reply is running.'),
+  };
+}
+
+/** `set_chat_agenda` as Claude Code sees it, on OtherBench's server (spec 2026-12-07-chat-agenda-design). */
+export function otherBenchAgendaTool(current: Current): OtherBenchServerTool {
+  return {
+    name: AGENDA_TOOL,
+    description: AGENDA_TOOL_DESCRIPTION,
+    inputSchema: AGENDA_TOOL_PARAMETERS,
     alwaysLoad: true,
     call: (args) => answerText(current, args, 'No OtherBench reply is running.'),
   };

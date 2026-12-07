@@ -366,6 +366,12 @@ export class MockChatEngine implements ChatEngine {
       return;
     }
 
+    const agenda = /#agenda[ \t]+([^\r\n]+)/.exec(prompt);
+    if (agenda?.[1] !== undefined) {
+      yield* this.streamAgendaTurn(req, agenda[1], tokensIn);
+      return;
+    }
+
     const status = /#status[ \t]+(done|left[ \t]+([^\r\n]+))/.exec(prompt);
     if (status) {
       yield* this.streamStatusTurn(req, status[2] === undefined ? null : status[2].split('|').map(mockStatusItem), tokensIn);
@@ -668,6 +674,30 @@ export class MockChatEngine implements ChatEngine {
     const isError = isToolErrorResult(result);
     yield { type: 'tool-result', id: callId, name: 'set_chat_status', result: typeof result === 'string' ? result : JSON.stringify(result), isError };
     const answer = left === null ? 'All finished.' : 'Some left.';
+    yield { type: 'text-delta', text: answer };
+    yield finishEvent(tokensIn, estimateTokens(answer));
+  }
+
+  /**
+   * `#agenda <topic>|<state>:<text>|...` (spec 2026-12-07-chat-agenda-design): one `set_chat_agenda` call through the
+   * real tool when offered, then "Agenda noted." ("No agenda tool." when it wasn't). Each item is `done:x`, `now:x`,
+   * `todo:x` or `away:x`; one with no state goes as `todo`.
+   */
+  private async *streamAgendaTurn(req: EngineRequest, spec: string, tokensIn: number): AsyncGenerator<EngineEvent> {
+    const [topic = '', ...rest] = spec.split('|');
+    const items = rest.map((raw) => {
+      const at = raw.indexOf(':');
+      return at < 0 ? { text: raw.trim(), state: 'todo' } : { text: raw.slice(at + 1).trim(), state: raw.slice(0, at).trim() };
+    });
+    const callId = `mock-agenda-${randomUUID()}`;
+    const args = { topic: topic.trim(), items };
+    if (req.signal.aborted) return;
+    yield { type: 'tool-call', id: callId, name: 'set_chat_agenda', args };
+    const tool = req.tools.find((t) => t.name === 'set_chat_agenda');
+    const result = tool ? await tool.execute(args, toolContextFor(req, req.signal, callId)) : { error: true, code: 'unavailable', message: 'No set_chat_agenda tool was offered.' };
+    if (req.signal.aborted) return;
+    yield { type: 'tool-result', id: callId, name: 'set_chat_agenda', result: typeof result === 'string' ? result : JSON.stringify(result), isError: isToolErrorResult(result) };
+    const answer = tool ? 'Agenda noted.' : 'No agenda tool.';
     yield { type: 'text-delta', text: answer };
     yield finishEvent(tokensIn, estimateTokens(answer));
   }

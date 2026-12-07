@@ -10,6 +10,9 @@ import { InspectorMemory } from './InspectorMemory.js';
 import { InspectorProject } from './InspectorProject.js';
 import { Section } from './InspectorSection.js';
 import { TodoChecklist } from '../components/TodoChecklist.js';
+import { AgendaView } from '../components/AgendaView.js';
+import { useFeatures } from '../state/features.js';
+import { showsCodePanel } from '../code/panelOwner.js';
 import { EmptyState, ElsewhereNote } from './InspectorParts.js';
 import { OtherFoldersSection, RunsOn, WorkspaceSection } from './InspectorWorkspace.js';
 import { ProfileSection } from './InspectorProfile.js';
@@ -77,6 +80,9 @@ function ClaudeCodeInspectorSection({ chatId }: { chatId: string }): JSX.Element
 export function Inspector({ chat, profile, collapsed, onToggleCollapsed, disabled = false }: InspectorProps): JSX.Element {
   // The chat's project, when it's loaded: the memory section needs both.
   const memoryProject = useOtherBenchStore((s) => (chat?.projectId ? (s.projects.find((p) => p.id === chat.projectId) ?? null) : null));
+  const agenda = useFeatures((f) => f.chatAgenda);
+  // Code mode shows the agenda in its own tab; the Inspector inside the Code panel's Chat tab doesn't repeat it.
+  const codeMode = useOtherBenchStore(showsCodePanel);
   if (collapsed) {
     return (
       <button
@@ -114,6 +120,12 @@ export function Inspector({ chat, profile, collapsed, onToggleCollapsed, disable
       <Section title="Project" collapsible={false}>
         {chat ? <InspectorProject chat={chat} /> : <EmptyState>No chat selected.</EmptyState>}
       </Section>
+
+      {chat && agenda && !codeMode && (
+        <Section title="Agenda" collapsible={false}>
+          <AgendaView key={chat.id} chatId={chat.id} />
+        </Section>
+      )}
 
       {chat && <ProgressSection chatId={chat.id} />}
 

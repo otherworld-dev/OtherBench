@@ -32,6 +32,7 @@ describe('thread tools for API profiles', () => {
       ['ask_user', 'thread', 'read'],
       ['propose_plan', 'thread', 'read'],
       ['set_chat_status', 'thread', 'read'],
+      ['set_chat_agenda', 'thread', 'read'],
     ]);
   });
 

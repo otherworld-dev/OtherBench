@@ -37,6 +37,11 @@ export interface AppSettings {
   /** The context size per call, in tokens, from which the fresh chat card shows. */
   handoverThresholdTokens: number;
   /**
+   * The chat agenda (spec 2026-12-07-chat-agenda-design), off by default: on, chats are offered `set_chat_agenda` and
+   * the Code panel's Agenda tab and the Inspector's Agenda section show what it wrote. Read on every turn.
+   */
+  chatAgenda: boolean;
+  /**
    * What a Deck card's "Start a chat on this" sends at once, e.g. `/start {card}` (`{card}` becomes `d123`; without it
    * the ref goes on the end). Empty, the default, leaves the card in the new chat's box unsent (`fillStartCommand`).
    */

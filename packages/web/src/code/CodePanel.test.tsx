@@ -34,7 +34,7 @@ function focus(id: string | null): void {
 beforeEach(() => {
   terminalStatus.value = null;
   window.localStorage.clear();
-  useFeatures.setState({ github: true, nextcloud: true });
+  useFeatures.setState({ github: true, nextcloud: true, chatAgenda: false });
   useOtherBenchStore.setState(useOtherBenchStore.getInitialState(), true);
   useOtherBenchStore.setState({ mode: 'code', apps: [app('a1'), app('a2')], appsLoaded: true, chats: [chat('c1', 'a2')] });
 });
@@ -45,6 +45,19 @@ afterEach(() => {
 });
 
 describe('CodePanel', () => {
+  it('puts the Agenda tab first only while the chat agenda is on, and shows the focused chat agenda', async () => {
+    focus('c1');
+    const { unmount } = render(<CodePanel collapsed={false} onToggleCollapsed={() => {}} />);
+    expect(screen.queryByRole('tab', { name: 'Agenda' })).toBeNull();
+    unmount();
+    useFeatures.setState({ chatAgenda: true });
+    render(<CodePanel collapsed={false} onToggleCollapsed={() => {}} />);
+    const tabs = screen.getAllByRole('tab');
+    expect(tabs[0]).toHaveTextContent('Agenda');
+    await userEvent.click(tabs[0]!);
+    expect(screen.getByTestId('chat-agenda-empty')).toHaveTextContent('No agenda yet.');
+  });
+
   it('opens on the saved tab', () => {
     useOtherBenchStore.setState({ codePanelTab: 'files' });
     focus(appTabId('a1'));

@@ -25,6 +25,7 @@ interface SettingsBody {
   peerChatSends?: unknown;
   handoverEnabled?: unknown;
   handoverThresholdTokens?: unknown;
+  chatAgenda?: unknown;
   deckStartCommand?: unknown;
   issueStartCommand?: unknown;
 }
@@ -83,6 +84,10 @@ export function settingsRoutes(container: Container, desktopOrigins: readonly st
     if (body.handoverEnabled !== undefined) {
       if (typeof body.handoverEnabled !== 'boolean') throw new HTTPException(400, { message: '"handoverEnabled" must be true or false.' });
       patch.handoverEnabled = body.handoverEnabled;
+    }
+    if (body.chatAgenda !== undefined) {
+      if (typeof body.chatAgenda !== 'boolean') throw new HTTPException(400, { message: '"chatAgenda" must be true or false.' });
+      patch.chatAgenda = body.chatAgenda;
     }
     if (body.handoverThresholdTokens !== undefined) {
       const n = body.handoverThresholdTokens;
@@ -144,7 +149,8 @@ export function settingsRoutes(container: Container, desktopOrigins: readonly st
     }
     const before = container.store.settings.get();
     const after = container.store.settings.update(patch);
-    const handoverChanged = before.handoverEnabled !== after.handoverEnabled || before.handoverThresholdTokens !== after.handoverThresholdTokens;
+    const handoverChanged =
+      before.handoverEnabled !== after.handoverEnabled || before.handoverThresholdTokens !== after.handoverThresholdTokens || before.chatAgenda !== after.chatAgenda;
     const startCommandsChanged = START_COMMANDS.some((key) => before[key] !== after[key]);
     const peerControlChanged =
       before.peerComputerControl !== after.peerComputerControl || before.peerScheduleControl !== after.peerScheduleControl || before.peerChatSends !== after.peerChatSends;
