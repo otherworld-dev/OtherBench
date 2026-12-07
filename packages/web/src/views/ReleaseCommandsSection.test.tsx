@@ -6,7 +6,7 @@ import type { ReleaseCommandView } from '../state/api/release-commands.js';
 import { ReleaseCommandsSection } from './ReleaseCommandsSection.js';
 
 const cmd = (over: Partial<ReleaseCommandView> = {}): ReleaseCommandView => ({
-  id: 'c1', appId: 'app-1', name: 'Tests', purpose: 'check', place: 'sandbox', command: 'npm test', subfolder: '', timeoutMinutes: 20,
+  id: 'c1', appId: 'app-1', name: 'Tests', purpose: 'check', place: 'sandbox', command: 'npm test', subfolder: '', timeoutMinutes: 20, optional: false, avd: '',
   approvedHash: null, approvedAt: null, createdAt: 1, updatedAt: 1, hash: 'a'.repeat(64), approved: false, ...over,
 });
 
@@ -41,7 +41,36 @@ describe('ReleaseCommandsSection', () => {
     await userEvent.type(screen.getByLabelText('Command'), 'npm run build');
     await userEvent.type(screen.getByLabelText('Folder in the app (optional)'), 'web');
     await userEvent.click(screen.getByRole('button', { name: 'Add command' }));
-    expect(create).toHaveBeenCalledWith('app-1', { name: 'Build', purpose: 'build', place: 'pc', command: 'npm run build', subfolder: 'web', timeoutMinutes: 20 });
+    expect(create).toHaveBeenCalledWith('app-1', { name: 'Build', purpose: 'build', place: 'pc', command: 'npm run build', subfolder: 'web', timeoutMinutes: 20, optional: false, avd: '' });
+  });
+
+  it('offers optional only for a check', async () => {
+    vi.spyOn(api.releaseCommands, 'list').mockResolvedValue({ commands: [] });
+    const create = vi.spyOn(api.releaseCommands, 'create').mockResolvedValue({ command: cmd() });
+    render(<ReleaseCommandsSection appId="app-1" />);
+    await userEvent.click(await screen.findByRole('button', { name: 'Add a command' }));
+    await userEvent.type(screen.getByLabelText('Name'), 'Database tests');
+    await userEvent.type(screen.getByLabelText('Command'), 'docker compose run tests');
+    await userEvent.selectOptions(screen.getByLabelText('For'), 'build');
+    expect(screen.queryByRole('checkbox', { name: /Optional/ })).toBeNull();
+    await userEvent.selectOptions(screen.getByLabelText('For'), 'check');
+    await userEvent.click(screen.getByRole('checkbox', { name: /Optional/ }));
+    await userEvent.click(screen.getByRole('button', { name: 'Add command' }));
+    expect(create).toHaveBeenCalledWith('app-1', expect.objectContaining({ purpose: 'check', optional: true }));
+  });
+
+  it('asks for the emulator to start when a check runs on one', async () => {
+    vi.spyOn(api.releaseCommands, 'list').mockResolvedValue({ commands: [] });
+    const create = vi.spyOn(api.releaseCommands, 'create').mockResolvedValue({ command: cmd() });
+    render(<ReleaseCommandsSection appId="app-1" />);
+    await userEvent.click(await screen.findByRole('button', { name: 'Add a command' }));
+    await userEvent.type(screen.getByLabelText('Name'), 'Device tests');
+    expect(screen.queryByLabelText(/Emulator \(AVD name\)/)).toBeNull();
+    await userEvent.selectOptions(screen.getByLabelText('Runs'), 'emulator');
+    await userEvent.type(screen.getByLabelText(/Emulator \(AVD name\)/), 'Test_AVD');
+    await userEvent.type(screen.getByLabelText('Command'), 'gradlew.bat connectedCheck');
+    await userEvent.click(screen.getByRole('button', { name: 'Add command' }));
+    expect(create).toHaveBeenCalledWith('app-1', expect.objectContaining({ place: 'emulator', avd: 'Test_AVD', purpose: 'check' }));
   });
 
   it('says why the server refused, such as away from this machine', async () => {

@@ -12,6 +12,10 @@ export interface ReleaseCommandBody {
   command: string;
   subfolder: string;
   timeoutMinutes: number;
+  /** A check only: reported as not run, rather than stopping the release, when it can't run here. */
+  optional: boolean;
+  /** The emulator to start, for a command run on one; '' otherwise. */
+  avd: string;
 }
 
 export const releaseCommandsApi = {

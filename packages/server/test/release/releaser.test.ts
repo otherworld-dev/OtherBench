@@ -6,7 +6,8 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { AddonReleaser } from '@otherbench/addon-api';
 import { releaseCommandHash } from '@otherbench/core/domain/release-commands.js';
 import { InMemoryStore } from '@otherbench/core/testing/fakes.js';
-import { createReleaser } from '../../src/release/releaser.js';
+import { createReleaser, programMissing } from '../../src/release/releaser.js';
+import type { EmulatorHost } from '../../src/release/emulator.js';
 
 const ID = 'rel0000000001';
 let tmp: string;
@@ -118,6 +119,77 @@ describe('release commands', () => {
     expect(readFileSync(join(folder, 'web', 'where.txt'), 'utf8').trim().toLowerCase()).toBe(join(folder, 'web').toLowerCase());
     expect((await releaseCommandsRun(command({ subfolder: 'missing' }))).ok).toBe(false);
   });
+
+  it('say when this machine has not what a command needs, and never for one that ran and failed', async () => {
+    await prepared();
+    // Its folder or its program missing, or no sandbox: unavailable, which an optional check may be passed over for.
+    expect(await releaseCommandsRun(command({ subfolder: 'missing' }))).toMatchObject({ ok: false, unavailable: true });
+    expect(await releaseCommandsRun(command({ command: 'no-such-program-here --check' }))).toMatchObject({ ok: false, unavailable: true });
+    expect(await releaseCommandsRun(command({ place: 'sandbox' }))).toMatchObject({ ok: false, unavailable: true, summary: expect.stringContaining('no sandbox') });
+    // Ran and failed, or refused: never.
+    expect(await releaseCommandsRun(command({ command: 'exit 3' }))).toMatchObject({ ok: false, unavailable: false });
+    const changed = command();
+    store.releaseCommands.update(changed, { command: 'no-such-program-here' });
+    expect(await releaseCommandsRun(changed)).toMatchObject({ ok: false, unavailable: false });
+    expect(releaser.commands('app-1').every((c) => c.optional === false)).toBe(true);
+  });
+
+  it('run a check on an emulator started for it, with ANDROID_SERIAL set, and close it after, even when stopped', async () => {
+    const sdk = join(tmp, 'sdk');
+    const avds = join(tmp, 'avd');
+    mkdirSync(join(sdk, 'emulator'), { recursive: true });
+    mkdirSync(join(sdk, 'platform-tools'), { recursive: true });
+    mkdirSync(avds);
+    const exe = (n: string) => (process.platform === 'win32' ? `${n}.exe` : n);
+    writeFileSync(join(sdk, 'emulator', exe('emulator')), '');
+    writeFileSync(join(sdk, 'platform-tools', exe('adb')), '');
+    writeFileSync(join(avds, 'Test_AVD.ini'), '');
+    const seen: string[] = [];
+    let alive = false;
+    const host: EmulatorHost = {
+      sdkRoot: () => sdk,
+      avdHome: () => avds,
+      now: () => 0,
+      sleep: async () => undefined,
+      portFree: async () => true,
+      start: () => ((alive = true), seen.push('start'), { pid: 9, exited: Promise.resolve(), hasExited: () => !alive }),
+      run: async (_f, args) => {
+        if (args.includes('emu')) (alive = false), seen.push('closed');
+        return { code: 0, stdout: '1', stderr: '', timedOut: false, truncated: false };
+      },
+      kill: async () => void seen.push('killed'),
+      isEmulator: async () => false,
+    };
+    const noHooks = join(tmp, 'no-hooks');
+    const r = createReleaser({ root: join(tmp, 'releases'), appFolder: (id) => (id === 'app-1' ? app : null), commands: store.releaseCommands, sandbox: null, noHooksDir: () => noHooks, emulatorHost: host });
+    const { folder } = await r.prepare({ appId: 'app-1', releaseId: ID, remote: 'origin', devBranch: 'dev', mainBranch: 'main', commit: devAt() });
+    const serialTo = process.platform === 'win32' ? 'echo %ANDROID_SERIAL%> serial.txt' : 'echo "$ANDROID_SERIAL" > serial.txt';
+    const id = command({ place: 'emulator', avd: 'Test_AVD', command: serialTo });
+    expect(await r.run({ appId: 'app-1', releaseId: ID, commandId: id })).toMatchObject({ ok: true });
+    expect(readFileSync(join(folder, 'serial.txt'), 'utf8').trim()).toBe('emulator-5682');
+    expect(seen).toEqual(['start', 'closed']);
+    // Stopped part-way through the check: it is killed, and the emulator still closed.
+    const slow = command({ place: 'emulator', avd: 'Test_AVD', command: process.platform === 'win32' ? 'ping -n 30 127.0.0.1 > nul' : 'sleep 30' });
+    const ctl = new AbortController();
+    const running = r.run({ appId: 'app-1', releaseId: ID, commandId: slow, signal: ctl.signal });
+    setTimeout(() => ctl.abort(), 500);
+    expect(await running).toMatchObject({ ok: false, summary: 'It was stopped.', unavailable: false });
+    expect(seen).toEqual(['start', 'closed', 'start', 'closed']);
+    // An AVD not on this machine: unavailable, nothing started.
+    expect(await r.run({ appId: 'app-1', releaseId: ID, commandId: command({ place: 'emulator', avd: 'Missing_AVD' }) })).toMatchObject({ ok: false, unavailable: true });
+    expect(seen).toHaveLength(4);
+  });
+
+  it('count a program as missing only when the shell says so of the first word', () => {
+    expect(programMissing('docker compose up', 9009, "'docker' is not recognized as an internal or external command,\noperable program or batch file.")).toBe(true);
+    expect(programMissing('docker compose up', 127, 'sh: 1: docker: not found')).toBe(true);
+    expect(programMissing('npm test', 127, 'bash: docker: command not found')).toBe(false);
+    expect(programMissing('npm test', 1, "'npm' is not recognized as an internal or external command")).toBe(true);
+    // Said after something else ran, or of another program: the command ran.
+    expect(programMissing('npm test', 1, "> test\n'jest' is not recognized as an internal or external command")).toBe(false);
+    expect(programMissing('npm test', 2, "'npm' is not recognized as an internal or external command")).toBe(false);
+    expect(programMissing('"C:/Tools/x.exe" run', 9009, "'C:/Tools/x.exe' is not recognized as an internal or external command")).toBe(true);
+  });
 });
 const releaseCommandsRun = (commandId: string) => releaser.run({ appId: 'app-1', releaseId: ID, commandId });
 
@@ -144,7 +216,7 @@ describe('reading for a release', () => {
     expect(await releaser.remoteHead({ appId: 'app-1', remote: 'origin', branch: 'nope' })).toBeNull();
     await expect(releaser.remoteHead({ appId: 'app-1', remote: 'nowhere', branch: 'dev' })).rejects.toThrow(/no remote/);
     await prepared();
-    expect(await releaser.history({ releaseId: ID })).toEqual({ lastTag: 'v1.0.0', commits: [{ subject: 'feat: a', body: '' }] });
+    expect(await releaser.history({ releaseId: ID })).toEqual({ lastTag: 'v1.0.0', commits: [{ subject: 'feat: a', body: '' }], files: ['a.txt'], moreFiles: false });
   });
 });
 
@@ -217,7 +289,7 @@ describe('a copy a command has changed', () => {
     git(app, 'commit', '-q', '-m', 'fix: after');
     git(app, 'push', '-q', 'origin', 'dev');
     await prepared();
-    expect(await releaser.history({ releaseId: ID })).toEqual({ lastTag: 'v1.1.0', commits: [{ subject: 'fix: after', body: '' }] });
+    expect(await releaser.history({ releaseId: ID })).toEqual({ lastTag: 'v1.1.0', commits: [{ subject: 'fix: after', body: '' }], files: ['c.txt'], moreFiles: false });
   });
 });
 

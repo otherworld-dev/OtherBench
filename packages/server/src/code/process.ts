@@ -24,6 +24,8 @@ export interface RunResult {
   timedOut: boolean;
   /** stdout hit STDOUT_CAP_BYTES and the rest was dropped. */
   truncated: boolean;
+  /** Stopped by `signal` (it and what it started were killed). */
+  aborted?: boolean;
 }
 
 export class ExecutableMissingError extends Error {
@@ -63,7 +65,7 @@ function collector(cap: number): { push(chunk: Buffer): void; text(): string; tr
 export async function runProcess(
   command: string,
   args: string[],
-  opts: { cwd: string; timeoutMs?: number; env?: Record<string, string>; input?: string },
+  opts: { cwd: string; timeoutMs?: number; env?: Record<string, string>; input?: string; signal?: AbortSignal },
 ): Promise<RunResult> {
   let file: string;
   try {
@@ -92,6 +94,13 @@ export async function runProcess(
       timedOut = true;
       void terminate(child);
     }, opts.timeoutMs ?? 30_000);
+    let aborted = false;
+    const onAbort = (): void => {
+      aborted = true;
+      void terminate(child);
+    };
+    if (opts.signal?.aborted) onAbort();
+    else opts.signal?.addEventListener('abort', onAbort, { once: true });
 
     child.stdout?.on('data', (c: Buffer) => out.push(c));
     child.stderr?.on('data', (c: Buffer) => err.push(c));
@@ -99,6 +108,7 @@ export async function runProcess(
       if (settled) return;
       settled = true;
       clearTimeout(timer);
+      opts.signal?.removeEventListener('abort', onAbort);
       reject(e.code === 'ENOENT' ? new ExecutableMissingError(command) : e);
     });
     // 'close', not 'exit': stdio is fully drained by then.
@@ -106,7 +116,8 @@ export async function runProcess(
       if (settled) return;
       settled = true;
       clearTimeout(timer);
-      resolve({ code, stdout: out.text(), stderr: err.text(), timedOut, truncated: out.truncated() });
+      opts.signal?.removeEventListener('abort', onAbort);
+      resolve({ code, stdout: out.text(), stderr: err.text(), timedOut, truncated: out.truncated(), ...(aborted ? { aborted } : {}) });
     });
 
     // A child that exits without reading its input raises EPIPE here; the exit code tells the story.
@@ -121,7 +132,7 @@ export async function runProcess(
  * the negative-PID process-group signal on POSIX (the child was spawned
  * `detached`). SIGTERM first, SIGKILL after a short grace.
  */
-async function terminate(child: ChildProcess): Promise<void> {
+export async function terminate(child: ChildProcess): Promise<void> {
   if (!child.pid) return;
   if (process.platform === 'win32') {
     await new Promise<void>((done) => execFile(systemProgram('taskkill.exe'), ['/pid', String(child.pid), '/t', '/f'], { windowsHide: true }, () => done()));

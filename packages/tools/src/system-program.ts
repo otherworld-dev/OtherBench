@@ -23,6 +23,6 @@ export function windowsFolder(env: NodeJS.ProcessEnv): string {
 const SYSTEM32 = join(windowsFolder(process.env), 'System32');
 
 /** `%SystemRoot%\System32\<name>`, for cmd.exe, taskkill.exe and the like. Windows only. */
-export function systemProgram(name: 'cmd.exe' | 'taskkill.exe'): string {
+export function systemProgram(name: 'cmd.exe' | 'taskkill.exe' | 'tasklist.exe'): string {
   return join(SYSTEM32, name);
 }
