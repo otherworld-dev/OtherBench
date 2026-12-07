@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { AddonReleaser } from '@otherbench/addon-api';
 import { releaseCommandHash } from '@otherbench/core/domain/release-commands.js';
 import { InMemoryStore } from '@otherbench/core/testing/fakes.js';
-import { createReleaser } from '../../src/release/releaser.js';
+import { createReleaser, programMissing } from '../../src/release/releaser.js';
 
 const ID = 'rel0000000001';
 let tmp: string;
@@ -117,6 +117,31 @@ describe('release commands', () => {
     expect((await releaseCommandsRun(command({ command: 'cd > where.txt', subfolder: 'web' }))).ok).toBe(true);
     expect(readFileSync(join(folder, 'web', 'where.txt'), 'utf8').trim().toLowerCase()).toBe(join(folder, 'web').toLowerCase());
     expect((await releaseCommandsRun(command({ subfolder: 'missing' }))).ok).toBe(false);
+  });
+
+  it('say when this machine has not what a command needs, and never for one that ran and failed', async () => {
+    await prepared();
+    // Its folder or its program missing, or no sandbox: unavailable, which an optional check may be passed over for.
+    expect(await releaseCommandsRun(command({ subfolder: 'missing' }))).toMatchObject({ ok: false, unavailable: true });
+    expect(await releaseCommandsRun(command({ command: 'no-such-program-here --check' }))).toMatchObject({ ok: false, unavailable: true });
+    expect(await releaseCommandsRun(command({ place: 'sandbox' }))).toMatchObject({ ok: false, unavailable: true, summary: expect.stringContaining('no sandbox') });
+    // Ran and failed, or refused: never.
+    expect(await releaseCommandsRun(command({ command: 'exit 3' }))).toMatchObject({ ok: false, unavailable: false });
+    const changed = command();
+    store.releaseCommands.update(changed, { command: 'no-such-program-here' });
+    expect(await releaseCommandsRun(changed)).toMatchObject({ ok: false, unavailable: false });
+    expect(releaser.commands('app-1').every((c) => c.optional === false)).toBe(true);
+  });
+
+  it('count a program as missing only when the shell says so of the first word', () => {
+    expect(programMissing('docker compose up', 9009, "'docker' is not recognized as an internal or external command,\noperable program or batch file.")).toBe(true);
+    expect(programMissing('docker compose up', 127, 'sh: 1: docker: not found')).toBe(true);
+    expect(programMissing('npm test', 127, 'bash: docker: command not found')).toBe(false);
+    expect(programMissing('npm test', 1, "'npm' is not recognized as an internal or external command")).toBe(true);
+    // Said after something else ran, or of another program: the command ran.
+    expect(programMissing('npm test', 1, "> test\n'jest' is not recognized as an internal or external command")).toBe(false);
+    expect(programMissing('npm test', 2, "'npm' is not recognized as an internal or external command")).toBe(false);
+    expect(programMissing('"C:/Tools/x.exe" run', 9009, "'C:/Tools/x.exe' is not recognized as an internal or external command")).toBe(true);
   });
 });
 const releaseCommandsRun = (commandId: string) => releaser.run({ appId: 'app-1', releaseId: ID, commandId });

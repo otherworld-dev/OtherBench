@@ -8,7 +8,7 @@ const LABEL = 'label-caps mb-1 block text-[var(--text-muted)]';
 
 const PURPOSE: Record<ReleaseCommandPurpose, string> = { check: 'Check', build: 'Build', sign: 'Sign', publish: 'Publish' };
 const PLACE: Record<ReleaseCommandPlace, string> = { sandbox: 'Sandbox, no network', pc: 'This PC, as you' };
-const BLANK: ReleaseCommandBody = { name: '', purpose: 'check', place: 'sandbox', command: '', subfolder: '', timeoutMinutes: 20 };
+const BLANK: ReleaseCommandBody = { name: '', purpose: 'check', place: 'sandbox', command: '', subfolder: '', timeoutMinutes: 20, optional: false };
 
 const message = (err: unknown, fallback: string): string => (err instanceof ApiError ? err.message : fallback);
 
@@ -110,7 +110,7 @@ function CommandRow({ command: c, onChanged }: { command: ReleaseCommandView; on
       <div className="flex items-center gap-2">
         <span className="font-medium">{c.name}</span>
         <span className="text-xs text-[var(--text-muted)]">
-          {PURPOSE[c.purpose]} · {PLACE[c.place]} · {c.timeoutMinutes} min{c.subfolder ? ` · in ${c.subfolder}` : ''}
+          {PURPOSE[c.purpose]} · {PLACE[c.place]} · {c.timeoutMinutes} min{c.subfolder ? ` · in ${c.subfolder}` : ''}{c.optional ? ' · optional' : ''}
         </span>
         <span className="flex-1" />
         <span className={`text-xs ${c.approved ? 'text-[var(--success)]' : 'text-[var(--warning,var(--danger))]'}`}>{c.approved ? 'Approved' : 'Not approved'}</span>
@@ -139,7 +139,7 @@ function CommandRow({ command: c, onChanged }: { command: ReleaseCommandView; on
 }
 
 function CommandEditor(props: { initial: ReleaseCommandBody; saveLabel: string; onSave: (body: ReleaseCommandBody) => Promise<void>; onCancel: () => void }): JSX.Element {
-  const [d, setD] = useState<ReleaseCommandBody>({ name: props.initial.name, purpose: props.initial.purpose, place: props.initial.place, command: props.initial.command, subfolder: props.initial.subfolder, timeoutMinutes: props.initial.timeoutMinutes });
+  const [d, setD] = useState<ReleaseCommandBody>({ name: props.initial.name, purpose: props.initial.purpose, place: props.initial.place, command: props.initial.command, subfolder: props.initial.subfolder, timeoutMinutes: props.initial.timeoutMinutes, optional: props.initial.optional });
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const set = <K extends keyof ReleaseCommandBody>(k: K, v: ReleaseCommandBody[K]): void => setD((x) => ({ ...x, [k]: v }));
@@ -148,7 +148,7 @@ function CommandEditor(props: { initial: ReleaseCommandBody; saveLabel: string; 
     setSaving(true);
     setError(null);
     try {
-      await props.onSave({ ...d, name: d.name.trim(), command: d.command.trim(), subfolder: d.subfolder.trim() });
+      await props.onSave({ ...d, name: d.name.trim(), command: d.command.trim(), subfolder: d.subfolder.trim(), optional: d.purpose === 'check' && d.optional });
     } catch (err) {
       setError(message(err, "Couldn't save it."));
     } finally {
@@ -196,6 +196,12 @@ function CommandEditor(props: { initial: ReleaseCommandBody; saveLabel: string; 
         <span className={LABEL}>Folder in the app (optional)</span>
         <input value={d.subfolder} maxLength={RELEASE_COMMAND_LIMITS.subfolder} onChange={(e) => set('subfolder', e.target.value)} placeholder="web" className={FIELD} />
       </label>
+      {d.purpose === 'check' && (
+        <label className="flex items-start gap-2 text-xs">
+          <input type="checkbox" checked={d.optional} onChange={(e) => set('optional', e.target.checked)} className="mt-0.5" />
+          <span>Optional: if it can&apos;t run on this machine, the release goes on and says it wasn&apos;t run. If it runs and fails, the release still stops.</span>
+        </label>
+      )}
       {error && (
         <p role="alert" className="text-xs text-[var(--danger)]">
           {error}

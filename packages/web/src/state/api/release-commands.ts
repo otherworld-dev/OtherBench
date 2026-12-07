@@ -12,6 +12,8 @@ export interface ReleaseCommandBody {
   command: string;
   subfolder: string;
   timeoutMinutes: number;
+  /** A check only: reported as not run, rather than stopping the release, when it can't run here. */
+  optional: boolean;
 }
 
 export const releaseCommandsApi = {

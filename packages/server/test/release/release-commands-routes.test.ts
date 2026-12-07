@@ -46,7 +46,7 @@ describe('release command routes', () => {
 
   it('refuse a command that does not check out', async () => {
     const { send } = setup();
-    for (const bad of [{ appId: 'nope' }, { name: '' }, { purpose: 'deploy' }, { place: 'vps' }, { command: 'a\nb' }, { command: 'npm test \u202e' }, { command: 'npm\u200btest' }, { command: '' }, { subfolder: '../x' }, { subfolder: '.git' }, { subfolder: 'C:/x' }, { timeoutMinutes: 0 }, { timeoutMinutes: 500 }]) {
+    for (const bad of [{ appId: 'nope' }, { name: '' }, { purpose: 'deploy' }, { place: 'vps' }, { command: 'a\nb' }, { command: 'npm test \u202e' }, { command: 'npm\u200btest' }, { command: '' }, { subfolder: '../x' }, { subfolder: '.git' }, { subfolder: 'C:/x' }, { timeoutMinutes: 0 }, { timeoutMinutes: 500 }, { optional: 'yes' }, { purpose: 'build', optional: true }]) {
       expect((await send('POST', '/', { ...NEW, ...bad })).status, JSON.stringify(bad)).toBe(400);
     }
     const { id } = (await send('POST', '/', NEW)).json.command;

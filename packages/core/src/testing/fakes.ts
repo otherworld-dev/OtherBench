@@ -979,7 +979,7 @@ class InMemoryReleaseCommandStore implements ReleaseCommandStore {
   }
   create(id: string, f: ReleaseCommandFields): ReleaseCommand {
     const at = Date.now();
-    this.rows.set(id, { id, ...f, approvedHash: null, approvedAt: null, createdAt: at, updatedAt: at });
+    this.rows.set(id, { id, ...f, optional: f.optional === true, approvedHash: null, approvedAt: null, createdAt: at, updatedAt: at });
     return this.get(id)!;
   }
   update(id: string, f: Partial<Omit<ReleaseCommandFields, 'appId'>>): ReleaseCommand {

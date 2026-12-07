@@ -171,7 +171,7 @@ export function createReleaser(d: ReleaserDeps): AddonReleaser {
 
   return {
     commands(appId: string): AddonReleaseCommand[] {
-      return d.commands.list(appId).map((c) => ({ id: c.id, name: c.name, purpose: c.purpose, place: c.place, approved: isReleaseCommandApproved(c) }));
+      return d.commands.list(appId).map((c) => ({ id: c.id, name: c.name, purpose: c.purpose, place: c.place, optional: c.optional, approved: isReleaseCommandApproved(c) }));
     },
 
     async prepare(o) {
@@ -241,32 +241,32 @@ export function createReleaser(d: ReleaserDeps): AddonReleaser {
 
     async run(o) {
       const c = d.commands.get(o.commandId);
-      if (!c || c.appId !== o.appId) return { ok: false, summary: 'There is no such release command for this app.' };
-      if (!isReleaseCommandApproved(c)) return { ok: false, summary: `"${c.name}" is not approved as it is now, so it was not run. Approve it at this machine first.` };
+      if (!c || c.appId !== o.appId) return { ok: false, summary: 'There is no such release command for this app.', unavailable: false };
+      if (!isReleaseCommandApproved(c)) return { ok: false, summary: `"${c.name}" is not approved as it is now, so it was not run. Approve it at this machine first.`, unavailable: false };
       const folder = folderOf(o.releaseId);
       forApp(stateOf(o.releaseId), o.appId);
-      if (subfolderProblem(c.subfolder) !== null) return { ok: false, summary: 'Its folder is not one OtherBench accepts.' };
-      if (!existsSync(join(folder, ...c.subfolder.split('/')))) return { ok: false, summary: `The folder ${c.subfolder} is not in the app.` };
+      if (subfolderProblem(c.subfolder) !== null) return { ok: false, summary: 'Its folder is not one OtherBench accepts.', unavailable: false };
+      if (!existsSync(join(folder, ...c.subfolder.split('/')))) return { ok: false, summary: `The folder ${c.subfolder} is not in the app.`, unavailable: true };
       // Where it really is, links followed: inside the copy, on its drive, or it doesn't run.
       const cwd = realpathSync.native(join(folder, ...c.subfolder.split('/')));
       const rel = relative(realpathSync.native(folder), cwd);
-      if (rel.startsWith('..') || isAbsolute(rel)) return { ok: false, summary: `The folder ${c.subfolder} is not in the app.` };
+      if (rel.startsWith('..') || isAbsolute(rel)) return { ok: false, summary: `The folder ${c.subfolder} is not in the app.`, unavailable: false };
       const timeoutMs = c.timeoutMinutes * MINUTE;
       if (c.place === 'sandbox') {
-        if (!d.sandbox) return { ok: false, summary: 'There is no sandbox on this machine, so it could not run.' };
+        if (!d.sandbox) return { ok: false, summary: 'There is no sandbox on this machine, so it could not run.', unavailable: true };
         try {
           const r = await d.sandbox.run({ chatId: `release-${o.releaseId}`, command: c.command, timeoutMs, fs: 'readwrite', workspaceRoot: cwd, folders: [], allowedHosts: [], signal: o.signal ?? new AbortController().signal, askHost: async () => false });
-          return summary(r.exitCode === 0 && !r.timedOut, r.timedOut, r.exitCode ?? r.signal, r.output);
+          return summary(c.command, r.exitCode === 0 && !r.timedOut, r.timedOut, r.exitCode ?? r.signal, r.output);
         } catch (err) {
-          return { ok: false, summary: `It couldn't run: ${err instanceof Error ? err.message : String(err)}` };
+          return { ok: false, summary: `It couldn't run: ${err instanceof Error ? err.message : String(err)}`, unavailable: true };
         }
       }
       if (process.platform !== 'win32') {
         const r = await run('/bin/sh', ['-c', c.command], { cwd, timeoutMs, env: withoutServerSecrets(process.env) });
-        return summary(r.code === 0 && !r.timedOut, r.timedOut, r.code, `${r.stdout}\n${r.stderr}`);
+        return summary(c.command, r.code === 0 && !r.timedOut, r.timedOut, r.code, `${r.stdout}\n${r.stderr}`);
       }
       const r = await run(systemProgram('cmd.exe'), ['/d', '/s', '/c', c.command], { cwd, timeoutMs, env: withoutServerSecrets(process.env) });
-      return summary(r.code === 0 && !r.timedOut, r.timedOut, r.code, `${r.stdout}\n${r.stderr}`);
+      return summary(c.command, r.code === 0 && !r.timedOut, r.timedOut, r.code, `${r.stdout}\n${r.stderr}`);
     },
 
     async commit(o) {
@@ -406,10 +406,24 @@ function byVersion(a: string, b: string): number {
   return 0;
 }
 
-function summary(ok: boolean, timedOut: boolean, code: number | string | null, output: string): { ok: boolean; summary: string } {
+function summary(command: string, ok: boolean, timedOut: boolean, code: number | string | null, output: string): { ok: boolean; summary: string; unavailable: boolean } {
   const text = scrubCredentials(output.replace(/\r\n/g, '\n').trim());
   const tail = text.length > OUTPUT_TAIL ? `…${text.slice(-OUTPUT_TAIL)}` : text;
-  return { ok, summary: `${timedOut ? 'It timed out.' : `It exited with ${code ?? 'no code'}.`}\n${tail}`.trim() };
+  return { ok, summary: `${timedOut ? 'It timed out.' : `It exited with ${code ?? 'no code'}.`}\n${tail}`.trim(), unavailable: !ok && !timedOut && programMissing(command, code, text) };
+}
+
+/**
+ * Whether the command failed only because the program it starts isn't on this machine: the shell's own "not found"
+ * (cmd exits 1 for it under /c, or 9009; sh 127), naming the command's first word, as the very first thing said. A
+ * program it starts in turn doesn't count.
+ */
+export function programMissing(command: string, code: number | string | null, output: string): boolean {
+  if (code !== 1 && code !== 9009 && code !== 127) return false;
+  const first = /^\s*"?([^\s"&|<>()^;]{1,200})/.exec(command)?.[1];
+  if (!first) return false;
+  const line = output.trimStart().split('\n', 1)[0]!.trimEnd();
+  if (code === 127) return line.endsWith(`${first}: not found`) || line.endsWith(`${first}: command not found`);
+  return line.startsWith(`'${first}' is not recognized as an internal or external command`);
 }
 
 function checkedMessage(m: string): string {

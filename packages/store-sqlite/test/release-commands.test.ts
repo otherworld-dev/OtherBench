@@ -28,6 +28,20 @@ describe('release commands in SQLite', () => {
     expect(s.releaseCommands.list('other')).toEqual([]);
   });
 
+  it('keep whether a check is optional, and making one optional needs approving again', () => {
+    const { s } = store();
+    const c = s.releaseCommands.create('c1', F);
+    expect(c.optional).toBe(false);
+    // An approval made before optional existed still holds: the hash is unchanged while it is off.
+    expect(releaseCommandHash(c)).toBe(releaseCommandHash({ ...c, optional: undefined }));
+    s.releaseCommands.approve('c1', releaseCommandHash(c));
+    const optional = s.releaseCommands.update('c1', { optional: true });
+    expect(optional.optional).toBe(true);
+    expect(optional.approvedHash).toBeNull();
+    expect(s.releaseCommands.approve('c1', releaseCommandHash(optional))!.optional).toBe(true);
+    expect(s.releaseCommands.create('c2', { ...F, optional: true }).optional).toBe(true);
+  });
+
   it('refuse what the table does not allow, and go with their app', () => {
     const { s, db } = store();
     expect(() => db.prepare("INSERT INTO release_command (id, app_id, name, purpose, place, command, timeout_minutes, created_at, updated_at) VALUES ('x', 'a', 'n', 'deploy', 'pc', 'c', 1, 0, 0)").run()).toThrow();

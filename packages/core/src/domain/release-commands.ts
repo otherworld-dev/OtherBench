@@ -28,6 +28,11 @@ export interface ReleaseCommand {
   /** Where it runs, inside the release's copy of the app: '' for the top. */
   subfolder: string;
   timeoutMinutes: number;
+  /**
+   * A check only: when OtherBench can't run it here (no sandbox, its folder or its program missing), the release goes on
+   * and reports it as not run. One that runs and fails still stops the release. Part of what is approved.
+   */
+  optional: boolean;
   /** The hash of what was approved, or null. Compare with `releaseCommandHash`: it is approved only while they match. */
   approvedHash: string | null;
   approvedAt: number | null;
@@ -35,11 +40,14 @@ export interface ReleaseCommand {
   updatedAt: number;
 }
 
-export type ReleaseCommandFields = Pick<ReleaseCommand, 'appId' | 'name' | 'purpose' | 'place' | 'command' | 'subfolder' | 'timeoutMinutes'>;
+export type ReleaseCommandFields = Pick<ReleaseCommand, 'appId' | 'name' | 'purpose' | 'place' | 'command' | 'subfolder' | 'timeoutMinutes'> & { optional?: boolean };
 
-/** The hash an approval is of: everything that decides what runs, and where. */
-export function releaseCommandHash(c: Pick<ReleaseCommand, 'appId' | 'purpose' | 'place' | 'command' | 'subfolder' | 'timeoutMinutes'>): string {
-  return createHash('sha256').update(JSON.stringify(['release-command/1', c.appId, c.purpose, c.place, c.command, c.subfolder, c.timeoutMinutes])).digest('hex');
+/**
+ * The hash an approval is of: everything that decides what runs, and where, and whether a check may be left out. `optional`
+ * is in it only when set, so approvals made before it existed still hold.
+ */
+export function releaseCommandHash(c: Pick<ReleaseCommand, 'appId' | 'purpose' | 'place' | 'command' | 'subfolder' | 'timeoutMinutes'> & { optional?: boolean }): string {
+  return createHash('sha256').update(JSON.stringify(['release-command/1', c.appId, c.purpose, c.place, c.command, c.subfolder, c.timeoutMinutes, ...(c.optional === true ? ['optional'] : [])])).digest('hex');
 }
 
 /** Approved, and not changed since. */
@@ -56,6 +64,8 @@ export function releaseCommandProblem(f: Partial<ReleaseCommandFields>): string 
   // No control or invisible character: what is shown to approve must be all that runs.
   if (typeof f.command !== 'string' || f.command.trim() === '' || f.command.length > L.command || /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(f.command)) return `A command is 1 to ${L.command} characters on one line, with no control or invisible characters.`;
   if (typeof f.subfolder !== 'string' || subfolderProblem(f.subfolder) !== null) return subfolderProblem(String(f.subfolder ?? '')) ?? 'The folder is not one OtherBench accepts.';
+  if (f.optional !== undefined && typeof f.optional !== 'boolean') return 'Optional is yes or no.';
+  if (f.optional === true && f.purpose !== 'check') return 'Only a check can be optional.';
   if (typeof f.timeoutMinutes !== 'number' || !Number.isInteger(f.timeoutMinutes) || f.timeoutMinutes < L.minMinutes || f.timeoutMinutes > L.maxMinutes) return `A time limit is a whole number of minutes from ${L.minMinutes} to ${L.maxMinutes}.`;
   return null;
 }

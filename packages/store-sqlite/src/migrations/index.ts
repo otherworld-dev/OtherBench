@@ -63,6 +63,7 @@ import { MIGRATION_061_ARTIFACT_VERSION_SOURCE_ATTACHMENT } from './061-artifact
 import { MIGRATION_062_GUIDED_UNATTENDED } from './062-guided-unattended.js';
 import { MIGRATION_063_RELEASE_COMMANDS } from './063-release-commands.js';
 import { MIGRATION_064_LOCATION_CHAT_PREFIX } from './064-location-chat-prefix.js';
+import { MIGRATION_065_RELEASE_COMMAND_OPTIONAL } from './065-release-command-optional.js';
 import { newestBackup } from '../backup.js';
 import type { Migration } from './types.js';
 
@@ -133,6 +134,7 @@ export const MIGRATIONS: Migration[] = [
   MIGRATION_062_GUIDED_UNATTENDED,
   MIGRATION_063_RELEASE_COMMANDS,
   MIGRATION_064_LOCATION_CHAT_PREFIX,
+  MIGRATION_065_RELEASE_COMMAND_OPTIONAL,
 ];
 
 /** The schema version a fully migrated database has: compared between machines before syncing. */

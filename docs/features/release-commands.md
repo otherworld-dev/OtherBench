@@ -20,6 +20,11 @@ They are set in the app's Edit page, under Release commands: each shows exactly 
   back to what it was; renaming it doesn't.
 - They can only be seen, as well as changed, at this machine: a command's text may hold something private.
 - A command's text can hold no control or invisible character, so what is shown to approve is all that runs.
+- **Optional checks** (migration 065). A `check` can be marked optional: when this machine hasn't what it needs to start
+  it (no sandbox, its folder missing, or the shell says its first program isn't found), `run` answers `unavailable` and
+  the add-on may report it as not run and go on. One that runs and fails, times out or is refused is never unavailable,
+  so it still stops the release. Being optional is part of what is approved: turning it on drops the approval. It is in
+  the hash only when on, so approvals made before it existed still hold.
 - An app's commands go when the app is deleted on this machine.
 
 ## What an add-on gets (`host.release`)
@@ -29,10 +34,10 @@ app, `<add-on data>/releases/<release id>`; the app's own folder, branches and w
 
 | | |
 |---|---|
-| `commands(appId)` | The app's commands: id, name, purpose, place, and whether approved as they are now. Never their text. |
+| `commands(appId)` | The app's commands: id, name, purpose, place, whether optional, and whether approved as they are now. Never their text. |
 | `prepare` | Reads the remote: its working branch must be at exactly the approved commit, or nothing is done. Fetches it (and the released branch) into private refs of the app's repository, then copies the app from them. A release id is never prepared twice. |
 | `history` | The newest version tag on the working or released branch, the commits since it (subject and body, at most 500), and the paths of the files changed since it (at most 2000, `moreFiles` when there were more): names only, never their contents. |
-| `run` | One of the app's commands, in the copy (or its folder in it), only if approved as it is now. |
+| `run` | One of the app's commands, in the copy (or its folder in it), only if approved as it is now. `unavailable` when this machine hasn't what it needs to start it. |
 | `commit` | Commits only the paths given (files, or output folders); anything else staged refuses. |
 | `mergeAndTag` | Merges the working branch into the released one in the copy (never fast-forward) and tags the merge with an annotated version tag (`v1.2.3`). Refuses a tag that already exists, and aborts a merge that conflicts. |
 | `push` | Sends the copy's branches and tag to one of the app's remotes in one atomic push. Each branch only from the commit the caller says the remote has, never forced, so only fast-forward; the tag only if the remote has none of that name. It reads the remote first and after; what the remote already has is `already`. |

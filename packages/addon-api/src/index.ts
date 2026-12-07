@@ -105,6 +105,8 @@ export interface AddonReleaseCommand {
   name: string;
   purpose: 'check' | 'build' | 'sign' | 'publish';
   place: 'sandbox' | 'pc';
+  /** A check that may be left out when it can't run here (`run` says `unavailable`); one that runs and fails still fails. */
+  optional: boolean;
   /** Approved at this machine, exactly as it is now. Only an approved one runs. */
   approved: boolean;
 }
@@ -130,8 +132,12 @@ export interface AddonReleaser {
    * with no tag), at most 2000, with `moreFiles` true when there were more than that.
    */
   history(o: { releaseId: string }): Promise<{ lastTag: string | null; commits: { subject: string; body: string }[]; files: string[]; moreFiles: boolean }>;
-  /** Runs one release command in the copy, if it is approved as it is now. */
-  run(o: { appId: string; releaseId: string; commandId: string; signal?: AbortSignal }): Promise<{ ok: boolean; summary: string }>;
+  /**
+   * Runs one release command in the copy, if it is approved as it is now. `unavailable` is true only when this machine
+   * hasn't what it needs to start it (no sandbox, its folder, or the program it starts): what an optional check may be
+   * passed over for. A command refused, timed out or failing is never unavailable.
+   */
+  run(o: { appId: string; releaseId: string; commandId: string; signal?: AbortSignal }): Promise<{ ok: boolean; summary: string; unavailable: boolean }>;
   /** Commits exactly these paths of the copy (files, or folders); anything else changed is refused. */
   commit(o: { releaseId: string; paths: string[]; message: string }): Promise<{ commit: string }>;
   /** Merges the working branch into the released one in the copy (never fast-forward) and tags the merge. */
