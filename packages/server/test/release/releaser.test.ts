@@ -144,7 +144,7 @@ describe('reading for a release', () => {
     expect(await releaser.remoteHead({ appId: 'app-1', remote: 'origin', branch: 'nope' })).toBeNull();
     await expect(releaser.remoteHead({ appId: 'app-1', remote: 'nowhere', branch: 'dev' })).rejects.toThrow(/no remote/);
     await prepared();
-    expect(await releaser.history({ releaseId: ID })).toEqual({ lastTag: 'v1.0.0', commits: [{ subject: 'feat: a', body: '' }] });
+    expect(await releaser.history({ releaseId: ID })).toEqual({ lastTag: 'v1.0.0', commits: [{ subject: 'feat: a', body: '' }], files: ['a.txt'], moreFiles: false });
   });
 });
 
@@ -217,7 +217,7 @@ describe('a copy a command has changed', () => {
     git(app, 'commit', '-q', '-m', 'fix: after');
     git(app, 'push', '-q', 'origin', 'dev');
     await prepared();
-    expect(await releaser.history({ releaseId: ID })).toEqual({ lastTag: 'v1.1.0', commits: [{ subject: 'fix: after', body: '' }] });
+    expect(await releaser.history({ releaseId: ID })).toEqual({ lastTag: 'v1.1.0', commits: [{ subject: 'fix: after', body: '' }], files: ['c.txt'], moreFiles: false });
   });
 });
 

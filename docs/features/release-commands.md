@@ -31,6 +31,7 @@ app, `<add-on data>/releases/<release id>`; the app's own folder, branches and w
 |---|---|
 | `commands(appId)` | The app's commands: id, name, purpose, place, and whether approved as they are now. Never their text. |
 | `prepare` | Reads the remote: its working branch must be at exactly the approved commit, or nothing is done. Fetches it (and the released branch) into private refs of the app's repository, then copies the app from them. A release id is never prepared twice. |
+| `history` | The newest version tag on the working or released branch, the commits since it (subject and body, at most 500), and the paths of the files changed since it (at most 2000, `moreFiles` when there were more): names only, never their contents. |
 | `run` | One of the app's commands, in the copy (or its folder in it), only if approved as it is now. |
 | `commit` | Commits only the paths given (files, or output folders); anything else staged refuses. |
 | `mergeAndTag` | Merges the working branch into the released one in the copy (never fast-forward) and tags the merge with an annotated version tag (`v1.2.3`). Refuses a tag that already exists, and aborts a merge that conflicts. |

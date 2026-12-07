@@ -35,6 +35,7 @@ const MINUTE = 60_000;
 const NETWORK_TIMEOUT_MS = 3 * MINUTE;
 const OUTPUT_TAIL = 4000;
 const MESSAGE_MAX = 4000;
+const FILES_MAX = 2000;
 
 export class ReleaseError extends Error {
   constructor(message: string) {
@@ -227,7 +228,15 @@ export function createReleaser(d: ReleaserDeps): AddonReleaser {
         const [subject = '', body = ''] = e.split('\x1f');
         return { subject: subject.trim().slice(0, 300), body: body.trim().slice(0, 2000) };
       });
-      return { lastTag, commits };
+      // The files changed since that tag (a build script among them is worth a warning): names only, never their text.
+      let files: string[] = [];
+      let moreFiles = false;
+      if (lastTag) {
+        const names = (await must(copy(folder, ['diff', '--no-renames', '--name-only', '-z', `refs/tags/${lastTag}`, s.dev, '--']), 'Listing the changed files')).split('\0').filter(Boolean);
+        moreFiles = names.length > FILES_MAX;
+        files = names.slice(0, FILES_MAX).map((f) => f.slice(0, 400));
+      }
+      return { lastTag, commits, files, moreFiles };
     },
 
     async run(o) {

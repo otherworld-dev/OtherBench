@@ -126,9 +126,10 @@ export interface AddonReleaser {
   remoteHead(o: { appId: string; remote: string; branch: string }): Promise<string | null>;
   /**
    * The copy's history on the working branch since the newest version tag on it (`v1.2.3` or `1.2.3`): that tag, and
-   * each commit's subject and body, newest first, at most 500.
+   * each commit's subject and body, newest first, at most 500; and the paths of the files changed since that tag (empty
+   * with no tag), at most 2000, with `moreFiles` true when there were more than that.
    */
-  history(o: { releaseId: string }): Promise<{ lastTag: string | null; commits: { subject: string; body: string }[] }>;
+  history(o: { releaseId: string }): Promise<{ lastTag: string | null; commits: { subject: string; body: string }[]; files: string[]; moreFiles: boolean }>;
   /** Runs one release command in the copy, if it is approved as it is now. */
   run(o: { appId: string; releaseId: string; commandId: string; signal?: AbortSignal }): Promise<{ ok: boolean; summary: string }>;
   /** Commits exactly these paths of the copy (files, or folders); anything else changed is refused. */
