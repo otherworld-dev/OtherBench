@@ -695,8 +695,15 @@ class InMemoryLocationRepo implements LocationRepo {
   create(l: Location): Location {
     return this.repo.create(l);
   }
-  update(id: string, patch: Partial<Omit<Location, 'id'>>): Location {
-    return this.repo.update(id, patch);
+  update(id: string, patch: { name?: string; chatPrefix?: string | null }): Location {
+    const { chatPrefix, ...rest } = patch;
+    const updated = this.repo.update(id, rest);
+    if (chatPrefix === undefined) return updated;
+    const { chatPrefix: _old, ...without } = updated;
+    void _old;
+    const next: Location = chatPrefix === null ? without : { ...without, chatPrefix };
+    this.repo.delete(id);
+    return this.repo.create(next);
   }
   delete(id: string): void {
     this.repo.delete(id);

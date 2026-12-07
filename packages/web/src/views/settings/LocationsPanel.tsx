@@ -10,6 +10,9 @@ import { useOtherBenchStore } from '../../state/store.js';
 export const LOCATIONS_HELP =
   'A location is a folder you keep on more than one machine -- Nextcloud, say -- wherever each machine has it. A chat folder inside a location works on every machine that knows where the location is; each machine sets only its own path.';
 
+export const CHAT_PREFIX_HELP =
+  "Clicking a path in a chat that starts with this, like /Admin/notes.md for a Nextcloud path, opens the file from this machine's folder for the location. Use / when the paths are written from the location's top folder.";
+
 const BUTTON = 'btn px-2 py-1';
 const PRIMARY = 'btn btn-primary px-2.5 py-1';
 const INPUT = 'rounded border border-[var(--border)] bg-[var(--bg)] px-2 py-1 text-xs';
@@ -76,6 +79,8 @@ function LocationRow({
   const [pathDraft, setPathDraft] = useState(here?.path ?? '');
   const [renaming, setRenaming] = useState(false);
   const [nameDraft, setNameDraft] = useState(location.name);
+  const [editingPrefix, setEditingPrefix] = useState(false);
+  const [prefixDraft, setPrefixDraft] = useState(location.chatPrefix ?? '');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -100,6 +105,10 @@ function LocationRow({
       return;
     }
     if (await run(() => api.locations.setPath(location.id, pathDraft.trim()))) setEditingPath(false);
+  }
+
+  async function savePrefix(): Promise<void> {
+    if (await run(() => api.locations.setChatPrefix(location.id, prefixDraft.trim() || null))) setEditingPrefix(false);
   }
 
   async function saveName(): Promise<void> {
@@ -169,6 +178,62 @@ function LocationRow({
             </button>
             {here && (
               <button type="button" className="ml-2 underline" disabled={busy} onClick={() => void run(() => api.locations.setPath(location.id, null))}>
+                Remove
+              </button>
+            )}
+          </>
+        )}
+      </div>
+
+      <div className="text-xs">
+        <span className="text-[var(--text-muted)]" title={CHAT_PREFIX_HELP}>
+          Paths in chats starting with:{' '}
+        </span>
+        {editingPrefix ? (
+          <span className="mt-1 flex flex-wrap gap-2">
+            <input
+              aria-label={`${location.name} chat path prefix`}
+              value={prefixDraft}
+              placeholder="/"
+              onChange={(e) => setPrefixDraft(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  e.preventDefault();
+                  void savePrefix();
+                }
+              }}
+              className={`${INPUT} w-48 font-mono`}
+            />
+            <button type="button" className={PRIMARY} aria-label="Save chat prefix" disabled={busy} onClick={() => void savePrefix()}>
+              Save
+            </button>
+            <button type="button" className={BUTTON} aria-label="Cancel chat prefix" onClick={() => setEditingPrefix(false)}>
+              Cancel
+            </button>
+          </span>
+        ) : (
+          <>
+            {location.chatPrefix ? <span className="font-mono">{location.chatPrefix}</span> : <span className="text-[var(--text-faint)]">none</span>}{' '}
+            <button
+              type="button"
+              className="ml-1 underline"
+              aria-label={location.chatPrefix ? 'Change chat prefix' : 'Set chat prefix'}
+              onClick={() => {
+                setPrefixDraft(location.chatPrefix ?? '');
+                setError(null);
+                setEditingPrefix(true);
+              }}
+            >
+              {location.chatPrefix ? 'Change' : 'Set'}
+            </button>
+            {location.chatPrefix && (
+              <button
+                type="button"
+                className="ml-2 underline"
+                aria-label="Remove chat prefix"
+                disabled={busy}
+                onClick={() => void run(() => api.locations.setChatPrefix(location.id, null))}
+              >
                 Remove
               </button>
             )}

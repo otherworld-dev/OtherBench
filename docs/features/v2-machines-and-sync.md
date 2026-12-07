@@ -52,6 +52,19 @@ desktop app and lets two machines share chats. Built so far:
   each path has to be set again once on PC). The folder picked is saved as
   a typed path would be, so it lands in that location. A path outside them
   can still be typed. PC on an older build answers 501 `peer_outdated`.
+- **Chat prefixes: paths in chats from a synced folder** (`core/src/domain/chat-prefix.ts`,
+  `GET /api/locations/mentioned`, migration 064): a location may have a
+  chat prefix, e.g. `/` for a Nextcloud whose paths are written from its
+  root (`/Admin/Marketing/x.md`, as guided chats write them). Clicking such a
+  path in a chat (desktop only) opens it from this machine's folder for the
+  location, longest prefix first, only when the file is there. Guided chat
+  text comes from staff, so the part after the prefix refuses `.`/`..`,
+  drives, streams and devices, and the result goes through `containPath`
+  (following links) against the location's folder. Only a folder set at this
+  machine is used, never one filled in by sync. Read and open only; the
+  desktop shell still decides open versus show in Explorer (`mention.rs`).
+  The prefix itself syncs with the location's name. Set it in Settings →
+  Locations ("Paths in chats starting with").
 - **Sync** (`store-sqlite/src/repos/sync.ts`, `peer/syncer.ts`): triggers
   keep a change log and tombstones; every synced row carries a hybrid
   logical clock stamp, chats one per field. A machine pulls from a peer when

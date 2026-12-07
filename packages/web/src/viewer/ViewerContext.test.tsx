@@ -85,6 +85,26 @@ describe('a path mentioned in a chat, in the desktop app', () => {
     expect(list).not.toHaveBeenCalled();
   });
 
+  it("opens a Nextcloud path from the location whose chat prefix it starts with, and hints at the setting when none has it", async () => {
+    vi.mocked(isDesktop).mockReturnValue(true);
+    const list = roots();
+    const mentioned = vi
+      .spyOn(api.locations, 'mentioned')
+      .mockResolvedValueOnce({ path: 'E:\\Otherworld Dev\\Admin\\Marketing\\notes.md' })
+      .mockResolvedValueOnce({ path: null });
+    vi.mocked(openMentionedPath).mockResolvedValueOnce('shown').mockRejectedValueOnce(new Error('not a full path'));
+    viewerActionsFor('c1').showPath('/Admin/Marketing/notes.md:12');
+    await waitFor(() => expect(openMentionedPath).toHaveBeenCalledWith('E:\\Otherworld Dev\\Admin\\Marketing\\notes.md', false));
+    expect(mentioned).toHaveBeenCalledWith('/Admin/Marketing/notes.md');
+    viewerActionsFor('c1').showPath('/Elsewhere/x.md');
+    await waitFor(() =>
+      expect(useToasts.getState().toasts.map((t) => t.text)).toEqual([
+        "Couldn't find /Elsewhere/x.md on this machine. If it is in a synced folder, give that location a chat prefix in Settings → Locations.",
+      ])
+    );
+    expect(list).not.toHaveBeenCalled();
+  });
+
   it("says so when the file isn't on this machine", async () => {
     vi.mocked(isDesktop).mockReturnValue(true);
     vi.mocked(openMentionedPath).mockRejectedValue(new Error('not found'));

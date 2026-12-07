@@ -13,7 +13,8 @@ export interface LocationRepo {
   list(): Location[];
   get(id: string): Location | null;
   create(l: Location): Location;
-  update(id: string, patch: Partial<Omit<Location, 'id'>>): Location;
+  /** `chatPrefix: null` removes it. */
+  update(id: string, patch: { name?: string; chatPrefix?: string | null }): Location;
   /** Also removes its paths; chats using it lose their folder (ON DELETE SET NULL). */
   delete(id: string): void;
   /** Every machine's path for every location. */

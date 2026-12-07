@@ -1,6 +1,10 @@
 import { randomUUID } from 'node:crypto';
+import { statSync } from 'node:fs';
+import { join } from 'node:path';
 import { Hono } from 'hono';
 import { HTTPException } from 'hono/http-exception';
+import { byLongestPrefix, normaliseChatPrefix, partsUnderPrefix } from '@otherbench/core/domain/chat-prefix.js';
+import { containPath } from '@otherbench/core/domain/paths.js';
 import { adoptIntoLocation, inferLocationMapping, relativeSegments } from '@otherbench/core/domain/workspace.js';
 import type { Location, LocationPath } from '@otherbench/core/types/workspace.js';
 import type { Container } from '../container.js';
@@ -12,6 +16,7 @@ export const LOCATION_NAME_MAX = 80;
 interface LocationBody {
   name?: unknown;
   path?: unknown;
+  chatPrefix?: unknown;
 }
 
 interface NodeBody {
@@ -58,6 +63,38 @@ function assertNameFree(container: Container, name: string, except?: string): vo
   }
 }
 
+/** `chatPrefix` from a body: a prefix as stored, or null to remove it. */
+function requireChatPrefix(value: unknown): string | null {
+  if (value === null || (typeof value === 'string' && value.trim() === '')) return null;
+  if (typeof value !== 'string') throw new HTTPException(400, { message: '"chatPrefix" must be a string or null.' });
+  try {
+    return normaliseChatPrefix(value);
+  } catch (err) {
+    throw new HTTPException(400, { message: (err as Error).message });
+  }
+}
+
+/**
+ * The file on this machine that `mentioned` (a path clicked in a chat, like a Nextcloud path `/Admin/x.md`) names
+ * through a location's chat prefix, or null. Only a folder set at this machine is used (as with browsing from a
+ * paired one), the path must stay inside it after following links (containPath), and it must be there: a file only.
+ */
+export function mentionedInLocation(container: Container, mentioned: string): string | null {
+  const roots = new Map(container.store.locations.pathsSetHere(container.store.nodes.self().id).map((p) => [p.locationId, p.path]));
+  for (const location of byLongestPrefix(container.store.locations.list())) {
+    const root = roots.get(location.id);
+    const under = root === undefined ? null : partsUnderPrefix(mentioned, location.chatPrefix);
+    if (root === undefined || under === null) continue;
+    try {
+      const path = containPath(root, join(root, ...under));
+      if (statSync(path, { throwIfNoEntry: false })?.isFile() === true) return path;
+    } catch {
+      // Outside the folder, or it doesn't resolve: try the next location.
+    }
+  }
+  return null;
+}
+
 function getLocationOrThrow(container: Container, id: string): Location {
   const location = container.store.locations.get(id);
   if (!location) throw new HTTPException(404, { message: `Location "${id}" not found.` });
@@ -91,6 +128,13 @@ export function locationsRoutes(container: Container): Hono {
 
   app.get('/', (c) => c.json(container.store.locations.list().map((l) => locationView(container, l))));
 
+  /** `?path=`: the file on this machine a path clicked in a chat names through a location's chat prefix (`{path: null}` when none). */
+  app.get('/mentioned', (c) => {
+    const path = c.req.query('path');
+    if (path === undefined || path.length === 0 || path.length > 4096) throw new HTTPException(400, { message: '"path" is required.' });
+    return c.json({ path: mentionedInLocation(container, path) });
+  });
+
   app.post('/', async (c) => {
     const body = (await readJsonBody(c)) as LocationBody;
     const name = requireName(body.name, 'A location');
@@ -111,6 +155,7 @@ export function locationsRoutes(container: Container): Hono {
       assertNameFree(container, name, id);
       updated = container.store.locations.update(id, { name });
     }
+    if (body.chatPrefix !== undefined) updated = container.store.locations.update(id, { chatPrefix: requireChatPrefix(body.chatPrefix) });
     return c.json(locationView(container, updated));
   });
 
