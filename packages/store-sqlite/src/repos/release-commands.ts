@@ -12,6 +12,7 @@ interface Row {
   subfolder: string;
   timeout_minutes: number;
   optional: number;
+  avd: string;
   approved_hash: string | null;
   approved_at: number | null;
   created_at: number;
@@ -28,6 +29,7 @@ const fromRow = (r: Row): ReleaseCommand => ({
   subfolder: r.subfolder,
   timeoutMinutes: r.timeout_minutes,
   optional: r.optional === 1,
+  avd: r.avd,
   approvedHash: r.approved_hash,
   approvedAt: r.approved_at,
   createdAt: r.created_at,
@@ -56,8 +58,8 @@ export class SqliteReleaseCommandStore implements ReleaseCommandStore {
   create(id: string, f: ReleaseCommandFields): ReleaseCommand {
     const at = this.now();
     this.db
-      .prepare('INSERT INTO release_command (id, app_id, name, purpose, place, command, subfolder, timeout_minutes, optional, approved_hash, approved_at, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, ?, ?)')
-      .run(id, f.appId, f.name, f.purpose, f.place, f.command, f.subfolder, f.timeoutMinutes, f.optional === true ? 1 : 0, at, at);
+      .prepare('INSERT INTO release_command (id, app_id, name, purpose, place, command, subfolder, timeout_minutes, optional, avd, approved_hash, approved_at, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, ?, ?)')
+      .run(id, f.appId, f.name, f.purpose, f.place, f.command, f.subfolder, f.timeoutMinutes, f.optional === true ? 1 : 0, f.avd ?? '', at, at);
     return this.get(id)!;
   }
 
@@ -68,8 +70,8 @@ export class SqliteReleaseCommandStore implements ReleaseCommandStore {
     // The approval stays only if it is still of exactly this.
     const keep = cur.approvedHash !== null && cur.approvedHash === releaseCommandHash(next);
     this.db
-      .prepare('UPDATE release_command SET name = ?, purpose = ?, place = ?, command = ?, subfolder = ?, timeout_minutes = ?, optional = ?, approved_hash = ?, approved_at = ?, updated_at = ? WHERE id = ?')
-      .run(next.name, next.purpose, next.place, next.command, next.subfolder, next.timeoutMinutes, next.optional === true ? 1 : 0, keep ? cur.approvedHash : null, keep ? cur.approvedAt : null, this.now(), id);
+      .prepare('UPDATE release_command SET name = ?, purpose = ?, place = ?, command = ?, subfolder = ?, timeout_minutes = ?, optional = ?, avd = ?, approved_hash = ?, approved_at = ?, updated_at = ? WHERE id = ?')
+      .run(next.name, next.purpose, next.place, next.command, next.subfolder, next.timeoutMinutes, next.optional === true ? 1 : 0, next.avd ?? '', keep ? cur.approvedHash : null, keep ? cur.approvedAt : null, this.now(), id);
     return this.get(id)!;
   }
 

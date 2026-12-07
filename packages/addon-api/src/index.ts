@@ -104,7 +104,7 @@ export interface AddonReleaseCommand {
   id: string;
   name: string;
   purpose: 'check' | 'build' | 'sign' | 'publish';
-  place: 'sandbox' | 'pc';
+  place: 'sandbox' | 'pc' | 'emulator';
   /** A check that may be left out when it can't run here (`run` says `unavailable`); one that runs and fails still fails. */
   optional: boolean;
   /** Approved at this machine, exactly as it is now. Only an approved one runs. */

@@ -27,6 +27,24 @@ They are set in the app's Edit page, under Release commands: each shows exactly 
   the hash only when on, so approvals made before it existed still hold.
 - An app's commands go when the app is deleted on this machine.
 
+## Checks on an emulator
+
+A `check` can run on an Android emulator (`emulator`, migration 066, with the AVD to start in `avd`, part of what is
+approved). OtherBench (`server/src/release/emulator.ts`):
+
+- finds the SDK by ANDROID_HOME, ANDROID_SDK_ROOT, or where Android Studio puts it, and runs its `emulator` and `adb`
+  by their full paths; the AVD must be in ANDROID_AVD_HOME (or `~/.android/avd`);
+- starts it with no window, no audio, a cold boot and `-read-only`, so it writes nothing to the AVD and can run beside
+  one you have open, on the first free even port from 5682 to 5700 (Android Studio uses 5554 upward);
+- waits up to 5 minutes for `sys.boot_completed`, then runs the command as on `pc`, with `ANDROID_SERIAL` set to it
+  (`gradlew connectedCheck` installs the app and runs its tests on that device);
+- always closes it after: `adb emu kill`, then the process tree if it hasn't gone in 20 seconds. That holds when the
+  check passes, fails, times out or is stopped (a stop, or the add-on's off switch, also kills the running command).
+- writes each one it starts to `<releases>/emulators.json`; one left there by OtherBench stopping part-way is closed
+  when the releaser next starts, by its port, and its process too if it is still an emulator.
+
+No SDK, no such AVD, no free port, or no boot: the check is `unavailable`, so an optional one is passed over.
+
 ## What an add-on gets (`host.release`)
 
 `AddonReleaser` (`packages/addon-api`, `server/src/release/releaser.ts`). Every release works in its own copy of the

@@ -10,6 +10,7 @@ import type { ReleaseCommandStore } from '@otherbench/core/ports/store.js';
 import { systemProgram } from '@otherbench/tools/system-program.js';
 import { ExecutableNotFoundError, resolveExecutable } from '@otherbench/tools/mcp/spawn.js';
 import { runProcess, type RunResult } from '../code/process.js';
+import { closeLeftEmulators, machineEmulatorHost, withEmulator, type EmulatorHost } from './emulator.js';
 import { isSafeBranchName, isSafeRemoteName, scrubCredentials } from '../jobs/git.js';
 
 /**
@@ -56,6 +57,8 @@ export interface ReleaserDeps {
   /** Tests: the git to run, and a runner in place of runProcess. */
   gitPath?: string;
   run?: typeof runProcess;
+  /** Tests: this machine's Android SDK, emulator and processes. */
+  emulatorHost?: EmulatorHost;
 }
 
 export function createReleaser(d: ReleaserDeps): AddonReleaser {
@@ -65,6 +68,10 @@ export function createReleaser(d: ReleaserDeps): AddonReleaser {
     mkdirSync(d.root, { recursive: true });
     return base(command, args, opts);
   };
+  const emulators = d.emulatorHost ?? machineEmulatorHost(base);
+  const emulatorFile = (): string => join(d.root, 'emulators.json');
+  // An emulator a release started before OtherBench stopped part-way: closed now, before anything else is done.
+  const leftClosed = existsSync(emulatorFile()) ? closeLeftEmulators(emulators, emulatorFile()).catch(() => 0) : Promise.resolve(0);
   let gitPath = d.gitPath ?? null;
   const git = (): string => {
     if (gitPath !== null) return gitPath;
@@ -261,12 +268,18 @@ export function createReleaser(d: ReleaserDeps): AddonReleaser {
           return { ok: false, summary: `It couldn't run: ${err instanceof Error ? err.message : String(err)}`, unavailable: true };
         }
       }
-      if (process.platform !== 'win32') {
-        const r = await run('/bin/sh', ['-c', c.command], { cwd, timeoutMs, env: withoutServerSecrets(process.env) });
+      const onPc = async (extra: Record<string, string> = {}): Promise<{ ok: boolean; summary: string; unavailable: boolean }> => {
+        const env = { ...withoutServerSecrets(process.env), ...extra } as Record<string, string>;
+        const r = process.platform !== 'win32' ? await run('/bin/sh', ['-c', c.command], { cwd, timeoutMs, env, ...(o.signal ? { signal: o.signal } : {}) }) : await run(systemProgram('cmd.exe'), ['/d', '/s', '/c', c.command], { cwd, timeoutMs, env, ...(o.signal ? { signal: o.signal } : {}) });
+        if (r.aborted) return { ok: false, summary: 'It was stopped.', unavailable: false };
         return summary(c.command, r.code === 0 && !r.timedOut, r.timedOut, r.code, `${r.stdout}\n${r.stderr}`);
-      }
-      const r = await run(systemProgram('cmd.exe'), ['/d', '/s', '/c', c.command], { cwd, timeoutMs, env: withoutServerSecrets(process.env) });
-      return summary(c.command, r.code === 0 && !r.timedOut, r.timedOut, r.code, `${r.stdout}\n${r.stderr}`);
+      };
+      if (c.place !== 'emulator') return onPc();
+      // On an emulator OtherBench starts for it, and always closes after.
+      await leftClosed;
+      const e = await withEmulator({ host: emulators, stateFile: emulatorFile(), avd: c.avd, signal: o.signal ?? new AbortController().signal }, (serial) => onPc({ ANDROID_SERIAL: serial }));
+      if (!e.started) return { ok: false, summary: e.summary, unavailable: e.unavailable };
+      return e.value;
     },
 
     async commit(o) {

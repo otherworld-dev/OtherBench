@@ -9,7 +9,7 @@ import { readJsonBody } from '../validation.js';
  * Release commands (docs/features/release-commands.md), saved and approved per app at this machine:
  *
  *   GET    /api/release-commands?appId=   the app's commands, each with its hash and whether it is approved
- *   POST   /api/release-commands          { appId, name, purpose, place, command, subfolder?, timeoutMinutes?, optional? }
+ *   POST   /api/release-commands          { appId, name, purpose, place, command, subfolder?, timeoutMinutes?, optional?, avd? }
  *   PATCH  /api/release-commands/:id      any of those but appId (a change of what runs needs approving again)
  *   POST   /api/release-commands/:id/approve  { hash }: approves exactly what the page showed, or 409 if it changed
  *   DELETE /api/release-commands/:id
@@ -41,7 +41,7 @@ export function releaseCommandsRoutes(container: Container): Hono {
     const b = (await readJsonBody(c));
     const appId = b['appId'];
     if (typeof appId !== 'string' || !container.store.apps.get(appId)) throw new HTTPException(400, { message: 'There is no such app on this machine.' });
-    const fields = { appId, name: b['name'], purpose: b['purpose'], place: b['place'], command: b['command'], subfolder: b['subfolder'] ?? '', timeoutMinutes: b['timeoutMinutes'] ?? 20, optional: b['optional'] ?? false } as ReleaseCommandFields;
+    const fields = { appId, name: b['name'], purpose: b['purpose'], place: b['place'], command: b['command'], subfolder: b['subfolder'] ?? '', timeoutMinutes: b['timeoutMinutes'] ?? 20, optional: b['optional'] ?? false, avd: b['avd'] ?? '' } as ReleaseCommandFields;
     const problem = releaseCommandProblem(fields);
     if (problem !== null) throw new HTTPException(400, { message: problem });
     return c.json({ command: view(store().create(randomUUID(), { ...fields, name: fields.name.trim() })) }, 201);
@@ -53,7 +53,7 @@ export function releaseCommandsRoutes(container: Container): Hono {
     const b = (await readJsonBody(c));
     if (b['appId'] !== undefined && b['appId'] !== cur.appId) throw new HTTPException(400, { message: "A command can't be moved to another app." });
     const patch: Partial<Omit<ReleaseCommandFields, 'appId'>> = {};
-    for (const k of ['name', 'purpose', 'place', 'command', 'subfolder', 'timeoutMinutes', 'optional'] as const) if (b[k] !== undefined) (patch as Record<string, unknown>)[k] = b[k];
+    for (const k of ['name', 'purpose', 'place', 'command', 'subfolder', 'timeoutMinutes', 'optional', 'avd'] as const) if (b[k] !== undefined) (patch as Record<string, unknown>)[k] = b[k];
     const problem = releaseCommandProblem({ ...cur, ...patch });
     if (problem !== null) throw new HTTPException(400, { message: problem });
     return c.json({ command: view(store().update(cur.id, patch)) });
