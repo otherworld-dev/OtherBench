@@ -179,6 +179,7 @@ export class AppNotesService {
   private mirrorOf(app: App): AppNotesMirror {
     const settings = this.store.settings.get();
     if (!settings.nextcloudEnabled) return { state: 'off' };
+    if (!settings.appNotesToCollectives) return { state: 'copy-off' };
     if (app.wikiCollective === null || app.wikiPagePath === null) return { state: 'no-page' };
     const notes = this.store.appNotes.get(app.id);
     const failure = this.failures.get(app.id);
@@ -193,6 +194,8 @@ export class AppNotesService {
     const notes = this.store.appNotes.get(appId);
     if (!app || !notes || app.wikiCollective === null || app.wikiPagePath === null) return;
     if (notes.mirroredAt === notes.updatedAt) return;
+    // Turned off in Settings: nothing is copied, so nothing fails either; the next sweep after it's back on copies.
+    if (!this.store.settings.get().appNotesToCollectives) return;
     try {
       const client = await this.nextcloud();
       const url = await writeWikiPage(client, app.wikiCollective, `${app.wikiPagePath}/${APP_NOTES_PAGE_TITLE}`, appNotesMirrorText(notes.body));

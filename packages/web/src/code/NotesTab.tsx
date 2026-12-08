@@ -14,6 +14,8 @@ export function mirrorLine(mirror: AppNotesMirror): { text: string; failed: bool
   switch (mirror.state) {
     case 'off':
       return { text: 'Not copied to Collectives: Nextcloud is turned off (Settings → Features).', failed: false };
+    case 'copy-off':
+      return { text: 'Not copied to Collectives: turned off in Settings → Features.', failed: false };
     case 'not-configured':
       return { text: "Not copied to Collectives: Nextcloud isn't set up on this machine.", failed: false };
     case 'no-page':

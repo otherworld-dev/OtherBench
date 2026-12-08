@@ -42,10 +42,12 @@ import {
   loadDeckViews,
   loadInspectorCollapsed,
   loadIssueViews,
+  loadNextcloudTab,
   loadOverviewOpen,
   loadSentNotes,
   loadWikiViews,
   saveCodePanelTab,
+  saveNextcloudTab,
   saveInspectorCollapsed,
   saveIssueViews,
   saveOverviewOpen,
@@ -53,7 +55,8 @@ import {
   saveViews,
   WIKI_VIEWS_STORAGE_KEY,
 } from './storePersistence.js';
-import type { OtherBenchState } from './storeTypes.js';
+import { isNextcloudPart, type OtherBenchState } from './storeTypes.js';
+export { isNextcloudPart, NEXTCLOUD_PARTS } from './storeTypes.js';
 
 // The store's shape, the mode and pane-state helpers and what it keeps in storage live beside it
 // (storeTypes.ts, storePanes.ts, storePersistence.ts); what callers import is exported here too.
@@ -64,6 +67,7 @@ export type {
   HelloBuffer,
   IssueState,
   IssueView,
+  NextcloudPart,
   OtherBenchState,
   ProjectPageState,
   ReturnedNote,
@@ -80,8 +84,10 @@ export {
   loadDeckViews,
   loadInspectorCollapsed,
   loadIssueViews,
+  loadNextcloudTab,
   loadOverviewOpen,
   loadWikiViews,
+  NEXTCLOUD_TAB_STORAGE_KEY,
   OVERVIEW_OPEN_STORAGE_KEY,
   SENT_NOTES_STORAGE_KEY,
   WIKI_VIEWS_STORAGE_KEY,
@@ -730,7 +736,8 @@ export const useOtherBenchStore = create<OtherBenchState>()((set, get) => ({
     toastIfNoRoom(get().paneState, ALL_APPS_TAB_ID);
   },
   codePanelTab: loadCodePanelTab(),
-  setCodePanelTab: (tab) => set({ codePanelTab: tab }),
+  setCodePanelTab: (tab) => set(isNextcloudPart(tab) ? { codePanelTab: tab, nextcloudTab: tab } : { codePanelTab: tab }),
+  nextcloudTab: loadNextcloudTab(),
   terminalsChanged: null,
   terminalRequest: null,
   requestTerminal: (kind) => set({ terminalRequest: { kind, n: ++terminalRequests } }),
@@ -1103,6 +1110,7 @@ useOtherBenchStore.subscribe((state, previous) => {
   }
   if (WINDOW_ROLE === 'main' && state.overviewOpen !== previous.overviewOpen) saveOverviewOpen(state.overviewOpen);
   if (state.codePanelTab !== previous.codePanelTab) saveCodePanelTab(state.codePanelTab);
+  if (state.nextcloudTab !== previous.nextcloudTab) saveNextcloudTab(state.nextcloudTab);
   if (state.issueViews !== previous.issueViews) saveIssueViews(state.issueViews);
   if (state.deckViews !== previous.deckViews) saveViews(DECK_VIEWS_STORAGE_KEY, state.deckViews);
   if (state.wikiViews !== previous.wikiViews) saveViews(WIKI_VIEWS_STORAGE_KEY, state.wikiViews);

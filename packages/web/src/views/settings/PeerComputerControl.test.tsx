@@ -7,7 +7,7 @@ import { PeerComputerControl } from './PeerComputerControl.js';
 const shell = vi.hoisted(() => ({ desktop: true }));
 vi.mock('../../desktop/bridge.js', () => ({ isDesktop: () => shell.desktop }));
 
-const settings = (peerComputerControl: boolean) => ({ memoryProfileId: null, githubEnabled: true, nextcloudEnabled: true, peerComputerControl, peerScheduleControl: false, peerChatSends: false, handoverEnabled: true, handoverThresholdTokens: 300_000, deckStartCommand: '', issueStartCommand: '', chatAgenda: false, gitTab: false });
+const settings = (peerComputerControl: boolean) => ({ memoryProfileId: null, githubEnabled: true, nextcloudEnabled: true, peerComputerControl, peerScheduleControl: false, peerChatSends: false, handoverEnabled: true, handoverThresholdTokens: 300_000, deckStartCommand: '', issueStartCommand: '', chatAgenda: false, gitTab: false, nextcloudDeck: true, nextcloudWiki: true, nextcloudLinks: true, appNotesToCollectives: true });
 
 describe('PeerComputerControl', () => {
   beforeEach(() => {

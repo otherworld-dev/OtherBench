@@ -43,7 +43,7 @@ function focus(id: string | null): void {
 beforeEach(() => {
   terminalStatus.value = null;
   window.localStorage.clear();
-  useFeatures.setState({ github: true, nextcloud: true, chatAgenda: false, gitTab: false });
+  useFeatures.setState({ github: true, nextcloud: true, chatAgenda: false, gitTab: false, deck: true, wiki: true, links: true });
   useGitTab.setState({ views: {}, issuesRequested: false });
   useOtherBenchStore.setState(useOtherBenchStore.getInitialState(), true);
   useOtherBenchStore.setState({ mode: 'code', apps: [app('a1'), app('a2')], appsLoaded: true, chats: [chat('c1', 'a2')] });
@@ -94,6 +94,16 @@ describe('CodePanel', () => {
       focus(appTabId('a1'));
       render(<CodePanel collapsed={false} onToggleCollapsed={() => {}} />);
       expect(screen.getByRole('tab', { name: 'Git' })).toHaveAttribute('aria-selected', 'true');
+    });
+
+    it('sits beside the Nextcloud tab, which still opens its parts', async () => {
+      useOtherBenchStore.setState({ codePanelTab: 'git' });
+      focus(appTabId('a1'));
+      render(<CodePanel collapsed={false} onToggleCollapsed={() => {}} />);
+      await userEvent.click(screen.getByRole('tab', { name: 'Nextcloud' }));
+      expect(screen.getByTestId('deck-stub')).toBeInTheDocument();
+      await userEvent.click(screen.getByRole('tab', { name: 'Git' }));
+      expect(screen.getByTestId('git-stub')).toBeInTheDocument();
     });
   });
 
@@ -149,22 +159,65 @@ describe('CodePanel', () => {
     expect(useOtherBenchStore.getState().codePanelTab).toBe('chat');
   });
 
-  it('shows Deck, Wiki, Links and Notes in order', () => {
+  it('shows one Nextcloud tab, then Notes, in order', () => {
     focus('c1');
     render(<CodePanel collapsed={false} onToggleCollapsed={() => {}} />);
-    expect(screen.getAllByRole('tab').map((t) => t.textContent)).toEqual(['Issues', 'Deck', 'Wiki', 'Links', 'Notes', 'Files', 'Chat']);
+    expect(screen.getAllByRole('tab').map((t) => t.textContent)).toEqual(['Issues', 'Nextcloud', 'Notes', 'Files', 'Chat']);
+  });
+
+  it('the Nextcloud tab switches between Deck, Wiki and Links, and comes back to the last one used', async () => {
+    focus('c1');
+    render(<CodePanel collapsed={false} onToggleCollapsed={() => {}} />);
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('tab', { name: 'Nextcloud' }));
+    expect(screen.getByTestId('deck-stub')).toHaveAttribute('data-owner', 'c1');
+    expect(screen.getByTestId('nextcloud-part-deck')).toHaveAttribute('aria-pressed', 'true');
+    await user.click(screen.getByTestId('nextcloud-part-wiki'));
+    expect(screen.getByTestId('wiki-stub')).toHaveAttribute('data-owner', 'c1');
+    expect(screen.getByRole('tab', { name: 'Nextcloud' })).toHaveAttribute('aria-selected', 'true');
+    expect(useOtherBenchStore.getState().codePanelTab).toBe('wiki');
+    await user.click(screen.getByRole('tab', { name: 'Files' }));
+    await user.click(screen.getByRole('tab', { name: 'Nextcloud' }));
+    expect(screen.getByTestId('wiki-stub')).toBeInTheDocument();
+    await user.click(screen.getByTestId('nextcloud-part-links'));
+    expect(screen.getByTestId('links-stub')).toHaveTextContent('a2');
+  });
+
+  it('the switcher shows only the parts that are on, none with one part, and a saved part that is off shows the first one on', () => {
+    useFeatures.setState({ wiki: false });
+    useOtherBenchStore.setState({ codePanelTab: 'wiki' });
+    focus('c1');
+    const { unmount } = render(<CodePanel collapsed={false} onToggleCollapsed={() => {}} />);
+    expect(screen.getByRole('tab', { name: 'Nextcloud' })).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByTestId('deck-stub')).toBeInTheDocument();
+    expect(screen.getByTestId('nextcloud-part-links')).toBeInTheDocument();
+    expect(screen.queryByTestId('nextcloud-part-wiki')).toBeNull();
+    unmount();
+    useFeatures.setState({ deck: false });
+    render(<CodePanel collapsed={false} onToggleCollapsed={() => {}} />);
+    expect(screen.getByTestId('links-stub')).toBeInTheDocument();
+    expect(screen.queryByRole('group', { name: 'Nextcloud' })).toBeNull();
+  });
+
+  it('with Deck, Wiki and Links all off there is no Nextcloud tab, and a saved Deck tab shows Files', () => {
+    useFeatures.setState({ deck: false, wiki: false, links: false });
+    useOtherBenchStore.setState({ codePanelTab: 'deck' });
+    focus('c1');
+    render(<CodePanel collapsed={false} onToggleCollapsed={() => {}} />);
+    expect(screen.getAllByRole('tab').map((t) => t.textContent)).toEqual(['Issues', 'Notes', 'Files', 'Chat']);
+    expect(screen.getByTestId('files-stub')).toBeInTheDocument();
   });
 
   it('leaves out Issues while GitHub is off, and a saved Issues tab shows Files', () => {
     useFeatures.setState({ github: false });
     focus('c1');
     render(<CodePanel collapsed={false} onToggleCollapsed={() => {}} />);
-    expect(screen.getAllByRole('tab').map((t) => t.textContent)).toEqual(['Deck', 'Wiki', 'Links', 'Notes', 'Files', 'Chat']);
+    expect(screen.getAllByRole('tab').map((t) => t.textContent)).toEqual(['Nextcloud', 'Notes', 'Files', 'Chat']);
     expect(screen.getByRole('tab', { name: 'Files' })).toHaveAttribute('aria-selected', 'true');
     expect(screen.queryByTestId('issues-stub')).toBeNull();
   });
 
-  it('leaves out Deck, Wiki and Links while Nextcloud is off (Notes stays), and a saved Deck tab shows Files', () => {
+  it('leaves out the Nextcloud tab while Nextcloud is off (Notes stays), and a saved Deck tab shows Files', () => {
     useFeatures.setState({ nextcloud: false });
     useOtherBenchStore.setState({ codePanelTab: 'deck' });
     focus('c1');
