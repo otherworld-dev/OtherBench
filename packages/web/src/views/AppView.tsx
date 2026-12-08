@@ -11,7 +11,9 @@ import { useChanged } from '../lib/useChanged.js';
 import { useServerPlatform, validateWorkspaceRoot } from '../lib/workspaceRoot.js';
 import { ApiError, api, type CreateAppBody, type PatchAppBody } from '../state/api.js';
 import { useFeatures } from '../state/features.js';
-import { AppRemotesField } from '../code/git/AppRepoCard.js';
+import { AppRemotesField, remotesProblem, typedRemotes } from '../code/git/AppRepoCard.js';
+import { parseAppRemotes } from '@otherbench/core/domain/app-remotes.js';
+import type { AppRemote } from '@otherbench/core/types/code.js';
 import { useOtherBenchStore, type AppPageState } from '../state/store.js';
 
 const FIELD = 'w-full rounded-sm border border-[var(--border-strong)] bg-[var(--bg)] px-2 py-1.5 text-sm';
@@ -41,6 +43,10 @@ interface AppDraft {
   wikiCollective: string;
   wikiPagePath: string;
   bookmarkTag: string;
+  /** The repo's git remotes as typed, a name and an address each. */
+  remotes: AppRemote[];
+  /** The remote a clone starts from; '' is origin, else the first. */
+  cloneRemote: string;
 }
 
 function draftFromApp(app: App | null): AppDraft {
@@ -54,6 +60,8 @@ function draftFromApp(app: App | null): AppDraft {
     wikiCollective: app?.wikiCollective ?? '',
     wikiPagePath: app?.wikiPagePath ?? '',
     bookmarkTag: app?.bookmarkTag ?? '',
+    remotes: parseAppRemotes(app?.remotes ?? []),
+    cloneRemote: app?.cloneRemote ?? '',
   };
 }
 
@@ -114,14 +122,13 @@ function AppForm({ app, returnFocus, onClose }: { app: App | null; returnFocus?:
   // Fields for a feature turned off are hidden, never looked up, and keep what the app has (Settings, Features).
   const github = useFeatures((s) => s.github);
   const nextcloud = useFeatures((s) => s.nextcloud);
-  const gitTab = useFeatures((s) => s.gitTab);
   const [initial] = useState<AppDraft>(() => draftFromApp(app));
   const [draft, setDraft] = useState<AppDraft>(initial);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [confirmDiscard, setConfirmDiscard] = useState(false);
   // Fields the user has typed in: a detected repo or the folder's name never replaces what they wrote.
-  const typed = useRef({ name: app !== null, githubRepo: false, deckBoardId: false, wikiCollective: false, wikiPagePath: false, bookmarkTag: false });
+  const typed = useRef({ name: app !== null, githubRepo: false, deckBoardId: false, wikiCollective: false, wikiPagePath: false, bookmarkTag: false, remotes: false });
   // The folder last looked up, so leaving the field unchanged doesn't ask again; and a counter so a slow answer
   // for an earlier folder can't land over a later one's.
   const detectedFor = useRef(initial.folder);
@@ -264,7 +271,9 @@ function AppForm({ app, returnFocus, onClose }: { app: App | null; returnFocus?:
     const seq = ++detectSeq.current;
     const lookup = (async (): Promise<string | undefined> => {
       try {
-        const { githubRepo } = await api.apps.detectRepo(path);
+        const { githubRepo, remotes } = await api.apps.detectRepo(path);
+        // A new app starts with its folder's own remotes, unless some were typed already.
+        if (seq === detectSeq.current && creating && !typed.current.remotes && remotes && remotes.length > 0) set('remotes', remotes);
         if (seq !== detectSeq.current || typed.current.githubRepo) return undefined;
         set('githubRepo', githubRepo ?? '');
         return githubRepo ?? '';
@@ -321,7 +330,7 @@ function AppForm({ app, returnFocus, onClose }: { app: App | null; returnFocus?:
     const page = d.wikiPagePath.trim();
     if (nextcloud && collective !== '' && page === '') return 'Give the Collectives page a path, or clear the collective.';
     if (nextcloud && collective === '' && page !== '') return 'Choose the collective for the Collectives page, or clear the path.';
-    return null;
+    return remotesProblem(d.remotes);
   }
 
   function createBody(d: AppDraft): CreateAppBody {
@@ -335,6 +344,8 @@ function AppForm({ app, returnFocus, onClose }: { app: App | null; returnFocus?:
       wikiCollective: orNull(d.wikiCollective),
       wikiPagePath: orNull(d.wikiPagePath),
       bookmarkTag: orNull(d.bookmarkTag),
+      // Left out when none were typed, so the server reads them from the folder.
+      ...(typedRemotes(d.remotes).length > 0 ? { remotes: typedRemotes(d.remotes) } : {}),
     };
   }
 
@@ -349,6 +360,10 @@ function AppForm({ app, returnFocus, onClose }: { app: App | null; returnFocus?:
     if (d.wikiCollective.trim() !== initial.wikiCollective) body.wikiCollective = orNull(d.wikiCollective);
     if (d.wikiPagePath.trim() !== initial.wikiPagePath) body.wikiPagePath = orNull(d.wikiPagePath);
     if (d.bookmarkTag.trim() !== initial.bookmarkTag) body.bookmarkTag = orNull(d.bookmarkTag);
+    const remotes = typedRemotes(d.remotes);
+    if (JSON.stringify(remotes) !== JSON.stringify(initial.remotes)) body.remotes = remotes;
+    // Only a remote that is in the list can be the one to clone from; the server falls back to origin otherwise.
+    if (d.cloneRemote !== initial.cloneRemote && remotes.some((r) => r.name === d.cloneRemote)) body.cloneRemote = d.cloneRemote;
     return body;
   }
 
@@ -487,7 +502,24 @@ function AppForm({ app, returnFocus, onClose }: { app: App | null; returnFocus?:
             </div>
           )}
 
-          {app !== null && gitTab && <AppRemotesField appId={app.id} />}
+          <AppRemotesField
+            remotes={draft.remotes}
+            cloneRemote={draft.cloneRemote}
+            onChange={(remotes) => {
+              typed.current.remotes = true;
+              set('remotes', remotes);
+            }}
+            onCloneRemote={(name) => set('cloneRemote', name)}
+            {...(app !== null && app.workspaceStatus?.status === 'ok'
+              ? {
+                  onRead: async () => {
+                    const { folder } = await api.apps.repo.get(app.id);
+                    if (folder.state !== 'repo') throw new ApiError(409, "This app's folder isn't a git repository on this machine.", undefined, { code: 'not-a-repo' });
+                    return folder.remotes;
+                  },
+                }
+              : {})}
+          />
 
           {nextcloud && (
             <>

@@ -88,7 +88,6 @@ beforeEach(() => {
     allowLocalRemotes: true,
     close: () => {},
   };
-  store.settings.update({ gitTab: true });
 });
 
 function send(method: string, path: string, body?: unknown): Promise<Response> {
@@ -106,42 +105,6 @@ async function json<T = Record<string, unknown>>(res: Response): Promise<T> {
 function newApp(id: string, folder: string | null, over: Partial<App> = {}): App {
   return store.apps.create({ id, name: id, ...(folder === null ? {} : { workspaceRoot: folder }), ...over });
 }
-
-describe('the switch', () => {
-  it('every repo route answers 409 git-tab-off until the Git tab is turned on, and stored remotes stay unread', async () => {
-    store.settings.update({ gitTab: false });
-    const dir = repo();
-    newApp('a1', dir, { githubRepo: 'o/r' });
-    const gets = ['/repo', '/git/log', '/git/stats', '/git/remotes', '/git/commits/abcdef1', '/github-stats', '/prs', '/prs/1', '/discussions', '/discussions/1'];
-    for (const path of gets) {
-      const res = await send('GET', `/api/apps/a1${path}`);
-      expect(res.status, path).toBe(409);
-      expect((await json(res)).code, path).toBe('git-tab-off');
-    }
-    const posts = ['/repo/record', '/repo/apply', '/repo/init', '/repo/clone', '/git/fetch', '/issues', '/prs', '/prs/1/comment', '/prs/1/close', '/prs/1/reopen', '/prs/1/merge'];
-    for (const path of posts) {
-      const res = await send('POST', `/api/apps/a1${path}`, {});
-      expect(res.status, path).toBe(409);
-      expect((await json(res)).code, path).toBe('git-tab-off');
-    }
-    expect((await json(await send('POST', '/api/apps/a1/git/push', { remote: 'origin' }))).code).toBe('git-tab-off');
-    expect(ghCalls).toEqual([]);
-    expect(store.apps.get('a1')?.remotes).toEqual([]);
-  });
-
-  it.skipIf(!hasGit)("creating an app doesn't read its folder's remotes while the switch is off", async () => {
-    store.settings.update({ gitTab: false });
-    const dir = repo();
-    g(dir, 'remote', 'add', 'origin', 'https://git.example.com/me/x.git');
-    const created = await json<App>(await send('POST', '/api/apps', { name: 'X', workspacePath: dir }));
-    expect(created.remotes).toEqual([]);
-  });
-
-  it('PATCH /api/settings takes gitTab', async () => {
-    expect((await send('PATCH', '/api/settings', { gitTab: 'yes' })).status).toBe(400);
-    expect((await json(await send('PATCH', '/api/settings', { gitTab: false }))).gitTab).toBe(false);
-  });
-});
 
 describe('the peer listener', () => {
   it('has none of the repo routes', async () => {
@@ -223,6 +186,65 @@ describe.skipIf(!hasGit)('recording remotes', () => {
     expect(recorded.repo.folder).toMatchObject({ differs: [] });
   });
 
+  it('takes remotes typed in the app form, on create and on save, and does not read the folder over them', async () => {
+    const dir = repo();
+    g(dir, 'remote', 'add', 'origin', 'https://folder.example.com/me/x.git');
+    const typed = [
+      { name: 'origin', url: 'https://git.example.com/me/x.git' },
+      { name: 'github', url: ' git@github.com:o/r.git ' },
+    ];
+    const created = await json<App>(await send('POST', '/api/apps', { name: 'X', workspacePath: dir, remotes: typed }));
+    expect(created.remotes).toEqual([
+      { name: 'origin', url: 'https://git.example.com/me/x.git' },
+      { name: 'github', url: 'git@github.com:o/r.git' },
+    ]);
+    // The folder still has its own origin, so the Git tab will offer to settle the difference.
+    expect((await json<AppRepoState>(await send('GET', `/api/apps/${created.id}/repo`))).folder).toMatchObject({
+      differs: [
+        { name: 'origin', kind: 'url-differs' },
+        { name: 'github', kind: 'missing-here' },
+      ],
+    });
+
+    await send('PATCH', `/api/apps/${created.id}`, { cloneRemote: 'github' });
+    const saved = await json<App>(await send('PATCH', `/api/apps/${created.id}`, { remotes: [{ name: 'origin', url: 'ssh://git@git.example.com/me/x.git' }] }));
+    expect(saved.remotes).toEqual([{ name: 'origin', url: 'ssh://git@git.example.com/me/x.git' }]);
+    // The remote a clone started from was taken out, so it goes back to the default.
+    expect(saved.cloneRemote).toBeNull();
+    // Clearing them all is allowed, and nothing is read back from the folder behind the user's back.
+    expect((await json<App>(await send('PATCH', `/api/apps/${created.id}`, { remotes: [] }))).remotes).toEqual([]);
+  });
+
+  it('refuses a typed remote that could not safely reach git, saying which and why', async () => {
+    newApp('a1', repo());
+    const bad: [unknown, RegExp][] = [
+      [[{ name: 'origin', url: 'https://me:secret@git.example.com/me/x.git' }], /no password or token/],
+      [[{ name: 'origin', url: 'ext::sh -c x' }], /must be https/],
+      [[{ name: 'origin', url: 'http://git.example.com/me/x.git' }], /must be https/],
+      [[{ name: '--upload-pack=x', url: 'https://git.example.com/me/x.git' }], /not a name a git remote can have/],
+      [[{ name: 'origin', url: 'https://a.example.com/x' }, { name: 'origin', url: 'https://b.example.com/x' }], /two remotes called "origin"/],
+      [[{ name: 'origin' }], /list of \{ name, url \}/],
+      ['origin', /list of \{ name, url \}/],
+      [Array.from({ length: 9 }, (_, i) => ({ name: `r${i}`, url: 'https://git.example.com/me/x.git' })), /at most 8/],
+    ];
+    for (const [remotes, why] of bad) {
+      const res = await send('PATCH', '/api/apps/a1', { remotes });
+      expect(res.status, JSON.stringify(remotes)).toBe(400);
+      expect((await json(res)).error, JSON.stringify(remotes)).toMatch(why);
+    }
+    expect(store.apps.get('a1')?.remotes).toEqual([]);
+    expect((await send('POST', '/api/apps', { name: 'Y', workspacePath: repo(), remotes: [{ name: 'origin', url: 'file:///etc' }] })).status).toBe(400);
+  });
+
+  it('detect-repo answers the folder’s remotes without their credentials, for the New app form', async () => {
+    const dir = repo();
+    g(dir, 'remote', 'add', 'origin', 'https://me:secret@git.example.com/me/x.git');
+    const found = await json<{ isRepo: boolean; remotes: { name: string; url: string }[] }>(await send('GET', `/api/apps/detect-repo?path=${encodeURIComponent(dir)}`));
+    expect(found).toMatchObject({ isRepo: true, remotes: [{ name: 'origin', url: 'https://git.example.com/me/x.git' }] });
+    const plain = await json<{ isRepo: boolean; remotes: unknown[] }>(await send('GET', `/api/apps/detect-repo?path=${encodeURIComponent(tmp())}`));
+    expect(plain).toMatchObject({ isRepo: false, remotes: [] });
+  });
+
   it('record with onlyIfNone leaves an app that already has remotes alone', async () => {
     const dir = repo();
     g(dir, 'remote', 'add', 'origin', 'https://git.example.com/me/x.git');
@@ -289,10 +311,6 @@ describe.skipIf(!hasGit)('recording remotes', () => {
     expect((await json<App>(await send('PATCH', '/api/apps/a1', { cloneRemote: 'github' }))).cloneRemote).toBe('github');
     expect((await send('PATCH', '/api/apps/a1', { cloneRemote: 'nope' })).status).toBe(400);
     expect((await json<App>(await send('PATCH', '/api/apps/a1', { cloneRemote: null }))).cloneRemote).toBeNull();
-    store.settings.update({ gitTab: false });
-    const off = await send('PATCH', '/api/apps/a1', { cloneRemote: 'github' });
-    expect(off.status).toBe(409);
-    expect((await json(off)).code).toBe('git-tab-off');
   });
 });
 

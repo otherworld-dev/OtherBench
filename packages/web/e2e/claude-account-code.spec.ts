@@ -51,7 +51,7 @@ test('an app chat moves to another Claude account from its composer, with the Co
   await nav.getByTestId(`group-heading-${appId}`).getByRole('button', { name: new RegExp(`^${appName}`) }).click();
   await page.getByTestId('app-home').getByTestId('app-home-new-chat').click();
 
-  await expect(page.getByTestId('code-panel-tab-issues')).toHaveAttribute('aria-selected', 'true');
+  await expect(page.getByTestId('code-panel-tab-git')).toHaveAttribute('aria-selected', 'true');
   const picker = page.getByRole('combobox', { name: 'Claude account' });
   await expect(picker).toBeVisible();
   await expect(picker).toHaveValue('');

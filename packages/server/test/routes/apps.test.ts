@@ -451,14 +451,14 @@ describe.skipIf(!hasGit)('GET /api/apps/detect-repo', () => {
     g(dir, 'remote', 'add', 'origin', 'git@github.com:o/r.git');
     const res = await send('GET', `/api/apps/detect-repo?path=${encodeURIComponent(dir)}`);
     expect(res.status).toBe(200);
-    expect(await json(res)).toEqual({ githubRepo: 'o/r', isRepo: true });
+    expect(await json(res)).toMatchObject({ githubRepo: 'o/r', isRepo: true });
   });
 
   it('a repo with no GitHub remote, and a plain folder', async () => {
     const dir = repo();
-    expect(await json(await send('GET', `/api/apps/detect-repo?path=${encodeURIComponent(dir)}`))).toEqual({ githubRepo: null, isRepo: true });
+    expect(await json(await send('GET', `/api/apps/detect-repo?path=${encodeURIComponent(dir)}`))).toMatchObject({ githubRepo: null, isRepo: true });
     const plain = tmp();
-    expect(await json(await send('GET', `/api/apps/detect-repo?path=${encodeURIComponent(plain)}`))).toEqual({ githubRepo: null, isRepo: false });
+    expect(await json(await send('GET', `/api/apps/detect-repo?path=${encodeURIComponent(plain)}`))).toMatchObject({ githubRepo: null, isRepo: false });
   });
 
   it('refuses a relative path, and a folder that is not there', async () => {

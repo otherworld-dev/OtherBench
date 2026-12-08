@@ -11,7 +11,6 @@ import type { Container } from '../container.js';
 import { isCloning, recordRemotes, remoteOpts, repoState, splitLastSegment, whileCloning } from '../code/app-repo.js';
 import { git } from '../code/git.js';
 import { CodeRouteError, codeCall } from '../code/route-errors.js';
-import { gitTabOnOrThrow } from '../features.js';
 import { readJsonBody } from '../validation.js';
 import { appView, workspaceResolver } from '../workspace-view.js';
 import { appRootOrThrow, getAppOrThrow, githubOf, moveAppChats } from './apps.js';
@@ -25,8 +24,7 @@ import { appRootOrThrow, getAppOrThrow, githubOf, moveAppChats } from './apps.js
  * As in routes/apps.ts, every route is a USER action on a server route: none
  * is a model tool, none passes the PermissionBroker, and this router is
  * mounted only on the authed API, never on the peer listener, so a paired
- * machine can't clone, push or merge through this one. Every route answers
- * 409 `git-tab-off` until the Git tab is turned on in Settings, Features.
+ * machine can't clone, push or merge through this one.
  *
  * Nothing from a request reaches a command line as anything but a checked
  * argv value: a remote is one the app stores and `usableRemotes` passes, a
@@ -170,14 +168,12 @@ async function cloneTarget(container: Container, app: App, body: CloneBody): Pro
 
 export function appRepoRoutes(container: Container): Hono {
   const app = new Hono();
-  const on = (): void => gitTabOnOrThrow(container.store);
   const appOf = (id: string): App => getAppOrThrow(container, id);
   const rootOf = (id: string): string => appRootOrThrow(container, appOf(id));
 
   // --- The repo on this machine (Stage 1) ------------------------------------------------------------------------
 
   app.get('/:id/repo', async (c) => {
-    on();
     return c.json(await codeCall(() => repoState(container, appOf(c.req.param('id')))));
   });
 
@@ -186,7 +182,6 @@ export function appRepoRoutes(container: Container): Hono {
    * has none stored: what the Git tab posts the first time it opens for an app made before the tab existed.
    */
   app.post('/:id/repo/record', async (c) => {
-    on();
     const current = appOf(c.req.param('id'));
     const body = (await readJsonBody(c)) as { onlyIfNone?: unknown };
     if (body.onlyIfNone === true && usableRemotes(current, remoteOpts(container)).length > 0) {
@@ -204,7 +199,6 @@ export function appRepoRoutes(container: Container): Hono {
    * it showed (`to`), or nothing is changed. Never removes a remote.
    */
   app.post('/:id/repo/apply', async (c) => {
-    on();
     const current = appOf(c.req.param('id'));
     const root = appRootOrThrow(container, current);
     const remotes = usableRemotes(current, remoteOpts(container));
@@ -225,7 +219,6 @@ export function appRepoRoutes(container: Container): Hono {
 
   /** Makes a folder that has files but no repo into one, with the stored remotes ("Make this a repo"). Commits nothing. */
   app.post('/:id/repo/init', async (c) => {
-    on();
     const current = appOf(c.req.param('id'));
     const root = appRootOrThrow(container, current);
     await codeCall(() => git.init(root, usableRemotes(current, remoteOpts(container)), remoteOpts(container)));
@@ -237,7 +230,6 @@ export function appRepoRoutes(container: Container): Hono {
    * it lands in must be missing or empty. Uses this machine's own git sign-in; no credential is stored or sent.
    */
   app.post('/:id/repo/clone', async (c) => {
-    on();
     const id = c.req.param('id');
     const current = appOf(id);
     const body = (await readJsonBody(c)) as CloneBody;
@@ -261,32 +253,27 @@ export function appRepoRoutes(container: Container): Hono {
   // --- The Git tab's local reads (Stage 2) -----------------------------------------------------------------------
 
   app.get('/:id/git/log', async (c) => {
-    on();
     const root = rootOf(c.req.param('id'));
     const num = (raw: string | undefined, fallback: number): number => (raw !== undefined && /^\d{1,7}$/.test(raw) ? Number(raw) : fallback);
     return c.json(await codeCall(() => git.log(root, { skip: num(c.req.query('skip'), 0), limit: num(c.req.query('limit'), 50) })));
   });
 
   app.get('/:id/git/commits/:sha', async (c) => {
-    on();
     const root = rootOf(c.req.param('id'));
     return c.json(await codeCall(() => git.show(root, c.req.param('sha'))));
   });
 
   app.get('/:id/git/stats', async (c) => {
-    on();
     const root = rootOf(c.req.param('id'));
     return c.json(await codeCall(() => git.stats(root)));
   });
 
   app.get('/:id/git/remotes', async (c) => {
-    on();
     const root = rootOf(c.req.param('id'));
     return c.json(await codeCall(() => git.remotesView(root)));
   });
 
   app.post('/:id/git/fetch', async (c) => {
-    on();
     const root = rootOf(c.req.param('id'));
     return c.json(await codeCall(() => git.fetch(root)));
   });
@@ -296,7 +283,6 @@ export function appRepoRoutes(container: Container): Hono {
 
   /** The numbers only GitHub has; `commitsSinceRelease` is counted in the folder when it is here and has the tag. */
   app.get('/:id/github-stats', async (c) => {
-    on();
     const current = appOf(c.req.param('id'));
     const repo = githubRepoOrThrow(current);
     const status = workspaceResolver(container)(current.workspace);
@@ -312,7 +298,6 @@ export function appRepoRoutes(container: Container): Hono {
   });
 
   app.post('/:id/issues', async (c) => {
-    on();
     const repo = githubRepoOrThrow(appOf(c.req.param('id')));
     const body = (await readJsonBody(c)) as { title?: unknown; body?: unknown };
     const title = requireText(body.title, 'title', 256);
@@ -321,14 +306,12 @@ export function appRepoRoutes(container: Container): Hono {
   });
 
   app.get('/:id/prs', async (c) => {
-    on();
     const repo = githubRepoOrThrow(appOf(c.req.param('id')));
     const state = stateOf(c.req.query('state'));
     return c.json({ repo, pulls: await codeCall(() => githubOf(container).prs(repo, state)) });
   });
 
   app.post('/:id/prs', async (c) => {
-    on();
     const repo = githubRepoOrThrow(appOf(c.req.param('id')));
     const body = (await readJsonBody(c)) as { title?: unknown; body?: unknown; head?: unknown; base?: unknown; draft?: unknown };
     const title = requireText(body.title, 'title', 256);
@@ -340,14 +323,12 @@ export function appRepoRoutes(container: Container): Hono {
   });
 
   app.get('/:id/prs/:n', async (c) => {
-    on();
     const repo = githubRepoOrThrow(appOf(c.req.param('id')));
     const n = numberOf(c.req.param('n'), 'a pull request');
     return c.json(await codeCall(() => githubOf(container).prView(repo, n)));
   });
 
   app.post('/:id/prs/:n/comment', async (c) => {
-    on();
     const repo = githubRepoOrThrow(appOf(c.req.param('id')));
     const n = numberOf(c.req.param('n'), 'a pull request');
     const text = requireText(((await readJsonBody(c)) as { body?: unknown }).body, 'body', 60_000);
@@ -357,7 +338,6 @@ export function appRepoRoutes(container: Container): Hono {
 
   for (const action of ['close', 'reopen'] as const) {
     app.post(`/:id/prs/:n/${action}`, async (c) => {
-      on();
       const repo = githubRepoOrThrow(appOf(c.req.param('id')));
       const n = numberOf(c.req.param('n'), 'a pull request');
       await codeCall(() => (action === 'close' ? githubOf(container).prClose(repo, n) : githubOf(container).prReopen(repo, n)));
@@ -366,7 +346,6 @@ export function appRepoRoutes(container: Container): Hono {
   }
 
   app.post('/:id/prs/:n/merge', async (c) => {
-    on();
     const repo = githubRepoOrThrow(appOf(c.req.param('id')));
     const n = numberOf(c.req.param('n'), 'a pull request');
     const method = ((await readJsonBody(c)) as { method?: unknown }).method;
@@ -376,13 +355,11 @@ export function appRepoRoutes(container: Container): Hono {
   });
 
   app.get('/:id/discussions', async (c) => {
-    on();
     const repo = githubRepoOrThrow(appOf(c.req.param('id')));
     return c.json({ repo, ...(await codeCall(() => githubOf(container).discussions(repo))) });
   });
 
   app.get('/:id/discussions/:n', async (c) => {
-    on();
     const repo = githubRepoOrThrow(appOf(c.req.param('id')));
     const n = numberOf(c.req.param('n'), 'a discussion');
     return c.json(await codeCall(() => githubOf(container).discussion(repo, n)));

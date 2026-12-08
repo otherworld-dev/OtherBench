@@ -1,6 +1,7 @@
 /** Code mode calls and shapes: `api.appFolders`, `api.apps`, `api.terminals` and `api.appNotes`. */
 import type { App, AppFolder, AppNotesVersion } from '@otherbench/core/ports/store.js';
 import type {
+  AppRemote,
   AppRepoState,
   DiscussionDetail,
   DiscussionSummary,
@@ -55,6 +56,11 @@ export interface CreateAppBody {
   wikiPagePath?: string | null;
   /** The Nextcloud bookmark tag for the app's links; null for none. */
   bookmarkTag?: string | null;
+  /**
+   * The repo's git remotes, typed in the app form: each `https://host/path`, `ssh://host/path` or `user@host:path`,
+   * with no password in it. Left out on create, they are read from the folder when it is a repo.
+   */
+  remotes?: AppRemote[];
 }
 
 /** `PATCH /api/apps/:id`: any of these. The folder can't be cleared; a new one moves every chat in the app with it. */
@@ -73,6 +79,8 @@ export interface CloneAppBody {
 export interface DetectRepoResult {
   githubRepo: string | null;
   isRepo: boolean;
+  /** The folder's own remotes, any credential taken out; empty for a folder that isn't a repo. */
+  remotes?: AppRemote[];
 }
 
 export interface GitBranch {
@@ -133,8 +141,7 @@ export const appsApi = {
     branch: (id: string, branch: string) => post<void>(`/apps/${encodeURIComponent(id)}/git/branch`, { branch }),
   },
   /**
-   * The app's repo on this machine against its stored remotes (spec 2026-12-08-git-tab-design). Every call answers
-   * 409 `git-tab-off` until the Git tab is turned on in Settings, Features.
+   * The app's repo on this machine against its stored remotes (spec 2026-12-08-git-tab-design).
    */
   repo: {
     get: (id: string) => request<AppRepoState>(`/apps/${encodeURIComponent(id)}/repo`),

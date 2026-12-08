@@ -31,7 +31,7 @@ export type GitErrorCode = 'git-missing' | 'not-a-repo' | 'bad-path' | 'bad-bran
 export type GhErrorCode = 'gh-missing' | 'gh-signed-out' | 'repo-not-found' | 'gh-failed';
 
 /** GitHub or Nextcloud is turned off on this machine (Settings, Features), so the route refused before reaching it. */
-export type FeatureOffCode = 'github-off' | 'nextcloud-off' | 'git-tab-off';
+export type FeatureOffCode = 'github-off' | 'nextcloud-off';
 
 export interface IssueSummary {
   number: number;

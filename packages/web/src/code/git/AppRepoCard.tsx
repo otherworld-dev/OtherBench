@@ -1,8 +1,8 @@
 import { useState, type JSX } from 'react';
-import { remoteLabel } from '@otherbench/core/domain/app-remotes.js';
+import { APP_REMOTES_MAX, isRemoteName, isRemoteUrl } from '@otherbench/core/domain/app-remotes.js';
 import type { App } from '@otherbench/core/ports/store.js';
+import type { AppRemote } from '@otherbench/core/types/code.js';
 import { api } from '../../state/api.js';
-import { useOtherBenchStore } from '../../state/store.js';
 import { CodeErrorLine } from '../CodeError.js';
 import { useCodeRefresh } from '../useCodeRefresh.js';
 import { RepoSetupCard } from './RepoSetupCard.js';
@@ -22,79 +22,116 @@ export function AppRepoCard({ app }: { app: App }): JSX.Element | null {
   return <RepoSetupCard app={app} repo={repo.data} onChanged={() => setTick((n) => n + 1)} />;
 }
 
-const LABEL = 'mb-1 block text-xs font-medium text-[var(--text-muted)]';
+const LABEL = 'label-caps mb-1 block text-[var(--text-muted)]';
 const HINT = 'mt-1 text-xs text-[var(--text-muted)]';
+const INPUT = 'rounded-sm border border-[var(--border-strong)] bg-[var(--bg)] px-2 py-1.5 font-mono text-xs';
+
+/** Why the remotes as typed can't be saved, or null. Rows left wholly blank are ignored, as the form drops them. */
+export function remotesProblem(rows: readonly AppRemote[]): string | null {
+  const kept = typedRemotes(rows);
+  if (kept.length > APP_REMOTES_MAX) return `An app can have at most ${APP_REMOTES_MAX} git remotes.`;
+  const seen = new Set<string>();
+  for (const r of kept) {
+    if (r.name === '') return 'Give each git remote a name, such as origin.';
+    if (!isRemoteName(r.name)) return `"${r.name}" can't be a git remote's name: use letters, digits, ".", "_" and "-".`;
+    if (seen.has(r.name)) return `There are two git remotes called "${r.name}".`;
+    seen.add(r.name);
+    if (r.url === '') return `Give the git remote "${r.name}" its address.`;
+    if (!isRemoteUrl(r.url)) return `The address of "${r.name}" must be https://host/path, ssh://host/path or user@host:path, with no password or token in it.`;
+  }
+  return null;
+}
+
+/** The rows as they are saved: trimmed, and any row left wholly blank dropped. */
+export function typedRemotes(rows: readonly AppRemote[]): AppRemote[] {
+  return rows.map((r) => ({ name: r.name.trim(), url: r.url.trim() })).filter((r) => r.name !== '' || r.url !== '');
+}
+
+export interface AppRemotesFieldProps {
+  remotes: AppRemote[];
+  /** The remote a clone starts from, by name; '' for origin, else the first. */
+  cloneRemote: string;
+  onChange: (remotes: AppRemote[]) => void;
+  onCloneRemote: (name: string) => void;
+  /** Reads the remotes of the app's folder on this machine; left out where there is no folder to read (a new app fills them from the folder it picks). */
+  onRead?: () => Promise<AppRemote[]>;
+}
 
 /**
- * The app form's remotes (spec 2026-12-08-git-tab-design): what is stored for
- * the app, read-only, with which one a clone starts from and a button to read
- * them again from this machine's folder. They are read from the folder, never
- * typed, so no URL with a credential in it can be entered here. Saves at
- * once, apart from the form's own Save.
+ * The app form's git remotes (spec 2026-12-08-git-tab-design): typed by hand, a
+ * name and an address each, and saved with the rest of the form. They follow
+ * the app to other machines, where one that doesn't have its folder clones
+ * from the first and adds the rest; on a machine that has the folder, the Git
+ * tab offers to set the folder's remotes to match. "Read from this folder"
+ * fills them from the folder's own git config instead. An address with a
+ * password or token in it is refused, since nothing of the kind is stored.
  */
-export function AppRemotesField({ appId }: { appId: string }): JSX.Element | null {
-  const app = useOtherBenchStore((s) => s.apps.find((a) => a.id === appId) ?? null);
-  const upsertApp = useOtherBenchStore((s) => s.upsertApp);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<unknown>(null);
-  const [note, setNote] = useState<string | null>(null);
-  const repo = useFetched(app ? `repo:${app.id}` : null, () => api.apps.repo.get(appId), app?.updatedAt ?? 0);
-  if (!app) return null;
-  const remotes = repo.data?.remotes ?? [];
-  const here = repo.data?.folder.state === 'repo';
+export function AppRemotesField({ remotes, cloneRemote, onChange, onCloneRemote, onRead }: AppRemotesFieldProps): JSX.Element {
+  const [reading, setReading] = useState(false);
+  const [readError, setReadError] = useState<unknown>(null);
+  const named = typedRemotes(remotes).filter((r) => r.name !== '');
+  const setRow = (index: number, patch: Partial<AppRemote>): void => onChange(remotes.map((r, i) => (i === index ? { ...r, ...patch } : r)));
 
-  async function run(action: () => Promise<{ app: App; note: string }>): Promise<void> {
-    if (busy) return;
-    setBusy(true);
-    setError(null);
-    setNote(null);
+  async function read(): Promise<void> {
+    if (!onRead || reading) return;
+    setReading(true);
+    setReadError(null);
     try {
-      const result = await action();
-      upsertApp(result.app);
-      setNote(result.note);
+      onChange(await onRead());
     } catch (err) {
-      console.error(`[otherbench-web] changing the remotes of app ${appId} failed:`, err);
-      setError(err);
+      console.error('[otherbench-web] reading the folder\'s git remotes failed:', err);
+      setReadError(err);
     } finally {
-      setBusy(false);
+      setReading(false);
     }
   }
 
   return (
-    <div data-testid="app-remotes">
+    <div data-testid="app-remotes" role="group" aria-label="Git remotes">
       <span className={LABEL}>Git remotes</span>
-      {repo.data === null ? (
-        repo.error !== null ? (
-          <CodeErrorLine error={repo.error} fallback="Couldn't read this app's remotes." />
-        ) : (
-          <p className={HINT}>Loading…</p>
-        )
-      ) : remotes.length === 0 ? (
-        <p className={HINT}>{here ? 'None stored yet.' : "None stored yet. They are read from the app's folder on a machine that has it."}</p>
-      ) : (
-        <ul className="space-y-0.5 text-xs">
-          {remotes.map((r) => (
-            <li key={r.name} className="flex items-baseline gap-2">
-              <span className="shrink-0 font-mono">{r.name}</span>
-              <span className="min-w-0 flex-1 truncate font-mono text-[var(--text-muted)]" title={r.url}>
-                <bdi>{remoteLabel(r.url)}</bdi>
-              </span>
-            </li>
-          ))}
-        </ul>
-      )}
+      {remotes.length === 0 && <p className="text-xs text-[var(--text-muted)]">None set.</p>}
+      <ul className="space-y-1.5">
+        {remotes.map((r, i) => (
+          <li key={i} className="flex items-center gap-2">
+            <input
+              aria-label={`Remote ${i + 1} name`}
+              value={r.name}
+              placeholder="origin"
+              onChange={(e) => setRow(i, { name: e.target.value })}
+              className={`${INPUT} w-24 shrink-0`}
+            />
+            <input
+              aria-label={`Remote ${i + 1} address`}
+              value={r.url}
+              placeholder="https://host/owner/name.git or git@host:owner/name.git"
+              onChange={(e) => setRow(i, { url: e.target.value })}
+              className={`${INPUT} min-w-0 flex-1`}
+            />
+            <button type="button" aria-label={`Remove remote ${r.name.trim() || i + 1}`} onClick={() => onChange(remotes.filter((_, j) => j !== i))} className="btn shrink-0 px-2 py-1 text-xs">
+              Remove
+            </button>
+          </li>
+        ))}
+      </ul>
       <div className="mt-2 flex flex-wrap items-center gap-2">
-        {remotes.length > 1 && (
+        <button type="button" className="btn px-2 py-0.5 text-xs" disabled={remotes.length >= APP_REMOTES_MAX} onClick={() => onChange([...remotes, { name: remotes.length === 0 ? 'origin' : '', url: '' }])}>
+          Add remote
+        </button>
+        {onRead && (
+          <button type="button" className="btn px-2 py-0.5 text-xs" disabled={reading} onClick={() => void read()}>
+            {reading ? 'Reading…' : 'Read from this folder'}
+          </button>
+        )}
+        {named.length > 1 && (
           <label className="flex items-center gap-1.5 text-xs">
             <span className="text-[var(--text-muted)]">Clone from</span>
             <select
               aria-label="Clone from"
-              value={repo.data?.cloneRemote ?? ''}
-              disabled={busy}
-              onChange={(e) => void run(async () => ({ app: await api.apps.patch(appId, { cloneRemote: e.target.value }), note: `A clone now starts from ${e.target.value}.` }))}
-              className="rounded border border-[var(--border)] bg-[var(--bg)] px-1.5 py-0.5 text-sm text-[var(--text)]"
+              value={named.some((r) => r.name === cloneRemote) ? cloneRemote : (named.find((r) => r.name === 'origin') ?? named[0])?.name}
+              onChange={(e) => onCloneRemote(e.target.value)}
+              className="rounded-sm border border-[var(--border-strong)] bg-[var(--bg)] px-1.5 py-0.5 text-sm text-[var(--text)]"
             >
-              {remotes.map((r) => (
+              {named.map((r) => (
                 <option key={r.name} value={r.name}>
                   {r.name}
                 </option>
@@ -102,25 +139,11 @@ export function AppRemotesField({ appId }: { appId: string }): JSX.Element | nul
             </select>
           </label>
         )}
-        {here && (
-          <button
-            type="button"
-            className="btn px-2 py-0.5 text-xs"
-            disabled={busy}
-            onClick={() =>
-              void run(async () => {
-                const r = await api.apps.repo.record(appId);
-                return { app: r.app, note: r.skipped.length > 0 ? `Read from this folder. Left out: ${r.skipped.join(', ')} (not an address OtherBench stores).` : 'Read from this folder.' };
-              })
-            }
-          >
-            Re-read from this folder
-          </button>
-        )}
       </div>
-      {note !== null && <p className={HINT}>{note}</p>}
-      {error !== null && <CodeErrorLine error={error} fallback="That didn't work." />}
-      <p className={HINT}>These follow the app to your other machines, so one that doesn&apos;t have its folder can clone it. No password or token is stored.</p>
+      {readError !== null && <CodeErrorLine error={readError} fallback="Couldn't read this folder's remotes." />}
+      <p className={HINT}>
+        These follow the app to your other machines: one without its folder clones from here, and the Git tab offers to set a folder&apos;s remotes to match. No password or token is stored, so leave them out of the address.
+      </p>
     </div>
   );
 }
