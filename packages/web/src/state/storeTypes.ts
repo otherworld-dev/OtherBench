@@ -13,6 +13,7 @@ import type { Bookmark, DeckBoardView, DeckCardDetail, WikiPage, WikiTree } from
 import type { Overview } from '@otherbench/core/types/overview.js';
 import type { DockView } from '../desktop/windows.js';
 import type { Place } from './mode.js';
+import type { CodePanelLayout, TerminalMove } from './codePanelLayout.js';
 import type { Layout, PaneState } from './panes.js';
 import type { MessageExtras } from './reducer.js';
 import type { PeersOverview } from './api.js';
@@ -277,10 +278,20 @@ export interface OtherBenchState {
   openAppHome(appId: string): void;
   /** Shows the All apps page (`ALL_APPS_TAB_ID`) in the focused pane in Code mode, as `openAppHome` shows an app's home. */
   openAllApps(): void;
-  /** The Code mode right panel's tab. Remembered per browser. */
+  /** The Code mode right panel's (top half's) tab. Remembered per browser. */
   codePanelTab: CodePanelTab;
+  /** Shows `tab` in the panel: where it is when the open bottom half has it, else in the top half (`showTab`). */
   setCodePanelTab(tab: CodePanelTab): void;
-  /** The Nextcloud tab's last part, which its strip button goes back to; follows `setCodePanelTab`. Remembered per browser. */
+  /** The panel's bottom half and where the terminal lives (state/codePanelLayout.ts). Remembered per browser. */
+  codePanelLayout: CodePanelLayout;
+  setCodePanelLayout(patch: Partial<CodePanelLayout>): void;
+  /** Sets both halves' tabs at once, as a strip pick (`pickTab`) does. */
+  setCodePanelHalves(top: CodePanelTab, lower: CodePanelTab | null): void;
+  /** The terminal's Move menu (`movedTerminal`). */
+  moveTerminal(to: TerminalMove): void;
+  /** Ctrl+`: shows the terminal where it lives (`shownTerminal`). */
+  showTerminal(): void;
+  /** The Nextcloud tab's last part, which its strip button goes back to; follows `setCodePanelTab` and `setCodePanelHalves`. Remembered per browser. */
   nextcloudTab: NextcloudPart;
   /** The app event stream's latest `terminals-changed`, a fresh object each time: the Terminal tab re-reads that app's list. */
   terminalsChanged: { appId: string } | null;

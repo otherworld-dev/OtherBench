@@ -1,5 +1,6 @@
 import type { ReplyNote } from '@otherbench/core/types/notes.js';
 import { CLIENT_ID } from '../lib/clientId.js';
+import { DEFAULT_CODE_PANEL_LAYOUT, readCodePanelLayout, type CodePanelLayout } from './codePanelLayout.js';
 import { isNextcloudPart, type CodePanelTab, type DeckView, type IssueView, type NextcloudPart, type WikiView } from './storeTypes.js';
 
 // What the store remembers on this device (localStorage) or in this tab (sessionStorage): read once as it is
@@ -61,6 +62,17 @@ export function saveCodePanelTab(tab: CodePanelTab): void {
     window.localStorage.setItem(CODE_PANEL_TAB_STORAGE_KEY, tab);
   } catch {
     // storage blocked or full -- the tab still applies for this session.
+  }
+}
+
+/** localStorage key: the Code panel's halves and where the terminal lives (state/codePanelLayout.ts). Per browser. */
+export const CODE_PANEL_LAYOUT_STORAGE_KEY = 'otherbench.codePanelLayout';
+
+export function loadCodePanelLayout(): CodePanelLayout {
+  try {
+    return readCodePanelLayout(JSON.parse(window.localStorage.getItem(CODE_PANEL_LAYOUT_STORAGE_KEY) ?? 'null'));
+  } catch {
+    return DEFAULT_CODE_PANEL_LAYOUT;
   }
 }
 

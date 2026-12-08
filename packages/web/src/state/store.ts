@@ -36,8 +36,11 @@ import { prunePool } from './messagePool.js';
 import { applyEventToMessage, applyHelloBuffer, emptyExtras, replayEvents } from './reducer.js';
 import { loadLastTabSet, loadTabSets, nextSetName, saveLastTabSet, saveTabSets, setOfPlace, setPlace } from './tabSets.js';
 import { awayEntries, forgetEverywhere, inMode, movedModes, paneStateKey, placeFor, refiled, synced, toastIfNoRoom, withPanes, type AwayPanes } from './storePanes.js';
+import { movedTerminal, shownTerminal, showTab } from './codePanelLayout.js';
 import {
+  CODE_PANEL_LAYOUT_STORAGE_KEY,
   DECK_VIEWS_STORAGE_KEY,
+  loadCodePanelLayout,
   loadCodePanelTab,
   loadDeckViews,
   loadInspectorCollapsed,
@@ -76,6 +79,7 @@ export type {
   WikiView,
 } from './storeTypes.js';
 export {
+  CODE_PANEL_LAYOUT_STORAGE_KEY,
   CODE_PANEL_TAB_STORAGE_KEY,
   DECK_VIEWS_STORAGE_KEY,
   INSPECTOR_COLLAPSED_STORAGE_KEY,
@@ -736,8 +740,36 @@ export const useOtherBenchStore = create<OtherBenchState>()((set, get) => ({
     toastIfNoRoom(get().paneState, ALL_APPS_TAB_ID);
   },
   codePanelTab: loadCodePanelTab(),
-  setCodePanelTab: (tab) => set(isNextcloudPart(tab) ? { codePanelTab: tab, nextcloudTab: tab } : { codePanelTab: tab }),
+  setCodePanelTab: (tab) =>
+    set((s) => {
+      const next = showTab(s.codePanelTab, s.codePanelLayout, tab);
+      return {
+        codePanelTab: next.top,
+        codePanelLayout: next.lower === s.codePanelLayout.lower ? s.codePanelLayout : { ...s.codePanelLayout, lower: next.lower },
+        ...(isNextcloudPart(tab) ? { nextcloudTab: tab } : {}),
+      };
+    }),
   nextcloudTab: loadNextcloudTab(),
+  codePanelLayout: loadCodePanelLayout(),
+  setCodePanelLayout: (patch) => set((s) => ({ codePanelLayout: { ...s.codePanelLayout, ...patch } })),
+  // The Nextcloud tab's last part follows whichever half shows it.
+  setCodePanelHalves: (top, lower) =>
+    set((s) => ({
+      codePanelTab: top,
+      codePanelLayout: lower === null ? s.codePanelLayout : { ...s.codePanelLayout, lower },
+      nextcloudTab: isNextcloudPart(top) ? top : lower !== null && isNextcloudPart(lower) ? lower : s.nextcloudTab,
+    })),
+  moveTerminal: (to) =>
+    set((s) => {
+      const next = movedTerminal(s.codePanelTab, s.codePanelLayout, to);
+      // Into the panel: expanded, or the terminal would vanish into a collapsed one.
+      return { codePanelTab: next.top, codePanelLayout: next.layout, inspectorCollapsed: to === 'chat' ? s.inspectorCollapsed : false };
+    }),
+  showTerminal: () =>
+    set((s) => {
+      const next = shownTerminal(s.codePanelTab, s.codePanelLayout);
+      return { codePanelTab: next.top, codePanelLayout: next.layout };
+    }),
   terminalsChanged: null,
   terminalRequest: null,
   requestTerminal: (kind) => set({ terminalRequest: { kind, n: ++terminalRequests } }),
@@ -1110,6 +1142,7 @@ useOtherBenchStore.subscribe((state, previous) => {
   }
   if (WINDOW_ROLE === 'main' && state.overviewOpen !== previous.overviewOpen) saveOverviewOpen(state.overviewOpen);
   if (state.codePanelTab !== previous.codePanelTab) saveCodePanelTab(state.codePanelTab);
+  if (state.codePanelLayout !== previous.codePanelLayout) saveViews(CODE_PANEL_LAYOUT_STORAGE_KEY, state.codePanelLayout);
   if (state.nextcloudTab !== previous.nextcloudTab) saveNextcloudTab(state.nextcloudTab);
   if (state.issueViews !== previous.issueViews) saveIssueViews(state.issueViews);
   if (state.deckViews !== previous.deckViews) saveViews(DECK_VIEWS_STORAGE_KEY, state.deckViews);

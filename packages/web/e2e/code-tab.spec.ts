@@ -187,3 +187,64 @@ test('the terminal tab runs a shell in the app folder, keeps it across a reload,
   // Deleting the app ends its shell.
   expect((await request.delete(`${BASE_URL}/api/apps/${appId}`)).ok()).toBeTruthy();
 });
+
+test('the terminal moves to the panel bottom half and under the chat, keeping its shell (spec 2026-12-08-terminal-placement-design)', async ({ page, request }) => {
+  const status = await (await request.get(`${BASE_URL}/api/terminal/status`)).json();
+  test.skip(!status.available, `no terminals on this server (${status.reason})`);
+  const suffix = randomUUID().slice(0, 8);
+  const appName = `E2E Placement ${suffix}`;
+  const created = await request.post(`${BASE_URL}/api/apps`, { data: { name: appName, workspacePath: repo, githubRepo: null } });
+  expect(created.ok()).toBeTruthy();
+  const { id: appId } = await created.json();
+
+  await page.setViewportSize({ width: 1400, height: 900 });
+  await page.goto('/');
+  const nav = page.getByRole('navigation', { name: 'Chats' });
+  await nav.getByTestId('mode-switch').getByRole('button', { name: 'Code' }).click();
+  await nav.getByTestId(`group-heading-${appId}`).getByRole('button', { name: new RegExp(`^${appName}`) }).click();
+  await expect(page.getByTestId('app-home').getByRole('heading', { name: appName })).toBeVisible();
+
+  const panel = page.getByTestId('code-panel');
+  await openPanelTab(page, 'terminal', 'Terminal');
+  const rows = (): ReturnType<typeof page.locator> => page.getByTestId('terminal-screen').locator('.xterm-rows');
+  await expect(rows()).toContainText(basename(repo), { timeout: 20_000 });
+  await page.getByTestId('terminal-screen').locator('.xterm-helper-textarea').focus();
+  await page.keyboard.type('echo ob-e2e-moved');
+  await page.keyboard.press('Enter');
+  await expect(rows()).toContainText(/ob-e2e-moved[\s\S]*ob-e2e-moved/, { timeout: 20_000 });
+
+  // Panel bottom: the top half shows another tab, and the bottom half holds the same shell.
+  await panel.getByRole('button', { name: 'Move terminal' }).click();
+  await page.getByRole('menuitemradio', { name: 'Panel bottom' }).click();
+  const lower = panel.getByTestId('code-panel-lower');
+  await expect(lower.getByTestId('code-panel-lower-tab-terminal')).toHaveAttribute('aria-selected', 'true');
+  await expect(panel.getByTestId('code-panel-tab-files')).toHaveAttribute('aria-selected', 'true');
+  await expect(lower.getByTestId('terminal-screen').locator('.xterm-rows')).toContainText('ob-e2e-moved', { timeout: 20_000 });
+  const screenBox = (await lower.getByTestId('terminal-screen').boundingBox())!;
+  expect(screenBox.height).toBeGreaterThan(150);
+  await page.screenshot({ path: test.info().outputPath('panel-bottom.png') });
+
+  // Under the chat: a strip below the chat area, and no Terminal tab in the panel.
+  await lower.getByRole('button', { name: 'Move terminal' }).click();
+  await page.getByRole('menuitemradio', { name: 'Under the chat' }).click();
+  const dock = page.getByTestId('terminal-dock');
+  await expect(dock.getByTestId('terminal-screen').locator('.xterm-rows')).toContainText('ob-e2e-moved', { timeout: 20_000 });
+  await expect(panel.getByTestId('code-panel-lower')).toHaveCount(0);
+  await expect(panel.getByRole('tab', { name: 'Terminal' })).toHaveCount(0);
+  const dockBox = (await dock.boundingBox())!;
+  const homeBox = (await page.getByTestId('app-home').boundingBox())!;
+  expect(dockBox.y).toBeGreaterThanOrEqual(homeBox.y + homeBox.height - 1);
+  await page.screenshot({ path: test.info().outputPath('under-chat.png') });
+
+  // Hidden, Ctrl+` brings it back; a reload keeps it there.
+  await dock.getByRole('button', { name: 'Hide terminal' }).click();
+  await expect(dock).toHaveCount(0);
+  await page.keyboard.press('Control+Backquote');
+  await expect(page.getByTestId('terminal-dock')).toBeVisible();
+  await page.reload();
+  await expect(page.getByTestId('terminal-dock').getByTestId('terminal-screen').locator('.xterm-rows')).toContainText('ob-e2e-moved', { timeout: 20_000 });
+
+  const terminals = await (await request.get(`${BASE_URL}/api/apps/${appId}/terminals`)).json();
+  expect(terminals).toHaveLength(1);
+  expect((await request.delete(`${BASE_URL}/api/apps/${appId}`)).ok()).toBeTruthy();
+});

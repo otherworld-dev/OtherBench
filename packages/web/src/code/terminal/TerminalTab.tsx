@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useEffectEvent, useRef, useState, type JSX } from 'react';
 import type { App } from '@otherbench/core/ports/store.js';
 import type { TerminalInfo } from '@otherbench/core/types/terminal.js';
+import { Menu } from '../../components/Menu.js';
 import { api, ApiError } from '../../state/api.js';
+import type { TerminalMove } from '../../state/codePanelLayout.js';
 import { useOtherBenchStore } from '../../state/store.js';
 import { CodeErrorLine } from '../CodeError.js';
 import { rememberSelectedTerminal, selectedTerminal } from './selection.js';
@@ -11,15 +13,27 @@ import { TerminalView } from './TerminalView.js';
 /** What a new terminal starts at; the view fits it to the panel straight away. */
 const START_SIZE = { cols: 80, rows: 24 };
 
+/** Where the Move menu sends the terminal (spec 2026-12-08-terminal-placement-design). */
+const MOVES: { id: TerminalMove; label: string }[] = [
+  { id: 'top', label: 'Panel top' },
+  { id: 'bottom', label: 'Panel bottom' },
+  { id: 'chat', label: 'Under the chat' },
+];
+
 /**
  * The Code panel's Terminal tab (spec 2026-10-21-code-terminal-design): the
  * focused app's terminals as a strip of tabs, and the selected one's screen.
  * Only that one is mounted, so only it streams; the others keep running in
  * the server and catch up from its buffer when shown again. Opening the tab
- * on an app with none starts one, as VS Code does.
+ * on an app with none starts one, as VS Code does. `place` is where it shows
+ * (a panel half, or the strip under the chat), for the Move menu
+ * (spec 2026-12-08-terminal-placement-design); `onHide` adds a ✕ that hides it.
  */
-export function TerminalTab({ app }: { app: App }): JSX.Element {
+export function TerminalTab({ app, place, onHide }: { app: App; place: TerminalMove; onHide?: () => void }): JSX.Element {
   const status = useTerminalStatus();
+  const moveTerminal = useOtherBenchStore((s) => s.moveTerminal);
+  const moveRef = useRef<HTMLButtonElement>(null);
+  const [movePos, setMovePos] = useState<{ x: number; y: number } | null>(null);
   const [terminals, setTerminals] = useState<TerminalInfo[] | null>(null);
   const [selected, setSelected] = useState<string | null>(() => selectedTerminal(app.id));
   const [error, setError] = useState<unknown>(null);
@@ -230,8 +244,39 @@ export function TerminalTab({ app }: { app: App }): JSX.Element {
               ))}
             </div>
           )}
+          <button
+            ref={moveRef}
+            type="button"
+            aria-label="Move terminal"
+            aria-haspopup="menu"
+            aria-expanded={movePos !== null}
+            title="Move the terminal"
+            onClick={() => {
+              const rect = moveRef.current?.getBoundingClientRect();
+              setMovePos(rect ? { x: rect.left, y: rect.bottom } : { x: 0, y: 0 });
+            }}
+            className="btn ml-1 px-1.5 py-0 text-xs"
+          >
+            Move
+          </button>
+          {onHide && (
+            <button type="button" aria-label="Hide terminal" title="Hide (the shells keep running; Ctrl+` brings it back)" onClick={onHide} className="ml-1 px-1 text-xs text-[var(--text-muted)] hover:text-[var(--text)]">
+              ✕
+            </button>
+          )}
         </div>
       </div>
+      {movePos && (
+        <Menu
+          label="Move terminal"
+          position={movePos}
+          items={MOVES.map((m) => ({ id: m.id, label: m.label, checked: m.id === place, onSelect: () => moveTerminal(m.id) }))}
+          onClose={(reason) => {
+            setMovePos(null);
+            if (reason === 'dismiss') moveRef.current?.focus();
+          }}
+        />
+      )}
       {error !== null && (
         <div className="px-3 py-2">
           <CodeErrorLine error={error} fallback="Couldn't do that with the terminal." />
