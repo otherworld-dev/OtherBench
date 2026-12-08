@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -128,7 +128,9 @@ describe('release commands', () => {
     mkdirSync(join(folder, 'web'));
     expect(await releaseCommandsRun(command({ command: 'exit 3' }))).toMatchObject({ ok: false, summary: expect.stringContaining('exited with 3') });
     expect((await releaseCommandsRun(command({ command: 'cd > where.txt', subfolder: 'web' }))).ok).toBe(true);
-    expect(readFileSync(join(folder, 'web', 'where.txt'), 'utf8').trim().toLowerCase()).toBe(join(folder, 'web').toLowerCase());
+    // Compared as real paths: a temp folder can be named in its short form (RUNNER~1) on one side and not the other.
+    const real = (p: string) => realpathSync.native(p).toLowerCase();
+    expect(real(readFileSync(join(folder, 'web', 'where.txt'), 'utf8').trim())).toBe(real(join(folder, 'web')));
     expect((await releaseCommandsRun(command({ subfolder: 'missing' }))).ok).toBe(false);
   });
 
