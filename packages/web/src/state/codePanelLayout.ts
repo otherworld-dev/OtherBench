@@ -98,7 +98,7 @@ export function movedTerminal(top: CodePanelTab, layout: CodePanelLayout, to: Te
     return { top: nextTop, layout: { ...layout, terminal: 'chat', dockOpen: true, split: inBottom ? false : layout.split } };
   }
   if (to === 'top') {
-    const lower = inBottom ? (top === 'terminal' ? 'files' : top) : layout.lower;
+    const lower = inBottom ? top : layout.lower;
     return { top: 'terminal', layout: { ...layout, terminal: 'panel', lower } };
   }
   const nextTop: CodePanelTab = top === 'terminal' ? (layout.lower !== 'terminal' ? layout.lower : 'files') : top;
