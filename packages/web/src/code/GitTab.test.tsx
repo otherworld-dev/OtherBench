@@ -83,7 +83,7 @@ function renderTab(a: App = app(), c: Chat | null = null) {
 
 beforeEach(() => {
   window.localStorage.clear();
-  useFeatures.setState({ github: true, nextcloud: true, gitTab: true });
+  useFeatures.setState({ github: true, nextcloud: true });
   useGitTab.setState({ views: {} });
   useOtherBenchStore.setState(useOtherBenchStore.getInitialState(), true);
   useOtherBenchStore.setState({ machines: { self: { id: 'node-self', name: 'PC' }, peers: [] } as never });

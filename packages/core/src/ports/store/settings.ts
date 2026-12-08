@@ -42,12 +42,6 @@ export interface AppSettings {
    */
   chatAgenda: boolean;
   /**
-   * App repos and the Git tab (spec 2026-12-08-git-tab-design), off by default: on, an app records its repo's remotes,
-   * a machine without its folder offers to clone it, and the Code panel's Git tab replaces Issues. Off, the repo
-   * routes answer 409 `git-tab-off` and stored remotes are ignored.
-   */
-  gitTab: boolean;
-  /**
    * The parts of the Code panel's Nextcloud tab (spec 2026-12-08-nextcloud-tab-design), each on by default and only
    * shown while `nextcloudEnabled` is on too. UI only: the model's Nextcloud tools and the Overview don't read them.
    * With Deck off, "d123" in a message is plain text and an Overview card opens in Nextcloud in the browser.

@@ -10,7 +10,6 @@ import { isNextcloudPart, NEXTCLOUD_PARTS, useOtherBenchStore, type CodePanelTab
 import { FilesTab } from './FilesTab.js';
 import { GitTab } from './GitTab.js';
 import { useGitTab } from './git/gitTabState.js';
-import { IssuesTab } from './IssuesTab.js';
 import { NextcloudTab } from './NextcloudTab.js';
 import { NotesTab } from './NotesTab.js';
 import { panelApp, viewOwner } from './panelOwner.js';
@@ -26,7 +25,8 @@ type StripTab = Exclude<CodePanelTab, NextcloudPart> | 'nextcloud';
 const stripOf = (tab: CodePanelTab): StripTab => (isNextcloudPart(tab) ? 'nextcloud' : tab);
 
 const BASE_TABS: PanelTabDef<StripTab>[] = [
-  { id: 'issues', label: 'Issues' },
+  // Git holds the app's issues too (spec 2026-12-08-git-tab-design): there is no Issues tab of its own any more.
+  { id: 'git', label: 'Git' },
   { id: 'nextcloud', label: 'Nextcloud' },
   { id: 'notes', label: 'Notes' },
   { id: 'files', label: 'Files' },
@@ -34,23 +34,19 @@ const BASE_TABS: PanelTabDef<StripTab>[] = [
 ];
 /** Only where this server has terminals (spec 2026-10-21-code-terminal-design): a local server with a PTY. Terminal sits before Chat. */
 const WITH_TERMINAL: PanelTabDef<StripTab>[] = [...BASE_TABS.slice(0, -1), { id: 'terminal', label: 'Terminal' }, ...BASE_TABS.slice(-1)];
-/** The tabs that use GitHub, left out while it is turned off (Settings, Features). */
-const GITHUB_TABS: ReadonlySet<StripTab> = new Set(['issues']);
 /** The chat agenda (spec 2026-12-07-chat-agenda-design): first in the strip, so it never falls into More tabs; only while Settings has it on. */
 const AGENDA_TAB: PanelTabDef<StripTab> = { id: 'agenda', label: 'Agenda' };
-/** The Git tab (spec 2026-12-08-git-tab-design): in the place of Issues, which becomes one of its views; only while Settings has it on. */
-const GIT_TAB: PanelTabDef<StripTab> = { id: 'git', label: 'Git' };
 /** How far one arrow-key press on the drag bar moves the split. */
 const SHARE_STEP = 0.05;
 
 /**
  * Code mode's right column (spec 2026-10-20-code-tab-design, layout A and
- * "Code is a whole-window mode"): Issues, Files, and Chat, which holds the
+ * "Code is a whole-window mode"): Git (with the app's issues in it), Files, and Chat, which holds the
  * Inspector so nothing it shows is lost ("Calls I made"). It follows the
  * focused pane's app: the app chat's `appId`, or the app tab's id, so with two
  * app chats side by side the focused one wins. With neither (an empty pane)
- * there is no app to show. The Issues tab is the focused chat's own
- * (`IssuesTab`'s `owner`). The tab is remembered per browser
+ * there is no app to show. The Git tab's views are the focused chat's own
+ * (`GitTab`'s `owner`). The tab is remembered per browser
  * (`codePanelTab`). App.tsx renders this in place of the Inspector in Code
  * mode, docked or as the narrow overlay, and it collapses to a strip the same
  * way.
@@ -69,27 +65,25 @@ export function CodePanel({ collapsed, onToggleCollapsed }: { collapsed: boolean
   const setHalves = useOtherBenchStore((s) => s.setCodePanelHalves);
   const setLayout = useOtherBenchStore((s) => s.setCodePanelLayout);
   const terminals = useTerminalStatus()?.available === true;
-  const github = useFeatures((s) => s.github);
   const nextcloud = useFeatures((s) => s.nextcloud);
   const agenda = useFeatures((s) => s.chatAgenda);
   const partsOn: Record<NextcloudPart, boolean> = { deck: useFeatures((s) => s.deck), wiki: useFeatures((s) => s.wiki), links: useFeatures((s) => s.links) };
   const lastPart = useOtherBenchStore((s) => s.nextcloudTab);
   // The Nextcloud tab's parts that are turned on; none while Nextcloud itself is off, and then there's no tab.
   const parts = nextcloud ? NEXTCLOUD_PARTS.filter((p) => partsOn[p]) : [];
-  const gitTab = useFeatures((s) => s.gitTab);
-  // With the Git tab on it takes Issues' place whether or not GitHub is on: its local views need no GitHub.
-  const TABS = [...(agenda ? [AGENDA_TAB] : []), ...(terminals ? WITH_TERMINAL : BASE_TABS)]
-    .map((t) => (gitTab && t.id === 'issues' ? GIT_TAB : t))
-    .filter((t) => (github || !GITHUB_TABS.has(t.id)) && (t.id !== 'nextcloud' || parts.length > 0) && !(t.id === 'terminal' && layout.terminal === 'chat'));
+  // The Git tab is always there, whether or not GitHub is on: its local views need no GitHub, and it leaves its own
+  // GitHub views out.
+  const TABS = [...(agenda ? [AGENDA_TAB] : []), ...(terminals ? WITH_TERMINAL : BASE_TABS)].filter(
+    (t) => (t.id !== 'nextcloud' || parts.length > 0) && !(t.id === 'terminal' && layout.terminal === 'chat')
+  );
   // Only something that asked for Issues (the Overview) opens the Git tab on its Issues view: `issuesRequested`, which the tab clears once it has.
   const issuesRequested = useGitTab((s) => s.issuesRequested);
   const clearIssuesRequest = useGitTab((s) => s.clearIssuesRequest);
   // What a strip tab opens: the Nextcloud tab goes back to its last part, or the first one that's on.
   const target = (id: StripTab): CodePanelTab => (id === 'nextcloud' ? (parts.includes(lastPart) ? lastPart : (parts[0] ?? 'files')) : id);
-  // A saved tab as this panel has it now: Issues is the Git tab while that is on, and a Git tab turned off is Issues; a
+  // A saved tab as this panel has it now: Issues (an older saved tab, or one something asked for) is the Git tab; a
   // saved part that's turned off shows the first part on (with none on, the tab is gone and the fallbacks apply).
-  const normal = (t: CodePanelTab): CodePanelTab =>
-    gitTab && t === 'issues' ? 'git' : !gitTab && t === 'git' ? 'issues' : isNextcloudPart(t) && !parts.includes(t) ? (parts[0] ?? t) : t;
+  const normal = (t: CodePanelTab): CodePanelTab => (t === 'issues' ? 'git' : isNextcloudPart(t) && !parts.includes(t) ? (parts[0] ?? t) : t);
   const available = TABS.map((t) => target(t.id));
   // A saved Terminal tab on a server without terminals (or before that's known) shows the first tab; any other tab turned off shows Files.
   const halves = (split: boolean): { top: CodePanelTab; bottom: CodePanelTab | null } => resolveHalves(available, normal(savedTab), { ...layout, split, lower: normal(layout.lower) });
@@ -251,13 +245,9 @@ function PanelBody({
   }
   // Its own layout: the switcher, then the part, which scrolls. Deck and Wiki keep a view per chat, as Issues does.
   if (isNextcloudPart(tab)) return <NextcloudTab app={app} owner={viewOwner(app, chat)} parts={parts} part={tab} onPick={onPart} />;
-  // Each chat keeps its own Issues view (an issue open while it's worked on); an app home has one too.
-  const issuesOwner = viewOwner(app, chat);
   return (
     <div className="h-full min-h-0 overflow-y-auto p-3">
-      {tab === 'issues' ? (
-        <IssuesTab key={issuesOwner} app={app} owner={issuesOwner} />
-      ) : tab === 'notes' ? (
+      {tab === 'notes' ? (
         <NotesTab key={app.id} app={app} />
       ) : (
         <FilesTab key={app.id} app={app} chatId={chat?.appId === app.id && !chat.guided ? chat.id : null} />

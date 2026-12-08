@@ -38,7 +38,7 @@ test('GitHub and Nextcloud can be turned off and on again in Settings', async ({
   await nav.getByTestId('mode-switch').getByRole('button', { name: 'Code' }).click();
   await nav.getByTestId(`group-heading-${appId}`).getByRole('button', { name: new RegExp(`^${appName}`) }).click();
   const panel = page.getByTestId('code-panel');
-  await expect(panel.getByTestId('code-panel-tab-issues')).toBeVisible();
+  await expect(panel.getByTestId('code-panel-tab-git')).toBeVisible();
   await expect(panel.getByTestId('code-panel-tab-nextcloud')).toBeVisible();
   await expect(page.getByTestId('app-home-issues')).toBeVisible();
 
@@ -54,6 +54,8 @@ test('GitHub and Nextcloud can be turned off and on again in Settings', async ({
 
   await toggle('githubEnabled', false);
   await toggle('nextcloudEnabled', false);
+  // The Git tab stays, since its local views need no GitHub; there is no Issues tab of its own to go.
+  await expect(panel.getByTestId('code-panel-tab-git')).toBeVisible();
   await expect(panel.getByTestId('code-panel-tab-issues')).toHaveCount(0);
   await expect(panel.getByTestId('code-panel-tab-nextcloud')).toHaveCount(0);
   await expect(page.getByTestId('app-home-issues')).toHaveCount(0);
@@ -67,7 +69,7 @@ test('GitHub and Nextcloud can be turned off and on again in Settings', async ({
 
   await toggle('githubEnabled', true);
   await toggle('nextcloudEnabled', true);
-  await expect(panel.getByTestId('code-panel-tab-issues')).toBeVisible();
+  await expect(panel.getByTestId('code-panel-tab-git')).toBeVisible();
   await expect(panel.getByTestId('code-panel-tab-nextcloud')).toBeVisible();
   await expect(page.getByTestId('app-home-issues')).toBeVisible();
 

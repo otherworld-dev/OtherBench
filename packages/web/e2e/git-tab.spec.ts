@@ -9,9 +9,9 @@ import { openPanelTab } from './code-panel.js';
 
 /**
  * App repos and the Git tab (spec docs/superpowers/specs/2026-12-08-git-tab-design.md), through the real server
- * and a real git repo: with the switch on, a new app records its folder's remotes, the Code panel has a Git tab in
- * the place of Issues with the remotes, stats and commits, and an app whose folder isn't on this machine offers
- * the clone. Off again, Issues is back.
+ * and a real git repo: a new app records its folder's remotes, the Code panel has a Git tab (and no Issues tab of
+ * its own) with the remotes, stats and commits, remotes typed in the app form are saved, and an app whose folder
+ * isn't on this machine offers the clone.
  *
  * The remotes are addresses nothing ever contacts: recording only reads `git remote -v`, and nothing here fetches,
  * pushes or clones (a clone from a folder on disk is refused outside the server's own tests, and CI has no network
@@ -30,7 +30,7 @@ function git(...args: string[]): void {
   if (r.status !== 0) throw new Error(`git ${args.join(' ')} failed: ${r.stderr}`);
 }
 
-test.beforeEach(async ({ request }) => {
+test.beforeEach(() => {
   test.skip(!hasGit, 'git is not installed');
   repo = realpathSync.native(mkdtempSync(join(tmpdir(), 'otherbench-e2e-gittab-')));
   git('init', '-q');
@@ -44,12 +44,9 @@ test.beforeEach(async ({ request }) => {
   // A password in the folder's own config must never reach the app.
   git('remote', 'add', 'origin', ORIGIN.replace('https://', 'https://someone:hunter2@'));
   git('remote', 'add', 'second', SECOND);
-  expect((await request.patch(`${BASE_URL}/api/settings`, { data: { gitTab: true } })).ok()).toBeTruthy();
 });
 
-test.afterEach(async ({ request }) => {
-  // The server is shared by every spec, and the others expect the Issues tab.
-  await request.patch(`${BASE_URL}/api/settings`, { data: { gitTab: false } });
+test.afterEach(() => {
   if (!repo) return;
   try {
     rmSync(repo, { recursive: true, force: true, maxRetries: 3 });
@@ -58,7 +55,7 @@ test.afterEach(async ({ request }) => {
   }
 });
 
-test('with the Git tab on, an app records its remotes and the panel shows them, its stats and its commits', async ({ page, request }) => {
+test('an app records its remotes, the Git tab shows them with its stats and commits, and remotes can be typed in the app form', async ({ page, request }) => {
   const suffix = randomUUID().slice(0, 8);
   const appName = `Git Tab App ${suffix}`;
   const created = await request.post(`${BASE_URL}/api/apps`, { data: { name: appName, workspacePath: repo, githubRepo: null } });
@@ -127,16 +124,37 @@ test('with the Git tab on, an app records its remotes and the panel shows them, 
   await form.getByRole('button', { name: 'Cancel' }).click();
   await expect(form).toHaveCount(0);
 
-  // The app form lists the stored remotes and which one a clone starts from.
   const repoState = await (await request.get(`${BASE_URL}/api/apps/${app.id}/repo`)).json();
   expect(repoState.cloneRemote).toBe('origin');
   expect(repoState.folder).toMatchObject({ state: 'repo', differs: [] });
 
-  // Turned off again, Issues is back and the Git tab is gone.
-  expect((await request.patch(`${BASE_URL}/api/settings`, { data: { gitTab: false } })).ok()).toBeTruthy();
-  await page.reload();
-  await expect(page.getByTestId('code-panel').getByRole('tab', { name: 'Git' })).toHaveCount(0);
-  expect((await request.get(`${BASE_URL}/api/apps/${app.id}/repo`)).status()).toBe(409);
+  // Remotes are typed by hand in the app form: a third one is added there and saved with the form.
+  await page.getByTestId('app-home').getByRole('button', { name: 'Edit…' }).click();
+  const appForm = page.getByTestId('app-view');
+  const remotesField = appForm.getByRole('group', { name: 'Git remotes' });
+  await expect(remotesField.getByRole('textbox', { name: 'Remote 1 address' })).toHaveValue(ORIGIN);
+  await remotesField.getByRole('button', { name: 'Add remote' }).click();
+  await remotesField.getByRole('textbox', { name: 'Remote 3 name' }).fill('github');
+  await remotesField.getByRole('textbox', { name: 'Remote 3 address' }).fill('https://someone:hunter2@github.com/e2e/git-tab.git');
+  await appForm.getByRole('button', { name: 'Save' }).click();
+  // A password in a typed address is refused with the reason, and nothing is saved.
+  await expect(appForm.getByRole('alert')).toContainText('no password or token');
+  await remotesField.getByRole('textbox', { name: 'Remote 3 address' }).fill('git@github.com:e2e/git-tab.git');
+  await appForm.getByRole('button', { name: 'Save' }).click();
+  await expect(appForm).toHaveCount(0);
+  const saved = await (await request.get(`${BASE_URL}/api/apps/${app.id}`)).json();
+  expect(saved.remotes).toEqual([
+    { name: 'origin', url: ORIGIN },
+    { name: 'second', url: SECOND },
+    { name: 'github', url: 'git@github.com:e2e/git-tab.git' },
+  ]);
+  // The folder doesn't have the new remote yet, so the Git tab offers to add it, showing the address it would add.
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  const setup = tab.getByTestId('repo-setup');
+  await expect(setup).toContainText('github is not set in this folder');
+  await expect(setup).toContainText('fixing adds: git@github.com:e2e/git-tab.git');
+  await setup.getByRole('button', { name: 'Fix this folder' }).click();
+  await expect(tab.getByRole('list', { name: 'Remotes' }).locator('li[data-remote="github"]')).toBeVisible();
 });
 
 test('an app whose folder is not on this machine offers to clone it, on its home and in the Git tab', async ({ page, request }) => {

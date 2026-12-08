@@ -3,7 +3,8 @@ import { isAbsolute, resolve } from 'node:path';
 import { Hono } from 'hono';
 import { HTTPException } from 'hono/http-exception';
 import { APP_NAME_MAX, githubRepoFromRemotes, isGithubRepo } from '@otherbench/core/domain/apps.js';
-import { usableRemotes } from '@otherbench/core/domain/app-remotes.js';
+import { APP_REMOTES_MAX, isRemoteName, isRemoteUrl, storableRemotes, usableRemotes } from '@otherbench/core/domain/app-remotes.js';
+import type { AppRemote } from '@otherbench/core/types/code.js';
 import { containPath, PathEscapeError } from '@otherbench/core/domain/paths.js';
 import { sameWorkspace } from '@otherbench/core/domain/workspace.js';
 import type { App, Store } from '@otherbench/core/ports/store.js';
@@ -14,7 +15,7 @@ import { ghRunner, githubService, type GithubService } from '../code/github.js';
 import { folderFromQuery } from '../code/folder-query.js';
 import { CodeRouteError, codeCall } from '../code/route-errors.js';
 import { remoteOpts, recordRemotesIfNone } from '../code/app-repo.js';
-import { gitTabOnOrThrow, githubOnOrThrow } from '../features.js';
+import { githubOnOrThrow } from '../features.js';
 import { ambiguousOnWindows, viewFailure } from '../view/roots.js';
 import { optionalNullableString, readJsonBody } from '../validation.js';
 import { appView, appViews, parseWorkspaceBody, workspaceResolver } from '../workspace-view.js';
@@ -56,6 +57,7 @@ interface AppBody {
   folderId?: unknown;
   open?: unknown;
   cloneRemote?: unknown;
+  remotes?: unknown;
 }
 
 /** Trimmed, 1 to APP_NAME_MAX characters, as a project's name. */
@@ -76,6 +78,31 @@ function optionalGithubRepo(value: unknown): string | null | undefined {
   if (trimmed === '') return null;
   if (!isGithubRepo(trimmed)) throw new HTTPException(400, { message: `"githubRepo" must be a GitHub repository as "owner/name"; got "${trimmed}".` });
   return trimmed;
+}
+
+/**
+ * The app's git remotes as typed in the app form (spec 2026-12-08-git-tab-design): a list of `{ name, url }`, each
+ * checked as every remote is before it can reach git, each name once. A URL with a password in it is refused with
+ * the reason, never quietly cleaned: the user typed it, and should know it isn't stored.
+ */
+function optionalRemotes(container: Container, value: unknown): AppRemote[] | undefined {
+  if (value === undefined) return undefined;
+  if (!Array.isArray(value)) throw new HTTPException(400, { message: '"remotes" must be a list of { name, url }.' });
+  if (value.length > APP_REMOTES_MAX) throw new HTTPException(400, { message: `An app can have at most ${APP_REMOTES_MAX} git remotes.` });
+  const out: AppRemote[] = [];
+  for (const item of value as unknown[]) {
+    const { name, url } = (item && typeof item === 'object' ? item : {}) as { name?: unknown; url?: unknown };
+    if (typeof name !== 'string' || typeof url !== 'string') throw new HTTPException(400, { message: '"remotes" must be a list of { name, url }.' });
+    const n = name.trim();
+    const u = url.trim();
+    if (!isRemoteName(n)) throw new HTTPException(400, { message: `"${n}" is not a name a git remote can have here: letters, digits, ".", "_" and "-", such as origin.` });
+    if (out.some((r) => r.name === n)) throw new HTTPException(400, { message: `There are two remotes called "${n}".` });
+    if (!isRemoteUrl(u, remoteOpts(container))) {
+      throw new HTTPException(400, { message: `The address of "${n}" must be https://host/path, ssh://host/path or user@host:path, with no password or token in it.` });
+    }
+    out.push({ name: n, url: u });
+  }
+  return out;
 }
 
 /** A positive integer Deck board id, or null (cleared). */
@@ -311,7 +338,9 @@ export function appsRoutes(container: Container): Hono {
         throw err;
       }
     });
-    return c.json({ githubRepo: remotes ? githubRepoFromRemotes(remotes) : null, isRepo: remotes !== null });
+    // The folder's own remotes too, credentials taken out, for the New app form to start its remotes from.
+    const raw = remotes === null ? [] : await codeCall(() => git.remotesRaw(path));
+    return c.json({ githubRepo: remotes ? githubRepoFromRemotes(remotes) : null, isRepo: remotes !== null, remotes: storableRemotes(raw, remoteOpts(container)).remotes });
   });
 
   app.post('/', async (c) => {
@@ -326,8 +355,9 @@ export function appsRoutes(container: Container): Hono {
     const folderId = optionalFolderId(container, body.folderId) ?? null;
     // New apps go to the bottom of the sidebar unless the request places them.
     const sortOrder = optionalSortOrder(body.sortOrder) ?? container.store.apps.list().reduce((max, a) => Math.max(max, a.sortOrder), -1) + 1;
-    const created = container.store.apps.create({ id: randomUUID(), name, workspace, githubRepo, linkedProjectId, defaultProfileId, folderId, sortOrder, ...nextcloud });
-    // With the Git tab on, the folder's remotes are recorded at once, so the app's repo follows it to other machines.
+    const remotes = optionalRemotes(container, body.remotes) ?? [];
+    const created = container.store.apps.create({ id: randomUUID(), name, workspace, githubRepo, linkedProjectId, defaultProfileId, folderId, sortOrder, remotes, ...nextcloud });
+    // The folder's remotes are recorded at once, so the app's repo follows it to other machines.
     const recorded = await recordRemotesIfNone(container, created);
     if (recorded.githubRepo !== null || recorded.deckBoardId !== null) refreshOverview(container);
     return c.json(appView(container, recorded), 201);
@@ -359,13 +389,18 @@ export function appsRoutes(container: Container): Hono {
     const open = optionalOpen(body.open);
     if (open !== undefined) patch.open = open;
     // Which stored remote a clone starts from (spec 2026-12-08-git-tab-design); null goes back to origin, else the first.
+    const remotes = optionalRemotes(container, body.remotes);
+    if (remotes !== undefined) patch.remotes = remotes;
+    const after = remotes ?? usableRemotes(current, remoteOpts(container));
     const cloneRemote = optionalNullableString(body.cloneRemote, 'cloneRemote');
     if (cloneRemote !== undefined) {
-      gitTabOnOrThrow(container.store);
-      if (cloneRemote !== null && !usableRemotes(current, remoteOpts(container)).some((r) => r.name === cloneRemote)) {
+      if (cloneRemote !== null && !after.some((r) => r.name === cloneRemote)) {
         throw new HTTPException(400, { message: `"cloneRemote": this app has no remote named "${cloneRemote}".` });
       }
       patch.cloneRemote = cloneRemote;
+    } else if (remotes !== undefined && current.cloneRemote != null && !remotes.some((r) => r.name === current.cloneRemote)) {
+      // The remote a clone started from was taken out of the list: back to origin, else the first.
+      patch.cloneRemote = null;
     }
     patch.updatedAt = Date.now();
 
@@ -376,7 +411,7 @@ export function appsRoutes(container: Container): Hono {
     let updated = container.store.apps.update(id, patch);
     if (repoChanged || boardChanged) refreshOverview(container);
     if (workspace !== undefined) moveAppChats(container, current, updated);
-    // A new folder or repo on an app with no remotes stored: read them from the folder (only while the Git tab is on).
+    // A new folder or repo on an app with no remotes stored: read them from the folder.
     if (workspace !== undefined || repoChanged) updated = await recordRemotesIfNone(container, updated);
     return c.json(appView(container, updated));
   });
@@ -442,7 +477,6 @@ export function appsRoutes(container: Container): Hono {
     const setUpstream = body.setUpstream === true;
     // The Git tab's "push to": the current branch to one named remote of the folder's own.
     if (body.remote !== undefined) {
-      gitTabOnOrThrow(container.store);
       if (typeof body.remote !== 'string' || body.remote.includes('\0')) throw new CodeRouteError(400, 'bad-remote', '"remote" must be the name of a remote this folder has.');
       const remote = body.remote;
       return c.json(await codeCall(() => git.push(root, { remote })));

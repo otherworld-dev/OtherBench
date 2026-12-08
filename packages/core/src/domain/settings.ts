@@ -16,7 +16,6 @@ export const DEFAULT_APP_SETTINGS: Readonly<AppSettings> = {
   handoverEnabled: true,
   handoverThresholdTokens: 300_000,
   chatAgenda: false,
-  gitTab: false,
   nextcloudDeck: true,
   nextcloudWiki: true,
   nextcloudLinks: true,

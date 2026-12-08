@@ -123,12 +123,10 @@ export async function recordRemotes(container: Container, app: App): Promise<{ a
 
 /**
  * Records the folder's remotes for an app that has none stored: what makes
- * "add the repo in the app's settings" configure it by itself. Only while the
- * Git tab is switched on here; a folder that isn't a repo, or git failing, is
- * left for the Git tab to say.
+ * "add the repo in the app's settings" configure it by itself. A folder that
+ * isn't a repo, or git failing, is left for the Git tab to say.
  */
 export async function recordRemotesIfNone(container: Container, app: App): Promise<App> {
-  if (!container.store.settings.get().gitTab) return app;
   if (usableRemotes(app, remoteOpts(container)).length > 0) return app;
   try {
     return (await recordRemotes(container, app))?.app ?? app;

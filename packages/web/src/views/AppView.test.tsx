@@ -116,6 +116,31 @@ describe('AppView, creating (spec 2026-10-20-code-tab-design, "Creating an app")
     expect(useOtherBenchStore.getState().apps.map((a) => a.id)).toEqual(['a-new']);
   });
 
+  it("a new app starts from its folder's git remotes, which can be changed before Create sends them", async () => {
+    const user = userEvent.setup();
+    mockedPick.mockResolvedValue('/home/me/swarf');
+    mockedDetect.mockResolvedValue({ githubRepo: null, isRepo: true, remotes: [{ name: 'origin', url: 'https://git.example.com/me/swarf.git' }] });
+    mockedCreate.mockResolvedValue(app({ id: 'a-new', name: 'swarf', workspaceRoot: '/home/me/swarf' }));
+    render(<AppView page={{ mode: 'create' }} onClose={vi.fn()} />);
+
+    await user.click(screen.getByRole('button', { name: 'Choose…' }));
+    const group = screen.getByRole('group', { name: 'Git remotes' });
+    await waitFor(() => expect(within(group).getByRole('textbox', { name: 'Remote 1 address' })).toHaveValue('https://git.example.com/me/swarf.git'));
+    await user.click(within(group).getByRole('button', { name: 'Add remote' }));
+    await user.type(within(group).getByRole('textbox', { name: 'Remote 2 name' }), 'github');
+    await user.type(within(group).getByRole('textbox', { name: 'Remote 2 address' }), 'git@github.com:o/swarf.git');
+    await user.click(screen.getByRole('button', { name: 'Create app' }));
+
+    await waitFor(() => expect(mockedCreate).toHaveBeenCalled());
+    expect(mockedCreate.mock.calls[0]![0]).toMatchObject({
+      name: 'swarf',
+      remotes: [
+        { name: 'origin', url: 'https://git.example.com/me/swarf.git' },
+        { name: 'github', url: 'git@github.com:o/swarf.git' },
+      ],
+    });
+  });
+
   it('sends null for an empty GitHub repo, project and profile', async () => {
     const user = userEvent.setup();
     mockedDetect.mockResolvedValue({ githubRepo: null, isRepo: false });
@@ -251,6 +276,58 @@ describe('AppView, editing', () => {
     expect(mockedPatch).toHaveBeenCalledWith('A', { name: 'Alpha 2' });
     expect(mockedDetect).not.toHaveBeenCalled();
     expect(useOtherBenchStore.getState().apps[0]!.name).toBe('Alpha 2');
+  });
+
+  it('git remotes are typed by hand, a name and an address each, and saved with the form', async () => {
+    const user = userEvent.setup();
+    const onClose = vi.fn();
+    const withRemote = app({ id: 'A', name: 'Alpha', workspaceRoot: '/alpha', remotes: [{ name: 'origin', url: 'https://git.example.com/me/alpha.git' }] });
+    useOtherBenchStore.setState({ apps: [withRemote] });
+    mockedPatch.mockResolvedValue(withRemote);
+    render(<AppView page={{ mode: 'edit', appId: 'A' }} onClose={onClose} />);
+
+    const group = screen.getByRole('group', { name: 'Git remotes' });
+    expect(within(group).getByRole('textbox', { name: 'Remote 1 name' })).toHaveValue('origin');
+    expect(within(group).getByRole('textbox', { name: 'Remote 1 address' })).toHaveValue('https://git.example.com/me/alpha.git');
+    // One remote: nothing to choose between for a clone.
+    expect(within(group).queryByRole('combobox', { name: 'Clone from' })).toBeNull();
+
+    await user.click(within(group).getByRole('button', { name: 'Add remote' }));
+    await user.type(within(group).getByRole('textbox', { name: 'Remote 2 name' }), 'github');
+    await user.type(within(group).getByRole('textbox', { name: 'Remote 2 address' }), 'git@github.com:o/alpha.git');
+    await user.selectOptions(within(group).getByRole('combobox', { name: 'Clone from' }), 'github');
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+
+    await waitFor(() => expect(onClose).toHaveBeenCalled());
+    expect(mockedPatch).toHaveBeenCalledWith('A', {
+      remotes: [
+        { name: 'origin', url: 'https://git.example.com/me/alpha.git' },
+        { name: 'github', url: 'git@github.com:o/alpha.git' },
+      ],
+      cloneRemote: 'github',
+    });
+  });
+
+  it('an address with a password in it, or a remote with no address, stops the save and says why', async () => {
+    const user = userEvent.setup();
+    useOtherBenchStore.setState({ apps: [existing] });
+    render(<AppView page={{ mode: 'edit', appId: 'A' }} onClose={vi.fn()} />);
+    const group = screen.getByRole('group', { name: 'Git remotes' });
+    expect(within(group).getByText('None set.')).toBeInTheDocument();
+    await user.click(within(group).getByRole('button', { name: 'Add remote' }));
+    // The first remote added is offered as origin.
+    expect(within(group).getByRole('textbox', { name: 'Remote 1 name' })).toHaveValue('origin');
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+    expect(screen.getByRole('alert')).toHaveTextContent('Give the git remote "origin" its address.');
+
+    await user.type(within(group).getByRole('textbox', { name: 'Remote 1 address' }), 'https://me:secret@git.example.com/me/alpha.git');
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+    expect(screen.getByRole('alert')).toHaveTextContent('with no password or token in it');
+    expect(mockedPatch).not.toHaveBeenCalled();
+
+    // Removing the row leaves nothing to complain about, and nothing to send.
+    await user.click(within(group).getByRole('button', { name: 'Remove remote origin' }));
+    expect(within(group).getByText('None set.')).toBeInTheDocument();
   });
 
   it('opens with the Name field focused, so Escape closes the form straight away (D3)', async () => {

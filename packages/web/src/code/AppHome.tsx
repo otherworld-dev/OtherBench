@@ -61,7 +61,6 @@ function AppHomeBody({ app }: { app: App }): JSX.Element {
   const overlayOpen = useOtherBenchStore((s) => s.inspectorOverlayOpen);
   const setOverlayOpen = useOtherBenchStore((s) => s.setInspectorOverlayOpen);
   const github = useFeatures((s) => s.github);
-  const gitTab = useFeatures((s) => s.gitTab);
   const openAllApps = useOtherBenchStore((s) => s.openAllApps);
   const folderName = useOtherBenchStore((s) => s.appFolders.find((f) => f.id === app.folderId)?.name ?? 'Unfiled');
   const [openError, setOpenError] = useState<string | null>(null);
@@ -140,7 +139,7 @@ function AppHomeBody({ app }: { app: App }): JSX.Element {
           submitLabel="Start"
         />
         <AppChats app={app} />
-        {gitTab && <AppRepoCard app={app} />}
+        <AppRepoCard app={app} />
         <AppNotesCard app={app} />
         {github && (
           <section data-testid="app-home-issues" aria-label="Open issues" className="min-w-0">
