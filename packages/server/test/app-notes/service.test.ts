@@ -185,6 +185,28 @@ describe('AppNotesService', () => {
     expect(fake.calls).toEqual([]);
   });
 
+  it("doesn't copy while the notes copy is turned off, and catches up on the next sweep once it's back on", async () => {
+    store.settings.update({ appNotesToCollectives: false });
+    service.save(app1(), '## Build\n- x\n');
+    await service.idle();
+    await service.sweep();
+    expect(service.view(app1()).mirror).toEqual({ state: 'copy-off' });
+    expect(fake.calls).toEqual([]);
+
+    store.settings.update({ appNotesToCollectives: true });
+    expect(service.view(app1()).mirror).toEqual({ state: 'pending' });
+    await service.sweep();
+    expect(service.view(app1()).mirror.state).toBe('mirrored');
+  });
+
+  it('says the copy is off rather than repeating an old failure', async () => {
+    fake.failOn = { call: 'collectives', error: new NextcloudError('nextcloud-unreachable', "Couldn't reach Nextcloud.") };
+    service.save(app1(), '## Build\n- x\n');
+    await service.idle();
+    store.settings.update({ appNotesToCollectives: false });
+    expect(service.view(app1()).mirror).toEqual({ state: 'copy-off' });
+  });
+
   it('restores a version, only of its own app', () => {
     service.save(app1(), 'one');
     service.save(app1(), 'two');
@@ -215,6 +237,16 @@ describe('/api/apps/:id/notes', () => {
     expect(store.appNotes.get('app1')!.sourceChatId).toBeNull();
     expect((await send('POST', '/api/apps/app1/notes/facts', { text: '' })).status).toBe(400);
     expect((await send('POST', '/api/apps/app1/notes/facts', { text: 'x'.repeat(501) })).status).toBe(400);
+  });
+
+  it('turning the notes copy back on in Settings copies at once', async () => {
+    store.settings.update({ appNotesToCollectives: false });
+    await send('PUT', '/api/apps/app1/notes', { body: '## Build\n- z\n' });
+    await service.idle();
+    expect(fake.calls).toEqual([]);
+    expect((await send('PATCH', '/api/settings', { appNotesToCollectives: true })).status).toBe(200);
+    await service.idle();
+    expect(service.view(app1()).mirror.state).toBe('mirrored');
   });
 
   it('lists versions and restores one', async () => {

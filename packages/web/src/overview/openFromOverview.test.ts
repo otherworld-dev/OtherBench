@@ -1,5 +1,10 @@
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+vi.mock('../code/openDeckCard.js', async (importOriginal) => ({ ...(await importOriginal<typeof import('../code/openDeckCard.js')>()), openCardInBrowser: vi.fn(async () => {}) }));
+
+import { openCardInBrowser } from '../code/openDeckCard.js';
 import { appTabId } from '../state/appTab.js';
+import { useFeatures } from '../state/features.js';
 import { useOtherBenchStore } from '../state/store.js';
 import { openApp, openCard, openChat, openIssue } from './openFromOverview.js';
 
@@ -10,6 +15,8 @@ describe('openFromOverview', () => {
     useOtherBenchStore.setState(useOtherBenchStore.getInitialState(), true);
     window.localStorage.clear();
     s().setOverviewOpen(true);
+    useFeatures.setState({ nextcloud: true, deck: true });
+    vi.mocked(openCardInBrowser).mockClear();
   });
 
   it('openChat shows the chat and closes the overview', () => {
@@ -42,6 +49,22 @@ describe('openFromOverview', () => {
     expect(s().codePanelTab).toBe('deck');
     expect(s().deckViews[appTabId('a1')]).toMatchObject({ selected: 42 });
     expect(s().overviewOpen).toBe(false);
+  });
+
+  it('openCard with Deck turned off opens the card in Nextcloud in the browser and leaves the Overview open', () => {
+    useFeatures.setState({ deck: false });
+    openCard('a1', 42);
+    expect(openCardInBrowser).toHaveBeenCalledWith(42);
+    expect(s().codePanelTab).not.toBe('deck');
+    expect(s().deckViews).toEqual({});
+    expect(s().overviewOpen).toBe(true);
+  });
+
+  it('openCard with Nextcloud turned off opens the card in the browser too', () => {
+    useFeatures.setState({ nextcloud: false });
+    openCard('a1', 42);
+    expect(openCardInBrowser).toHaveBeenCalledWith(42);
+    expect(s().deckViews).toEqual({});
   });
 
   it('opens the overlay instead on a narrow window', () => {

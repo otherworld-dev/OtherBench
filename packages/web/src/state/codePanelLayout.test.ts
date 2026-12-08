@@ -5,6 +5,7 @@ import {
   pickTab,
   readCodePanelLayout,
   resolveHalves,
+  sameTab,
   showTab,
   shownTerminal,
   type CodePanelLayout,
@@ -78,12 +79,30 @@ describe('pickTab', () => {
 
 describe('showTab', () => {
   it('leaves a tab the open bottom half shows where it is', () => {
-    expect(showTab('issues', split({ lower: 'files' }), 'files')).toBe('issues');
+    expect(showTab('issues', split({ lower: 'files' }), 'files')).toEqual({ top: 'issues', lower: 'files' });
+  });
+
+  it('opens a Nextcloud part in the bottom half when that holds the Nextcloud tab', () => {
+    expect(showTab('issues', split({ lower: 'wiki' }), 'deck')).toEqual({ top: 'issues', lower: 'deck' });
   });
 
   it('shows it in the top half otherwise', () => {
-    expect(showTab('issues', D, 'files')).toBe('files');
-    expect(showTab('issues', { ...D, lower: 'files' }, 'files')).toBe('files');
+    expect(showTab('issues', D, 'files')).toEqual({ top: 'files', lower: 'terminal' });
+    expect(showTab('issues', { ...D, lower: 'files' }, 'files')).toEqual({ top: 'files', lower: 'files' });
+    expect(showTab('wiki', split({ lower: 'deck' }), 'deck')).toEqual({ top: 'deck', lower: 'deck' });
+  });
+});
+
+describe('the Nextcloud tab is one tab across its parts', () => {
+  it('never shows two parts in the two halves', () => {
+    expect(sameTab('deck', 'wiki')).toBe(true);
+    expect(sameTab('deck', 'files')).toBe(false);
+    expect(resolveHalves(['issues', 'deck', 'files'], 'wiki', split({ lower: 'deck' }))).toEqual({ top: 'wiki', bottom: 'issues' });
+  });
+
+  it('a swap carries the part that was open', () => {
+    expect(pickTab('bottom', 'deck', { top: 'wiki', bottom: 'files' })).toEqual({ top: 'files', bottom: 'wiki' });
+    expect(pickTab('top', 'deck', { top: 'wiki', bottom: 'files' })).toEqual({ top: 'wiki', bottom: 'files' });
   });
 });
 

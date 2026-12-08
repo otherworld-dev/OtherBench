@@ -137,6 +137,18 @@ describe('/api/settings', () => {
     expect(seen).toEqual(['settings-changed']);
   });
 
+  it('the Nextcloud parts and the notes copy start on; PATCH turns each off, tells every window, and refuses a non-boolean', async () => {
+    expect(container.store.settings.get()).toMatchObject({ nextcloudDeck: true, nextcloudWiki: true, nextcloudLinks: true, appNotesToCollectives: true });
+    const seen: string[] = [];
+    container.events!.subscribe((e) => seen.push(e.type));
+    for (const key of ['nextcloudDeck', 'nextcloudWiki', 'nextcloudLinks', 'appNotesToCollectives']) {
+      expect((await send('PATCH', '/api/settings', { [key]: 'no' })).status).toBe(400);
+      expect((await send('PATCH', '/api/settings', { [key]: false })).status).toBe(200);
+    }
+    expect(container.store.settings.get()).toMatchObject({ nextcloudDeck: false, nextcloudWiki: false, nextcloudLinks: false, appNotesToCollectives: false });
+    expect(seen).toEqual(['settings-changed', 'settings-changed', 'settings-changed', 'settings-changed']);
+  });
+
   it('PATCH refuses a start command that is not a string or is too long, writing nothing', async () => {
     expect((await send('PATCH', '/api/settings', { deckStartCommand: 5 })).status).toBe(400);
     expect((await send('PATCH', '/api/settings', { issueStartCommand: 'x'.repeat(501) })).status).toBe(400);
@@ -149,7 +161,7 @@ describe('/api/settings', () => {
     container.events!.subscribe((e) => seen.push(e.type));
     const res = await send('PATCH', '/api/settings', { githubEnabled: false, nextcloudEnabled: false });
     expect(res.status).toBe(200);
-    expect(await res.json()).toEqual({ memoryProfileId: null, githubEnabled: false, nextcloudEnabled: false, peerComputerControl: false, peerScheduleControl: false, peerChatSends: false, handoverEnabled: true, handoverThresholdTokens: 300_000, deckStartCommand: '', issueStartCommand: '', chatAgenda: false });
+    expect(await res.json()).toEqual({ memoryProfileId: null, githubEnabled: false, nextcloudEnabled: false, peerComputerControl: false, peerScheduleControl: false, peerChatSends: false, handoverEnabled: true, handoverThresholdTokens: 300_000, deckStartCommand: '', issueStartCommand: '', chatAgenda: false, nextcloudDeck: true, nextcloudWiki: true, nextcloudLinks: true, appNotesToCollectives: true });
     expect(seen).toEqual(['settings-changed']);
     await send('PATCH', '/api/settings', { githubEnabled: false });
     expect(seen).toEqual(['settings-changed']);

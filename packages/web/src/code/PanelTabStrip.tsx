@@ -2,15 +2,14 @@ import { useLayoutEffect, useRef, useState, type JSX, type KeyboardEvent, type R
 import { useChanged } from '../lib/useChanged.js';
 import { Menu } from '../components/Menu.js';
 import { tabShellClass } from '../components/tabStyles.js';
-import type { CodePanelTab } from '../state/store.js';
 import { visibleTabs } from './visibleTabs.js';
 
 /** Width kept for the "»" button, and the gap between tabs, when working out how many tabs fit. */
 const OVERFLOW_BUTTON_PX = 32;
 const TAB_GAP_PX = 2;
 
-export interface PanelTabDef {
-  id: CodePanelTab;
+export interface PanelTabDef<T extends string = string> {
+  id: T;
   label: string;
 }
 
@@ -19,7 +18,7 @@ export interface PanelTabDef {
  * them, and `children` (the app name, the buttons) at the end of the row. `idBase` names the tabs for the half's
  * tabpanel, `panelId`; `testIdPrefix` gives each tab `${testIdPrefix}-${id}`.
  */
-export function PanelTabStrip({
+export function PanelTabStrip<T extends string>({
   tabs,
   selected,
   onPick,
@@ -29,16 +28,16 @@ export function PanelTabStrip({
   testIdPrefix,
   children,
 }: {
-  tabs: PanelTabDef[];
-  selected: CodePanelTab;
-  onPick: (tab: CodePanelTab) => void;
+  tabs: PanelTabDef<T>[];
+  selected: T;
+  onPick: (tab: T) => void;
   label: string;
   idBase: string;
   panelId: string;
   testIdPrefix: string;
   children?: ReactNode;
 }): JSX.Element {
-  const tabRefs = useRef(new Map<CodePanelTab, HTMLButtonElement>());
+  const tabRefs = useRef(new Map<T, HTMLButtonElement>());
   const stripRef = useRef<HTMLDivElement>(null);
   const measureRef = useRef<HTMLDivElement>(null);
   const moreRef = useRef<HTMLButtonElement>(null);

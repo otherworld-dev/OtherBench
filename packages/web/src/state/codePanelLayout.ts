@@ -1,4 +1,4 @@
-import type { CodePanelTab } from './storeTypes.js';
+import { isNextcloudPart, type CodePanelTab } from './storeTypes.js';
 
 /**
  * How Code mode's right panel is laid out (spec 2026-12-08-terminal-placement-design): an optional bottom half
@@ -68,21 +68,42 @@ export function readCodePanelLayout(raw: unknown): CodePanelLayout {
  * first tab the top isn't showing, and is closed (null) when there is none.
  */
 export function resolveHalves(available: readonly CodePanelTab[], top: CodePanelTab, layout: CodePanelLayout): { top: CodePanelTab; bottom: CodePanelTab | null } {
-  const shownTop: CodePanelTab = available.includes(top) ? top : top === 'terminal' ? (available[0] ?? 'files') : 'files';
+  const has = (t: CodePanelTab): boolean => available.some((a) => sameTab(a, t));
+  const shownTop: CodePanelTab = has(top) ? top : top === 'terminal' ? (available[0] ?? 'files') : 'files';
   if (!layout.split) return { top: shownTop, bottom: null };
-  const bottom = available.includes(layout.lower) && layout.lower !== shownTop ? layout.lower : (available.find((t) => t !== shownTop) ?? null);
+  const bottom = has(layout.lower) && !sameTab(layout.lower, shownTop) ? layout.lower : (available.find((t) => !sameTab(t, shownTop)) ?? null);
   return { top: shownTop, bottom };
 }
 
-/** A tab picked in one half's strip: when the other half shows it, the two swap. */
-export function pickTab(half: 'top' | 'bottom', tab: CodePanelTab, shown: { top: CodePanelTab; bottom: CodePanelTab | null }): { top: CodePanelTab; bottom: CodePanelTab | null } {
-  if (half === 'top') return { top: tab, bottom: shown.bottom === tab ? shown.top : shown.bottom };
-  return { top: shown.top === tab ? (shown.bottom ?? shown.top) : shown.top, bottom: tab };
+/**
+ * Whether two tabs are one strip tab: Deck, Wiki and Links are parts of the one Nextcloud tab (spec
+ * 2026-12-08-nextcloud-tab-design), so the halves never show two parts of it at once.
+ */
+export function sameTab(a: CodePanelTab, b: CodePanelTab): boolean {
+  return a === b || (isNextcloudPart(a) && isNextcloudPart(b));
 }
 
-/** What `setCodePanelTab(tab)` shows from outside the panel (the git bar, the Overview): left where it is when the bottom half has it, else in the top half. */
-export function showTab(top: CodePanelTab, layout: CodePanelLayout, tab: CodePanelTab): CodePanelTab {
-  return layout.split && layout.lower === tab ? top : tab;
+/**
+ * A tab picked in one half's strip: when the other half shows it, the two swap, each taking what the other showed
+ * (so the Nextcloud tab keeps its part); picked again in its own half, it stays as it is.
+ */
+export function pickTab(half: 'top' | 'bottom', tab: CodePanelTab, shown: { top: CodePanelTab; bottom: CodePanelTab | null }): { top: CodePanelTab; bottom: CodePanelTab | null } {
+  const { top, bottom } = shown;
+  if (half === 'top') {
+    if (sameTab(tab, top)) return shown;
+    return bottom !== null && sameTab(tab, bottom) ? { top: bottom, bottom: top } : { top: tab, bottom };
+  }
+  if (bottom !== null && sameTab(tab, bottom)) return shown;
+  return sameTab(tab, top) ? { top: bottom ?? top, bottom: top } : { top, bottom: tab };
+}
+
+/**
+ * What `setCodePanelTab(tab)` shows from outside the panel (the git bar, the Overview, a Deck card): in the open
+ * bottom half when that has the tab (a Deck card opens there when the bottom half holds the Nextcloud tab), else in
+ * the top half.
+ */
+export function showTab(top: CodePanelTab, layout: CodePanelLayout, tab: CodePanelTab): { top: CodePanelTab; lower: CodePanelTab } {
+  return layout.split && sameTab(layout.lower, tab) && !sameTab(top, tab) ? { top, lower: tab } : { top: tab, lower: layout.lower };
 }
 
 /**

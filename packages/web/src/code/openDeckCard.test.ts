@@ -12,6 +12,7 @@ import { openInBrowser } from '../desktop/bridge.js';
 import { useToasts } from '../lib/toasts.js';
 import { NARROW_BREAKPOINT } from '../lib/useMediaQuery.js';
 import { api } from '../state/api.js';
+import { useFeatures } from '../state/features.js';
 import { useOtherBenchStore } from '../state/store.js';
 import { openDeckCard } from './openDeckCard.js';
 
@@ -30,6 +31,7 @@ beforeEach(() => {
   useOtherBenchStore.setState(useOtherBenchStore.getInitialState(), true);
   useOtherBenchStore.setState({ apps: [app], chats: [chat], activeChatId: 'c1', codePanelTab: 'issues' });
   useToasts.setState({ toasts: [] });
+  useFeatures.setState({ nextcloud: true, deck: true });
   vi.mocked(api.nextcloud.card).mockResolvedValue(card);
 });
 
@@ -89,6 +91,14 @@ describe('openDeckCard', () => {
     await openDeckCard(967);
     expect(openInBrowser).toHaveBeenCalledWith(card.url);
     expect(useOtherBenchStore.getState().deckViews).toEqual({});
+  });
+
+  it("in code mode with Deck turned off it opens the card's URL instead", async () => {
+    useOtherBenchStore.setState({ mode: 'code' });
+    useFeatures.setState({ deck: false });
+    await openDeckCard(967);
+    expect(openInBrowser).toHaveBeenCalledWith(card.url);
+    expect(useOtherBenchStore.getState().codePanelTab).toBe('issues');
   });
 
   it("a card that can't be fetched is shown as an error toast", async () => {

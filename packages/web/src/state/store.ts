@@ -45,10 +45,12 @@ import {
   loadDeckViews,
   loadInspectorCollapsed,
   loadIssueViews,
+  loadNextcloudTab,
   loadOverviewOpen,
   loadSentNotes,
   loadWikiViews,
   saveCodePanelTab,
+  saveNextcloudTab,
   saveInspectorCollapsed,
   saveIssueViews,
   saveOverviewOpen,
@@ -56,7 +58,8 @@ import {
   saveViews,
   WIKI_VIEWS_STORAGE_KEY,
 } from './storePersistence.js';
-import type { OtherBenchState } from './storeTypes.js';
+import { isNextcloudPart, type OtherBenchState } from './storeTypes.js';
+export { isNextcloudPart, NEXTCLOUD_PARTS } from './storeTypes.js';
 
 // The store's shape, the mode and pane-state helpers and what it keeps in storage live beside it
 // (storeTypes.ts, storePanes.ts, storePersistence.ts); what callers import is exported here too.
@@ -67,6 +70,7 @@ export type {
   HelloBuffer,
   IssueState,
   IssueView,
+  NextcloudPart,
   OtherBenchState,
   ProjectPageState,
   ReturnedNote,
@@ -84,8 +88,10 @@ export {
   loadDeckViews,
   loadInspectorCollapsed,
   loadIssueViews,
+  loadNextcloudTab,
   loadOverviewOpen,
   loadWikiViews,
+  NEXTCLOUD_TAB_STORAGE_KEY,
   OVERVIEW_OPEN_STORAGE_KEY,
   SENT_NOTES_STORAGE_KEY,
   WIKI_VIEWS_STORAGE_KEY,
@@ -734,10 +740,25 @@ export const useOtherBenchStore = create<OtherBenchState>()((set, get) => ({
     toastIfNoRoom(get().paneState, ALL_APPS_TAB_ID);
   },
   codePanelTab: loadCodePanelTab(),
-  setCodePanelTab: (tab) => set((s) => ({ codePanelTab: showTab(s.codePanelTab, s.codePanelLayout, tab) })),
+  setCodePanelTab: (tab) =>
+    set((s) => {
+      const next = showTab(s.codePanelTab, s.codePanelLayout, tab);
+      return {
+        codePanelTab: next.top,
+        codePanelLayout: next.lower === s.codePanelLayout.lower ? s.codePanelLayout : { ...s.codePanelLayout, lower: next.lower },
+        ...(isNextcloudPart(tab) ? { nextcloudTab: tab } : {}),
+      };
+    }),
+  nextcloudTab: loadNextcloudTab(),
   codePanelLayout: loadCodePanelLayout(),
   setCodePanelLayout: (patch) => set((s) => ({ codePanelLayout: { ...s.codePanelLayout, ...patch } })),
-  setCodePanelHalves: (top, lower) => set((s) => ({ codePanelTab: top, codePanelLayout: lower === null ? s.codePanelLayout : { ...s.codePanelLayout, lower } })),
+  // The Nextcloud tab's last part follows whichever half shows it.
+  setCodePanelHalves: (top, lower) =>
+    set((s) => ({
+      codePanelTab: top,
+      codePanelLayout: lower === null ? s.codePanelLayout : { ...s.codePanelLayout, lower },
+      nextcloudTab: isNextcloudPart(top) ? top : lower !== null && isNextcloudPart(lower) ? lower : s.nextcloudTab,
+    })),
   moveTerminal: (to) =>
     set((s) => {
       const next = movedTerminal(s.codePanelTab, s.codePanelLayout, to);
@@ -1122,6 +1143,7 @@ useOtherBenchStore.subscribe((state, previous) => {
   if (WINDOW_ROLE === 'main' && state.overviewOpen !== previous.overviewOpen) saveOverviewOpen(state.overviewOpen);
   if (state.codePanelTab !== previous.codePanelTab) saveCodePanelTab(state.codePanelTab);
   if (state.codePanelLayout !== previous.codePanelLayout) saveViews(CODE_PANEL_LAYOUT_STORAGE_KEY, state.codePanelLayout);
+  if (state.nextcloudTab !== previous.nextcloudTab) saveNextcloudTab(state.nextcloudTab);
   if (state.issueViews !== previous.issueViews) saveIssueViews(state.issueViews);
   if (state.deckViews !== previous.deckViews) saveViews(DECK_VIEWS_STORAGE_KEY, state.deckViews);
   if (state.wikiViews !== previous.wikiViews) saveViews(WIKI_VIEWS_STORAGE_KEY, state.wikiViews);

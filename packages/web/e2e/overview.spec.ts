@@ -88,7 +88,8 @@ test('a replied chat is listed and ticked off, and a due Deck card opens the Dec
   await expect(card).toHaveText('Due todaydue today');
   await card.click();
   await expect(modes.getByRole('button', { name: 'Code' })).toHaveAttribute('aria-pressed', 'true');
-  await expect(page.getByTestId('code-panel-tab-deck')).toHaveAttribute('aria-selected', 'true');
+  await expect(page.getByTestId('code-panel-tab-nextcloud')).toHaveAttribute('aria-selected', 'true');
+  await expect(page.getByTestId('nextcloud-part-deck')).toHaveAttribute('aria-pressed', 'true');
   await expect(page.getByTestId('deck-tab')).toBeVisible();
 
   expect((await request.delete(`${BASE_URL}/api/apps/${appId}`)).ok()).toBeTruthy();

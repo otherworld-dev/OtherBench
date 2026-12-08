@@ -1,7 +1,7 @@
 import type { ReplyNote } from '@otherbench/core/types/notes.js';
 import { CLIENT_ID } from '../lib/clientId.js';
 import { DEFAULT_CODE_PANEL_LAYOUT, readCodePanelLayout, type CodePanelLayout } from './codePanelLayout.js';
-import type { CodePanelTab, DeckView, IssueView, WikiView } from './storeTypes.js';
+import { isNextcloudPart, type CodePanelTab, type DeckView, type IssueView, type NextcloudPart, type WikiView } from './storeTypes.js';
 
 // What the store remembers on this device (localStorage) or in this tab (sessionStorage): read once as it is
 // created, and written by its subscriber in store.ts.
@@ -73,6 +73,29 @@ export function loadCodePanelLayout(): CodePanelLayout {
     return readCodePanelLayout(JSON.parse(window.localStorage.getItem(CODE_PANEL_LAYOUT_STORAGE_KEY) ?? 'null'));
   } catch {
     return DEFAULT_CODE_PANEL_LAYOUT;
+  }
+}
+
+/** localStorage key: the Nextcloud tab's last part (Deck, Wiki or Links). Per browser. */
+export const NEXTCLOUD_TAB_STORAGE_KEY = 'otherbench.nextcloudTab';
+
+/** The saved part; before there was one, the panel's own saved tab when that was a part (they were tabs of their own); else Deck. */
+export function loadNextcloudTab(): NextcloudPart {
+  try {
+    const raw = window.localStorage.getItem(NEXTCLOUD_TAB_STORAGE_KEY);
+    if (raw !== null && isNextcloudPart(raw)) return raw;
+    const panel = window.localStorage.getItem(CODE_PANEL_TAB_STORAGE_KEY);
+    return panel !== null && isNextcloudPart(panel) ? panel : 'deck';
+  } catch {
+    return 'deck';
+  }
+}
+
+export function saveNextcloudTab(part: NextcloudPart): void {
+  try {
+    window.localStorage.setItem(NEXTCLOUD_TAB_STORAGE_KEY, part);
+  } catch {
+    // storage blocked or full -- the part still applies for this session.
   }
 }
 

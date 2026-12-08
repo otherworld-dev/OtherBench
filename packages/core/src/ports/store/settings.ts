@@ -42,6 +42,19 @@ export interface AppSettings {
    */
   chatAgenda: boolean;
   /**
+   * The parts of the Code panel's Nextcloud tab (spec 2026-12-08-nextcloud-tab-design), each on by default and only
+   * shown while `nextcloudEnabled` is on too. UI only: the model's Nextcloud tools and the Overview don't read them.
+   * With Deck off, "d123" in a message is plain text and an Overview card opens in Nextcloud in the browser.
+   */
+  nextcloudDeck: boolean;
+  nextcloudWiki: boolean;
+  nextcloudLinks: boolean;
+  /**
+   * Copy each app's notes to its Collectives wiki page (`AppNotesService`), on by default. Off: no copy and no retry,
+   * and the Notes tab says so. Only matters while `nextcloudEnabled` is on and the app has a wiki page.
+   */
+  appNotesToCollectives: boolean;
+  /**
    * What a Deck card's "Start a chat on this" sends at once, e.g. `/start {card}` (`{card}` becomes `d123`; without it
    * the ref goes on the end). Empty, the default, leaves the card in the new chat's box unsent (`fillStartCommand`).
    */
