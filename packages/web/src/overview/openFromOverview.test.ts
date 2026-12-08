@@ -15,7 +15,7 @@ describe('openFromOverview', () => {
     useOtherBenchStore.setState(useOtherBenchStore.getInitialState(), true);
     window.localStorage.clear();
     s().setOverviewOpen(true);
-    useFeatures.setState({ deck: true });
+    useFeatures.setState({ nextcloud: true, deck: true });
     vi.mocked(openCardInBrowser).mockClear();
   });
 
@@ -58,6 +58,13 @@ describe('openFromOverview', () => {
     expect(s().codePanelTab).not.toBe('deck');
     expect(s().deckViews).toEqual({});
     expect(s().overviewOpen).toBe(true);
+  });
+
+  it('openCard with Nextcloud turned off opens the card in the browser too', () => {
+    useFeatures.setState({ nextcloud: false });
+    openCard('a1', 42);
+    expect(openCardInBrowser).toHaveBeenCalledWith(42);
+    expect(s().deckViews).toEqual({});
   });
 
   it('opens the overlay instead on a narrow window', () => {

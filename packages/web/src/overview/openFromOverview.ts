@@ -41,8 +41,9 @@ export function openIssue(appId: string, n: number, state: IssueState): void {
 }
 
 export function openCard(appId: string, cardId: number): void {
-  // With Deck turned off there is no Deck view to open it in (spec 2026-12-08-nextcloud-tab-design).
-  if (!useFeatures.getState().deck) {
+  // With Nextcloud or its Deck turned off there is no Deck view to open it in (spec 2026-12-08-nextcloud-tab-design).
+  const features = useFeatures.getState();
+  if (!features.nextcloud || !features.deck) {
     void openCardInBrowser(cardId);
     return;
   }
