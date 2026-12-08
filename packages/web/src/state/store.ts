@@ -36,8 +36,11 @@ import { prunePool } from './messagePool.js';
 import { applyEventToMessage, applyHelloBuffer, emptyExtras, replayEvents } from './reducer.js';
 import { loadLastTabSet, loadTabSets, nextSetName, saveLastTabSet, saveTabSets, setOfPlace, setPlace } from './tabSets.js';
 import { awayEntries, forgetEverywhere, inMode, movedModes, paneStateKey, placeFor, refiled, synced, toastIfNoRoom, withPanes, type AwayPanes } from './storePanes.js';
+import { movedTerminal, shownTerminal, showTab } from './codePanelLayout.js';
 import {
+  CODE_PANEL_LAYOUT_STORAGE_KEY,
   DECK_VIEWS_STORAGE_KEY,
+  loadCodePanelLayout,
   loadCodePanelTab,
   loadDeckViews,
   loadInspectorCollapsed,
@@ -72,6 +75,7 @@ export type {
   WikiView,
 } from './storeTypes.js';
 export {
+  CODE_PANEL_LAYOUT_STORAGE_KEY,
   CODE_PANEL_TAB_STORAGE_KEY,
   DECK_VIEWS_STORAGE_KEY,
   INSPECTOR_COLLAPSED_STORAGE_KEY,
@@ -730,7 +734,20 @@ export const useOtherBenchStore = create<OtherBenchState>()((set, get) => ({
     toastIfNoRoom(get().paneState, ALL_APPS_TAB_ID);
   },
   codePanelTab: loadCodePanelTab(),
-  setCodePanelTab: (tab) => set({ codePanelTab: tab }),
+  setCodePanelTab: (tab) => set((s) => ({ codePanelTab: showTab(s.codePanelTab, s.codePanelLayout, tab) })),
+  codePanelLayout: loadCodePanelLayout(),
+  setCodePanelLayout: (patch) => set((s) => ({ codePanelLayout: { ...s.codePanelLayout, ...patch } })),
+  setCodePanelHalves: (top, lower) => set((s) => ({ codePanelTab: top, codePanelLayout: lower === null ? s.codePanelLayout : { ...s.codePanelLayout, lower } })),
+  moveTerminal: (to) =>
+    set((s) => {
+      const next = movedTerminal(s.codePanelTab, s.codePanelLayout, to);
+      return { codePanelTab: next.top, codePanelLayout: next.layout };
+    }),
+  showTerminal: () =>
+    set((s) => {
+      const next = shownTerminal(s.codePanelTab, s.codePanelLayout);
+      return { codePanelTab: next.top, codePanelLayout: next.layout };
+    }),
   terminalsChanged: null,
   terminalRequest: null,
   requestTerminal: (kind) => set({ terminalRequest: { kind, n: ++terminalRequests } }),
@@ -1103,6 +1120,7 @@ useOtherBenchStore.subscribe((state, previous) => {
   }
   if (WINDOW_ROLE === 'main' && state.overviewOpen !== previous.overviewOpen) saveOverviewOpen(state.overviewOpen);
   if (state.codePanelTab !== previous.codePanelTab) saveCodePanelTab(state.codePanelTab);
+  if (state.codePanelLayout !== previous.codePanelLayout) saveViews(CODE_PANEL_LAYOUT_STORAGE_KEY, state.codePanelLayout);
   if (state.issueViews !== previous.issueViews) saveIssueViews(state.issueViews);
   if (state.deckViews !== previous.deckViews) saveViews(DECK_VIEWS_STORAGE_KEY, state.deckViews);
   if (state.wikiViews !== previous.wikiViews) saveViews(WIKI_VIEWS_STORAGE_KEY, state.wikiViews);

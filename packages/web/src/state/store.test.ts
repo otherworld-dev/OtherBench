@@ -15,7 +15,10 @@ import { appTabId } from './appTab.js';
 import { MODE_STORAGE_KEY } from './mode.js';
 import { CODE_PANE_STATE_STORAGE_KEY, DEFAULT_PANE_STATE, PANE_STATE_STORAGE_KEY, type PaneState } from './panes.js';
 import { projectTabId } from './projectTab.js';
+import { DEFAULT_CODE_PANEL_LAYOUT } from './codePanelLayout.js';
+import { loadCodePanelLayout } from './storePersistence.js';
 import {
+  CODE_PANEL_LAYOUT_STORAGE_KEY,
   CODE_PANEL_TAB_STORAGE_KEY,
   INSPECTOR_COLLAPSED_STORAGE_KEY,
   DECK_VIEWS_STORAGE_KEY,
@@ -1160,6 +1163,28 @@ describe('Code mode: apps and a pane state per mode (spec 2026-10-20-code-tab-de
     s().setCodePanelTab('terminal');
     expect(window.localStorage.getItem(CODE_PANEL_TAB_STORAGE_KEY)).toBe('terminal');
     expect(loadCodePanelTab()).toBe('terminal');
+  });
+
+  it('codePanelLayout is remembered per browser; Move and Ctrl+` follow its rules', () => {
+    expect(s().codePanelLayout).toEqual(DEFAULT_CODE_PANEL_LAYOUT);
+    s().setCodePanelTab('issues');
+    s().moveTerminal('bottom');
+    expect(s().codePanelLayout).toMatchObject({ split: true, lower: 'terminal', terminal: 'panel' });
+    expect(loadCodePanelLayout()).toEqual(s().codePanelLayout);
+    // Something outside the panel showing the bottom half's tab leaves the top alone.
+    s().setCodePanelTab('terminal');
+    expect(s().codePanelTab).toBe('issues');
+    s().moveTerminal('chat');
+    expect(s().codePanelLayout).toMatchObject({ split: false, terminal: 'chat', dockOpen: true });
+    s().setCodePanelLayout({ dockOpen: false });
+    s().showTerminal();
+    expect(s().codePanelLayout.dockOpen).toBe(true);
+    expect(s().codePanelTab).toBe('issues');
+    s().setCodePanelHalves('files', 'deck');
+    expect(s().codePanelTab).toBe('files');
+    expect(s().codePanelLayout.lower).toBe('deck');
+    window.localStorage.setItem(CODE_PANEL_LAYOUT_STORAGE_KEY, 'not json');
+    expect(loadCodePanelLayout()).toEqual(DEFAULT_CODE_PANEL_LAYOUT);
   });
 
   it('terminals-changed sets terminalsChanged, a fresh object each time', () => {
