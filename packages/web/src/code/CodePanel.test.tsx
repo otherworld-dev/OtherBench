@@ -175,4 +175,52 @@ describe('CodePanel', () => {
     expect(screen.getByTestId('terminal-stub')).toHaveTextContent('a2');
     expect(useOtherBenchStore.getState().codePanelTab).toBe('terminal');
   });
+
+  describe('split into halves (spec 2026-12-08-terminal-placement-design)', () => {
+    it('shows no bottom half until ⬓ opens one, on Terminal by default, and ✕ hides it', async () => {
+      terminalStatus.value = { available: true, shells: [] };
+      useOtherBenchStore.setState({ codePanelTab: 'files' });
+      focus('c1');
+      render(<CodePanel collapsed={false} onToggleCollapsed={() => {}} />);
+      expect(screen.queryByTestId('code-panel-lower')).toBeNull();
+      const user = userEvent.setup();
+      await user.click(screen.getByRole('button', { name: 'Show bottom half' }));
+      expect(screen.getByTestId('code-panel-lower-tab-terminal')).toHaveAttribute('aria-selected', 'true');
+      expect(screen.getByTestId('files-stub')).toBeInTheDocument();
+      expect(screen.getByTestId('terminal-stub')).toHaveTextContent('a2');
+      expect(screen.getByRole('separator', { name: 'Resize panel halves' })).toBeInTheDocument();
+      await user.click(screen.getAllByRole('button', { name: 'Hide bottom half' }).at(-1)!);
+      expect(screen.queryByTestId('code-panel-lower')).toBeNull();
+      expect(useOtherBenchStore.getState().codePanelLayout.split).toBe(false);
+    });
+
+    it("without terminals the bottom half opens on the first tab the top isn't showing", async () => {
+      useOtherBenchStore.setState({ codePanelTab: 'issues' });
+      focus(appTabId('a1'));
+      render(<CodePanel collapsed={false} onToggleCollapsed={() => {}} />);
+      await userEvent.setup().click(screen.getByRole('button', { name: 'Show bottom half' }));
+      expect(screen.getByTestId('code-panel-lower-tab-deck')).toHaveAttribute('aria-selected', 'true');
+    });
+
+    it("picking the other half's tab swaps the two", async () => {
+      terminalStatus.value = { available: true, shells: [] };
+      useOtherBenchStore.setState({ codePanelTab: 'files', codePanelLayout: { ...useOtherBenchStore.getState().codePanelLayout, split: true } });
+      focus('c1');
+      render(<CodePanel collapsed={false} onToggleCollapsed={() => {}} />);
+      await userEvent.setup().click(screen.getByTestId('code-panel-tab-terminal'));
+      expect(screen.getByTestId('code-panel-tab-terminal')).toHaveAttribute('aria-selected', 'true');
+      expect(screen.getByTestId('code-panel-lower-tab-files')).toHaveAttribute('aria-selected', 'true');
+      expect(useOtherBenchStore.getState().codePanelTab).toBe('terminal');
+      expect(useOtherBenchStore.getState().codePanelLayout.lower).toBe('files');
+    });
+
+    it('leaves Terminal out of both strips while it lives under the chat', () => {
+      terminalStatus.value = { available: true, shells: [] };
+      useOtherBenchStore.setState({ codePanelLayout: { ...useOtherBenchStore.getState().codePanelLayout, split: true, terminal: 'chat' } });
+      focus('c1');
+      render(<CodePanel collapsed={false} onToggleCollapsed={() => {}} />);
+      expect(screen.queryByRole('tab', { name: 'Terminal' })).toBeNull();
+      expect(screen.queryByTestId('terminal-stub')).toBeNull();
+    });
+  });
 });

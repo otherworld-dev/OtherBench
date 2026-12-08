@@ -62,7 +62,7 @@ const view = (): HTMLElement => screen.getByTestId('terminal-view');
 
 describe('TerminalTab', () => {
   it('opening with no terminals starts one in the default shell', async () => {
-    render(<TerminalTab app={app} />);
+    render(<TerminalTab app={app} place="top" />);
     await waitFor(() => expect(view()).toHaveTextContent('t1'));
     expect(api.terminals.create).toHaveBeenCalledTimes(1);
     expect(api.terminals.create).toHaveBeenCalledWith('a1', { cols: 80, rows: 24 });
@@ -71,7 +71,7 @@ describe('TerminalTab', () => {
   it('lists, switches and kills, mounting only the selected one', async () => {
     list = [term('t1', { name: 'pwsh' }), term('t2', { name: 'dev' })];
     const user = userEvent.setup();
-    render(<TerminalTab app={app} />);
+    render(<TerminalTab app={app} place="top" />);
     await waitFor(() => expect(view()).toHaveTextContent('t1'));
     expect(api.terminals.create).not.toHaveBeenCalled();
     expect(screen.getAllByTestId('terminal-view')).toHaveLength(1);
@@ -86,18 +86,18 @@ describe('TerminalTab', () => {
   it('remembers the selected terminal per app', async () => {
     list = [term('t1'), term('t2')];
     const user = userEvent.setup();
-    const first = render(<TerminalTab app={app} />);
+    const first = render(<TerminalTab app={app} place="top" />);
     await waitFor(() => expect(view()).toHaveTextContent('t1'));
     await user.click(screen.getByRole('tab', { name: 't2' }));
     first.unmount();
-    render(<TerminalTab app={app} />);
+    render(<TerminalTab app={app} place="top" />);
     await waitFor(() => expect(view()).toHaveTextContent('t2'));
   });
 
   it('+ opens another in the default shell; the menu offers the detected shells', async () => {
     list = [term('t1')];
     const user = userEvent.setup();
-    render(<TerminalTab app={app} />);
+    render(<TerminalTab app={app} place="top" />);
     await waitFor(() => expect(view()).toHaveTextContent('t1'));
     await user.click(screen.getByRole('button', { name: 'New terminal' }));
     await waitFor(() => expect(view()).toHaveTextContent('t2'));
@@ -110,7 +110,7 @@ describe('TerminalTab', () => {
   it('rename by double-click; Escape cancels', async () => {
     list = [term('t1', { name: 'pwsh' })];
     const user = userEvent.setup();
-    render(<TerminalTab app={app} />);
+    render(<TerminalTab app={app} place="top" />);
     await waitFor(() => expect(view()).toHaveTextContent('t1'));
     await user.dblClick(screen.getByRole('tab', { name: 'pwsh' }));
     const box = screen.getByRole('textbox', { name: 'Terminal name' });
@@ -127,7 +127,7 @@ describe('TerminalTab', () => {
   it('shows the exited state, and Restart starts it again', async () => {
     list = [term('t1', { exitCode: 3 })];
     const user = userEvent.setup();
-    render(<TerminalTab app={app} />);
+    render(<TerminalTab app={app} place="top" />);
     await waitFor(() => expect(screen.getByTestId('terminal-exited')).toHaveTextContent('Process exited with code 3'));
     await user.click(screen.getByRole('button', { name: 'Restart' }));
     expect(api.terminals.restart).toHaveBeenCalledWith('a1', 't1');
@@ -136,7 +136,7 @@ describe('TerminalTab', () => {
 
   it('not on this machine: says so and + is off', async () => {
     vi.mocked(api.terminals.create).mockRejectedValue(new ApiError(409, "This app's folder isn't on this machine.", undefined, { code: 'not-on-this-machine' }));
-    render(<TerminalTab app={app} />);
+    render(<TerminalTab app={app} place="top" />);
     await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent("This app's folder isn't on this machine"));
     expect(screen.getByRole('button', { name: 'New terminal' })).toBeDisabled();
     expect(screen.queryByTestId('terminal-view')).not.toBeInTheDocument();
@@ -145,7 +145,7 @@ describe('TerminalTab', () => {
   it('the limit says why', async () => {
     list = [term('t1')];
     const user = userEvent.setup();
-    render(<TerminalTab app={app} />);
+    render(<TerminalTab app={app} place="top" />);
     await waitFor(() => expect(view()).toBeInTheDocument());
     vi.mocked(api.terminals.create).mockRejectedValueOnce(new ApiError(409, 'An app can have at most 10 terminals. Close one first.', undefined, { code: 'terminal-limit' }));
     await user.click(screen.getByRole('button', { name: 'New terminal' }));
@@ -155,7 +155,7 @@ describe('TerminalTab', () => {
 
   it('refetches on terminals-changed for its app only', async () => {
     list = [term('t1')];
-    render(<TerminalTab app={app} />);
+    render(<TerminalTab app={app} place="top" />);
     await waitFor(() => expect(view()).toBeInTheDocument());
     const calls = vi.mocked(api.terminals.list).mock.calls.length;
     act(() => useOtherBenchStore.getState().applyAppEvent({ type: 'terminals-changed', appId: 'other' }));
@@ -167,7 +167,7 @@ describe('TerminalTab', () => {
 
   it('Ctrl+` focuses the terminal, Ctrl+Shift+` opens another', async () => {
     list = [term('t1')];
-    render(<TerminalTab app={app} />);
+    render(<TerminalTab app={app} place="top" />);
     await waitFor(() => expect(view()).toBeInTheDocument());
     const before = Number(view().dataset['focus']);
     act(() => useOtherBenchStore.getState().requestTerminal('focus'));
@@ -179,7 +179,7 @@ describe('TerminalTab', () => {
   it('a Ctrl+Shift+` pressed before the tab was showing still opens a new terminal when it shows', async () => {
     list = [term('t1')];
     useOtherBenchStore.getState().requestTerminal('new');
-    render(<TerminalTab app={app} />);
+    render(<TerminalTab app={app} place="top" />);
     await waitFor(() => expect(view()).toHaveTextContent('t2'));
     expect(api.terminals.create).toHaveBeenCalledTimes(1);
     expect(useOtherBenchStore.getState().terminalRequest).toBeNull();
@@ -187,7 +187,7 @@ describe('TerminalTab', () => {
 
   it('a waiting request on an app with no terminals starts just one', async () => {
     useOtherBenchStore.getState().requestTerminal('new');
-    render(<TerminalTab app={app} />);
+    render(<TerminalTab app={app} place="top" />);
     await waitFor(() => expect(view()).toHaveTextContent('t1'));
     await new Promise((r) => setTimeout(r, 20));
     expect(api.terminals.create).toHaveBeenCalledTimes(1);
@@ -195,9 +195,34 @@ describe('TerminalTab', () => {
 
   it("the exited bar sits below the screen, so it doesn't cover the last lines", async () => {
     list = [term('t1', { exitCode: 1 })];
-    render(<TerminalTab app={app} />);
+    render(<TerminalTab app={app} place="top" />);
     const bar = await screen.findByTestId('terminal-exited');
     expect(view().parentElement?.contains(bar)).toBe(false);
+  });
+
+  it('Move lists the three places, ticks this one, and moves it', async () => {
+    list = [term('t1')];
+    render(<TerminalTab app={app} place="bottom" />);
+    await waitFor(() => expect(view()).toHaveTextContent('t1'));
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: 'Move terminal' }));
+    const items = screen.getAllByRole('menuitemradio');
+    expect(items.map((i) => i.textContent?.replace('✓', ''))).toEqual(['Panel top', 'Panel bottom', 'Under the chat']);
+    expect(items[1]).toHaveAttribute('aria-checked', 'true');
+    await user.click(screen.getByRole('menuitemradio', { name: 'Under the chat' }));
+    expect(useOtherBenchStore.getState().codePanelLayout).toMatchObject({ terminal: 'chat', dockOpen: true });
+  });
+
+  it('has a hide ✕ only when given onHide', async () => {
+    list = [term('t1')];
+    const onHide = vi.fn();
+    const { unmount } = render(<TerminalTab app={app} place="top" />);
+    await waitFor(() => expect(view()).toHaveTextContent('t1'));
+    expect(screen.queryByRole('button', { name: 'Hide terminal' })).toBeNull();
+    unmount();
+    render(<TerminalTab app={app} place="chat" onHide={onHide} />);
+    await userEvent.setup().click(await screen.findByRole('button', { name: 'Hide terminal' }));
+    expect(onHide).toHaveBeenCalledTimes(1);
   });
 });
 
