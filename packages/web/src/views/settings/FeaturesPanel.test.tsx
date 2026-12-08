@@ -13,7 +13,7 @@ import { FeaturesPanel } from './FeaturesPanel.js';
 
 const mockedGet = vi.mocked(api.settings.get);
 const mockedPatch = vi.mocked(api.settings.patch);
-const settings = (githubEnabled: boolean, nextcloudEnabled: boolean) => ({ memoryProfileId: null, githubEnabled, nextcloudEnabled, peerComputerControl: true, peerScheduleControl: false, peerChatSends: false, handoverEnabled: true, handoverThresholdTokens: 300_000, deckStartCommand: '', issueStartCommand: '', chatAgenda: false });
+const settings = (githubEnabled: boolean, nextcloudEnabled: boolean) => ({ memoryProfileId: null, githubEnabled, nextcloudEnabled, peerComputerControl: true, peerScheduleControl: false, peerChatSends: false, handoverEnabled: true, handoverThresholdTokens: 300_000, deckStartCommand: '', issueStartCommand: '', chatAgenda: false, gitTab: false });
 
 beforeEach(() => {
   window.localStorage.clear();

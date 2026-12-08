@@ -3,6 +3,7 @@ import { isAbsolute, resolve } from 'node:path';
 import { Hono } from 'hono';
 import { HTTPException } from 'hono/http-exception';
 import { APP_NAME_MAX, githubRepoFromRemotes, isGithubRepo } from '@otherbench/core/domain/apps.js';
+import { usableRemotes } from '@otherbench/core/domain/app-remotes.js';
 import { containPath, PathEscapeError } from '@otherbench/core/domain/paths.js';
 import { sameWorkspace } from '@otherbench/core/domain/workspace.js';
 import type { App, Store } from '@otherbench/core/ports/store.js';
@@ -12,7 +13,8 @@ import { git, GitError } from '../code/git.js';
 import { ghRunner, githubService, type GithubService } from '../code/github.js';
 import { folderFromQuery } from '../code/folder-query.js';
 import { CodeRouteError, codeCall } from '../code/route-errors.js';
-import { githubOnOrThrow } from '../features.js';
+import { remoteOpts, recordRemotesIfNone } from '../code/app-repo.js';
+import { gitTabOnOrThrow, githubOnOrThrow } from '../features.js';
 import { ambiguousOnWindows, viewFailure } from '../view/roots.js';
 import { optionalNullableString, readJsonBody } from '../validation.js';
 import { appView, appViews, parseWorkspaceBody, workspaceResolver } from '../workspace-view.js';
@@ -53,6 +55,7 @@ interface AppBody {
   sortOrder?: unknown;
   folderId?: unknown;
   open?: unknown;
+  cloneRemote?: unknown;
 }
 
 /** Trimmed, 1 to APP_NAME_MAX characters, as a project's name. */
@@ -167,6 +170,23 @@ function requireAppFolder(container: Container, body: AppBody, creating: boolean
 
 function sameFolder(a: Workspace | null, b: Workspace | null): boolean {
   return a === null || b === null ? a === b : sameWorkspace(a, b);
+}
+
+/**
+ * Spec 2026-10-20 "Calls I made": an app chat's folder is the app's folder, so a new folder moves every chat in the
+ * app, through the chat repo so the change syncs (and the evented repo announces each chat-updated). A Claude Code
+ * chat whose folder changed starts a fresh session on its next turn (engine-claude-code session.ts compares cwd).
+ * A job chat keeps its job folder: it is held to it, and moved it would fail every turn (docs/features/jobs.md).
+ */
+export function moveAppChats(container: Container, before: App, after: App): void {
+  if (sameFolder(before.workspace, after.workspace)) return;
+  for (const chat of container.store.chats.list()) {
+    if (chat.appId !== after.id || sameFolder(chat.workspace, after.workspace)) continue;
+    if (container.store.jobChats.folderFor(chat.id) !== null) continue;
+    // Nor does any locked chat (its lock synced here even when its row didn't): the chat store would refuse it.
+    if ((chat.locked ?? null) !== null) continue;
+    container.store.chats.update(chat.id, { workspace: after.workspace });
+  }
 }
 
 export function getAppOrThrow(container: Container, id: string): App {
@@ -307,8 +327,10 @@ export function appsRoutes(container: Container): Hono {
     // New apps go to the bottom of the sidebar unless the request places them.
     const sortOrder = optionalSortOrder(body.sortOrder) ?? container.store.apps.list().reduce((max, a) => Math.max(max, a.sortOrder), -1) + 1;
     const created = container.store.apps.create({ id: randomUUID(), name, workspace, githubRepo, linkedProjectId, defaultProfileId, folderId, sortOrder, ...nextcloud });
-    if (created.githubRepo !== null || created.deckBoardId !== null) refreshOverview(container);
-    return c.json(appView(container, created), 201);
+    // With the Git tab on, the folder's remotes are recorded at once, so the app's repo follows it to other machines.
+    const recorded = await recordRemotesIfNone(container, created);
+    if (recorded.githubRepo !== null || recorded.deckBoardId !== null) refreshOverview(container);
+    return c.json(appView(container, recorded), 201);
   });
 
   app.get('/:id', (c) => c.json(appView(container, getAppOrThrow(container, c.req.param('id')))));
@@ -336,27 +358,25 @@ export function appsRoutes(container: Container): Hono {
     if (sortOrder !== undefined) patch.sortOrder = sortOrder;
     const open = optionalOpen(body.open);
     if (open !== undefined) patch.open = open;
+    // Which stored remote a clone starts from (spec 2026-12-08-git-tab-design); null goes back to origin, else the first.
+    const cloneRemote = optionalNullableString(body.cloneRemote, 'cloneRemote');
+    if (cloneRemote !== undefined) {
+      if (cloneRemote !== null && !usableRemotes(current, remoteOpts(container)).some((r) => r.name === cloneRemote)) {
+        throw new HTTPException(400, { message: `"cloneRemote": this app has no remote named "${cloneRemote}".` });
+      }
+      patch.cloneRemote = cloneRemote;
+    }
     patch.updatedAt = Date.now();
 
     const repoChanged = patch.githubRepo !== undefined && patch.githubRepo !== current.githubRepo;
     const boardChanged = patch.deckBoardId !== undefined && patch.deckBoardId !== current.deckBoardId;
     // Ticks say how far the old repo's issues were dealt with; issue numbers mean nothing in another repo.
     if (repoChanged) container.store.issueTicks.deleteForApp(id);
-    const updated = container.store.apps.update(id, patch);
+    let updated = container.store.apps.update(id, patch);
     if (repoChanged || boardChanged) refreshOverview(container);
-    // Spec "Calls I made": an app chat's folder is the app's folder, so a new folder moves every chat in the app,
-    // through the chat repo so the change syncs (and the evented repo announces each chat-updated). A Claude Code
-    // chat whose folder changed starts a fresh session on its next turn (engine-claude-code session.ts compares cwd).
-    // A job chat keeps its job folder: it is held to it, and moved it would fail every turn (docs/features/jobs.md).
-    if (workspace !== undefined && !sameFolder(current.workspace, updated.workspace)) {
-      for (const chat of container.store.chats.list()) {
-        if (chat.appId !== id || sameFolder(chat.workspace, updated.workspace)) continue;
-        if (container.store.jobChats.folderFor(chat.id) !== null) continue;
-        // Nor does any locked chat (its lock synced here even when its row didn't): the chat store would refuse it.
-        if ((chat.locked ?? null) !== null) continue;
-        container.store.chats.update(chat.id, { workspace: updated.workspace });
-      }
-    }
+    if (workspace !== undefined) moveAppChats(container, current, updated);
+    // A new folder or repo on an app with no remotes stored: read them from the folder (only while the Git tab is on).
+    if (workspace !== undefined || repoChanged) updated = await recordRemotesIfNone(container, updated);
     return c.json(appView(container, updated));
   });
 
@@ -416,9 +436,16 @@ export function appsRoutes(container: Container): Hono {
 
   app.post('/:id/git/push', async (c) => {
     const root = rootOf(c.req.param('id'));
-    const body = await bodyOf<{ setUpstream?: unknown }>(c);
+    const body = await bodyOf<{ setUpstream?: unknown; remote?: unknown }>(c);
     if (body.setUpstream !== undefined && typeof body.setUpstream !== 'boolean') throw new HTTPException(400, { message: '"setUpstream" must be a boolean.' });
     const setUpstream = body.setUpstream === true;
+    // The Git tab's "push to": the current branch to one named remote of the folder's own.
+    if (body.remote !== undefined) {
+      gitTabOnOrThrow(container.store);
+      if (typeof body.remote !== 'string' || body.remote.includes('\0')) throw new CodeRouteError(400, 'bad-remote', '"remote" must be the name of a remote this folder has.');
+      const remote = body.remote;
+      return c.json(await codeCall(() => git.push(root, { remote })));
+    }
     return c.json(await codeCall(() => git.push(root, { setUpstream })));
   });
 

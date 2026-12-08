@@ -26,6 +26,7 @@ interface SettingsBody {
   handoverEnabled?: unknown;
   handoverThresholdTokens?: unknown;
   chatAgenda?: unknown;
+  gitTab?: unknown;
   deckStartCommand?: unknown;
   issueStartCommand?: unknown;
 }
@@ -89,6 +90,10 @@ export function settingsRoutes(container: Container, desktopOrigins: readonly st
       if (typeof body.chatAgenda !== 'boolean') throw new HTTPException(400, { message: '"chatAgenda" must be true or false.' });
       patch.chatAgenda = body.chatAgenda;
     }
+    if (body.gitTab !== undefined) {
+      if (typeof body.gitTab !== 'boolean') throw new HTTPException(400, { message: '"gitTab" must be true or false.' });
+      patch.gitTab = body.gitTab;
+    }
     if (body.handoverThresholdTokens !== undefined) {
       const n = body.handoverThresholdTokens;
       if (typeof n !== 'number' || !Number.isInteger(n) || n < HANDOVER_THRESHOLD_MIN || n > HANDOVER_THRESHOLD_MAX) {
@@ -150,7 +155,7 @@ export function settingsRoutes(container: Container, desktopOrigins: readonly st
     const before = container.store.settings.get();
     const after = container.store.settings.update(patch);
     const handoverChanged =
-      before.handoverEnabled !== after.handoverEnabled || before.handoverThresholdTokens !== after.handoverThresholdTokens || before.chatAgenda !== after.chatAgenda;
+      before.handoverEnabled !== after.handoverEnabled || before.handoverThresholdTokens !== after.handoverThresholdTokens || before.chatAgenda !== after.chatAgenda || before.gitTab !== after.gitTab;
     const startCommandsChanged = START_COMMANDS.some((key) => before[key] !== after[key]);
     const peerControlChanged =
       before.peerComputerControl !== after.peerComputerControl || before.peerScheduleControl !== after.peerScheduleControl || before.peerChatSends !== after.peerChatSends;

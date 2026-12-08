@@ -17,11 +17,13 @@ export interface Features {
   issueStartCommand: string;
   /** The chat agenda (Settings, Features): the Code panel's Agenda tab and the Inspector's Agenda section. Off by default. */
   chatAgenda: boolean;
+  /** App repos and the Git tab (Settings, Features): the Code panel's Git tab in place of Issues, and the clone and repo offers. Off by default. */
+  gitTab: boolean;
 }
 
 /** The last answer, so a window opens with the right tabs rather than flashing the ones that are off. */
 const STORAGE_KEY = 'otherbench.features';
-const ALL_ON: Features = { github: true, nextcloud: true, handoverEnabled: true, handoverThresholdTokens: DEFAULT_HANDOVER_THRESHOLD, deckStartCommand: '', issueStartCommand: '', chatAgenda: false };
+const ALL_ON: Features = { github: true, nextcloud: true, handoverEnabled: true, handoverThresholdTokens: DEFAULT_HANDOVER_THRESHOLD, deckStartCommand: '', issueStartCommand: '', chatAgenda: false, gitTab: false };
 
 function loadFeatures(): Features {
   try {
@@ -34,6 +36,7 @@ function loadFeatures(): Features {
       deckStartCommand: typeof raw?.deckStartCommand === 'string' ? raw.deckStartCommand : '',
       issueStartCommand: typeof raw?.issueStartCommand === 'string' ? raw.issueStartCommand : '',
       chatAgenda: raw?.chatAgenda === true,
+      gitTab: raw?.gitTab === true,
     };
   } catch {
     return ALL_ON;
@@ -43,7 +46,7 @@ function loadFeatures(): Features {
 export const useFeatures = create<Features>(() => loadFeatures());
 
 /** Takes the switches from settings the server sent. */
-export function applyFeatures(settings: Pick<AppSettings, 'githubEnabled' | 'nextcloudEnabled'> & Partial<Pick<AppSettings, 'handoverEnabled' | 'handoverThresholdTokens' | 'deckStartCommand' | 'issueStartCommand' | 'chatAgenda'>>): void {
+export function applyFeatures(settings: Pick<AppSettings, 'githubEnabled' | 'nextcloudEnabled'> & Partial<Pick<AppSettings, 'handoverEnabled' | 'handoverThresholdTokens' | 'deckStartCommand' | 'issueStartCommand' | 'chatAgenda' | 'gitTab'>>): void {
   const features: Features = {
     github: settings.githubEnabled !== false,
     nextcloud: settings.nextcloudEnabled !== false,
@@ -52,6 +55,7 @@ export function applyFeatures(settings: Pick<AppSettings, 'githubEnabled' | 'nex
     deckStartCommand: typeof settings.deckStartCommand === 'string' ? settings.deckStartCommand : '',
     issueStartCommand: typeof settings.issueStartCommand === 'string' ? settings.issueStartCommand : '',
     chatAgenda: settings.chatAgenda === true,
+    gitTab: settings.gitTab === true,
   };
   useFeatures.setState(features);
   try {

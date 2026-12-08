@@ -5,7 +5,7 @@ import { useFeatures } from '../../state/features.js';
 import { api } from '../../state/api.js';
 import { FreshChatSection } from './FreshChatSection.js';
 
-const settings = { memoryProfileId: null, githubEnabled: true, nextcloudEnabled: true, peerComputerControl: false, peerScheduleControl: false, peerChatSends: false, handoverEnabled: true, handoverThresholdTokens: 300_000, deckStartCommand: '', issueStartCommand: '', chatAgenda: false };
+const settings = { memoryProfileId: null, githubEnabled: true, nextcloudEnabled: true, peerComputerControl: false, peerScheduleControl: false, peerChatSends: false, handoverEnabled: true, handoverThresholdTokens: 300_000, deckStartCommand: '', issueStartCommand: '', chatAgenda: false, gitTab: false };
 
 describe('FreshChatSection', () => {
   beforeEach(() => {

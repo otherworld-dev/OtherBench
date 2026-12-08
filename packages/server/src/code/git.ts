@@ -1,12 +1,13 @@
 import { randomUUID } from 'node:crypto';
-import { realpathSync, rmSync } from 'node:fs';
+import { mkdirSync, readdirSync, realpathSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, relative, resolve, sep } from 'node:path';
+import { dirname, join, relative, resolve, sep } from 'node:path';
 import { withoutServerSecrets } from '@otherbench/core/domain/child-env.js';
 import { containPath } from '@otherbench/core/domain/paths.js';
-import type { GitErrorCode, GitStatus } from '@otherbench/core/types/code.js';
+import { isRemoteName, isRemoteUrl, sameRemoteUrl } from '@otherbench/core/domain/app-remotes.js';
+import type { AppRemote, GitCommit, GitErrorCode, GitLocalStats, GitRemotesView, GitRemoteState, GitStatus } from '@otherbench/core/types/code.js';
 import { ExecutableNotFoundError, resolveExecutable } from '@otherbench/tools/mcp/spawn.js';
-import { parseBranches, parseRemotes, parseStatusV2, redactUrls } from './git-parse.js';
+import { LOG_FORMAT, parseBranches, parseLog, parseRemotes, parseRemotesRaw, parseStatusV2, redactUrls, sumNumstat, weeklyCounts } from './git-parse.js';
 import { ExecutableMissingError, runProcess, STDOUT_CAP_BYTES, type RunResult } from './process.js';
 
 /**
@@ -127,7 +128,7 @@ function gitMissing(): GitError {
 async function run(
   root: string,
   args: string[],
-  opts: { timeoutMs?: number; okCodes?: number[]; indexFile?: string } = {}
+  opts: { timeoutMs?: number; okCodes?: number[]; indexFile?: string; env?: Record<string, string> } = {}
 ): Promise<RunResult> {
   const exe = gitExecutable();
   let result: RunResult;
@@ -135,7 +136,7 @@ async function run(
     result = await runProcess(exe, [...GIT_PREFIX, ...args], {
       cwd: root,
       // indexFile is only ever a scratch index this module made (partialCommit), never anything from outside.
-      env: opts.indexFile === undefined ? gitEnv() : { ...gitEnv(), GIT_INDEX_FILE: opts.indexFile },
+      env: { ...gitEnv(), ...(opts.indexFile === undefined ? {} : { GIT_INDEX_FILE: opts.indexFile }), ...(opts.env ?? {}) },
       ...(opts.timeoutMs !== undefined ? { timeoutMs: opts.timeoutMs } : {}),
     });
   } catch (err) {
@@ -344,9 +345,20 @@ export const git = {
     return { output: redactUrls((r.stdout + r.stderr).trim()) };
   },
 
-  async push(root: string, opts: { setUpstream?: boolean } = {}): Promise<{ output: string }> {
+  /**
+   * With `remote` (the Git tab's "push to"): the current branch to that remote, which must be one of the folder's
+   * own. It becomes the branch's upstream only when the branch has none; an existing upstream is never changed.
+   */
+  async push(root: string, opts: { setUpstream?: boolean; remote?: string } = {}): Promise<{ output: string }> {
     await requireTopLevel(root);
-    const args = opts.setUpstream ? ['push', '-u', 'origin', 'HEAD'] : ['push'];
+    let args = opts.setUpstream ? ['push', '-u', 'origin', 'HEAD'] : ['push'];
+    if (opts.remote !== undefined) {
+      const remote = opts.remote;
+      const known = parseRemotes((await run(root, ['remote', '-v'])).stdout);
+      if (!isRemoteName(remote) || !known.some((r) => r.name === remote)) throw new GitError('bad-remote', `This folder has no remote named "${remote}".`);
+      const status = parseStatusV2((await run(root, ['status', '--porcelain=v2', '--branch', '--untracked-files=no', '-z'])).stdout);
+      args = status.upstream === null ? ['push', '-u', remote, 'HEAD'] : ['push', remote, 'HEAD'];
+    }
     const r = await run(root, args, { timeoutMs: NETWORK_TIMEOUT_MS });
     return { output: redactUrls((r.stdout + r.stderr).trim()) };
   },
@@ -374,4 +386,219 @@ export const git = {
     const r = await run(root, ['remote', '-v']);
     return parseRemotes(r.stdout);
   },
+
+  // --- App repos and the Git tab (spec 2026-12-08-git-tab-design) ----------------------------------------------
+
+  /**
+   * The folder's remotes with each URL as its config has it, for recording them on the app (`storableRemotes` takes
+   * any credential out). Never for anything shown: `remotes` is the redacted list.
+   */
+  async remotesRaw(root: string): Promise<AppRemote[]> {
+    await requireTopLevel(root);
+    return parseRemotesRaw((await run(root, ['remote', '-v'])).stdout);
+  },
+
+  /** What is at `path`, as far as setting a repo up there goes. Something that isn't a folder counts as `not-repo`. */
+  async folderState(path: string): Promise<FolderKind> {
+    let entries: string[];
+    try {
+      if (!statSync(path).isDirectory()) return 'not-repo';
+      entries = readdirSync(path);
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException).code;
+      if (code === 'ENOENT' || code === 'ENOTDIR') return 'missing';
+      throw new GitError('git-failed', `OtherBench can't read ${path}.`);
+    }
+    if (entries.length === 0) return 'empty';
+    try {
+      await requireTopLevel(path);
+      return 'repo';
+    } catch (err) {
+      if (err instanceof GitError && err.code === 'not-a-repo') return 'not-repo';
+      throw err;
+    }
+  },
+
+  /**
+   * Clones `from` into `target` and adds `others` as further remotes. `target` must not exist or must be empty, and
+   * is the caller's to contain. Only https and ssh are allowed as transports (`ext::` would run a program), there
+   * are no submodules, and prompts are off as everywhere, so a machine that isn't signed in fails with git's own
+   * message instead of waiting. A clone that fails removes the folder it made, and only if it made it.
+   */
+  async clone(target: string, from: AppRemote, others: readonly AppRemote[], opts: { allowLocal?: boolean } = {}): Promise<{ output: string }> {
+    for (const r of [from, ...others]) checkRemote(r, opts);
+    const parent = dirname(target);
+    const state = await this.folderState(target);
+    if (state !== 'missing' && state !== 'empty') throw new GitError('git-failed', `${target} already has files in it, so nothing was cloned there.`);
+    try {
+      mkdirSync(parent, { recursive: true });
+    } catch {
+      throw new GitError('bad-path', `OtherBench couldn't make the folder ${parent}.`);
+    }
+    let r: RunResult;
+    try {
+      r = await run(parent, ['-c', 'protocol.ext.allow=never', 'clone', '--origin', from.name, '--no-recurse-submodules', '--', from.url, target], {
+        timeoutMs: CLONE_TIMEOUT_MS,
+        env: { GIT_ALLOW_PROTOCOL: opts.allowLocal === true ? 'https:ssh:file' : 'https:ssh' },
+      });
+    } catch (err) {
+      if (state === 'missing') rmSync(target, { recursive: true, force: true, maxRetries: 3 });
+      throw err;
+    }
+    for (const o of others) await run(target, ['remote', 'add', '--', o.name, o.url]);
+    return { output: redactUrls((r.stdout + r.stderr).trim()) };
+  },
+
+  /** Makes the folder a repo and adds `remotes`. Nothing is committed or pushed. */
+  async init(root: string, remotes: readonly AppRemote[], opts: { allowLocal?: boolean } = {}): Promise<void> {
+    for (const r of remotes) checkRemote(r, opts);
+    if ((await this.folderState(root)) === 'repo') throw new GitError('git-failed', 'This folder is already a git repository.');
+    await run(root, ['init']);
+    for (const r of remotes) await run(root, ['remote', 'add', '--', r.name, r.url]);
+  },
+
+  /** Adds each of `remotes` the folder lacks and sets the URL of each that differs. Never removes one. */
+  async applyRemotes(root: string, remotes: readonly AppRemote[], opts: { allowLocal?: boolean } = {}): Promise<{ added: string[]; changed: string[] }> {
+    for (const r of remotes) checkRemote(r, opts);
+    const here = await this.remotesRaw(root);
+    const added: string[] = [];
+    const changed: string[] = [];
+    for (const r of remotes) {
+      const existing = here.find((h) => h.name === r.name);
+      if (!existing) {
+        await run(root, ['remote', 'add', '--', r.name, r.url]);
+        added.push(r.name);
+      } else if (!sameRemoteUrl(existing.url, r.url)) {
+        await run(root, ['remote', 'set-url', '--', r.name, r.url]);
+        changed.push(r.name);
+      }
+    }
+    return { added, changed };
+  },
+
+  /** Every remote. Nothing is merged; this only brings the remote-tracking refs up to date. */
+  async fetch(root: string): Promise<{ output: string }> {
+    await requireTopLevel(root);
+    const r = await run(root, ['fetch', '--all'], { timeoutMs: NETWORK_TIMEOUT_MS });
+    return { output: redactUrls((r.stdout + r.stderr).trim()) };
+  },
+
+  /**
+   * Where the current branch stands against each remote, from the local remote-tracking refs alone: nothing here
+   * talks to a remote, so it is as fresh as the last fetch, whose time comes with it.
+   */
+  async remotesView(root: string): Promise<GitRemotesView> {
+    await requireTopLevel(root);
+    const status = parseStatusV2((await run(root, ['status', '--porcelain=v2', '--branch', '--untracked-files=no', '-z'])).stdout);
+    const list = parseRemotes((await run(root, ['remote', '-v'])).stdout);
+    const head = await hasHead(root);
+    const remotes: GitRemoteState[] = [];
+    for (const r of list) {
+      const state: GitRemoteState = { name: r.name, url: r.url, tracked: false, ahead: 0, behind: 0 };
+      // A name git itself listed, but still only ever inside one argv value that can't be read as an option.
+      const ref = status.branch === null ? null : `refs/remotes/${r.name}/${status.branch}`;
+      if (head && ref !== null && (await run(root, ['rev-parse', '--verify', '-q', `${ref}^{commit}`], { okCodes: [1, 128] })).code === 0) {
+        const m = /^(\d+)\s+(\d+)/.exec((await run(root, ['rev-list', '--left-right', '--count', `HEAD...${ref}`])).stdout);
+        state.tracked = true;
+        state.ahead = m ? Number(m[1]) : 0;
+        state.behind = m ? Number(m[2]) : 0;
+      } else if (head) {
+        state.ahead = Number((await run(root, ['rev-list', '--count', 'HEAD', '--not', `--remotes=${r.name}`])).stdout.trim()) || 0;
+      }
+      remotes.push(state);
+    }
+    return { branch: status.branch, upstream: status.upstream, remotes, lastFetchedAt: await lastFetchedAt(root) };
+  },
+
+  /** The current branch's log, newest first: `limit` commits (at most LOG_PAGE_MAX) after skipping `skip`. */
+  async log(root: string, opts: { skip?: number; limit?: number } = {}): Promise<{ commits: GitCommit[]; more: boolean }> {
+    await requireTopLevel(root);
+    if (!(await hasHead(root))) return { commits: [], more: false };
+    const skip = Math.max(0, Math.floor(opts.skip ?? 0));
+    const limit = Math.min(LOG_PAGE_MAX, Math.max(1, Math.floor(opts.limit ?? 50)));
+    // Commits on no remote: only the newest matter for a mark beside a row.
+    const unpushed = new Set((await run(root, ['rev-list', `--max-count=${UNPUSHED_MAX}`, 'HEAD', '--not', '--remotes'])).stdout.split('\n').filter((l) => l !== ''));
+    // One more than asked for, to know whether there are more.
+    const r = await run(root, ['log', `--skip=${skip}`, `--max-count=${limit + 1}`, `--format=${LOG_FORMAT}`, 'HEAD']);
+    const commits = parseLog(r.stdout, unpushed);
+    return { commits: commits.slice(0, limit), more: commits.length > limit };
+  },
+
+  /** One commit and its diff (against its first parent for a merge), bounded like every diff here. */
+  async show(root: string, sha: string): Promise<{ commit: GitCommit; diff: string }> {
+    if (!/^[0-9a-f]{7,40}$/.test(sha)) throw new GitError('bad-commit', `"${sha}" is not a commit hash.`);
+    await requireTopLevel(root);
+    const meta = await run(root, ['log', '-1', `--format=${LOG_FORMAT}`, `${sha}^{commit}`], { okCodes: [128] });
+    const commit = meta.code === 0 ? parseLog(meta.stdout, new Set())[0] : undefined;
+    if (!commit) throw new GitError('bad-commit', `There is no commit ${sha} in this repository.`);
+    const r = await run(root, ['show', '--format=', '--diff-merges=first-parent', ...DIFF_FLAGS.slice(1), commit.sha, '--']);
+    const diff = r.truncated ? `${r.stdout}${r.stdout.endsWith('\n') ? '' : '\n'}${DIFF_TRUNCATED_MARKER}\n` : r.stdout;
+    return { commit, diff };
+  },
+
+  /** Stats from the local repo alone. A repo with no commits answers zeros. */
+  async stats(root: string, nowMs: number = Date.now()): Promise<GitLocalStats> {
+    await requireTopLevel(root);
+    const empty: GitLocalStats = { commits30d: 0, weekly: new Array<number>(STATS_WEEKS).fill(0), lastCommitAt: null, branches: 0, unmerged: null, defaultBranch: null, latestTag: null, lines30d: { added: 0, removed: 0 } };
+    if (!(await hasHead(root))) return empty;
+    const lines = async (args: string[], okCodes: number[] = []): Promise<string[]> => (await run(root, args, { okCodes })).stdout.split('\n').filter((l) => l !== '');
+    const commits30d = Number((await lines(['rev-list', '--count', '--since=30.days', 'HEAD']))[0]) || 0;
+    const weekly = weeklyCounts((await run(root, ['log', `--since=${STATS_WEEKS * 7}.days`, '--format=%ct', 'HEAD'])).stdout, Math.floor(nowMs / 1000), STATS_WEEKS);
+    const last = Number((await lines(['log', '-1', '--format=%ct', 'HEAD']))[0]);
+    const heads = await lines(['for-each-ref', '--format=%(refname:short)', 'refs/heads']);
+
+    // The default branch: what the clone remote's HEAD points at, else a local main or master.
+    const originHead = (await lines(['symbolic-ref', '-q', 'refs/remotes/origin/HEAD'], [1, 128]))[0] ?? null;
+    const defaultRef = originHead ?? (heads.includes('main') ? 'refs/heads/main' : heads.includes('master') ? 'refs/heads/master' : null);
+    const unmerged = defaultRef === null ? null : (await lines(['for-each-ref', `--no-merged=${defaultRef}`, '--format=%(refname:short)', 'refs/heads'])).length;
+
+    const tag = (await lines(['describe', '--tags', '--abbrev=0', 'HEAD'], [128]))[0] ?? null;
+    const latestTag = tag === null ? null : { name: tag, commitsSince: Number((await lines(['rev-list', '--count', `refs/tags/${tag}..HEAD`], [128]))[0]) || 0 };
+
+    const numstat = await run(root, ['log', '--since=30.days', '--numstat', '--format=', 'HEAD']);
+    return {
+      commits30d,
+      weekly,
+      lastCommitAt: Number.isFinite(last) ? last : null,
+      branches: heads.length,
+      unmerged,
+      defaultBranch: defaultRef === null ? null : defaultRef.replace(/^refs\/(heads|remotes)\//, ''),
+      latestTag,
+      lines30d: numstat.truncated ? null : sumNumstat(numstat.stdout),
+    };
+  },
+
+  /** Commits on HEAD since the tag `tag` (a release's, from GitHub); null when this folder doesn't have that tag. */
+  async commitsSinceTag(root: string, tag: string): Promise<number | null> {
+    if (tag === '' || /[\0\s]/.test(tag)) return null;
+    await requireTopLevel(root);
+    // Always inside `refs/tags/...`, so whatever GitHub called the tag can't be read as an option.
+    const r = await run(root, ['rev-list', '--count', `refs/tags/${tag}..HEAD`], { okCodes: [128, 129] });
+    const n = Number(r.stdout.trim());
+    return r.code === 0 && Number.isFinite(n) ? n : null;
+  },
 };
+
+export type FolderKind = 'missing' | 'empty' | 'repo' | 'not-repo';
+
+/** A clone talks to a network and brings a whole history. */
+const CLONE_TIMEOUT_MS = 600_000;
+const LOG_PAGE_MAX = 100;
+const UNPUSHED_MAX = 1000;
+const STATS_WEEKS = 12;
+
+/** A remote about to become argv values: checked here whatever the caller already did (a synced row is not trusted). */
+function checkRemote(r: AppRemote, opts: { allowLocal?: boolean }): void {
+  if (!isRemoteName(r.name)) throw new GitError('bad-remote', `"${r.name}" is not a remote name OtherBench will use.`);
+  if (!isRemoteUrl(r.url, opts)) throw new GitError('bad-remote', `The URL of "${r.name}" is not one OtherBench will use: only https://, ssh:// and user@host:path, with no password in it.`);
+}
+
+/** When the folder last fetched: FETCH_HEAD's time, which every fetch and pull rewrites. */
+async function lastFetchedAt(root: string): Promise<number | null> {
+  try {
+    const rel = (await run(root, ['rev-parse', '--git-path', 'FETCH_HEAD'])).stdout.trim();
+    return rel === '' ? null : Math.floor(statSync(resolve(root, rel)).mtimeMs);
+  } catch {
+    return null;
+  }
+}

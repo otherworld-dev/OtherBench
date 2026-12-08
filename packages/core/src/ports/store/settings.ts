@@ -42,6 +42,12 @@ export interface AppSettings {
    */
   chatAgenda: boolean;
   /**
+   * App repos and the Git tab (spec 2026-12-08-git-tab-design), off by default: on, an app records its repo's remotes,
+   * a machine without its folder offers to clone it, and the Code panel's Git tab replaces Issues. Off, the repo
+   * routes answer 409 `git-tab-off` and stored remotes are ignored.
+   */
+  gitTab: boolean;
+  /**
    * What a Deck card's "Start a chat on this" sends at once, e.g. `/start {card}` (`{card}` becomes `d123`; without it
    * the ref goes on the end). Empty, the default, leaves the card in the new chat's box unsent (`fillStartCommand`).
    */

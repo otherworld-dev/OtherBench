@@ -16,6 +16,7 @@ export const DEFAULT_APP_SETTINGS: Readonly<AppSettings> = {
   handoverEnabled: true,
   handoverThresholdTokens: 300_000,
   chatAgenda: false,
+  gitTab: false,
   deckStartCommand: '',
   issueStartCommand: '',
 };

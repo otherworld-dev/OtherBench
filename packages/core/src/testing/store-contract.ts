@@ -404,6 +404,18 @@ export function runStoreContract(
         expect(store.apps.create(makeAppInput({ id: 'a2', name: 'Beta' }))).toMatchObject({ deckBoardId: null, wikiCollective: null, wikiPagePath: null, bookmarkTag: null });
       });
 
+      it("keeps an app's remotes and the one to clone from, and reads a new app's as none", () => {
+        const remotes = [
+          { name: 'origin', url: 'https://git.example.com/me/alpha.git' },
+          { name: 'github', url: 'git@github.com:me/alpha.git' },
+        ];
+        const created = store.apps.create(makeAppInput({ id: 'a1', name: 'Alpha', remotes, cloneRemote: 'origin' }));
+        expect(created).toMatchObject({ remotes, cloneRemote: 'origin' });
+        expect(store.apps.get('a1')).toMatchObject({ remotes, cloneRemote: 'origin' });
+        expect(store.apps.update('a1', { remotes: [remotes[1]!], cloneRemote: null })).toMatchObject({ remotes: [remotes[1]], cloneRemote: null });
+        expect(store.apps.create(makeAppInput({ id: 'a2', name: 'Beta' }))).toMatchObject({ remotes: [], cloneRemote: null });
+      });
+
       it('update persists a patch (a bare workspaceRoot is a folder on this machine) and delete is idempotent', () => {
         store.apps.create(makeAppInput({ id: 'a1', githubRepo: 'o/n', linkedProjectId: 'not-here' }));
         const updated = store.apps.update('a1', { name: 'Renamed', workspaceRoot: '/ws', githubRepo: null, sortOrder: 3 });

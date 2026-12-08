@@ -109,6 +109,7 @@ import { toStoredWorkspace } from '../domain/workspace.js';
 import { auditGrantedBy, isDeferrableInAutoMode, PermissionBroker, UNATTENDED_REASON } from '../domain/permissions.js';
 import type { MediaWorkflow } from '../domain/media-workflows.js';
 import { compareApps, compareAppFolders } from '../domain/apps.js';
+import { parseAppRemotes } from '../domain/app-remotes.js';
 import { compareProjects } from '../domain/projects.js';
 import { MEMORY_VERSIONS_KEPT } from '../domain/memory.js';
 import { APP_NOTES_VERSIONS_KEPT } from '../domain/app-notes.js';
@@ -1127,6 +1128,8 @@ class InMemoryAppRepo implements AppRepo {
       ...fields,
       workspace: fields.workspace ?? null,
       githubRepo: a.githubRepo ?? null,
+      remotes: parseAppRemotes(a.remotes ?? []),
+      cloneRemote: a.cloneRemote ?? null,
       linkedProjectId: a.linkedProjectId ?? null,
       defaultProfileId: a.defaultProfileId ?? null,
       deckBoardId: a.deckBoardId ?? null,

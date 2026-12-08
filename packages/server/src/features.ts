@@ -12,6 +12,11 @@ export function githubOnOrThrow(store: Store): void {
   if (!store.settings.get().githubEnabled) throw new CodeRouteError(409, 'github-off', 'GitHub is turned off on this machine. Turn it on in Settings → Features.');
 }
 
+/** App repos and the Git tab (spec 2026-12-08-git-tab-design): off until it is turned on in Settings, Features. */
+export function gitTabOnOrThrow(store: Store): void {
+  if (!store.settings.get().gitTab) throw new CodeRouteError(409, 'git-tab-off', 'The Git tab is turned off on this machine. Turn it on in Settings → Features.');
+}
+
 export function nextcloudOnOrThrow(store: Store): void {
   if (!store.settings.get().nextcloudEnabled) throw new CodeRouteError(409, 'nextcloud-off', 'Nextcloud is turned off on this machine. Turn it on in Settings → Features.');
 }
