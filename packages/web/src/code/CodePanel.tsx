@@ -7,6 +7,8 @@ import { Inspector } from '../panes/Inspector.js';
 import { useFeatures } from '../state/features.js';
 import { isNextcloudPart, NEXTCLOUD_PARTS, useOtherBenchStore, type CodePanelTab, type NextcloudPart } from '../state/store.js';
 import { FilesTab } from './FilesTab.js';
+import { GitTab } from './GitTab.js';
+import { useGitTab } from './git/gitTabState.js';
 import { IssuesTab } from './IssuesTab.js';
 import { NextcloudTab } from './NextcloudTab.js';
 import { NotesTab } from './NotesTab.js';
@@ -34,6 +36,8 @@ const WITH_TERMINAL: { id: StripTab; label: string }[] = [...BASE_TABS.slice(0, 
 const GITHUB_TABS: ReadonlySet<StripTab> = new Set(['issues']);
 /** The chat agenda (spec 2026-12-07-chat-agenda-design): first in the strip, so it never falls into More tabs; only while Settings has it on. */
 const AGENDA_TAB: { id: StripTab; label: string } = { id: 'agenda', label: 'Agenda' };
+/** The Git tab (spec 2026-12-08-git-tab-design): in the place of Issues, which becomes one of its views; only while Settings has it on. */
+const GIT_TAB: { id: StripTab; label: string } = { id: 'git', label: 'Git' };
 /** Width kept for the "»" button, and the gap between tabs, when working out how many tabs fit. */
 const OVERFLOW_BUTTON_PX = 32;
 const TAB_GAP_PX = 2;
@@ -65,20 +69,33 @@ export function CodePanel({ collapsed, onToggleCollapsed }: { collapsed: boolean
   const lastPart = useOtherBenchStore((s) => s.nextcloudTab);
   // The Nextcloud tab's parts that are turned on; none while Nextcloud itself is off, and then there's no tab.
   const parts = nextcloud ? NEXTCLOUD_PARTS.filter((p) => partsOn[p]) : [];
-  const TABS = [...(agenda ? [AGENDA_TAB] : []), ...(terminals ? WITH_TERMINAL : BASE_TABS)].filter((t) => (github || !GITHUB_TABS.has(t.id)) && (t.id !== 'nextcloud' || parts.length > 0));
+  const gitTab = useFeatures((s) => s.gitTab);
+  // With the Git tab on it takes Issues' place whether or not GitHub is on: its local views need no GitHub.
+  const TABS = [...(agenda ? [AGENDA_TAB] : []), ...(terminals ? WITH_TERMINAL : BASE_TABS)]
+    .map((t) => (gitTab && t.id === 'issues' ? GIT_TAB : t))
+    .filter((t) => (github || !GITHUB_TABS.has(t.id)) && (t.id !== 'nextcloud' || parts.length > 0));
+  // While the Git tab is on, a saved (or default) Issues tab is the Git tab. Only something that asked for Issues
+  // (the Overview) opens it on its Issues view: `issuesRequested`, which the tab clears once it has.
+  const issuesInGit = gitTab && savedTab === 'issues';
+  const issuesRequested = useGitTab((s) => s.issuesRequested);
+  const clearIssuesRequest = useGitTab((s) => s.clearIssuesRequest);
   // What a strip tab opens: the Nextcloud tab goes back to its last part, or the first one that's on.
   const target = (id: StripTab): CodePanelTab => (id === 'nextcloud' ? (parts.includes(lastPart) ? lastPart : (parts[0] ?? 'files')) : id);
   // A saved part that's turned off shows the first part on. A saved Terminal tab on a server without terminals (or before
-  // that's known) shows the first tab; any other tab turned off shows Files.
-  const tab: CodePanelTab = isNextcloudPart(savedTab)
-    ? parts.includes(savedTab)
-      ? savedTab
-      : (parts[0] ?? 'files')
-    : TABS.some((t) => t.id === savedTab)
-      ? savedTab
-      : savedTab === 'terminal' && TABS[0]
-        ? target(TABS[0].id)
-        : 'files';
+  // that's known) shows the first tab; a Git tab that was turned off shows Issues; any other tab turned off shows Files.
+  const tab: CodePanelTab = issuesInGit
+    ? 'git'
+    : isNextcloudPart(savedTab)
+      ? parts.includes(savedTab)
+        ? savedTab
+        : (parts[0] ?? 'files')
+      : TABS.some((t) => t.id === savedTab)
+        ? savedTab
+        : savedTab === 'terminal' && TABS[0]
+          ? target(TABS[0].id)
+          : savedTab === 'git' && TABS.some((t) => t.id === 'issues')
+            ? 'issues'
+            : 'files';
   const stripTab: StripTab = isNextcloudPart(tab) ? 'nextcloud' : tab;
   const tabRefs = useRef(new Map<StripTab, HTMLButtonElement>());
   const baseId = useId();
@@ -161,6 +178,10 @@ export function CodePanel({ collapsed, onToggleCollapsed }: { collapsed: boolean
         {appId !== null ? "This chat's app isn't loaded." : 'Pick an app or a chat'}
       </p>
     );
+  } else if (tab === 'git') {
+    // Its own layout: a scrolling body over an action bar fixed at the foot. Each chat keeps its own view, as for Issues.
+    const owner = viewOwner(app, chat);
+    body = <GitTab key={owner} app={app} owner={owner} chat={chat?.appId === app.id ? chat : null} showIssues={issuesRequested} onShownIssues={clearIssuesRequest} />;
   } else if (tab === 'terminal') {
     // Its own layout: the strip and a screen that fills the panel. Keyed by app, so each app's tab starts fresh.
     body = <TerminalTab key={app.id} app={app} />;

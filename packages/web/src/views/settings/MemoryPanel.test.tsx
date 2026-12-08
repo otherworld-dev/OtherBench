@@ -21,7 +21,7 @@ import { ApiError, api, type GlobalMemoryView } from '../../state/api.js';
 import { useOtherBenchStore } from '../../state/store.js';
 import { MEMORY_MODEL_HINT, MemoryPanel } from './MemoryPanel.js';
 
-const FEATURES_ON = { githubEnabled: true, nextcloudEnabled: true, peerComputerControl: true, peerScheduleControl: false, peerChatSends: false, handoverEnabled: true, handoverThresholdTokens: 300_000, deckStartCommand: '', issueStartCommand: '', chatAgenda: false, nextcloudDeck: true, nextcloudWiki: true, nextcloudLinks: true, appNotesToCollectives: true };
+const FEATURES_ON = { githubEnabled: true, nextcloudEnabled: true, peerComputerControl: true, peerScheduleControl: false, peerChatSends: false, handoverEnabled: true, handoverThresholdTokens: 300_000, deckStartCommand: '', issueStartCommand: '', chatAgenda: false, gitTab: false, nextcloudDeck: true, nextcloudWiki: true, nextcloudLinks: true, appNotesToCollectives: true };
 
 const mockedGet = vi.mocked(api.settings.get);
 const mockedPatch = vi.mocked(api.settings.patch);

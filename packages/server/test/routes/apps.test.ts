@@ -112,6 +112,10 @@ beforeEach(() => {
     blobStore: createBlobStore(join(dataDir, 'attachments')),
     events: bus,
     github: {
+      // The Git tab's calls (routes/app-repo.ts) have their own tests; here they would only ever fail.
+      ...githubService(async () => {
+        throw new Error('gh is never run in these tests');
+      }),
       async list(repo, state) {
         calls.list.push([repo, state]);
         fail();

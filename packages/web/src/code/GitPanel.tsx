@@ -17,6 +17,11 @@ export interface GitPanelProps {
   onClose: () => void;
   /** Told when an action starts and ends, so the bar doesn't close the panel under it. */
   onBusyChange?: (busy: boolean) => void;
+  /**
+   * Inside the Git tab's Changes view (spec 2026-12-08-git-tab-design) rather than as the git bar's popover: in the
+   * flow, with no title or close button, and without Pull and Push, which the tab's action bar has.
+   */
+  embedded?: boolean;
 }
 
 /** git's XY letters as one short code: `??` for an untracked file, else the letters that aren't blank. */
@@ -52,7 +57,7 @@ type Outcome = { kind: 'ok'; text: string } | { kind: 'error'; error: unknown };
  * made") the actions are off; the status and diffs still show, since
  * they are this machine's copy and say so in the bar.
  */
-export function GitPanel({ app, status, readOnly, onChanged, onClose, onBusyChange }: GitPanelProps): JSX.Element {
+export function GitPanel({ app, status, readOnly, onChanged, onClose, onBusyChange, embedded = false }: GitPanelProps): JSX.Element {
   const rootRef = useRef<HTMLDivElement>(null);
   const [diff, setDiff] = useState<{ files: { path: string; lines: DiffLine[] }[]; truncated: boolean } | null>(null);
   const [diffError, setDiffError] = useState<unknown>(null);
@@ -66,8 +71,9 @@ export function GitPanel({ app, status, readOnly, onChanged, onClose, onBusyChan
   const [outcome, setOutcome] = useState<Outcome | null>(null);
 
   useEffect(() => {
-    rootRef.current?.focus();
-  }, []);
+    // The popover takes focus as a dialog does; in the tab it must not pull focus from the chat.
+    if (!embedded) rootRef.current?.focus();
+  }, [embedded]);
 
   // Each status fetch (an action, focus, a finished turn, the bar's ↻) brings the diff and branch list up to date with it.
   useEffect(() => {
@@ -181,25 +187,31 @@ export function GitPanel({ app, status, readOnly, onChanged, onClose, onBusyChan
   return (
     <div
       ref={rootRef}
-      role="dialog"
-      aria-label="Git"
+      role={embedded ? 'group' : 'dialog'}
+      aria-label={embedded ? 'Changes' : 'Git'}
       data-testid="git-panel"
-      tabIndex={-1}
+      tabIndex={embedded ? undefined : -1}
       onKeyDown={(e) => {
-        if (e.key === 'Escape') {
+        if (!embedded && e.key === 'Escape') {
           e.preventDefault();
           e.stopPropagation();
           onClose();
         }
       }}
-      className="absolute left-2 right-2 top-full z-30 mt-1 flex max-h-[60vh] max-w-3xl flex-col gap-3 overflow-auto rounded border border-[var(--border)] bg-[var(--bg-raised)] p-3 text-sm shadow-lg outline-none"
+      className={
+        embedded
+          ? 'flex min-w-0 flex-col gap-3 text-sm'
+          : 'absolute left-2 right-2 top-full z-30 mt-1 flex max-h-[60vh] max-w-3xl flex-col gap-3 overflow-auto rounded border border-[var(--border)] bg-[var(--bg-raised)] p-3 text-sm shadow-lg outline-none'
+      }
     >
-      <div className="flex items-center gap-2">
-        <h2 className="min-w-0 flex-1 truncate font-medium">{`Git · ${app.name}`}</h2>
-        <button type="button" onClick={onClose} aria-label="Close git panel" className="shrink-0 rounded px-1 text-[var(--text-muted)] hover:bg-[var(--bg-sunken)] hover:text-[var(--text)]">
-          <span aria-hidden="true">✕</span>
-        </button>
-      </div>
+      {!embedded && (
+        <div className="flex items-center gap-2">
+          <h2 className="min-w-0 flex-1 truncate font-medium">{`Git · ${app.name}`}</h2>
+          <button type="button" onClick={onClose} aria-label="Close git panel" className="shrink-0 rounded px-1 text-[var(--text-muted)] hover:bg-[var(--bg-sunken)] hover:text-[var(--text)]">
+            <span aria-hidden="true">✕</span>
+          </button>
+        </div>
+      )}
       {readOnly && <p className="text-xs text-[var(--text-muted)]">This chat runs on another machine, so commit, pull, push and branch changes are off here.</p>}
 
       <div className="flex flex-wrap items-center gap-2">
@@ -238,13 +250,17 @@ export function GitPanel({ app, status, readOnly, onChanged, onClose, onBusyChan
         <button type="button" className="btn px-2 py-0.5" disabled={readOnly || busy || newBranch.trim() === ''} onClick={() => void createBranch()}>
           Create branch
         </button>
-        <span className="flex-1" />
-        <button type="button" className="btn px-2 py-0.5" disabled={readOnly || busy} onClick={pull}>
-          Pull
-        </button>
-        <button type="button" className="btn px-2 py-0.5" disabled={readOnly || busy} onClick={push}>
-          {noUpstream ? 'Push and set upstream' : 'Push'}
-        </button>
+        {!embedded && (
+          <>
+            <span className="flex-1" />
+            <button type="button" className="btn px-2 py-0.5" disabled={readOnly || busy} onClick={pull}>
+              Pull
+            </button>
+            <button type="button" className="btn px-2 py-0.5" disabled={readOnly || busy} onClick={push}>
+              {noUpstream ? 'Push and set upstream' : 'Push'}
+            </button>
+          </>
+        )}
       </div>
       {branchesError !== null && <CodeErrorLine error={branchesError} fallback="Couldn't list the branches." />}
 

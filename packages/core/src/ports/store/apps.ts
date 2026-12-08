@@ -1,3 +1,4 @@
+import type { AppRemote } from '../../types/code.js';
 import type { Workspace, WorkspaceStatus } from '../../types/workspace.js';
 
 // --- apps ----------------------------------------------------------------------
@@ -17,6 +18,13 @@ export interface App {
   workspaceStatus?: WorkspaceStatus;
   /** "owner/name" on GitHub, or null. */
   githubRepo: string | null;
+  /**
+   * The repo's git remotes (spec 2026-12-08-git-tab-design), synced with the app so another machine can clone it and
+   * add each one. Not trusted on read: a synced row can hold anything, so use `usableRemotes`. Absent = none.
+   */
+  remotes?: AppRemote[];
+  /** The remote a clone starts from, by name; null or absent = `origin`, else the first. */
+  cloneRemote?: string | null;
   /** Not trusted on read: a synced row can name a project that is missing here, and the column is not a foreign key (migration 029). */
   linkedProjectId: string | null;
   /** Cleared (null) when that profile is archived (by the profiles route) or deleted (by the foreign key's ON DELETE SET NULL). */
