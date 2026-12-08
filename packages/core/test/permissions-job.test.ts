@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { classifyAgentTool } from '../src/domain/agent-tools.js';
-import { JOB_POLICY, jobPolicy, jobProfile, isCiConfigPath, isJobProtectedPath, plantedCommandIn } from '../src/domain/job.js';
+import { JOB_POLICY, jobPolicy, jobProfile, isCiConfigPath, isJobProtectedPath, plantedCommandIn, plantedCommandInFolder } from '../src/domain/job.js';
 import { PermissionBroker } from '../src/domain/permissions.js';
 import { toolContextFor } from '../src/domain/tool-context.js';
 import type { EngineRequest } from '../src/ports/chat-engine.js';
@@ -82,6 +82,33 @@ describe('Job rules (permissions/job.ts)', () => {
     expect(b.decide(agent('Write'), { file_path: join(ws, 'tools', 'git.cmd'), path: 'tools/git.cmd' }, jobPolicy(), ctx()).kind).toBe('allow');
     expect(plantedCommandIn(['src', 'README.md', 'node.vbs'])).toBe('node.vbs');
     expect(plantedCommandIn(['src', 'README.md', 'gitignore.txt'])).toBeNull();
+  });
+
+  it("lets a Go-style cmd/ folder through, and its files be written, while a file named like a program still can't sit at the top", () => {
+    mkdirSync(join(ws, 'cmd', 'nimbo'), { recursive: true });
+    mkdirSync(join(ws, 'cmd.exe'));
+    mkdirSync(join(ws, 'GIT.CMD'));
+    writeFileSync(join(ws, 'go.mod'), 'module x\n');
+    expect(plantedCommandInFolder(ws)).toBeNull();
+    const b = new PermissionBroker(new InMemoryStore());
+    expect(b.decide(agent('Write'), { file_path: join(ws, 'cmd', 'nimbo', 'main.go'), path: 'cmd/nimbo/main.go' }, jobPolicy(), ctx()).kind).toBe('allow');
+    // Beside a cmd/ folder, as in the repository that showed this up (a bare `cmd` file can't share its name).
+    for (const name of ['cmd.exe', 'cmd.bat', 'cmd.cmd', 'cmd', 'git.com', 'Node.CMD']) {
+      const folder = join(ws, `f-${name}`);
+      mkdirSync(join(folder, name === 'cmd' ? 'src' : 'cmd'), { recursive: true });
+      writeFileSync(join(folder, name), '');
+      expect(plantedCommandInFolder(folder), name).toBe(name);
+    }
+  });
+
+  it('still refuses a link or junction at the top named like a program, even one pointing at a folder', () => {
+    mkdirSync(join(ws, 'target'));
+    try {
+      symlinkSync(join(ws, 'target'), join(ws, 'git.exe'), 'junction');
+    } catch {
+      return; // no links here: nothing to prove
+    }
+    expect(plantedCommandInFolder(ws)).toBe('git.exe');
   });
 
   it('refuses a write to a named stream, which would make a file under another name (git.exe::$DATA is git.exe)', () => {

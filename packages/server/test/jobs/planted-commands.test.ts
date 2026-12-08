@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync 
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { plantedCommandIn } from '@otherbench/core/domain/job.js';
+import { plantedCommandIn, plantedCommandInFolder } from '@otherbench/core/domain/job.js';
 import { JobGit } from '../../src/jobs/git.js';
 
 /**
@@ -68,5 +68,16 @@ describe.runIf(windows)('a stand-in for git planted in a job folder', () => {
     expect(readdirSync(markers)).toEqual([]);
     // Refused before any git was started at all.
     expect(existsSync(join(tmp, 'ob', 'no-git-hooks'))).toBe(false);
+  });
+
+  it("is never a folder: cmd.exe skips folders named git.exe or cmd, so job git takes a Go repository's cmd/", async () => {
+    for (const ext of ['cmd', 'bat']) rmSync(join(folder, `git.${ext}`));
+    for (const name of ['git', 'git.exe', 'git.cmd', 'git.bat', 'git.com', 'cmd', 'cmd.exe']) mkdirSync(join(folder, name));
+    const r = spawnSync('cmd.exe', ['/d', '/c', 'git --version && cmd /d /c echo inner'], { cwd: folder, env: envWithout(), encoding: 'utf8' });
+    expect(r.stdout).toMatch(/git version[\s\S]*inner/);
+    expect(plantedCommandInFolder(folder)).toBeNull();
+    mkdirSync(join(tmp, 'ob'));
+    const jg = new JobGit({ root: join(tmp, 'ob'), branchPrefix: 'test' });
+    await expect(jg.headOf(folder, 'test/x')).resolves.toMatch(/^[0-9a-f]{40}$/);
   });
 });

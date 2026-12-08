@@ -129,6 +129,19 @@ describe('ClaudeCodeChatEngine in a job chat', () => {
     e.dispose();
   });
 
+  it("starts Claude Code in a Go repository whose cmd/ folder only shares a program's name", async () => {
+    mkdirSync(join(ws, 'cmd', 'nimbo'), { recursive: true });
+    mkdirSync(join(ws, 'cmd.exe'));
+    const { query, calls } = fakeQuery(async function* () {
+      yield init();
+      yield success();
+    });
+    const e = new ClaudeCodeChatEngine({ query, approvals: deciding(), listEndpointModels: async () => [], baseEnv: { PATH: '/bin' }, jobNoHooksDir: () => noHooks });
+    await collect(e.stream(jobReq()));
+    expect(calls).toHaveLength(1);
+    e.dispose();
+  });
+
   it.each([
     ['a commondir file', () => writeFileSync(join(ws, '.git', 'commondir'), '../../elsewhere\n')],
     ['a config.worktree file', () => writeFileSync(join(ws, '.git', 'config.worktree'), '[core]\n')],

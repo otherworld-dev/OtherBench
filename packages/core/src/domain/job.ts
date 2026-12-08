@@ -10,7 +10,7 @@
  * (`permissions/job.ts`) refuse what a job may never do before any grant,
  * card or classifier is consulted.
  */
-import { lstatSync } from 'node:fs';
+import { lstatSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathSegments } from './agent-tools.js';
 import type { ResolvedProfile, ToolPolicy } from '../types/config.js';
@@ -154,6 +154,26 @@ export function plantedCommandIn(names: readonly string[]): string | null {
   for (const name of names) {
     const base = RUNNABLE.exec(name.replace(/[. ]+$/, ''))?.[1]?.toLowerCase();
     if (base !== undefined && SPAWNED_BY_NAME.includes(base)) return name;
+  }
+  return null;
+}
+
+/**
+ * The first entry at a folder's top level that could stand in for a program started by name, or null.
+ * As plantedCommandIn, except that a plain folder passes: Windows never runs a folder, and cmd.exe skips one
+ * named `git.exe` or `cmd` and runs the real program from PATH (checked 2026-12-08), so a Go repository's
+ * `cmd/` is no risk. Anything else of that name is still refused, a link or junction included.
+ */
+export function plantedCommandInFolder(folder: string): string | null {
+  for (const name of readdirSync(folder)) {
+    if (plantedCommandIn([name]) === null) continue;
+    let plainFolder = false;
+    try {
+      plainFolder = lstatSync(join(folder, name)).isDirectory();
+    } catch {
+      // Gone or unreadable since the listing: refuse rather than guess.
+    }
+    if (!plainFolder) return name;
   }
   return null;
 }
