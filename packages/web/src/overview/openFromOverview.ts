@@ -1,5 +1,7 @@
+import { openCardInBrowser } from '../code/openDeckCard.js';
 import { NARROW_BREAKPOINT } from '../lib/useMediaQuery.js';
 import { appTabId } from '../state/appTab.js';
+import { useFeatures } from '../state/features.js';
 import { sentElsewhere, useOtherBenchStore, type IssueState } from '../state/store.js';
 
 /**
@@ -39,6 +41,11 @@ export function openIssue(appId: string, n: number, state: IssueState): void {
 }
 
 export function openCard(appId: string, cardId: number): void {
+  // With Deck turned off there is no Deck view to open it in (spec 2026-12-08-nextcloud-tab-design).
+  if (!useFeatures.getState().deck) {
+    void openCardInBrowser(cardId);
+    return;
+  }
   if (sentElsewhere('code', { kind: 'card', appId, cardId })) return;
   const store = useOtherBenchStore.getState();
   store.openAppHome(appId);

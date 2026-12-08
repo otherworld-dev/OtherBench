@@ -166,6 +166,16 @@ describe('MarkdownBody deck links', () => {
     }
   });
 
+  it('leaves Deck #N as plain text while Deck is turned off', () => {
+    useFeatures.setState({ deck: false });
+    try {
+      render(<MarkdownBody text={'Fixed in Deck #967.'} deckLinks />);
+      expect(screen.queryByRole('link')).toBeNull();
+    } finally {
+      useFeatures.setState({ deck: true });
+    }
+  });
+
   it('leaves Deck #N inside code alone', () => {
     render(<MarkdownBody text={'Run `Deck #5` now.\n\n```\nDeck #6\n```\n'} deckLinks />);
     expect(screen.queryAllByRole('link')).toHaveLength(0);

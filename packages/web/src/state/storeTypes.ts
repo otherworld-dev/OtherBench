@@ -50,6 +50,12 @@ export type ReturnedNote = ReplyNote & { takenBack?: true };
  * spec 2026-10-21-code-terminal-design: Terminal).
  */
 export type CodePanelTab = 'agenda' | 'issues' | 'deck' | 'wiki' | 'links' | 'notes' | 'files' | 'chat' | 'terminal';
+/** The Nextcloud tab's parts (spec 2026-12-08-nextcloud-tab-design): `codePanelTab` holds one of these while that tab is open. */
+export type NextcloudPart = 'deck' | 'wiki' | 'links';
+export const NEXTCLOUD_PARTS: readonly NextcloudPart[] = ['deck', 'wiki', 'links'];
+export function isNextcloudPart(tab: string): tab is NextcloudPart {
+  return (NEXTCLOUD_PARTS as readonly string[]).includes(tab);
+}
 /** Where one Deck view is: the column it lists (null: open on Doing) and the card it has open, if any. */
 export interface DeckView {
   stackId: number | 'archived' | null;
@@ -274,6 +280,8 @@ export interface OtherBenchState {
   /** The Code mode right panel's tab. Remembered per browser. */
   codePanelTab: CodePanelTab;
   setCodePanelTab(tab: CodePanelTab): void;
+  /** The Nextcloud tab's last part, which its strip button goes back to; follows `setCodePanelTab`. Remembered per browser. */
+  nextcloudTab: NextcloudPart;
   /** The app event stream's latest `terminals-changed`, a fresh object each time: the Terminal tab re-reads that app's list. */
   terminalsChanged: { appId: string } | null;
   /** Ctrl+` (focus) or Ctrl+Shift+` (new), for the Terminal tab to act on; `n` grows with each. */
