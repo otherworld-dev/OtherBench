@@ -35,12 +35,17 @@ panel under `packages/web/src/views/settings/`:
 - **Features** (`FeaturesPanel.tsx`) — turns GitHub and Nextcloud on or off
   on this machine (`githubEnabled`/`nextcloudEnabled` in `app_setting`, never
   synced). Off hides every surface that uses it (Issues, the Overview inbox,
-  the Deck/Wiki/Links tabs, "Deck #N" links, the app form's fields, the
+  the Nextcloud tab, "Deck #N" links, the app form's fields, the
   Nextcloud settings tab) and the server stops reaching it: `githubOf` and
   `nextcloudOrThrow` refuse with 409 `github-off`/`nextcloud-off`
   (`server/src/features.ts`) and the Overview's check skips it. Apps keep
-  their repo, board and wiki for when it's turned back on. A change emits
-  `settings-changed` so every window re-reads them (`web/src/state/features.ts`).
+  their repo, board and wiki for when it's turned back on. Under Nextcloud,
+  greyed out while it is off, are switches for the Nextcloud tab's parts
+  (`nextcloudDeck`, `nextcloudWiki`, `nextcloudLinks`) and for copying app
+  notes to Collectives (`appNotesToCollectives`), all on by default. The part
+  switches only change the panel and where a card link goes, never the
+  model's tools. A change emits `settings-changed` so every window re-reads
+  them (`web/src/state/features.ts`).
 
 **Ollama discovery seeds capabilities from Ollama's own API**, not just an
 OpenAI-compatible shape: `AiSdkChatEngine` hits Ollama's native `GET
