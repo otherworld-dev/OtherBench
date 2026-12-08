@@ -26,11 +26,17 @@ interface SettingsBody {
   handoverEnabled?: unknown;
   handoverThresholdTokens?: unknown;
   chatAgenda?: unknown;
+  nextcloudDeck?: unknown;
+  nextcloudWiki?: unknown;
+  nextcloudLinks?: unknown;
+  appNotesToCollectives?: unknown;
   deckStartCommand?: unknown;
   issueStartCommand?: unknown;
 }
 
 const FEATURES = ['githubEnabled', 'nextcloudEnabled'] as const;
+/** Plain on/off switches under Nextcloud (Settings, Features): the Nextcloud tab's parts and the app notes copy. */
+const NEXTCLOUD_PARTS = ['nextcloudDeck', 'nextcloudWiki', 'nextcloudLinks', 'appNotesToCollectives'] as const;
 /** What the Deck and Issues tabs' Chat buttons send first (`fillStartCommand`); empty = send nothing. */
 const START_COMMANDS = ['deckStartCommand', 'issueStartCommand'] as const;
 
@@ -75,7 +81,7 @@ export function settingsRoutes(container: Container, desktopOrigins: readonly st
       }
       patch.memoryProfileId = id;
     }
-    for (const key of FEATURES) {
+    for (const key of [...FEATURES, ...NEXTCLOUD_PARTS]) {
       const value = body[key];
       if (value === undefined) continue;
       if (typeof value !== 'boolean') throw new HTTPException(400, { message: `"${key}" must be true or false.` });
@@ -152,11 +158,16 @@ export function settingsRoutes(container: Container, desktopOrigins: readonly st
     const handoverChanged =
       before.handoverEnabled !== after.handoverEnabled || before.handoverThresholdTokens !== after.handoverThresholdTokens || before.chatAgenda !== after.chatAgenda;
     const startCommandsChanged = START_COMMANDS.some((key) => before[key] !== after[key]);
+    const partsChanged = NEXTCLOUD_PARTS.some((key) => before[key] !== after[key]);
+    // Notes saved while the copy was off go to Collectives now rather than at the next 10-minute sweep.
+    if (!before.appNotesToCollectives && after.appNotesToCollectives) {
+      container.appNotes?.sweep().catch((err: unknown) => console.error('[otherbench-server] copying app notes to Collectives failed:', err));
+    }
     const peerControlChanged =
       before.peerComputerControl !== after.peerComputerControl || before.peerScheduleControl !== after.peerScheduleControl || before.peerChatSends !== after.peerChatSends;
     // Paired machines are told whether they may send here (PeerService.activity), so their list says so.
     if (before.peerChatSends !== after.peerChatSends) container.peers?.announceActivity();
-    if ((peerControlChanged || handoverChanged || startCommandsChanged) && !FEATURES.some((key) => before[key] !== after[key])) {
+    if ((peerControlChanged || handoverChanged || startCommandsChanged || partsChanged) && !FEATURES.some((key) => before[key] !== after[key])) {
       container.events?.emit({ type: 'settings-changed' });
     }
     if (FEATURES.some((key) => before[key] !== after[key])) {

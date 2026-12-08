@@ -334,6 +334,8 @@ export function removeFact(body: string, line: string): string {
 /** Where the Collectives copy stands, for the Notes tab. */
 export type AppNotesMirror =
   | { state: 'off' }
+  /** "Copy app notes to Collectives" is turned off (Settings, Features). */
+  | { state: 'copy-off' }
   | { state: 'not-configured' }
   | { state: 'no-page' }
   /** Never saved, so there is nothing to copy. */

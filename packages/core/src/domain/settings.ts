@@ -16,6 +16,10 @@ export const DEFAULT_APP_SETTINGS: Readonly<AppSettings> = {
   handoverEnabled: true,
   handoverThresholdTokens: 300_000,
   chatAgenda: false,
+  nextcloudDeck: true,
+  nextcloudWiki: true,
+  nextcloudLinks: true,
+  appNotesToCollectives: true,
   deckStartCommand: '',
   issueStartCommand: '',
 };
