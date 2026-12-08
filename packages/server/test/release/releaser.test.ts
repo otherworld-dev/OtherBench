@@ -25,7 +25,13 @@ const head = (repo: string, ref: string): string | null => {
   }
 };
 
+// The releaser commits with the machine's own git identity; a CI runner has none, so the tests give it one.
+const IDENTITY = { GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@t', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@t' };
+let savedIdentity: Record<string, string | undefined> = {};
+
 beforeEach(() => {
+  savedIdentity = Object.fromEntries(Object.keys(IDENTITY).map((k) => [k, process.env[k]]));
+  Object.assign(process.env, IDENTITY);
   tmp = mkdtempSync(join(tmpdir(), 'otherbench-release-'));
   origin = join(tmp, 'origin.git');
   app = join(tmp, 'app');
@@ -49,7 +55,13 @@ beforeEach(() => {
   mkdirSync(noHooks);
   releaser = createReleaser({ root: join(tmp, 'releases'), appFolder: (id) => (id === 'app-1' ? app : null), commands: store.releaseCommands, sandbox: null, noHooksDir: () => noHooks });
 });
-afterEach(() => rmSync(tmp, { recursive: true, force: true, maxRetries: 5 }));
+afterEach(() => {
+  for (const [k, v] of Object.entries(savedIdentity)) {
+    if (v === undefined) delete process.env[k];
+    else process.env[k] = v;
+  }
+  rmSync(tmp, { recursive: true, force: true, maxRetries: 5 });
+});
 
 const devAt = (): string => head(origin, 'refs/heads/dev')!;
 const mainAt = (): string => head(origin, 'refs/heads/main')!;
