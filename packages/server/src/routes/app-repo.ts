@@ -7,7 +7,6 @@ import { pickCloneRemote, usableRemotes } from '@otherbench/core/domain/app-remo
 import { containPath } from '@otherbench/core/domain/paths.js';
 import { joinSubpath, samePath } from '@otherbench/core/domain/workspace.js';
 import type { App } from '@otherbench/core/ports/store.js';
-import type { MergeMethod } from '@otherbench/core/types/code.js';
 import type { Container } from '../container.js';
 import { isCloning, recordRemotes, remoteOpts, repoState, splitLastSegment, whileCloning } from '../code/app-repo.js';
 import { git } from '../code/git.js';
@@ -347,7 +346,7 @@ export function appRepoRoutes(container: Container): Hono {
     const n = numberOf(c.req.param('n'), 'a pull request');
     const method = ((await readJsonBody(c)) as { method?: unknown }).method;
     if (method !== 'merge' && method !== 'squash' && method !== 'rebase') throw new HTTPException(400, { message: '"method" must be "merge", "squash" or "rebase".' });
-    await codeCall(() => githubOf(container).prMerge(repo, n, method as MergeMethod));
+    await codeCall(() => githubOf(container).prMerge(repo, n, method));
     return c.body(null, 204);
   });
 

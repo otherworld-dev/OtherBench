@@ -38,7 +38,7 @@ describe('FeaturesPanel', () => {
     expect(mockedPatch).toHaveBeenCalledWith({ githubEnabled: false });
     await waitFor(() => expect(useFeatures.getState().github).toBe(false));
     expect(screen.getByTestId('feature-githubEnabled')).not.toBeChecked();
-    expect(JSON.parse(window.localStorage.getItem('otherbench.features') ?? '{}')).toEqual({ github: false, nextcloud: true, handoverEnabled: true, handoverThresholdTokens: 300_000, deckStartCommand: '', issueStartCommand: '', chatAgenda: false });
+    expect(JSON.parse(window.localStorage.getItem('otherbench.features') ?? '{}')).toEqual({ github: false, nextcloud: true, handoverEnabled: true, handoverThresholdTokens: 300_000, deckStartCommand: '', issueStartCommand: '', chatAgenda: false, gitTab: false });
   });
 
   it("says why when the server won't save it, and leaves the switch as it was", async () => {

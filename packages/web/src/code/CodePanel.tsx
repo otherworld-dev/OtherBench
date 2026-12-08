@@ -8,6 +8,7 @@ import { useFeatures } from '../state/features.js';
 import { useOtherBenchStore, type CodePanelTab } from '../state/store.js';
 import { DeckTab } from './DeckTab.js';
 import { FilesTab } from './FilesTab.js';
+import { GitTab } from './GitTab.js';
 import { IssuesTab } from './IssuesTab.js';
 import { LinksTab } from './LinksTab.js';
 import { NotesTab } from './NotesTab.js';
@@ -33,6 +34,8 @@ const GITHUB_TABS: ReadonlySet<CodePanelTab> = new Set(['issues']);
 const NEXTCLOUD_TABS: ReadonlySet<CodePanelTab> = new Set(['deck', 'wiki', 'links']);
 /** The chat agenda (spec 2026-12-07-chat-agenda-design): first in the strip, so it never falls into More tabs; only while Settings has it on. */
 const AGENDA_TAB: { id: CodePanelTab; label: string } = { id: 'agenda', label: 'Agenda' };
+/** The Git tab (spec 2026-12-08-git-tab-design): in the place of Issues, which becomes one of its views; only while Settings has it on. */
+const GIT_TAB: { id: CodePanelTab; label: string } = { id: 'git', label: 'Git' };
 /** Width kept for the "»" button, and the gap between tabs, when working out how many tabs fit. */
 const OVERFLOW_BUTTON_PX = 32;
 const TAB_GAP_PX = 2;
@@ -60,9 +63,24 @@ export function CodePanel({ collapsed, onToggleCollapsed }: { collapsed: boolean
   const github = useFeatures((s) => s.github);
   const nextcloud = useFeatures((s) => s.nextcloud);
   const agenda = useFeatures((s) => s.chatAgenda);
-  const TABS = [...(agenda ? [AGENDA_TAB] : []), ...(terminals ? WITH_TERMINAL : BASE_TABS)].filter((t) => (github || !GITHUB_TABS.has(t.id)) && (nextcloud || !NEXTCLOUD_TABS.has(t.id)));
-  // A saved Terminal tab on a server without terminals (or before that's known) shows the first tab; one turned off shows Files.
-  const tab: CodePanelTab = TABS.some((t) => t.id === savedTab) ? savedTab : savedTab === 'terminal' ? (TABS[0]?.id ?? 'files') : 'files';
+  const gitTab = useFeatures((s) => s.gitTab);
+  // With the Git tab on it takes Issues' place whether or not GitHub is on: its local views need no GitHub.
+  const TABS = [...(agenda ? [AGENDA_TAB] : []), ...(terminals ? WITH_TERMINAL : BASE_TABS)]
+    .map((t) => (gitTab && t.id === 'issues' ? GIT_TAB : t))
+    .filter((t) => (github || !GITHUB_TABS.has(t.id)) && (nextcloud || !NEXTCLOUD_TABS.has(t.id)));
+  // A saved Issues tab, or anything that opens Issues (the Overview), lands on the Git tab's Issues view while it is on.
+  const issuesInGit = gitTab && savedTab === 'issues';
+  // A saved Terminal tab on a server without terminals (or before that's known) shows the first tab; a Git tab that was
+  // turned off shows Issues; anything else that is off shows Files.
+  const tab: CodePanelTab = issuesInGit
+    ? 'git'
+    : TABS.some((t) => t.id === savedTab)
+      ? savedTab
+      : savedTab === 'terminal'
+        ? (TABS[0]?.id ?? 'files')
+        : savedTab === 'git' && TABS.some((t) => t.id === 'issues')
+          ? 'issues'
+          : 'files';
   const tabRefs = useRef(new Map<CodePanelTab, HTMLButtonElement>());
   const baseId = useId();
   const stripRef = useRef<HTMLDivElement>(null);
@@ -144,6 +162,10 @@ export function CodePanel({ collapsed, onToggleCollapsed }: { collapsed: boolean
         {appId !== null ? "This chat's app isn't loaded." : 'Pick an app or a chat'}
       </p>
     );
+  } else if (tab === 'git') {
+    // Its own layout: a scrolling body over an action bar fixed at the foot. Each chat keeps its own view, as for Issues.
+    const owner = viewOwner(app, chat);
+    body = <GitTab key={owner} app={app} owner={owner} chat={chat?.appId === app.id ? chat : null} showIssues={issuesInGit} onShownIssues={() => setTab('git')} />;
   } else if (tab === 'terminal') {
     // Its own layout: the strip and a screen that fills the panel. Keyed by app, so each app's tab starts fresh.
     body = <TerminalTab key={app.id} app={app} />;

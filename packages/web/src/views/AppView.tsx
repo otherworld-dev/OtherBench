@@ -11,6 +11,7 @@ import { useChanged } from '../lib/useChanged.js';
 import { useServerPlatform, validateWorkspaceRoot } from '../lib/workspaceRoot.js';
 import { ApiError, api, type CreateAppBody, type PatchAppBody } from '../state/api.js';
 import { useFeatures } from '../state/features.js';
+import { AppRemotesField } from '../code/git/AppRepoCard.js';
 import { useOtherBenchStore, type AppPageState } from '../state/store.js';
 
 const FIELD = 'w-full rounded-sm border border-[var(--border-strong)] bg-[var(--bg)] px-2 py-1.5 text-sm';
@@ -113,6 +114,7 @@ function AppForm({ app, returnFocus, onClose }: { app: App | null; returnFocus?:
   // Fields for a feature turned off are hidden, never looked up, and keep what the app has (Settings, Features).
   const github = useFeatures((s) => s.github);
   const nextcloud = useFeatures((s) => s.nextcloud);
+  const gitTab = useFeatures((s) => s.gitTab);
   const [initial] = useState<AppDraft>(() => draftFromApp(app));
   const [draft, setDraft] = useState<AppDraft>(initial);
   const [saving, setSaving] = useState(false);
@@ -484,6 +486,8 @@ function AppForm({ app, returnFocus, onClose }: { app: App | null; returnFocus?:
               </p>
             </div>
           )}
+
+          {app !== null && gitTab && <AppRemotesField appId={app.id} />}
 
           {nextcloud && (
             <>

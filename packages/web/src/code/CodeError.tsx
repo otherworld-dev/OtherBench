@@ -25,6 +25,8 @@ const COPY: Partial<Record<CodeErrorCode, string>> = {
   'no-bookmark-tag': 'No bookmark tag set for this app',
   'github-off': 'GitHub is turned off. Turn it on in Settings → Features',
   'nextcloud-off': 'Nextcloud is turned off. Turn it on in Settings → Features',
+  'git-tab-off': 'The Git tab is turned off. Turn it on in Settings → Features',
+  'no-remotes': 'No git remote is stored for this app yet. Open it on the machine that has its folder first',
 };
 
 export const NO_GITHUB_REPO = COPY['no-github-repo']!;

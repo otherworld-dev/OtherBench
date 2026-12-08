@@ -7,6 +7,13 @@ vi.mock('../panes/Inspector.js', () => ({
   Inspector: ({ chat }: { chat: Chat | null }) => <div data-testid="inspector-stub">{chat?.id ?? 'none'}</div>,
 }));
 vi.mock('./IssuesTab.js', () => ({ IssuesTab: ({ app, owner }: { app: App; owner: string }) => <div data-testid="issues-stub" data-owner={owner}>{app.id}</div> }));
+vi.mock('./GitTab.js', () => ({
+  GitTab: ({ app, owner, showIssues, onShownIssues }: { app: App; owner: string; showIssues?: boolean; onShownIssues?: () => void }) => (
+    <button type="button" data-testid="git-stub" data-owner={owner} data-show-issues={String(showIssues === true)} onClick={() => onShownIssues?.()}>
+      {app.id}
+    </button>
+  ),
+}));
 vi.mock('./terminal/TerminalTab.js', () => ({ TerminalTab: ({ app }: { app: App }) => <div data-testid="terminal-stub">{app.id}</div> }));
 const terminalStatus = vi.hoisted(() => ({ value: null as null | { available: boolean; shells: never[] } }));
 vi.mock('./terminal/status.js', () => ({ useTerminalStatus: () => terminalStatus.value }));
@@ -34,7 +41,7 @@ function focus(id: string | null): void {
 beforeEach(() => {
   terminalStatus.value = null;
   window.localStorage.clear();
-  useFeatures.setState({ github: true, nextcloud: true, chatAgenda: false });
+  useFeatures.setState({ github: true, nextcloud: true, chatAgenda: false, gitTab: false });
   useOtherBenchStore.setState(useOtherBenchStore.getInitialState(), true);
   useOtherBenchStore.setState({ mode: 'code', apps: [app('a1'), app('a2')], appsLoaded: true, chats: [chat('c1', 'a2')] });
 });
@@ -45,6 +52,50 @@ afterEach(() => {
 });
 
 describe('CodePanel', () => {
+  describe('with the Git tab on (spec 2026-12-08-git-tab-design)', () => {
+    beforeEach(() => useFeatures.setState({ gitTab: true }));
+
+    it('has Git in the place of Issues', () => {
+      useOtherBenchStore.setState({ codePanelTab: 'git' });
+      focus('c1');
+      render(<CodePanel collapsed={false} onToggleCollapsed={() => {}} />);
+      const labels = screen.getAllByRole('tab').map((t) => t.textContent);
+      expect(labels[0]).toBe('Git');
+      expect(labels).not.toContain('Issues');
+      expect(screen.getByTestId('git-stub')).toHaveTextContent('a2');
+      expect(screen.getByTestId('git-stub')).toHaveAttribute('data-owner', 'c1');
+      expect(screen.getByTestId('git-stub')).toHaveAttribute('data-show-issues', 'false');
+    });
+
+    it('a saved or requested Issues tab opens the Git tab on its Issues view, then becomes the Git tab', async () => {
+      useOtherBenchStore.setState({ codePanelTab: 'issues' });
+      focus(appTabId('a1'));
+      render(<CodePanel collapsed={false} onToggleCollapsed={() => {}} />);
+      expect(screen.getByRole('tab', { name: 'Git' })).toHaveAttribute('aria-selected', 'true');
+      expect(screen.getByTestId('git-stub')).toHaveAttribute('data-show-issues', 'true');
+      await userEvent.click(screen.getByTestId('git-stub'));
+      expect(useOtherBenchStore.getState().codePanelTab).toBe('git');
+      expect(screen.getByTestId('git-stub')).toHaveAttribute('data-show-issues', 'false');
+    });
+
+    it('stays when GitHub is turned off, since its local views need no GitHub', () => {
+      useFeatures.setState({ github: false });
+      useOtherBenchStore.setState({ codePanelTab: 'git' });
+      focus(appTabId('a1'));
+      render(<CodePanel collapsed={false} onToggleCollapsed={() => {}} />);
+      expect(screen.getByRole('tab', { name: 'Git' })).toHaveAttribute('aria-selected', 'true');
+    });
+  });
+
+  it('with the Git tab off, a saved Git tab shows Issues and there is no Git tab', () => {
+    useOtherBenchStore.setState({ codePanelTab: 'git' });
+    focus(appTabId('a1'));
+    render(<CodePanel collapsed={false} onToggleCollapsed={() => {}} />);
+    expect(screen.queryByRole('tab', { name: 'Git' })).toBeNull();
+    expect(screen.getByRole('tab', { name: 'Issues' })).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByTestId('issues-stub')).toBeInTheDocument();
+  });
+
   it('puts the Agenda tab first only while the chat agenda is on, and shows the focused chat agenda', async () => {
     focus('c1');
     const { unmount } = render(<CodePanel collapsed={false} onToggleCollapsed={() => {}} />);
