@@ -337,8 +337,9 @@ export const MarkdownBody = memo(function MarkdownBody({
   deckLinks?: boolean;
   copySections?: boolean;
 }): JSX.Element {
-  // Plain text while Nextcloud is turned off: there is no card to open.
-  const deckLinks = useFeatures((s) => s.nextcloud) && deckLinksAsked;
+  // Plain text while Nextcloud, or its Deck, is turned off: there is no card to open.
+  const deckOn = useFeatures((s) => s.nextcloud && s.deck);
+  const deckLinks = deckOn && deckLinksAsked;
   // The same list each render while the flags hold.
   const remarkPlugins = useMemo(
     () => [remarkGfm, ...(deckLinks ? [remarkDeckLinks] : []), ...(copySections ? [remarkCopySections] : [])],

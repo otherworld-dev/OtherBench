@@ -5,34 +5,35 @@ import { tabShellClass } from '../components/tabStyles.js';
 import { AgendaView } from '../components/AgendaView.js';
 import { Inspector } from '../panes/Inspector.js';
 import { useFeatures } from '../state/features.js';
-import { useOtherBenchStore, type CodePanelTab } from '../state/store.js';
-import { DeckTab } from './DeckTab.js';
+import { isNextcloudPart, NEXTCLOUD_PARTS, useOtherBenchStore, type CodePanelTab, type NextcloudPart } from '../state/store.js';
 import { FilesTab } from './FilesTab.js';
 import { IssuesTab } from './IssuesTab.js';
-import { LinksTab } from './LinksTab.js';
+import { NextcloudTab } from './NextcloudTab.js';
 import { NotesTab } from './NotesTab.js';
 import { panelApp, viewOwner } from './panelOwner.js';
 import { useTerminalStatus } from './terminal/status.js';
 import { TerminalTab } from './terminal/TerminalTab.js';
 import { visibleTabs } from './visibleTabs.js';
-import { WikiTab } from './WikiTab.js';
 
-const BASE_TABS: { id: CodePanelTab; label: string }[] = [
+/**
+ * A tab in the strip: a panel tab, except that Deck, Wiki and Links share the one Nextcloud tab (spec
+ * 2026-12-08-nextcloud-tab-design), which `codePanelTab` holds as the part that's open.
+ */
+type StripTab = Exclude<CodePanelTab, NextcloudPart> | 'nextcloud';
+
+const BASE_TABS: { id: StripTab; label: string }[] = [
   { id: 'issues', label: 'Issues' },
-  { id: 'deck', label: 'Deck' },
-  { id: 'wiki', label: 'Wiki' },
-  { id: 'links', label: 'Links' },
+  { id: 'nextcloud', label: 'Nextcloud' },
   { id: 'notes', label: 'Notes' },
   { id: 'files', label: 'Files' },
   { id: 'chat', label: 'Chat' },
 ];
 /** Only where this server has terminals (spec 2026-10-21-code-terminal-design): a local server with a PTY. Terminal sits before Chat. */
-const WITH_TERMINAL: { id: CodePanelTab; label: string }[] = [...BASE_TABS.slice(0, -1), { id: 'terminal', label: 'Terminal' }, ...BASE_TABS.slice(-1)];
+const WITH_TERMINAL: { id: StripTab; label: string }[] = [...BASE_TABS.slice(0, -1), { id: 'terminal', label: 'Terminal' }, ...BASE_TABS.slice(-1)];
 /** The tabs that use GitHub or Nextcloud, left out while it is turned off (Settings, Features). */
-const GITHUB_TABS: ReadonlySet<CodePanelTab> = new Set(['issues']);
-const NEXTCLOUD_TABS: ReadonlySet<CodePanelTab> = new Set(['deck', 'wiki', 'links']);
+const GITHUB_TABS: ReadonlySet<StripTab> = new Set(['issues']);
 /** The chat agenda (spec 2026-12-07-chat-agenda-design): first in the strip, so it never falls into More tabs; only while Settings has it on. */
-const AGENDA_TAB: { id: CodePanelTab; label: string } = { id: 'agenda', label: 'Agenda' };
+const AGENDA_TAB: { id: StripTab; label: string } = { id: 'agenda', label: 'Agenda' };
 /** Width kept for the "»" button, and the gap between tabs, when working out how many tabs fit. */
 const OVERFLOW_BUTTON_PX = 32;
 const TAB_GAP_PX = 2;
@@ -60,10 +61,26 @@ export function CodePanel({ collapsed, onToggleCollapsed }: { collapsed: boolean
   const github = useFeatures((s) => s.github);
   const nextcloud = useFeatures((s) => s.nextcloud);
   const agenda = useFeatures((s) => s.chatAgenda);
-  const TABS = [...(agenda ? [AGENDA_TAB] : []), ...(terminals ? WITH_TERMINAL : BASE_TABS)].filter((t) => (github || !GITHUB_TABS.has(t.id)) && (nextcloud || !NEXTCLOUD_TABS.has(t.id)));
-  // A saved Terminal tab on a server without terminals (or before that's known) shows the first tab; one turned off shows Files.
-  const tab: CodePanelTab = TABS.some((t) => t.id === savedTab) ? savedTab : savedTab === 'terminal' ? (TABS[0]?.id ?? 'files') : 'files';
-  const tabRefs = useRef(new Map<CodePanelTab, HTMLButtonElement>());
+  const partsOn: Record<NextcloudPart, boolean> = { deck: useFeatures((s) => s.deck), wiki: useFeatures((s) => s.wiki), links: useFeatures((s) => s.links) };
+  const lastPart = useOtherBenchStore((s) => s.nextcloudTab);
+  // The Nextcloud tab's parts that are turned on; none while Nextcloud itself is off, and then there's no tab.
+  const parts = nextcloud ? NEXTCLOUD_PARTS.filter((p) => partsOn[p]) : [];
+  const TABS = [...(agenda ? [AGENDA_TAB] : []), ...(terminals ? WITH_TERMINAL : BASE_TABS)].filter((t) => (github || !GITHUB_TABS.has(t.id)) && (t.id !== 'nextcloud' || parts.length > 0));
+  // What a strip tab opens: the Nextcloud tab goes back to its last part, or the first one that's on.
+  const target = (id: StripTab): CodePanelTab => (id === 'nextcloud' ? (parts.includes(lastPart) ? lastPart : (parts[0] ?? 'files')) : id);
+  // A saved part that's turned off shows the first part on. A saved Terminal tab on a server without terminals (or before
+  // that's known) shows the first tab; any other tab turned off shows Files.
+  const tab: CodePanelTab = isNextcloudPart(savedTab)
+    ? parts.includes(savedTab)
+      ? savedTab
+      : (parts[0] ?? 'files')
+    : TABS.some((t) => t.id === savedTab)
+      ? savedTab
+      : savedTab === 'terminal' && TABS[0]
+        ? target(TABS[0].id)
+        : 'files';
+  const stripTab: StripTab = isNextcloudPart(tab) ? 'nextcloud' : tab;
+  const tabRefs = useRef(new Map<StripTab, HTMLButtonElement>());
   const baseId = useId();
   const stripRef = useRef<HTMLDivElement>(null);
   const measureRef = useRef<HTMLDivElement>(null);
@@ -103,7 +120,7 @@ export function CodePanel({ collapsed, onToggleCollapsed }: { collapsed: boolean
   const { chat, appId, app } = panelApp(activeChatId, chats, apps);
   const profile = chat ? (profiles.find((p) => p.id === chat.profileId) ?? null) : null;
 
-  const { shown, overflow } = visibleTabs(TABS, tab, fits);
+  const { shown, overflow } = visibleTabs(TABS, stripTab, fits);
 
   if (collapsed) {
     return (
@@ -114,7 +131,7 @@ export function CodePanel({ collapsed, onToggleCollapsed }: { collapsed: boolean
         aria-expanded={false}
         className="flex h-full w-9 flex-col items-center justify-center gap-2 border-l border-[var(--border)] bg-[var(--bg-raised)] text-[var(--text-muted)] hover:text-[var(--text)]"
       >
-        <span className="[writing-mode:vertical-rl] text-xs tracking-wide">{TABS.find((t) => t.id === tab)?.label ?? 'Files'}</span>
+        <span className="[writing-mode:vertical-rl] text-xs tracking-wide">{TABS.find((t) => t.id === stripTab)?.label ?? 'Files'}</span>
       </button>
     );
   }
@@ -123,7 +140,7 @@ export function CodePanel({ collapsed, onToggleCollapsed }: { collapsed: boolean
     const next = e.key === 'ArrowRight' ? shown[(index + 1) % shown.length] : e.key === 'ArrowLeft' ? shown[(index + shown.length - 1) % shown.length] : e.key === 'Home' ? shown[0] : e.key === 'End' ? shown.at(-1) : undefined;
     if (!next) return;
     e.preventDefault();
-    setTab(next.id);
+    setTab(target(next.id));
     tabRefs.current.get(next.id)?.focus();
   }
 
@@ -147,6 +164,9 @@ export function CodePanel({ collapsed, onToggleCollapsed }: { collapsed: boolean
   } else if (tab === 'terminal') {
     // Its own layout: the strip and a screen that fills the panel. Keyed by app, so each app's tab starts fresh.
     body = <TerminalTab key={app.id} app={app} />;
+  } else if (isNextcloudPart(tab)) {
+    // Its own layout: the switcher, then the part, which scrolls. Deck and Wiki keep a view per chat, as Issues does.
+    body = <NextcloudTab app={app} owner={viewOwner(app, chat)} parts={parts} part={tab} onPick={setTab} />;
   } else {
     // Each chat keeps its own Issues view (an issue open while it's worked on); an app home has one too.
     const issuesOwner = viewOwner(app, chat);
@@ -154,12 +174,6 @@ export function CodePanel({ collapsed, onToggleCollapsed }: { collapsed: boolean
       <div className="h-full min-h-0 overflow-y-auto p-3">
         {tab === 'issues' ? (
           <IssuesTab key={issuesOwner} app={app} owner={issuesOwner} />
-        ) : tab === 'deck' ? (
-          <DeckTab key={issuesOwner} app={app} owner={issuesOwner} />
-        ) : tab === 'wiki' ? (
-          <WikiTab key={issuesOwner} app={app} owner={issuesOwner} />
-        ) : tab === 'links' ? (
-          <LinksTab key={app.id} app={app} />
         ) : tab === 'notes' ? (
           <NotesTab key={app.id} app={app} />
         ) : (
@@ -193,12 +207,12 @@ export function CodePanel({ collapsed, onToggleCollapsed }: { collapsed: boolean
               role="tab"
               id={`${baseId}-tab-${t.id}`}
               data-testid={`code-panel-tab-${t.id}`}
-              aria-selected={tab === t.id}
+              aria-selected={stripTab === t.id}
               aria-controls={`${baseId}-body`}
-              tabIndex={tab === t.id ? 0 : -1}
-              onClick={() => setTab(t.id)}
+              tabIndex={stripTab === t.id ? 0 : -1}
+              onClick={() => setTab(target(t.id))}
               onKeyDown={(e) => onKeyDown(e, i)}
-              className={`${tabShellClass(tab === t.id, false)} px-2 py-1 text-xs ${tab === t.id ? 'text-[var(--text)]' : 'text-[var(--text-muted)]'}`}
+              className={`${tabShellClass(stripTab === t.id, false)} px-2 py-1 text-xs ${stripTab === t.id ? 'text-[var(--text)]' : 'text-[var(--text-muted)]'}`}
             >
               {t.label}
             </button>
@@ -241,14 +255,14 @@ export function CodePanel({ collapsed, onToggleCollapsed }: { collapsed: boolean
         <Menu
           label="More tabs"
           position={morePos}
-          items={overflow.map((t) => ({ id: t.id, label: t.label, onSelect: () => setTab(t.id) }))}
+          items={overflow.map((t) => ({ id: t.id, label: t.label, onSelect: () => setTab(target(t.id)) }))}
           onClose={(reason) => {
             setMorePos(null);
             if (reason === 'dismiss') moreRef.current?.focus();
           }}
         />
       )}
-      <div id={`${baseId}-body`} role="tabpanel" aria-labelledby={`${baseId}-tab-${tab}`} className="min-h-0 flex-1">
+      <div id={`${baseId}-body`} role="tabpanel" aria-labelledby={`${baseId}-tab-${stripTab}`} className="min-h-0 flex-1">
         {body}
       </div>
     </aside>

@@ -65,5 +65,6 @@ describe('mirrorLine', () => {
     expect(mirrorLine({ state: 'no-page' })!.text).toMatch(/wiki page/);
     expect(mirrorLine({ state: 'failed', at: Date.now(), error: 'down' })).toMatchObject({ failed: true });
     expect(mirrorLine({ state: 'nothing' })).toBeNull();
+    expect(mirrorLine({ state: 'copy-off' })).toEqual({ text: 'Not copied to Collectives: turned off in Settings → Features.', failed: false });
   });
 });

@@ -22,6 +22,8 @@ import {
   ISSUE_VIEWS_STORAGE_KEY,
   WIKI_VIEWS_STORAGE_KEY,
   loadCodePanelTab,
+  loadNextcloudTab,
+  NEXTCLOUD_TAB_STORAGE_KEY,
   loadDeckViews,
   loadInspectorCollapsed,
   loadOverviewOpen,
@@ -1126,6 +1128,20 @@ describe('Code mode: apps and a pane state per mode (spec 2026-10-20-code-tab-de
       expect(window.localStorage.getItem(CODE_PANEL_TAB_STORAGE_KEY)).toBe(tab);
       expect(loadCodePanelTab()).toBe(tab);
     }
+  });
+
+  it('the Nextcloud tab remembers its last part per browser, following setCodePanelTab', () => {
+    expect(s().nextcloudTab).toBe('deck');
+    s().setCodePanelTab('links');
+    s().setCodePanelTab('files');
+    expect(s().nextcloudTab).toBe('links');
+    expect(window.localStorage.getItem(NEXTCLOUD_TAB_STORAGE_KEY)).toBe('links');
+    expect(loadNextcloudTab()).toBe('links');
+    window.localStorage.setItem(NEXTCLOUD_TAB_STORAGE_KEY, 'files');
+    window.localStorage.setItem(CODE_PANEL_TAB_STORAGE_KEY, 'wiki');
+    expect(loadNextcloudTab()).toBe('wiki');
+    window.localStorage.removeItem(CODE_PANEL_TAB_STORAGE_KEY);
+    expect(loadNextcloudTab()).toBe('deck');
   });
 
   it('deckViews and wikiViews persist and drop malformed entries', () => {
