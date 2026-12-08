@@ -105,6 +105,9 @@ export function GitActions({ app, view, repoHere, readOnly, github, status, remo
     setForm('push');
   }
   function push(): void {
+    // One remote and no upstream yet: push to that remote by name, since it needn't be called origin.
+    const only = remoteList.length === 1 ? remoteList[0] : undefined;
+    if (only && status?.upstream === null) return void pushNamed(only.name);
     if (remoteList.length <= 1) return pushPlain();
     if (knownSaved !== null) return void pushNamed(knownSaved);
     openPushForm();

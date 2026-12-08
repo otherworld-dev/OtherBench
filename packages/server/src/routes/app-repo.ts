@@ -119,8 +119,13 @@ async function cloneTarget(container: Container, app: App, body: CloneBody): Pro
     const target = status.status === 'ok' ? status.root : status.hint?.path;
     if (!target) throw new CodeRouteError(409, 'not-on-this-machine', "This app's folder isn't on this machine.");
     if (ws.kind === 'location') {
-      const here = container.store.locations.pathsForNode(self).find((p) => p.locationId === ws.locationId);
-      if (here) containedTarget(here.path, target);
+      // Only a folder this machine was told about here: a paired machine can fill in this machine's path for a
+      // location that has none, and a clone must not land wherever a synced row says.
+      const here = container.store.locations.pathsSetHere(self).find((p) => p.locationId === ws.locationId);
+      if (!here) {
+        throw new CodeRouteError(409, 'not-on-this-machine', "This app's location was given its folder on this machine by another machine. Set it once in Settings → Locations here, then clone.");
+      }
+      containedTarget(here.path, target);
     }
     return { target, after: () => app };
   }
@@ -225,8 +230,12 @@ export function appRepoRoutes(container: Container): Hono {
     const from = pickCloneRemote(remotes, current.cloneRemote);
     if (!from) throw new CodeRouteError(409, 'no-remotes', 'This app has no git remote stored, so there is nothing to clone. Open it on the machine that has its folder first.');
     if (isCloning(id)) throw new CodeRouteError(409, 'git-failed', 'A clone of this app is already running on this machine.');
-    const { target, after } = await cloneTarget(container, current, body);
-    const result = await whileCloning(id, () => codeCall(() => git.clone(target, from, remotes.filter((r) => r.name !== from.name), opts)));
+    // Marked as cloning before the first await, so a second click (the app home's card and the Git tab's) can't start another.
+    const { result, after } = await whileCloning(id, async (claimFolder) => {
+      const where = await cloneTarget(container, current, body);
+      if (!claimFolder(where.target)) throw new CodeRouteError(409, 'git-failed', 'Another clone is already running into that folder.');
+      return { result: await codeCall(() => git.clone(where.target, from, remotes.filter((r) => r.name !== from.name), opts)), after: where.after };
+    });
     const updated = after();
     // Its chats' folders resolve now: tell every window, as setting a location's path does.
     for (const chat of container.store.chats.list()) if (chat.appId === id) container.events?.emit({ type: 'chat-updated', chat });

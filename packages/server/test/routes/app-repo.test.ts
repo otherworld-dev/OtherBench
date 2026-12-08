@@ -232,6 +232,27 @@ describe.skipIf(!hasGit)('recording remotes', () => {
     expect((await json(res)).code).toBe('not-a-repo');
   });
 
+  it('a token in the folder’s own remote is not a difference, and Fix this folder leaves it in place', async () => {
+    const dir = repo();
+    g(dir, 'remote', 'add', 'origin', 'https://me:s3cret-token@git.example.com/me/x.git');
+    g(dir, 'remote', 'add', 'legacy', 'http://old.example.com/me/x.git');
+    newApp('a1', dir, {
+      remotes: [
+        { name: 'origin', url: 'https://git.example.com/me/x.git' },
+        { name: 'legacy', url: 'https://new.example.com/me/x.git' },
+        { name: 'github', url: 'git@github.com:o/r.git' },
+      ],
+    });
+    const state = await json<AppRepoState>(await send('GET', '/api/apps/a1/repo'));
+    // Only the remote that is really missing is reported; the http:// one is the folder's own and isn't "missing".
+    expect(state.folder).toMatchObject({ differs: [{ name: 'github', kind: 'missing-here' }] });
+    expect(JSON.stringify(state)).not.toContain('s3cret-token');
+    const applied = await json<{ added: string[]; changed: string[] }>(await send('POST', '/api/apps/a1/repo/apply', {}));
+    expect(applied).toMatchObject({ added: ['github'], changed: [] });
+    expect(g(dir, 'remote', 'get-url', 'origin').trim()).toBe('https://me:s3cret-token@git.example.com/me/x.git');
+    expect(g(dir, 'remote', 'get-url', 'legacy').trim()).toBe('http://old.example.com/me/x.git');
+  });
+
   it('a synced remote that may not reach git is neither shown nor used', async () => {
     const dir = repo();
     newApp('a1', dir, {
@@ -256,6 +277,10 @@ describe.skipIf(!hasGit)('recording remotes', () => {
     expect((await json<App>(await send('PATCH', '/api/apps/a1', { cloneRemote: 'github' }))).cloneRemote).toBe('github');
     expect((await send('PATCH', '/api/apps/a1', { cloneRemote: 'nope' })).status).toBe(400);
     expect((await json<App>(await send('PATCH', '/api/apps/a1', { cloneRemote: null }))).cloneRemote).toBeNull();
+    store.settings.update({ gitTab: false });
+    const off = await send('PATCH', '/api/apps/a1', { cloneRemote: 'github' });
+    expect(off.status).toBe(409);
+    expect((await json(off)).code).toBe('git-tab-off');
   });
 });
 
@@ -314,6 +339,19 @@ describe.skipIf(!hasGit)('setting a folder up', () => {
     // The other machine's path is untouched.
     expect(store.locations.pathsForNode('node-laptop')).toEqual([{ locationId: 'loc-code', nodeId: 'node-laptop', path: 'D:\\Code' }]);
   }, 60_000);
+
+  it('refuses to clone into a location folder that another machine filled in for this one', async () => {
+    const root = tmp('ob-apprepo-synced-');
+    store.locations.create({ id: 'loc-code', name: 'Code' });
+    store.locations.setPath({ locationId: 'loc-code', nodeId: 'node-pc', path: root });
+    // As sync leaves it: this machine's path is there, but it was never set on this machine.
+    (store.locations as unknown as { pathsSetHere: () => never[] }).pathsSetHere = () => [];
+    store.apps.create({ id: 'a1', name: 'x', workspace: { kind: 'location', locationId: 'loc-code', subpath: 'swarf' }, remotes: [{ name: 'origin', url: bare() }] });
+    const res = await send('POST', '/api/apps/a1/repo/clone', {});
+    expect(res.status).toBe(409);
+    expect((await json(res)).error).toMatch(/Set it once in Settings/);
+    expect(existsSync(join(root, 'swarf'))).toBe(false);
+  });
 
   it('a location subfolder that climbs out is refused and nothing is cloned or mapped', async () => {
     store.locations.create({ id: 'loc-code', name: 'Code' });

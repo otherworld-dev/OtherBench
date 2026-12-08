@@ -13,20 +13,35 @@ import { git } from './git.js';
  * or changes a folder (routes/app-repo.ts does, on a click).
  */
 
-/** Apps with a clone running on this machine: one at a time each. */
+/** Apps with a clone running on this machine (one at a time each), and the folders being cloned into. */
 const cloning = new Set<string>();
+const cloningInto = new Set<string>();
 
 export function isCloning(appId: string): boolean {
   return cloning.has(appId);
 }
 
-/** Runs `fn` as the app's one clone; the caller has checked `isCloning` first. */
-export async function whileCloning<T>(appId: string, fn: () => Promise<T>): Promise<T> {
+const folderKey = (path: string): string => path.replace(/[\\/]+$/, '').replace(/\\/g, '/').toLowerCase();
+
+/**
+ * Runs `fn` as the app's one clone. The app is marked before anything is awaited, so two requests can't both start;
+ * `claimFolder` then marks where it lands, so two apps sharing a folder can't clone into it at once either (the
+ * loser's clean-up would otherwise remove the winner's clone). False from `claimFolder` means another clone has it.
+ */
+export async function whileCloning<T>(appId: string, fn: (claimFolder: (target: string) => boolean) => Promise<T>): Promise<T> {
   cloning.add(appId);
+  let claimed: string | null = null;
   try {
-    return await fn();
+    return await fn((target) => {
+      const key = folderKey(target);
+      if (cloningInto.has(key)) return false;
+      cloningInto.add(key);
+      claimed = key;
+      return true;
+    });
   } finally {
     cloning.delete(appId);
+    if (claimed !== null) cloningInto.delete(claimed);
   }
 }
 
@@ -70,8 +85,13 @@ async function folderState(container: Container, app: App, stored: AppRemote[]):
   const kind = await git.folderState(root);
   if (kind === 'missing' || kind === 'empty') return { state: 'empty', root };
   if (kind === 'not-repo') return { state: 'not-repo', root };
-  const here = storableRemotes(await git.remotesRaw(root), remoteOpts(container)).remotes;
-  return { state: 'repo', root, remotes: here, differs: diffRemotes(stored, here) };
+  const raw = await git.remotesRaw(root);
+  const here = storableRemotes(raw, remoteOpts(container)).remotes;
+  // A folder remote OtherBench wouldn't store (http://, a local path) is there, just not listed: it isn't "missing",
+  // and "Fix this folder" leaves it alone, so it is not reported as something to fix.
+  const present = new Set(raw.map((r) => r.name));
+  const differs = diffRemotes(stored, here).filter((d) => !(d.kind === 'missing-here' && present.has(d.name)));
+  return { state: 'repo', root, remotes: here, differs };
 }
 
 export async function repoState(container: Container, app: App): Promise<AppRepoState> {

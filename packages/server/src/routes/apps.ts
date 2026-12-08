@@ -361,6 +361,7 @@ export function appsRoutes(container: Container): Hono {
     // Which stored remote a clone starts from (spec 2026-12-08-git-tab-design); null goes back to origin, else the first.
     const cloneRemote = optionalNullableString(body.cloneRemote, 'cloneRemote');
     if (cloneRemote !== undefined) {
+      gitTabOnOrThrow(container.store);
       if (cloneRemote !== null && !usableRemotes(current, remoteOpts(container)).some((r) => r.name === cloneRemote)) {
         throw new HTTPException(400, { message: `"cloneRemote": this app has no remote named "${cloneRemote}".` });
       }

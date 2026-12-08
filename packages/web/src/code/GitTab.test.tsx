@@ -298,6 +298,18 @@ describe('GitTab', () => {
       expect(screen.queryByTestId('push-form')).toBeNull();
     });
 
+    it('with one remote and no upstream yet, pushes to that remote by name, whatever it is called', async () => {
+      const user = userEvent.setup();
+      vi.mocked(api.apps.git.status).mockResolvedValue({ ...STATUS, upstream: null });
+      vi.mocked(api.apps.git.remotes).mockResolvedValue({ ...REMOTES, upstream: null, remotes: [{ name: 'gitea', url: ORIGIN.url, tracked: false, ahead: 3, behind: 0 }] });
+      renderTab();
+      const push = await screen.findByTestId('git-push');
+      await waitFor(() => expect(push).toBeEnabled());
+      await waitFor(() => expect(screen.getByTestId('git-view-changes')).toHaveTextContent('1'));
+      await user.click(push);
+      expect(api.apps.git.push).toHaveBeenCalledWith('a1', { remote: 'gitea' });
+    });
+
     it('a rejected push shows git’s stderr as it is', async () => {
       const user = userEvent.setup();
       vi.mocked(api.apps.git.remotes).mockResolvedValue({ ...REMOTES, remotes: [REMOTES.remotes[0]!] });

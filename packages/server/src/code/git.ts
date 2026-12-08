@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join, relative, resolve, sep } from 'node:path';
 import { withoutServerSecrets } from '@otherbench/core/domain/child-env.js';
 import { containPath } from '@otherbench/core/domain/paths.js';
-import { isRemoteName, isRemoteUrl, sameRemoteUrl } from '@otherbench/core/domain/app-remotes.js';
+import { isRemoteName, isRemoteUrl, sameRemoteUrl, sanitizeRemoteUrl } from '@otherbench/core/domain/app-remotes.js';
 import type { AppRemote, GitCommit, GitErrorCode, GitLocalStats, GitRemotesView, GitRemoteState, GitStatus } from '@otherbench/core/types/code.js';
 import { ExecutableNotFoundError, resolveExecutable } from '@otherbench/tools/mcp/spawn.js';
 import { LOG_FORMAT, parseBranches, parseLog, parseRemotes, parseRemotesRaw, parseStatusV2, redactUrls, sumNumstat, weeklyCounts } from './git-parse.js';
@@ -442,11 +442,26 @@ export const git = {
         env: { GIT_ALLOW_PROTOCOL: opts.allowLocal === true ? 'https:ssh:file' : 'https:ssh' },
       });
     } catch (err) {
-      if (state === 'missing') rmSync(target, { recursive: true, force: true, maxRetries: 3 });
+      if (state === 'missing') {
+        try {
+          rmSync(target, { recursive: true, force: true, maxRetries: 3 });
+        } catch {
+          // A file still held open (Windows, after a timeout): what git left stays, and git's own failure is what is reported.
+        }
+      }
       throw err;
     }
-    for (const o of others) await run(target, ['remote', 'add', '--', o.name, o.url]);
-    return { output: redactUrls((r.stdout + r.stderr).trim()) };
+    // The clone is there now, so a remote that can't be added is said, not thrown: the app must still be pointed at it.
+    const notAdded: string[] = [];
+    for (const o of others) {
+      try {
+        await run(target, ['remote', 'add', '--', o.name, o.url]);
+      } catch {
+        notAdded.push(o.name);
+      }
+    }
+    const output = redactUrls((r.stdout + r.stderr).trim());
+    return { output: notAdded.length === 0 ? output : `${output}\nCould not add the remote ${notAdded.join(', ')}.`.trim() };
   },
 
   /** Makes the folder a repo and adds `remotes`. Nothing is committed or pushed. */
@@ -468,7 +483,13 @@ export const git = {
       if (!existing) {
         await run(root, ['remote', 'add', '--', r.name, r.url]);
         added.push(r.name);
-      } else if (!sameRemoteUrl(existing.url, r.url)) {
+        continue;
+      }
+      // Compared with any credential taken out, as the stored one has none: a folder whose own config carries a token
+      // is the same remote, and rewriting it would throw the token away. One OtherBench wouldn't store at all (http://,
+      // a local path) is the folder's own choice and is left as it is.
+      const comparable = sanitizeRemoteUrl(existing.url, opts);
+      if (comparable !== null && !sameRemoteUrl(comparable, r.url)) {
         await run(root, ['remote', 'set-url', '--', r.name, r.url]);
         changed.push(r.name);
       }
@@ -517,7 +538,11 @@ export const git = {
     const skip = Math.max(0, Math.floor(opts.skip ?? 0));
     const limit = Math.min(LOG_PAGE_MAX, Math.max(1, Math.floor(opts.limit ?? 50)));
     // Commits on no remote: only the newest matter for a mark beside a row.
-    const unpushed = new Set((await run(root, ['rev-list', `--max-count=${UNPUSHED_MAX}`, 'HEAD', '--not', '--remotes'])).stdout.split('\n').filter((l) => l !== ''));
+    // With no remote at all there is nowhere to push to, so nothing is marked.
+    const hasRemote = (await run(root, ['remote'])).stdout.trim() !== '';
+    const unpushed = new Set(
+      hasRemote ? (await run(root, ['rev-list', `--max-count=${UNPUSHED_MAX}`, 'HEAD', '--not', '--remotes'])).stdout.split('\n').filter((l) => l !== '') : []
+    );
     // One more than asked for, to know whether there are more.
     const r = await run(root, ['log', `--skip=${skip}`, `--max-count=${limit + 1}`, `--format=${LOG_FORMAT}`, 'HEAD']);
     const commits = parseLog(r.stdout, unpushed);
@@ -547,9 +572,11 @@ export const git = {
     const last = Number((await lines(['log', '-1', '--format=%ct', 'HEAD']))[0]);
     const heads = await lines(['for-each-ref', '--format=%(refname:short)', 'refs/heads']);
 
-    // The default branch: what the clone remote's HEAD points at, else a local main or master.
-    const originHead = (await lines(['symbolic-ref', '-q', 'refs/remotes/origin/HEAD'], [1, 128]))[0] ?? null;
-    const defaultRef = originHead ?? (heads.includes('main') ? 'refs/heads/main' : heads.includes('master') ? 'refs/heads/master' : null);
+    // The default branch: what a remote's HEAD points at (origin's first, else any remote's, which a clone under
+    // another name sets), else a local main or master.
+    const remoteHeads = await lines(['for-each-ref', '--format=%(symref)', 'refs/remotes']);
+    const remoteHead = remoteHeads.find((r) => r.startsWith('refs/remotes/origin/')) ?? remoteHeads[0] ?? null;
+    const defaultRef = remoteHead ?? (heads.includes('main') ? 'refs/heads/main' : heads.includes('master') ? 'refs/heads/master' : null);
     const unmerged = defaultRef === null ? null : (await lines(['for-each-ref', `--no-merged=${defaultRef}`, '--format=%(refname:short)', 'refs/heads'])).length;
 
     const tag = (await lines(['describe', '--tags', '--abbrev=0', 'HEAD'], [128]))[0] ?? null;
@@ -562,7 +589,7 @@ export const git = {
       lastCommitAt: Number.isFinite(last) ? last : null,
       branches: heads.length,
       unmerged,
-      defaultBranch: defaultRef === null ? null : defaultRef.replace(/^refs\/(heads|remotes)\//, ''),
+      defaultBranch: defaultRef === null ? null : defaultRef.replace(/^refs\/heads\//, '').replace(/^refs\/remotes\/[^/]+\//, ''),
       latestTag,
       lines30d: numstat.truncated ? null : sumNumstat(numstat.stdout),
     };

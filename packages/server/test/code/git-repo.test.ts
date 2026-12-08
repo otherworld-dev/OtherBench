@@ -172,6 +172,27 @@ describe.skipIf(!hasGit)('git repo set-up', () => {
     ]);
   });
 
+  it('applyRemotes leaves a token in the folder’s own config alone, and a remote OtherBench would not store', async () => {
+    const dir = repoWithCommit();
+    g(dir, 'remote', 'add', 'origin', 'https://me:s3cret-token@git.example.com/me/x.git');
+    g(dir, 'remote', 'add', 'legacy', 'http://old.example.com/me/x.git');
+    const result = await git.applyRemotes(dir, [
+      { name: 'origin', url: 'https://git.example.com/me/x.git' },
+      { name: 'legacy', url: 'https://new.example.com/me/x.git' },
+      { name: 'github', url: 'git@github.com:me/x.git' },
+    ]);
+    expect(result).toEqual({ added: ['github'], changed: [] });
+    const raw = await git.remotesRaw(dir);
+    expect(raw.find((r) => r.name === 'origin')?.url).toBe('https://me:s3cret-token@git.example.com/me/x.git');
+    expect(raw.find((r) => r.name === 'legacy')?.url).toBe('http://old.example.com/me/x.git');
+  });
+
+  it('a clone under another remote name still finds the default branch', async () => {
+    const target = join(tmp(), 'app');
+    await git.clone(target, { name: 'gitea', url: bare() }, [], LOCAL);
+    expect((await git.stats(target)).defaultBranch).toBe('main');
+  }, 30_000);
+
   it('remotesRaw keeps the user an ssh URL needs, where remotes redacts it', async () => {
     const dir = repoWithCommit();
     g(dir, 'remote', 'add', 'origin', 'ssh://git@git.example.com/me/x.git');
@@ -196,6 +217,10 @@ describe.skipIf(!hasGit)('git tab reads', () => {
     const dir = repo();
     writeFileSync(join(dir, 'a.txt'), 'a');
     expect(await git.log(dir)).toEqual({ commits: [], more: false });
+    // With a commit but no remote at all, nothing is marked as not pushed: there is nowhere to push to.
+    const lone = repo();
+    commit(lone, 'a.txt', 'one\n', 'first');
+    expect((await git.log(lone)).commits.map((c) => c.unpushed)).toEqual([false]);
     expect(await git.stats(dir)).toMatchObject({ commits30d: 0, lastCommitAt: null, branches: 0, latestTag: null, weekly: new Array<number>(12).fill(0) });
     expect((await git.remotesView(dir)).remotes).toEqual([]);
   });
@@ -284,7 +309,7 @@ describe.skipIf(!hasGit)('git tab reads', () => {
     expect(stats.weekly).toHaveLength(12);
     expect(stats.weekly.at(-1)).toBe(2);
     expect(stats.branches).toBe(2);
-    expect(stats.defaultBranch).toBe('origin/main');
+    expect(stats.defaultBranch).toBe('main');
     expect(stats.unmerged).toBe(2);
     expect(stats.latestTag).toEqual({ name: 'v1.0.0', commitsSince: 1 });
     expect(stats.lines30d).toEqual({ added: 3, removed: 0 });
