@@ -205,14 +205,32 @@ describe('GitTab', () => {
 
   it('says how the folder’s remotes differ and offers both ways to settle it', async () => {
     const user = userEvent.setup();
-    mockAll(repoHere({ folder: { state: 'repo', root: 'E:\\Git\\swarf', remotes: [ORIGIN], differs: [{ name: 'github', kind: 'missing-here', stored: GITHUB.url, here: null }] } }));
-    vi.mocked(api.apps.repo.apply).mockResolvedValue({ added: ['github'], changed: [], repo: repoHere() });
+    const OLD = 'https://old.example.com/me/swarf.git';
+    mockAll(
+      repoHere({
+        folder: {
+          state: 'repo',
+          root: 'E:\\Git\\swarf',
+          remotes: [{ name: 'origin', url: OLD }],
+          differs: [
+            { name: 'origin', kind: 'url-differs', stored: ORIGIN.url, here: OLD },
+            { name: 'github', kind: 'missing-here', stored: GITHUB.url, here: null },
+          ],
+        },
+      })
+    );
+    vi.mocked(api.apps.repo.apply).mockResolvedValue({ added: ['github'], changed: ['origin'], repo: repoHere() });
     renderTab();
     const card = await screen.findByTestId('repo-setup');
     expect(within(card).getByText('github is not set in this folder')).toBeInTheDocument();
+    // Both addresses in full before anything is replaced.
+    expect(within(card).getByTestId('remote-change-origin')).toHaveTextContent(`this folder: ${OLD}`);
+    expect(within(card).getByTestId('remote-change-origin')).toHaveTextContent(`fixing sets: ${ORIGIN.url}`);
+    expect(within(card).getByText(`fixing adds: ${GITHUB.url}`)).toBeInTheDocument();
     expect(within(card).getByRole('button', { name: "Use this folder's remotes" })).toBeInTheDocument();
     await user.click(within(card).getByRole('button', { name: 'Fix this folder' }));
-    expect(api.apps.repo.apply).toHaveBeenCalledWith('a1');
+    // Only the address that was shown may be replaced, with the one that was shown.
+    expect(api.apps.repo.apply).toHaveBeenCalledWith('a1', [{ name: 'origin', to: ORIGIN.url }]);
   });
 
   it('a clone that fails shows git’s own words', async () => {

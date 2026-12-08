@@ -197,13 +197,29 @@ export function appRepoRoutes(container: Container): Hono {
     return c.json({ app: appView(container, recorded.app), repo: await codeCall(() => repoState(container, recorded.app)), skipped: recorded.skipped });
   });
 
-  /** Adds the stored remotes this folder lacks and sets the URL of each that differs ("Fix this folder"). Never removes one. */
+  /**
+   * "Fix this folder": adds the stored remotes this folder lacks, and changes the address of the ones named in
+   * `change`. Stored remotes can come from a paired machine by sync, so an address the folder already has is only
+   * replaced for a remote the card showed with both addresses, and the app's stored address must still be the one
+   * it showed (`to`), or nothing is changed. Never removes a remote.
+   */
   app.post('/:id/repo/apply', async (c) => {
     on();
     const current = appOf(c.req.param('id'));
     const root = appRootOrThrow(container, current);
     const remotes = usableRemotes(current, remoteOpts(container));
-    const result = await codeCall(() => git.applyRemotes(root, remotes, remoteOpts(container)));
+    const body = (await readJsonBody(c)) as { change?: unknown };
+    const change = body.change === undefined ? [] : body.change;
+    if (!Array.isArray(change) || !change.every((x): x is { name: string; to: string } => !!x && typeof x === 'object' && typeof (x as { name?: unknown }).name === 'string' && typeof (x as { to?: unknown }).to === 'string')) {
+      throw new HTTPException(400, { message: '"change" must be a list of { name, to }.' });
+    }
+    for (const x of change) {
+      if (remotes.find((r) => r.name === x.name)?.url !== x.to) {
+        throw new CodeRouteError(409, 'git-failed', `The stored address of "${x.name}" has changed since it was shown. Look again before fixing this folder.`);
+      }
+    }
+    const mayChange = new Set(change.map((x) => x.name));
+    const result = await codeCall(() => git.applyRemotes(root, remotes, { ...remoteOpts(container), mayChange }));
     return c.json({ ...result, repo: await codeCall(() => repoState(container, current)) });
   });
 

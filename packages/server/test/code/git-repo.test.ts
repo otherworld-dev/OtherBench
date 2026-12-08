@@ -160,11 +160,15 @@ describe.skipIf(!hasGit)('git repo set-up', () => {
     const dir = repoWithCommit();
     g(dir, 'remote', 'add', 'origin', 'https://old.example.com/me/x.git');
     g(dir, 'remote', 'add', 'fork', 'https://git.example.com/fork/x.git');
-    const result = await git.applyRemotes(dir, [
+    const wanted = [
       { name: 'origin', url: 'https://git.example.com/me/x.git' },
       { name: 'github', url: 'git@github.com:me/x.git' },
-    ]);
-    expect(result).toEqual({ added: ['github'], changed: ['origin'] });
+    ];
+    // An address the folder already has is only replaced for a remote the caller names.
+    expect(await git.applyRemotes(dir, wanted)).toEqual({ added: ['github'], changed: [] });
+    expect(g(dir, 'remote', 'get-url', 'origin').trim()).toBe('https://old.example.com/me/x.git');
+    const result = await git.applyRemotes(dir, wanted, { mayChange: new Set(['origin']) });
+    expect(result).toEqual({ added: [], changed: ['origin'] });
     expect(await git.remotes(dir)).toEqual([
       { name: 'fork', url: 'https://git.example.com/fork/x.git' },
       { name: 'github', url: 'git@github.com:me/x.git' },
@@ -180,7 +184,7 @@ describe.skipIf(!hasGit)('git repo set-up', () => {
       { name: 'origin', url: 'https://git.example.com/me/x.git' },
       { name: 'legacy', url: 'https://new.example.com/me/x.git' },
       { name: 'github', url: 'git@github.com:me/x.git' },
-    ]);
+    ], { mayChange: new Set(['origin', 'legacy', 'github']) });
     expect(result).toEqual({ added: ['github'], changed: [] });
     const raw = await git.remotesRaw(dir);
     expect(raw.find((r) => r.name === 'origin')?.url).toBe('https://me:s3cret-token@git.example.com/me/x.git');
