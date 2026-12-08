@@ -16,6 +16,7 @@ import { PaneGrid } from './panes/PaneGrid.js';
 import { SidebarResizer } from './panes/sidebar/SidebarResizer.js';
 import { PanelResizer } from './panes/PanelResizer.js';
 import { CODE_PANEL_CSS_WIDTH, codePanelWidth } from './state/codePanelWidth.js';
+import { TerminalDock } from './code/terminal/TerminalDock.js';
 import { useTerminalShortcuts } from './code/terminal/useTerminalShortcuts.js';
 import { TabBar } from './panes/TabBar.js';
 import { api } from './state/api.js';
@@ -292,6 +293,10 @@ function MainApp(): JSX.Element {
             <>
               <TabBar narrow={isNarrow} />
               <PaneGrid narrow={isNarrow} />
+              {/* The terminal under the chat, while it lives there (spec 2026-12-08-terminal-placement-design). */}
+              <ErrorBoundary what="the terminal">
+                <TerminalDock />
+              </ErrorBoundary>
             </>
           )}
         </div>

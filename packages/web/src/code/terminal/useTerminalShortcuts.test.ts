@@ -30,6 +30,25 @@ describe('useTerminalShortcuts', () => {
     expect(useOtherBenchStore.getState().terminalRequest).toMatchObject({ kind: 'new' });
   });
 
+  it('leaves the bottom half showing Terminal as it is', () => {
+    useOtherBenchStore.setState({ mode: 'code', codePanelTab: 'issues', codePanelLayout: { ...useOtherBenchStore.getState().codePanelLayout, split: true, lower: 'terminal' } });
+    ({ unmount } = renderHook(() => useTerminalShortcuts()));
+    press({ key: '`', code: 'Backquote', ctrlKey: true });
+    expect(useOtherBenchStore.getState().codePanelTab).toBe('issues');
+  });
+
+  it('with the terminal under the chat, opens that strip and leaves the panel alone', () => {
+    const layout = { ...useOtherBenchStore.getState().codePanelLayout, terminal: 'chat' as const, dockOpen: false };
+    useOtherBenchStore.setState({ mode: 'code', codePanelTab: 'issues', inspectorCollapsed: true, codePanelLayout: layout });
+    ({ unmount } = renderHook(() => useTerminalShortcuts()));
+    press({ key: '`', code: 'Backquote', ctrlKey: true });
+    const s = useOtherBenchStore.getState();
+    expect(s.codePanelLayout.dockOpen).toBe(true);
+    expect(s.codePanelTab).toBe('issues');
+    expect(s.inspectorCollapsed).toBe(true);
+    expect(s.terminalRequest).toMatchObject({ kind: 'focus' });
+  });
+
   it('does nothing in Chat mode', () => {
     useOtherBenchStore.setState({ mode: 'chat', codePanelTab: 'issues' });
     ({ unmount } = renderHook(() => useTerminalShortcuts()));
