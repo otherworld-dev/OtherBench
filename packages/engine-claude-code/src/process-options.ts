@@ -1,7 +1,6 @@
 import type { Options, Settings } from '@anthropic-ai/claude-agent-sdk';
 import { CLEAN_CHAT_AGENT_TOOLS, agentDisallowedTools } from '@otherbench/core/domain/agent-tools.js';
-import { readdirSync } from 'node:fs';
-import { jobGitProblem, plantedCommandIn, plantedCommandReason } from '@otherbench/core/domain/job.js';
+import { jobGitProblem, plantedCommandInFolder, plantedCommandReason } from '@otherbench/core/domain/job.js';
 import { hardenedGitEnv, UNSAFE_GIT_ENV } from '@otherbench/core/domain/hardened-git.js';
 import type { EngineRequest } from '@otherbench/core/ports/chat-engine.js';
 import type { ClaudeAccountRef } from '@otherbench/core/types/claude-accounts.js';
@@ -84,7 +83,7 @@ function jobProcessOptions(deps: ClaudeCodeEngineDeps, req: EngineRequest, cwd: 
   const noHooks = deps.jobNoHooksDir?.();
   if (!noHooks) throw new Error("OtherBench can't run a job here: it has no safe folder for git's hooks.");
   // Claude Code starts git (and others) by name in this folder, and Windows looks here before PATH.
-  const planted = plantedCommandIn(readdirSync(cwd));
+  const planted = plantedCommandInFolder(cwd);
   if (planted !== null) throw new Error(plantedCommandReason(planted));
   // Claude Code runs git here at start; a .git sending it to config the sandbox doesn't guard could run a filter.
   const gitProblem = jobGitProblem(cwd);

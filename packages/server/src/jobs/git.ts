@@ -1,7 +1,7 @@
 import { appendFileSync, lstatSync, mkdirSync, readdirSync, rmSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import { withoutServerSecrets } from '@otherbench/core/domain/child-env.js';
-import { isCiConfigPath, jobGitProblem, plantedCommandIn, plantedCommandReason } from '@otherbench/core/domain/job.js';
+import { isCiConfigPath, jobGitProblem, plantedCommandInFolder, plantedCommandReason } from '@otherbench/core/domain/job.js';
 import { appRepoGitArgs, hardenedGitArgs, UNSAFE_GIT_ENV } from '@otherbench/core/domain/hardened-git.js';
 import { ExecutableNotFoundError, resolveExecutable } from '@otherbench/tools/mcp/spawn.js';
 import { runProcess, type RunResult } from '../code/process.js';
@@ -15,7 +15,7 @@ import { RepoReader } from './repo-reader.js';
  *   - starts the git found on PATH from OtherBench's own folder, never from
  *     the job folder (Windows would look for `git.exe` there first), and
  *     refuses a job folder whose top level holds a file that could stand in
- *     for a program (`plantedCommandIn`);
+ *     for a program (`plantedCommandInFolder`; a plain folder of that name is no risk);
  *   - names the repository with `--git-dir`, after checking `.git` is a real
  *     folder (not a link, a junction or a `gitdir:` file pointing elsewhere),
  *     and never lets git look upwards for one;
@@ -207,7 +207,7 @@ export class JobGit {
     if (!st.isDirectory() || st.isSymbolicLink()) throw new JobGitError(`${folder}'s .git is not a plain folder, so OtherBench won't read it.`);
     const problem = jobGitProblem(folder);
     if (problem !== null) throw new JobGitError(problem);
-    const planted = plantedCommandIn(readdirSync(folder));
+    const planted = plantedCommandInFolder(folder);
     if (planted !== null) throw new JobGitError(plantedCommandReason(planted));
     return gitDir;
   }

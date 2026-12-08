@@ -34,7 +34,7 @@ Every refusal is audited as `deny:job`. Reads, Claude Code's internal tools, the
 The engine refuses to start a job's Claude Code when:
 
 - it has no empty hooks folder (`jobNoHooksDir`);
-- the folder's top level holds a file that could stand in for a program started by name (`plantedCommandIn`); Windows looks in the working folder before `PATH`, so it also sets `NoDefaultCurrentDirectoryInExePath=1`;
+- the folder's top level holds a file that could stand in for a program started by name (`plantedCommandInFolder`); a plain folder of that name passes (a Go repository's `cmd/`), since Windows never runs a folder and cmd.exe skips one named `git.exe` or `cmd`, but a link or junction is still refused; Windows looks in the working folder before `PATH`, so it also sets `NoDefaultCurrentDirectoryInExePath=1`;
 - the folder has no `.git`, its `.git` isn't a plain folder (a link, or a `gitdir:` file), or its `.git` holds `commondir`, `config.worktree`, `worktrees` or `shallow` (`jobGitProblem`). Git follows `commondir` in any repository, not only a linked worktree, and reads config from the folder it names, so a command in the sandbox could otherwise plant config the sandbox doesn't guard (it guards `.git/config` and `.git/hooks`), and the next host git in the folder would run a filter that config names. Checked live on 2026-11-20 with Git for Windows: a planted `commondir` was followed and its `filter.<name>.clean` ran on `git add`.
 
 Between replies a job's helpers keep the job policy (`process-launch.ts`), and a job's process is never switched into Auto.
