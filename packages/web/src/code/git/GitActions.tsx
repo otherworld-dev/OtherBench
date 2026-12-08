@@ -98,7 +98,9 @@ export function GitActions({ app, view, repoHere, readOnly, github, status, remo
   const pushNamed = (remote: string): Promise<boolean> => run('push', "Couldn't push.", async () => (await api.apps.git.push(app.id, { remote })).output.trim() || `Pushed to ${remote}.`);
 
   function openPushForm(): void {
-    setPushTo(knownSaved ?? remoteList.find((r) => r.name === remotes?.upstream?.split('/')[0])?.name ?? remoteList[0]?.name ?? null);
+    // Offered first: the saved one, else the branch's own upstream, else origin, else whichever git lists first.
+    const upstream = remotes?.upstream?.split('/')[0];
+    setPushTo(knownSaved ?? remoteList.find((r) => r.name === upstream)?.name ?? remoteList.find((r) => r.name === 'origin')?.name ?? remoteList[0]?.name ?? null);
     setRemember(knownSaved !== null);
     setForm('push');
   }

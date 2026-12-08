@@ -9,6 +9,7 @@ import { useOtherBenchStore, type CodePanelTab } from '../state/store.js';
 import { DeckTab } from './DeckTab.js';
 import { FilesTab } from './FilesTab.js';
 import { GitTab } from './GitTab.js';
+import { useGitTab } from './git/gitTabState.js';
 import { IssuesTab } from './IssuesTab.js';
 import { LinksTab } from './LinksTab.js';
 import { NotesTab } from './NotesTab.js';
@@ -68,8 +69,11 @@ export function CodePanel({ collapsed, onToggleCollapsed }: { collapsed: boolean
   const TABS = [...(agenda ? [AGENDA_TAB] : []), ...(terminals ? WITH_TERMINAL : BASE_TABS)]
     .map((t) => (gitTab && t.id === 'issues' ? GIT_TAB : t))
     .filter((t) => (github || !GITHUB_TABS.has(t.id)) && (nextcloud || !NEXTCLOUD_TABS.has(t.id)));
-  // A saved Issues tab, or anything that opens Issues (the Overview), lands on the Git tab's Issues view while it is on.
+  // While the Git tab is on, a saved (or default) Issues tab is the Git tab. Only something that asked for Issues
+  // (the Overview) opens it on its Issues view: `issuesRequested`, which the tab clears once it has.
   const issuesInGit = gitTab && savedTab === 'issues';
+  const issuesRequested = useGitTab((s) => s.issuesRequested);
+  const clearIssuesRequest = useGitTab((s) => s.clearIssuesRequest);
   // A saved Terminal tab on a server without terminals (or before that's known) shows the first tab; a Git tab that was
   // turned off shows Issues; anything else that is off shows Files.
   const tab: CodePanelTab = issuesInGit
@@ -165,7 +169,7 @@ export function CodePanel({ collapsed, onToggleCollapsed }: { collapsed: boolean
   } else if (tab === 'git') {
     // Its own layout: a scrolling body over an action bar fixed at the foot. Each chat keeps its own view, as for Issues.
     const owner = viewOwner(app, chat);
-    body = <GitTab key={owner} app={app} owner={owner} chat={chat?.appId === app.id ? chat : null} showIssues={issuesInGit} onShownIssues={() => setTab('git')} />;
+    body = <GitTab key={owner} app={app} owner={owner} chat={chat?.appId === app.id ? chat : null} showIssues={issuesRequested} onShownIssues={clearIssuesRequest} />;
   } else if (tab === 'terminal') {
     // Its own layout: the strip and a screen that fills the panel. Keyed by app, so each app's tab starts fresh.
     body = <TerminalTab key={app.id} app={app} />;

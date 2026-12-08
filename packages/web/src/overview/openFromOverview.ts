@@ -1,3 +1,4 @@
+import { useGitTab } from '../code/git/gitTabState.js';
 import { NARROW_BREAKPOINT } from '../lib/useMediaQuery.js';
 import { appTabId } from '../state/appTab.js';
 import { sentElsewhere, useOtherBenchStore, type IssueState } from '../state/store.js';
@@ -19,6 +20,8 @@ export function openApp(appId: string): void {
   const state = useOtherBenchStore.getState();
   state.openAppHome(appId);
   state.setCodePanelTab('issues');
+  // With the Git tab standing in for Issues, this is what opens it on its Issues view.
+  useGitTab.getState().requestIssues();
   showPanel();
 }
 
@@ -34,6 +37,7 @@ export function openIssue(appId: string, n: number, state: IssueState): void {
   const store = useOtherBenchStore.getState();
   store.openAppHome(appId);
   store.setCodePanelTab('issues');
+  useGitTab.getState().requestIssues();
   store.setIssueView(appTabId(appId), { state, selected: n });
   showPanel();
 }

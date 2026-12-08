@@ -26,7 +26,9 @@ import { appTabId } from '../state/appTab.js';
 import { useFeatures } from '../state/features.js';
 import { DEFAULT_PANE_STATE } from '../state/panes.js';
 import { useOtherBenchStore } from '../state/store.js';
+import { openApp } from '../overview/openFromOverview.js';
 import { CodePanel } from './CodePanel.js';
+import { useGitTab } from './git/gitTabState.js';
 
 const app = (id: string): App => ({ id, name: `App ${id}`, workspace: null, githubRepo: null, linkedProjectId: null, defaultProfileId: null, deckBoardId: null, wikiCollective: null, wikiPagePath: null, bookmarkTag: null, folderId: null, open: true, sortOrder: 0, createdAt: 1, updatedAt: 1 });
 const chat = (id: string, appId: string | null): Chat => ({
@@ -42,6 +44,7 @@ beforeEach(() => {
   terminalStatus.value = null;
   window.localStorage.clear();
   useFeatures.setState({ github: true, nextcloud: true, chatAgenda: false, gitTab: false });
+  useGitTab.setState({ views: {}, issuesRequested: false });
   useOtherBenchStore.setState(useOtherBenchStore.getInitialState(), true);
   useOtherBenchStore.setState({ mode: 'code', apps: [app('a1'), app('a2')], appsLoaded: true, chats: [chat('c1', 'a2')] });
 });
@@ -67,14 +70,21 @@ describe('CodePanel', () => {
       expect(screen.getByTestId('git-stub')).toHaveAttribute('data-show-issues', 'false');
     });
 
-    it('a saved or requested Issues tab opens the Git tab on its Issues view, then becomes the Git tab', async () => {
+    it('a saved or default Issues tab is the Git tab, opened where it was left, not on Issues', () => {
       useOtherBenchStore.setState({ codePanelTab: 'issues' });
       focus(appTabId('a1'));
       render(<CodePanel collapsed={false} onToggleCollapsed={() => {}} />);
       expect(screen.getByRole('tab', { name: 'Git' })).toHaveAttribute('aria-selected', 'true');
+      expect(screen.getByTestId('git-stub')).toHaveAttribute('data-show-issues', 'false');
+    });
+
+    it('the Overview asking for an app’s issues opens the Git tab on its Issues view, once', async () => {
+      openApp('a1');
+      render(<CodePanel collapsed={false} onToggleCollapsed={() => {}} />);
+      expect(screen.getByRole('tab', { name: 'Git' })).toHaveAttribute('aria-selected', 'true');
       expect(screen.getByTestId('git-stub')).toHaveAttribute('data-show-issues', 'true');
+      // The tab says it has shown them, and the request is spent.
       await userEvent.click(screen.getByTestId('git-stub'));
-      expect(useOtherBenchStore.getState().codePanelTab).toBe('git');
       expect(screen.getByTestId('git-stub')).toHaveAttribute('data-show-issues', 'false');
     });
 

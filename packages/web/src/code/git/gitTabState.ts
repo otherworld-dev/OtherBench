@@ -19,11 +19,22 @@ const START: GitTabView = { view: 'changes', commit: null, pull: null, discussio
 interface GitTabState {
   views: Record<string, GitTabView>;
   setView(owner: string, patch: Partial<GitTabView>): void;
+  /**
+   * Something asked for the Issues tab (the Overview opening an app's issues) while the Git tab stands in for it:
+   * the next Git tab shown opens on its Issues view, then clears this. A tab that is merely the saved or default one
+   * never sets it, so the Git tab otherwise opens where it was left.
+   */
+  issuesRequested: boolean;
+  requestIssues(): void;
+  clearIssuesRequest(): void;
 }
 
 export const useGitTab = create<GitTabState>((set) => ({
   views: {},
   setView: (owner, patch) => set((s) => ({ views: { ...s.views, [owner]: { ...(s.views[owner] ?? START), ...patch } } })),
+  issuesRequested: false,
+  requestIssues: () => set({ issuesRequested: true }),
+  clearIssuesRequest: () => set({ issuesRequested: false }),
 }));
 
 export function gitViewOf(views: Record<string, GitTabView>, owner: string): GitTabView {

@@ -42,6 +42,7 @@ setup have their own pages (see Where to look).
 - [Sub-agents (API profiles)](features/sub-agents.md)
 - [Messages sent while a reply runs](features/messages-while-replying.md)
 - [Code tab](features/code-tab.md)
+- [App repos and the Git tab](features/git-tab.md)
 - [Code terminal](features/code-terminal.md)
 - [Nextcloud tabs](features/nextcloud-tabs.md)
 - [Media generation](features/media-generation.md)
