@@ -32,7 +32,7 @@ export const DOCK_HEIGHT_MAX = 60;
 
 export const DEFAULT_CODE_PANEL_LAYOUT: CodePanelLayout = { lower: 'terminal', split: false, share: 0.5, terminal: 'panel', dockOpen: false, dockHeight: 16 };
 
-const TABS: readonly CodePanelTab[] = ['agenda', 'issues', 'deck', 'wiki', 'links', 'notes', 'files', 'chat', 'terminal'];
+const TABS: readonly CodePanelTab[] = ['agenda', 'git', 'issues', 'deck', 'wiki', 'links', 'notes', 'files', 'chat', 'terminal'];
 
 export function isCodePanelTab(value: unknown): value is CodePanelTab {
   return typeof value === 'string' && (TABS as readonly string[]).includes(value);
@@ -77,11 +77,14 @@ export function resolveHalves(available: readonly CodePanelTab[], top: CodePanel
 
 /**
  * Whether two tabs are one strip tab: Deck, Wiki and Links are parts of the one Nextcloud tab (spec
- * 2026-12-08-nextcloud-tab-design), so the halves never show two parts of it at once.
+ * 2026-12-08-nextcloud-tab-design), so the halves never show two parts of it at once; and Issues and Git are one,
+ * as the Git tab takes Issues' place while it is on (spec 2026-12-08-git-tab-design).
  */
 export function sameTab(a: CodePanelTab, b: CodePanelTab): boolean {
-  return a === b || (isNextcloudPart(a) && isNextcloudPart(b));
+  return a === b || (isNextcloudPart(a) && isNextcloudPart(b)) || (ISSUES_OR_GIT.has(a) && ISSUES_OR_GIT.has(b));
 }
+
+const ISSUES_OR_GIT: ReadonlySet<CodePanelTab> = new Set(['issues', 'git']);
 
 /**
  * A tab picked in one half's strip: when the other half shows it, the two swap, each taking what the other showed

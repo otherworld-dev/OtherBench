@@ -50,7 +50,7 @@ export type ReturnedNote = ReplyNote & { takenBack?: true };
  * The Code mode right panel's tabs (spec 2026-10-20-code-tab-design: Issues, Files, and Chat holding the Inspector;
  * spec 2026-10-21-code-terminal-design: Terminal).
  */
-export type CodePanelTab = 'agenda' | 'issues' | 'deck' | 'wiki' | 'links' | 'notes' | 'files' | 'chat' | 'terminal';
+export type CodePanelTab = 'agenda' | 'git' | 'issues' | 'deck' | 'wiki' | 'links' | 'notes' | 'files' | 'chat' | 'terminal';
 /** The Nextcloud tab's parts (spec 2026-12-08-nextcloud-tab-design): `codePanelTab` holds one of these while that tab is open. */
 export type NextcloudPart = 'deck' | 'wiki' | 'links';
 export const NEXTCLOUD_PARTS: readonly NextcloudPart[] = ['deck', 'wiki', 'links'];

@@ -25,13 +25,13 @@ export interface GitStatus {
   files: GitFileChange[];
 }
 
-export type GitErrorCode = 'git-missing' | 'not-a-repo' | 'bad-path' | 'bad-branch' | 'git-failed';
+export type GitErrorCode = 'git-missing' | 'not-a-repo' | 'bad-path' | 'bad-branch' | 'bad-remote' | 'bad-commit' | 'git-failed';
 
 /** Failure kinds of the GitHub issues service (spec 2026-10-20-code-tab-design, "Error states"); the `GhError` class stays in the server. */
 export type GhErrorCode = 'gh-missing' | 'gh-signed-out' | 'repo-not-found' | 'gh-failed';
 
 /** GitHub or Nextcloud is turned off on this machine (Settings, Features), so the route refused before reaching it. */
-export type FeatureOffCode = 'github-off' | 'nextcloud-off';
+export type FeatureOffCode = 'github-off' | 'nextcloud-off' | 'git-tab-off';
 
 export interface IssueSummary {
   number: number;
@@ -58,4 +58,152 @@ export interface PullRequestDetail {
   url: string;
   /** Its head branch. */
   branch: string;
+}
+
+// --- App repos and the Git tab (spec 2026-12-08-git-tab-design) -------------------------------------------------
+
+/** One of an app's git remotes, as stored and synced: no credential in the URL (`domain/app-remotes.ts`). */
+export interface AppRemote {
+  name: string;
+  url: string;
+}
+
+/** One way a folder's remotes differ from the app's stored ones. */
+export interface RemoteDiff {
+  name: string;
+  /** The folder lacks a stored remote; its URL there is different; or the folder has one that isn't stored. */
+  kind: 'missing-here' | 'url-differs' | 'not-stored';
+  stored: string | null;
+  here: string | null;
+}
+
+/** What the app's folder is on this machine, as far as setting its repo up goes. */
+export type RepoFolderState =
+  /** A repo's top level. `differs` is empty when its remotes match the stored ones. */
+  | { state: 'repo'; root: string; remotes: AppRemote[]; differs: RemoteDiff[] }
+  /** Nothing there, or an empty folder: a clone can land at `root`. */
+  | { state: 'empty'; root: string }
+  /** Files, but no repo. */
+  | { state: 'not-repo'; root: string }
+  /** The folder is in a location this machine has no path for; a clone needs that path first. */
+  | { state: 'needs-location'; locationId: string; locationName: string; subpath: string }
+  /** The folder is bound to another machine's path; a clone needs a folder here to go under. */
+  | { state: 'other-machine'; machine: string; path: string; folderName: string }
+  | { state: 'none' };
+
+/** `GET /api/apps/:id/repo`. */
+export interface AppRepoState {
+  /** The stored remotes that pass the check. */
+  remotes: AppRemote[];
+  /** The remote a clone would start from, by name; null with no remotes. */
+  cloneRemote: string | null;
+  folder: RepoFolderState;
+  /** A clone of this app is running on this machine. */
+  cloning: boolean;
+}
+
+/** One commit in the Git tab's log. */
+export interface GitCommit {
+  sha: string;
+  short: string;
+  subject: string;
+  author: string;
+  /** Unix seconds. */
+  at: number;
+  /** On no remote yet. */
+  unpushed: boolean;
+}
+
+/** Where the current branch stands against one remote, from the local remote-tracking refs (as fresh as the last fetch). */
+export interface GitRemoteState {
+  name: string;
+  url: string;
+  /** The remote has this branch (as of the last fetch). */
+  tracked: boolean;
+  /** Commits here that the remote lacks; with `tracked` false, commits on no branch of that remote. */
+  ahead: number;
+  behind: number;
+}
+
+/** `GET /api/apps/:id/git/remotes`. */
+export interface GitRemotesView {
+  branch: string | null;
+  upstream: string | null;
+  remotes: GitRemoteState[];
+  /** When this folder last fetched (ms), or null if it never has. */
+  lastFetchedAt: number | null;
+}
+
+/** Stats from the local repo alone, so they work for any remote. */
+export interface GitLocalStats {
+  commits30d: number;
+  /** Commits per week, oldest first, 12 entries, the last being the week ending now. */
+  weekly: number[];
+  /** Unix seconds; null for a repo with no commits. */
+  lastCommitAt: number | null;
+  branches: number;
+  /** Branches not merged into `defaultBranch`; null when there is no default branch to compare with. */
+  unmerged: number | null;
+  defaultBranch: string | null;
+  /** The newest tag reachable from HEAD and the commits since it; null with no tag. */
+  latestTag: { name: string; commitsSince: number } | null;
+  /** Lines added and removed in the last 30 days; null when the log was too long to count. */
+  lines30d: { added: number; removed: number } | null;
+}
+
+export type ChecksState = 'passing' | 'failing' | 'pending' | 'none';
+
+/** Stats that only GitHub has. */
+export interface GithubRepoStats {
+  openIssues: number;
+  openPulls: number;
+  checks: ChecksState;
+  latestRelease: { tag: string; publishedAt: string } | null;
+  discussionsEnabled: boolean;
+  defaultBranch: string | null;
+}
+
+export interface PullSummary {
+  number: number;
+  title: string;
+  state: 'open' | 'closed' | 'merged';
+  draft: boolean;
+  author: string;
+  /** Head and base branches. */
+  branch: string;
+  base: string;
+  checks: ChecksState;
+  /** GitHub's review decision, lower-cased: `approved`, `changes_requested`, `review_required`, or ''. */
+  review: string;
+  comments: number;
+  createdAt: string;
+  updatedAt: string;
+  url: string;
+}
+
+export interface PullDetail extends PullSummary {
+  body: string;
+  commentList: { author: string; body: string; createdAt: string }[];
+  /** GitHub's `mergeable`, lower-cased: `mergeable`, `conflicting` or `unknown`. */
+  mergeable: string;
+}
+
+export type MergeMethod = 'merge' | 'squash' | 'rebase';
+
+export interface DiscussionSummary {
+  number: number;
+  title: string;
+  category: string;
+  author: string;
+  comments: number;
+  /** True or false for a category that takes answers; null elsewhere. */
+  answered: boolean | null;
+  createdAt: string;
+  updatedAt: string;
+  url: string;
+}
+
+export interface DiscussionDetail extends DiscussionSummary {
+  body: string;
+  commentList: { author: string; body: string; createdAt: string }[];
 }

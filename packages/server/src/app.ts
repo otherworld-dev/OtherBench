@@ -10,6 +10,7 @@ import type { RemoteAccess } from './remote/index.js';
 import type { PushService } from './push/service.js';
 import { pushRoutes } from './routes/push.js';
 import { appNextcloudRoutes } from './routes/app-nextcloud.js';
+import { appRepoRoutes } from './routes/app-repo.js';
 import { appNotesRoutes } from './routes/app-notes.js';
 import { appFoldersRoutes } from './routes/app-folders.js';
 import { appsRoutes } from './routes/apps.js';
@@ -157,6 +158,8 @@ export function createApp(container: Container, options: AppOptions = {}): Hono 
   // An app's Deck, wiki and links: same prefix, other paths; mounted first, authed only like the rest.
   authed.route('/desktop', desktopRoutes(container));
   authed.route('/apps', appNextcloudRoutes(container));
+  // App repos and the Git tab (spec 2026-12-08-git-tab-design): the same rule, never on the peer listener.
+  authed.route('/apps', appRepoRoutes(container));
   authed.route('/apps', appNotesRoutes(container));
   authed.route('/apps', appsRoutes(container));
   authed.route('/app-folders', appFoldersRoutes(container));

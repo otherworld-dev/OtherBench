@@ -1,0 +1,201 @@
+import { describe, expect, it } from 'vitest';
+import type { RunResult } from '../../src/code/process.js';
+import { GhError, checksOf, githubService, type Runner } from '../../src/code/github.js';
+
+/** The Git tab's gh calls (spec 2026-12-08-git-tab-design), with an injected runner: no real gh. */
+
+const ok = (stdout: string): RunResult => ({ code: 0, stdout, stderr: '', timedOut: false, truncated: false });
+
+function fake(result: RunResult) {
+  const calls: { args: string[]; input?: string }[] = [];
+  const run: Runner = async (args, input) => {
+    calls.push({ args, ...(input !== undefined ? { input } : {}) });
+    return result;
+  };
+  return { run, calls };
+}
+async function code(p: Promise<unknown>): Promise<string> {
+  try {
+    await p;
+  } catch (e) {
+    return e instanceof GhError ? e.code : `other:${String(e)}`;
+  }
+  return 'none';
+}
+
+const pull = (n: number, over: Record<string, unknown> = {}) => ({
+  number: n,
+  title: `pr ${n}`,
+  state: 'OPEN',
+  isDraft: false,
+  author: { login: 'alex' },
+  headRefName: 'feat/x',
+  baseRefName: 'dev',
+  createdAt: '2026-01-01T00:00:00Z',
+  updatedAt: `2026-01-0${n}T00:00:00Z`,
+  url: `https://github.com/o/r/pull/${n}`,
+  reviewDecision: 'APPROVED',
+  statusCheckRollup: [{ status: 'COMPLETED', conclusion: 'SUCCESS' }],
+  comments: [{ author: { login: 'x' }, body: 'hi', createdAt: '2026-01-02T00:00:00Z' }],
+  ...over,
+});
+
+describe('checksOf', () => {
+  it('is failing if any failed, else pending if any still runs, else passing, and none with no checks', () => {
+    expect(checksOf(null)).toBe('none');
+    expect(checksOf([])).toBe('none');
+    expect(checksOf([{ status: 'COMPLETED', conclusion: 'SUCCESS' }, { state: 'SUCCESS' }])).toBe('passing');
+    expect(checksOf([{ status: 'COMPLETED', conclusion: 'SUCCESS' }, { status: 'IN_PROGRESS', conclusion: '' }])).toBe('pending');
+    expect(checksOf([{ status: 'IN_PROGRESS' }, { status: 'COMPLETED', conclusion: 'FAILURE' }])).toBe('failing');
+    expect(checksOf([{ state: 'PENDING' }])).toBe('pending');
+    expect(checksOf([{ state: 'ERROR' }])).toBe('failing');
+    expect(checksOf([{ status: 'COMPLETED', conclusion: 'SKIPPED' }])).toBe('passing');
+  });
+});
+
+describe('pull requests', () => {
+  it('prs maps fields and sorts by the latest update', async () => {
+    const f = fake(ok(JSON.stringify([pull(1), pull(3, { isDraft: true, statusCheckRollup: [{ status: 'COMPLETED', conclusion: 'FAILURE' }], reviewDecision: null })])));
+    const out = await githubService(f.run).prs('o/r', 'open');
+    expect(out.map((p) => p.number)).toEqual([3, 1]);
+    expect(out[0]).toMatchObject({ draft: true, checks: 'failing', review: '', branch: 'feat/x', base: 'dev', state: 'open', comments: 1 });
+    expect(out[1]).toMatchObject({ draft: false, checks: 'passing', review: 'approved', author: 'alex' });
+    expect(f.calls[0]!.args.slice(0, 6)).toEqual(['pr', 'list', '--repo', 'o/r', '--state', 'open']);
+  });
+
+  it('prView adds the body, comments and whether it can be merged', async () => {
+    const f = fake(ok(JSON.stringify(pull(2, { body: 'B', mergeable: 'CONFLICTING', state: 'MERGED' }))));
+    const d = await githubService(f.run).prView('o/r', 2);
+    expect(d).toMatchObject({ body: 'B', mergeable: 'conflicting', state: 'merged' });
+    expect(d.commentList).toEqual([{ author: 'x', body: 'hi', createdAt: '2026-01-02T00:00:00Z' }]);
+  });
+
+  it('a comment and a new pull request send their text on stdin, never in argv', async () => {
+    const f = fake(ok('https://github.com/o/r/pull/9\n'));
+    const gh = githubService(f.run);
+    await gh.prComment('o/r', 4, 'secret body');
+    expect(f.calls[0]).toEqual({ args: ['pr', 'comment', '4', '--repo', 'o/r', '--body-file', '-'], input: 'secret body' });
+    const made = await gh.prCreate('o/r', { title: 'Add units', body: 'the body', head: 'feat/units', base: 'dev', draft: true });
+    expect(made).toEqual({ number: 9, url: 'https://github.com/o/r/pull/9' });
+    expect(f.calls[1]).toEqual({ args: ['pr', 'create', '--repo', 'o/r', '--head', 'feat/units', '--base', 'dev', '--title', 'Add units', '--body-file', '-', '--draft'], input: 'the body' });
+  });
+
+  it('prMerge passes only a known method', async () => {
+    const f = fake(ok(''));
+    const gh = githubService(f.run);
+    await gh.prMerge('o/r', 5, 'squash');
+    expect(f.calls[0]!.args).toEqual(['pr', 'merge', '5', '--repo', 'o/r', '--squash']);
+    expect(await code(gh.prMerge('o/r', 5, '--admin' as never))).toBe('gh-failed');
+    expect(f.calls).toHaveLength(1);
+  });
+
+  it('refuses a branch name or title that could be read as an option, and a bad repo or number, without running gh', async () => {
+    const f = fake(ok(''));
+    const gh = githubService(f.run);
+    expect(await code(gh.prCreate('o/r', { title: 't', body: '', head: '--repo=evil/x', base: 'dev' }))).toBe('gh-failed');
+    expect(await code(gh.prCreate('o/r', { title: 't', body: '', head: 'a', base: 'has space' }))).toBe('gh-failed');
+    expect(await code(gh.prCreate('o/r', { title: 'two\nlines', body: '', head: 'a', base: 'b' }))).toBe('gh-failed');
+    expect(await code(gh.prCreate('o/r', { title: '  ', body: '', head: 'a', base: 'b' }))).toBe('gh-failed');
+    expect(await code(gh.prs('not a repo', 'open'))).toBe('repo-not-found');
+    expect(await code(gh.prClose('o/r', -1))).toBe('gh-failed');
+    expect(await code(gh.prReopen('o/r', 1.5))).toBe('gh-failed');
+    expect(f.calls).toEqual([]);
+  });
+});
+
+describe('issueCreate', () => {
+  it('reads the new number from the URL gh prints', async () => {
+    const f = fake(ok('\nCreating issue in o/r\n\nhttps://github.com/o/r/issues/42\n'));
+    expect(await githubService(f.run).issueCreate('o/r', 'Broken', 'steps')).toEqual({ number: 42, url: 'https://github.com/o/r/issues/42' });
+    expect(f.calls[0]).toEqual({ args: ['issue', 'create', '--repo', 'o/r', '--title', 'Broken', '--body-file', '-'], input: 'steps' });
+  });
+
+  it('fails when gh did not print a URL', async () => {
+    expect(await code(githubService(fake(ok('done')).run).issueCreate('o/r', 'Broken', ''))).toBe('gh-failed');
+  });
+});
+
+describe('discussions', () => {
+  const node = (n: number, over: Record<string, unknown> = {}) => ({
+    number: n,
+    title: `d${n}`,
+    url: `https://github.com/o/r/discussions/${n}`,
+    createdAt: '2026-01-01T00:00:00Z',
+    updatedAt: '2026-01-02T00:00:00Z',
+    isAnswered: false,
+    author: { login: 'alex' },
+    category: { name: 'Q&A', isAnswerable: true },
+    comments: { totalCount: 4 },
+    ...over,
+  });
+
+  it('lists them through graphql with the owner and name as variables', async () => {
+    const f = fake(ok(JSON.stringify({ data: { repository: { hasDiscussionsEnabled: true, discussions: { nodes: [node(1), null, node(2, { category: { name: 'Ideas', isAnswerable: false }, isAnswered: null })] } } } })));
+    const out = await githubService(f.run).discussions('o/r');
+    expect(out.enabled).toBe(true);
+    expect(out.discussions).toEqual([
+      expect.objectContaining({ number: 1, category: 'Q&A', answered: false, comments: 4, author: 'alex' }),
+      expect.objectContaining({ number: 2, category: 'Ideas', answered: null }),
+    ]);
+    const args = f.calls[0]!.args;
+    expect(args.slice(0, 3)).toEqual(['api', 'graphql', '-f']);
+    expect(args).toContain('owner=o');
+    expect(args).toContain('name=r');
+    // Nothing from the repo is ever part of the query text.
+    expect(args[3]).not.toContain('o/r');
+  });
+
+  it('says so, with none, for a repo that has discussions off', async () => {
+    const f = fake(ok(JSON.stringify({ data: { repository: { hasDiscussionsEnabled: false, discussions: { nodes: [] } } } })));
+    expect(await githubService(f.run).discussions('o/r')).toEqual({ enabled: false, discussions: [] });
+  });
+
+  it('one discussion carries its body and comments', async () => {
+    const f = fake(ok(JSON.stringify({ data: { repository: { discussion: { ...node(7), body: 'Q', commentList: { nodes: [{ body: 'A', createdAt: '2026-01-03T00:00:00Z', author: { login: 'sam' } }] } } } } })));
+    const d = await githubService(f.run).discussion('o/r', 7);
+    expect(d).toMatchObject({ number: 7, body: 'Q', commentList: [{ author: 'sam', body: 'A', createdAt: '2026-01-03T00:00:00Z' }] });
+    expect(f.calls[0]!.args.slice(-2)).toEqual(['-F', 'number=7']);
+  });
+
+  it('a missing repo or discussion, or an errors-only answer, is a failure with a code', async () => {
+    expect(await code(githubService(fake(ok(JSON.stringify({ data: { repository: null } }))).run).discussions('o/r'))).toBe('repo-not-found');
+    expect(await code(githubService(fake(ok(JSON.stringify({ data: { repository: { discussion: null } } }))).run).discussion('o/r', 3))).toBe('gh-failed');
+    expect(await code(githubService(fake(ok(JSON.stringify({ errors: [{ message: 'rate limited' }] }))).run).discussions('o/r'))).toBe('gh-failed');
+    expect(await code(githubService(fake(ok('not json')).run).discussions('o/r'))).toBe('gh-failed');
+  });
+});
+
+describe('repoStats', () => {
+  it('maps the counts, release and checks, with the branch as a variable', async () => {
+    const f = fake(
+      ok(
+        JSON.stringify({
+          data: {
+            repository: {
+              hasDiscussionsEnabled: true,
+              issues: { totalCount: 12 },
+              pullRequests: { totalCount: 3 },
+              latestRelease: { tagName: 'v0.3.0', publishedAt: '2026-11-01T00:00:00Z' },
+              defaultBranchRef: { name: 'main' },
+              ref: { target: { statusCheckRollup: { state: 'SUCCESS' } } },
+            },
+          },
+        })
+      )
+    );
+    expect(await githubService(f.run).repoStats('o/r', 'dev')).toEqual({
+      openIssues: 12,
+      openPulls: 3,
+      checks: 'passing',
+      latestRelease: { tag: 'v0.3.0', publishedAt: '2026-11-01T00:00:00Z' },
+      discussionsEnabled: true,
+      defaultBranch: 'main',
+    });
+    expect(f.calls[0]!.args).toContain('ref=refs/heads/dev');
+  });
+
+  it('reads a repo with no release, no checks and a branch GitHub lacks', async () => {
+    const f = fake(ok(JSON.stringify({ data: { repository: { issues: { totalCount: 0 }, pullRequests: { totalCount: 0 }, latestRelease: null, defaultBranchRef: null, ref: null } } })));
+    expect(await githubService(f.run).repoStats('o/r', null)).toEqual({ openIssues: 0, openPulls: 0, checks: 'none', latestRelease: null, discussionsEnabled: false, defaultBranch: null });
+  });
+});

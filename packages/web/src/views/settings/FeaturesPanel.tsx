@@ -4,7 +4,7 @@ import { ApiError, api } from '../../state/api.js';
 import { applyFeatures, refreshFeatures, useFeatures } from '../../state/features.js';
 import { StartCommandsSection } from './StartCommandsSection.js';
 
-type FeatureKey = 'githubEnabled' | 'nextcloudEnabled' | 'chatAgenda' | NextcloudPartKey;
+type FeatureKey = 'githubEnabled' | 'nextcloudEnabled' | 'chatAgenda' | 'gitTab' | NextcloudPartKey;
 type NextcloudPartKey = 'nextcloudDeck' | 'nextcloudWiki' | 'nextcloudLinks' | 'appNotesToCollectives';
 
 const FEATURES: { key: FeatureKey; label: string; detail: string }[] = [
@@ -23,6 +23,12 @@ const FEATURES: { key: FeatureKey; label: string; detail: string }[] = [
     label: 'Chat agenda',
     detail:
       "Off by default. The agent keeps a short topic and list of action points for each chat, shown in Code mode's Agenda tab and the Inspector's Agenda section. It starts with each chat's next reply.",
+  },
+  {
+    key: 'gitTab',
+    label: 'Git tab',
+    detail:
+      "Off by default. Each app remembers its repo's remotes, so a machine that doesn't have its folder can clone it in one click. In Code mode a Git tab replaces Issues, with changes, commits, issues, pull requests, discussions and repo stats.",
   },
 ];
 
@@ -53,6 +59,7 @@ export function FeaturesPanel(): JSX.Element {
     githubEnabled: features.github,
     nextcloudEnabled: features.nextcloud,
     chatAgenda: features.chatAgenda,
+    gitTab: features.gitTab,
     nextcloudDeck: features.deck,
     nextcloudWiki: features.wiki,
     nextcloudLinks: features.links,

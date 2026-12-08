@@ -3,7 +3,19 @@ import { withoutServerSecrets } from '@otherbench/core/domain/child-env.js';
 import { isGithubRepo, ISSUE_LIST_LIMIT } from '@otherbench/core/domain/apps.js';
 import { parseNotification } from '@otherbench/core/domain/github-inbox.js';
 import type { GithubNotification } from '@otherbench/core/types/overview.js';
-import type { GhErrorCode, IssueDetail, IssueSummary, PullRequestDetail } from '@otherbench/core/types/code.js';
+import type {
+  ChecksState,
+  DiscussionDetail,
+  DiscussionSummary,
+  GhErrorCode,
+  GithubRepoStats,
+  IssueDetail,
+  IssueSummary,
+  MergeMethod,
+  PullDetail,
+  PullRequestDetail,
+  PullSummary,
+} from '@otherbench/core/types/code.js';
 import { ExecutableNotFoundError, resolveExecutable } from '@otherbench/tools/mcp/spawn.js';
 import { redactUrls } from './git-parse.js';
 import { ExecutableMissingError, runProcess, type RunResult } from './process.js';
@@ -257,5 +269,259 @@ export function githubService(run: Runner) {
       checkNumber(n);
       await gh(['issue', 'reopen', String(n), '--repo', repo]);
     },
+
+    // --- The Git tab (spec 2026-12-08-git-tab-design) ----------------------------------------------------------
+
+    /** Opens an issue; the body goes on stdin. Answers its number, read from the URL gh prints. */
+    async issueCreate(repo: string, title: string, body: string): Promise<{ number: number; url: string }> {
+      checkRepo(repo);
+      checkTitle(title);
+      return createdFrom(await gh(['issue', 'create', '--repo', repo, '--title', title, '--body-file', '-'], body), 'issues');
+    },
+
+    async prs(repo: string, state: 'open' | 'closed'): Promise<PullSummary[]> {
+      checkRepo(repo);
+      const out = await gh(['pr', 'list', '--repo', repo, '--state', state, '--limit', String(ISSUE_LIST_LIMIT), '--json', PR_FIELDS]);
+      return parse<RawPull[]>(out)
+        .map(pullSummary)
+        .sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt));
+    },
+
+    async prView(repo: string, n: number): Promise<PullDetail> {
+      checkRepo(repo);
+      checkNumber(n);
+      const r = parse<RawPull>(await gh(['pr', 'view', String(n), '--repo', repo, '--json', `${PR_FIELDS},body,mergeable`]));
+      return {
+        ...pullSummary(r),
+        body: r.body ?? '',
+        mergeable: (r.mergeable ?? 'unknown').toLowerCase(),
+        commentList: (r.comments ?? []).map((c) => ({ author: c.author?.login ?? '', body: c.body ?? '', createdAt: c.createdAt ?? '' })),
+      };
+    },
+
+    async prComment(repo: string, n: number, body: string): Promise<void> {
+      checkRepo(repo);
+      checkNumber(n);
+      await gh(['pr', 'comment', String(n), '--repo', repo, '--body-file', '-'], body);
+    },
+
+    async prClose(repo: string, n: number): Promise<void> {
+      checkRepo(repo);
+      checkNumber(n);
+      await gh(['pr', 'close', String(n), '--repo', repo]);
+    },
+
+    async prReopen(repo: string, n: number): Promise<void> {
+      checkRepo(repo);
+      checkNumber(n);
+      await gh(['pr', 'reopen', String(n), '--repo', repo]);
+    },
+
+    /** Merges it the way asked. gh refuses one that can't be merged, and its message is shown as-is. */
+    async prMerge(repo: string, n: number, method: MergeMethod): Promise<void> {
+      checkRepo(repo);
+      checkNumber(n);
+      if (method !== 'merge' && method !== 'squash' && method !== 'rebase') throw new GhError('gh-failed', `"${String(method)}" is not a way to merge.`);
+      await gh(['pr', 'merge', String(n), '--repo', repo, `--${method}`]);
+    },
+
+    /** Opens a pull request from `head` into `base`; both are branch names on the repo, already pushed. */
+    async prCreate(repo: string, pr: { title: string; body: string; head: string; base: string; draft?: boolean }): Promise<{ number: number; url: string }> {
+      checkRepo(repo);
+      checkTitle(pr.title);
+      checkBranchName(pr.head);
+      checkBranchName(pr.base);
+      const args = ['pr', 'create', '--repo', repo, '--head', pr.head, '--base', pr.base, '--title', pr.title, '--body-file', '-'];
+      if (pr.draft === true) args.push('--draft');
+      return createdFrom(await gh(args, pr.body), 'pull');
+    },
+
+    /** The repo's newest discussions. `enabled` false, with none, for a repo that has discussions turned off. */
+    async discussions(repo: string): Promise<{ enabled: boolean; discussions: DiscussionSummary[] }> {
+      checkRepo(repo);
+      const [owner, name] = repo.split('/') as [string, string];
+      const data = graphqlData<{ repository: { hasDiscussionsEnabled?: boolean; discussions?: { nodes?: (RawDiscussion | null)[] } } | null }>(
+        await gh(['api', 'graphql', '-f', `query=${DISCUSSIONS_QUERY}`, '-f', `owner=${owner}`, '-f', `name=${name}`])
+      );
+      if (!data.repository) throw new GhError('repo-not-found', 'That repository was not found on GitHub.');
+      const enabled = data.repository.hasDiscussionsEnabled === true;
+      const nodes = (data.repository.discussions?.nodes ?? []).filter((d): d is RawDiscussion => d !== null);
+      return { enabled, discussions: enabled ? nodes.map(discussionSummary) : [] };
+    },
+
+    async discussion(repo: string, n: number): Promise<DiscussionDetail> {
+      checkRepo(repo);
+      checkNumber(n);
+      const [owner, name] = repo.split('/') as [string, string];
+      const data = graphqlData<{ repository: { discussion?: (RawDiscussion & { body?: string; commentList?: { nodes?: (RawComment | null)[] } }) | null } | null }>(
+        await gh(['api', 'graphql', '-f', `query=${DISCUSSION_QUERY}`, '-f', `owner=${owner}`, '-f', `name=${name}`, '-F', `number=${n}`])
+      );
+      const d = data.repository?.discussion;
+      if (!d) throw new GhError('gh-failed', `There is no discussion #${n} in ${repo}.`);
+      return {
+        ...discussionSummary(d),
+        body: d.body ?? '',
+        commentList: (d.commentList?.nodes ?? []).filter((c): c is RawComment => c !== null).map((c) => ({ author: c.author?.login ?? '', body: c.body ?? '', createdAt: c.createdAt ?? '' })),
+      };
+    },
+
+    /**
+     * What only GitHub knows for the Git tab's stats, in one call: open issue and pull request counts, the latest
+     * release, and the checks on `branch` (the folder's current branch; none when GitHub doesn't have it).
+     */
+    async repoStats(repo: string, branch: string | null): Promise<GithubRepoStats> {
+      checkRepo(repo);
+      const [owner, name] = repo.split('/') as [string, string];
+      // A branch name is only ever a GraphQL variable's value, never part of the query.
+      const ref = branch !== null && branch !== '' && !branch.includes('\0') ? `refs/heads/${branch}` : 'refs/heads/-';
+      const data = graphqlData<{ repository: RawRepoStats | null }>(
+        await gh(['api', 'graphql', '-f', `query=${STATS_QUERY}`, '-f', `owner=${owner}`, '-f', `name=${name}`, '-f', `ref=${ref}`])
+      );
+      const r = data.repository;
+      if (!r) throw new GhError('repo-not-found', 'That repository was not found on GitHub.');
+      return {
+        openIssues: r.issues?.totalCount ?? 0,
+        openPulls: r.pullRequests?.totalCount ?? 0,
+        checks: rollupState(r.ref?.target?.statusCheckRollup?.state),
+        latestRelease: r.latestRelease?.tagName ? { tag: r.latestRelease.tagName, publishedAt: r.latestRelease.publishedAt ?? '' } : null,
+        discussionsEnabled: r.hasDiscussionsEnabled === true,
+        defaultBranch: r.defaultBranchRef?.name ?? null,
+      };
+    },
+  };
+
+  /** `gh api graphql` answers `{ data, errors }`; errors with no data is a failure with GitHub's own first message. */
+  function graphqlData<T>(out: string): T {
+    const body = parse<{ data?: T | null; errors?: { message?: string }[] }>(out);
+    if (body.data === undefined || body.data === null) throw new GhError('gh-failed', body.errors?.[0]?.message ?? 'GitHub returned no data.');
+    return body.data;
+  }
+}
+
+const PR_FIELDS = 'number,title,state,isDraft,author,headRefName,baseRefName,createdAt,updatedAt,url,reviewDecision,statusCheckRollup,comments';
+
+interface RawCheck {
+  /** A check run's. */
+  status?: string;
+  conclusion?: string;
+  /** A commit status's. */
+  state?: string;
+}
+interface RawPull {
+  number: number;
+  title: string;
+  state: string;
+  isDraft?: boolean;
+  author?: RawAuthor | null;
+  headRefName?: string;
+  baseRefName?: string;
+  createdAt: string;
+  updatedAt: string;
+  url: string;
+  reviewDecision?: string | null;
+  statusCheckRollup?: RawCheck[] | null;
+  comments?: RawComment[];
+  body?: string;
+  mergeable?: string;
+}
+interface RawDiscussion {
+  number: number;
+  title: string;
+  url: string;
+  createdAt: string;
+  updatedAt: string;
+  author?: RawAuthor | null;
+  category?: { name?: string; isAnswerable?: boolean } | null;
+  isAnswered?: boolean | null;
+  comments?: { totalCount?: number } | null;
+}
+interface RawRepoStats {
+  hasDiscussionsEnabled?: boolean;
+  issues?: { totalCount?: number };
+  pullRequests?: { totalCount?: number };
+  latestRelease?: { tagName?: string; publishedAt?: string } | null;
+  defaultBranchRef?: { name?: string } | null;
+  ref?: { target?: { statusCheckRollup?: { state?: string } | null } | null } | null;
+}
+
+const BAD_CONCLUSIONS = new Set(['FAILURE', 'TIMED_OUT', 'CANCELLED', 'ACTION_REQUIRED', 'STARTUP_FAILURE', 'ERROR']);
+
+/** A pull request's checks as one word: failing if any failed, else pending if any is still running, else passing. */
+export function checksOf(rollup: RawCheck[] | null | undefined): ChecksState {
+  if (!rollup || rollup.length === 0) return 'none';
+  let pending = false;
+  for (const c of rollup) {
+    const result = (c.conclusion || c.state || '').toUpperCase();
+    if (BAD_CONCLUSIONS.has(result)) return 'failing';
+    if (result === '' || result === 'PENDING' || result === 'EXPECTED' || (c.status !== undefined && c.status.toUpperCase() !== 'COMPLETED')) pending = true;
+  }
+  return pending ? 'pending' : 'passing';
+}
+
+/** GraphQL's rollup state for a commit, as the same word. */
+function rollupState(state: string | undefined): ChecksState {
+  const s = (state ?? '').toUpperCase();
+  if (s === 'SUCCESS') return 'passing';
+  if (s === 'FAILURE' || s === 'ERROR') return 'failing';
+  if (s === 'PENDING' || s === 'EXPECTED') return 'pending';
+  return 'none';
+}
+
+function pullSummary(r: RawPull): PullSummary {
+  const state = r.state.toLowerCase();
+  return {
+    number: r.number,
+    title: r.title,
+    state: state === 'merged' ? 'merged' : state === 'closed' ? 'closed' : 'open',
+    draft: r.isDraft === true,
+    author: r.author?.login ?? '',
+    branch: r.headRefName ?? '',
+    base: r.baseRefName ?? '',
+    checks: checksOf(r.statusCheckRollup),
+    review: (r.reviewDecision ?? '').toLowerCase(),
+    comments: (r.comments ?? []).length,
+    createdAt: r.createdAt,
+    updatedAt: r.updatedAt,
+    url: r.url,
   };
 }
+
+function discussionSummary(d: RawDiscussion): DiscussionSummary {
+  return {
+    number: d.number,
+    title: d.title,
+    category: d.category?.name ?? '',
+    author: d.author?.login ?? '',
+    comments: d.comments?.totalCount ?? 0,
+    answered: d.category?.isAnswerable === true ? d.isAnswered === true : null,
+    createdAt: d.createdAt,
+    updatedAt: d.updatedAt,
+    url: d.url,
+  };
+}
+
+/** A title is one argv value after `--title`, so only an empty one, a NUL or a newline is refused. */
+function checkTitle(title: string): void {
+  if (title.trim() === '' || /[\0\n\r]/.test(title) || title.length > 256) throw new GhError('gh-failed', 'A title is one line of 1 to 256 characters.');
+}
+
+/** A branch name as an argv value after `--head`/`--base`: no leading `-`, no spaces or control characters. */
+function checkBranchName(name: string): void {
+  if (name === '' || name.startsWith('-') || name.length > 255 || /[\0-\x20\x7f~^:?*[\\]/.test(name) || name.includes('..')) {
+    throw new GhError('gh-failed', `"${name}" is not a branch name.`);
+  }
+}
+
+/** The number and URL of what `gh issue create` or `gh pr create` made: its last line of output is the URL. */
+function createdFrom(out: string, segment: 'issues' | 'pull'): { number: number; url: string } {
+  const url = out.split('\n').map((l) => l.trim()).filter((l) => l !== '').at(-1) ?? '';
+  const m = new RegExp(`^https://[^\\s]+/${segment}/(\\d+)$`).exec(url);
+  if (!m) throw new GhError('gh-failed', 'gh did not say what it created.');
+  return { number: Number(m[1]), url };
+}
+
+const DISCUSSION_FIELDS = 'number title url createdAt updatedAt isAnswered author { login } category { name isAnswerable } comments { totalCount }';
+const DISCUSSIONS_QUERY = `query($owner: String!, $name: String!) { repository(owner: $owner, name: $name) { hasDiscussionsEnabled discussions(first: 50, orderBy: { field: UPDATED_AT, direction: DESC }) { nodes { ${DISCUSSION_FIELDS} } } } }`;
+const DISCUSSION_QUERY = `query($owner: String!, $name: String!, $number: Int!) { repository(owner: $owner, name: $name) { discussion(number: $number) { ${DISCUSSION_FIELDS} body commentList: comments(first: 50) { nodes { body createdAt author { login } } } } } }`;
+const STATS_QUERY =
+  'query($owner: String!, $name: String!, $ref: String!) { repository(owner: $owner, name: $name) { hasDiscussionsEnabled issues(states: OPEN) { totalCount } pullRequests(states: OPEN) { totalCount } latestRelease { tagName publishedAt } defaultBranchRef { name } ref(qualifiedName: $ref) { target { ... on Commit { statusCheckRollup { state } } } } } }';

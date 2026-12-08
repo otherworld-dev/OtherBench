@@ -20,7 +20,7 @@ import { ExecutableMissingError } from './process.js';
  * reading still finds the message and no other route's response changes.
  */
 export type CodeRouteErrorCode =
-  | GitErrorCode | GhErrorCode | 'not-on-this-machine' | 'no-github-repo' | TerminalErrorCode | NextcloudErrorCode | FeatureOffCode | 'notes-full';
+  | GitErrorCode | GhErrorCode | 'not-on-this-machine' | 'no-github-repo' | TerminalErrorCode | NextcloudErrorCode | FeatureOffCode | 'notes-full' | 'no-remotes';
 
 export class CodeRouteError extends HTTPException {
   constructor(
@@ -45,7 +45,7 @@ export class CodeRouteError extends HTTPException {
  * itself failing -- is the state of this machine (409). Never a 500: these
  * are expected, and the panel shows each one.
  */
-const BAD_REQUEST: ReadonlySet<CodeRouteErrorCode> = new Set(['bad-path', 'bad-branch']);
+const BAD_REQUEST: ReadonlySet<CodeRouteErrorCode> = new Set(['bad-path', 'bad-branch', 'bad-remote', 'bad-commit']);
 
 /**
  * Rethrows a git, gh, Nextcloud or missing-executable failure as a

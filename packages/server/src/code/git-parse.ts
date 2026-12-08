@@ -1,4 +1,4 @@
-import type { GitFileChange, GitStatus } from '@otherbench/core/types/code.js';
+import type { GitCommit, GitFileChange, GitStatus } from '@otherbench/core/types/code.js';
 
 /**
  * Parsers for the git output the Code tab reads (spec 2026-10-20-code-tab-design,
@@ -96,12 +96,64 @@ export function parseBranches(out: string): { name: string; current: boolean }[]
 
 /** `git remote -v`: "name<TAB>url (fetch|push)". Only the fetch lines are kept. */
 export function parseRemotes(out: string): { name: string; url: string }[] {
+  return parseRemotesRaw(out).map((r) => ({ name: r.name, url: redactUrls(r.url) }));
+}
+
+/**
+ * The same, with each URL exactly as the folder's config has it. Only for
+ * recording an app's remotes, where `storableRemotes` takes any credential out
+ * itself (redactUrls would also drop the `git@` an `ssh://` URL needs); never
+ * for anything shown or logged.
+ */
+export function parseRemotesRaw(out: string): { name: string; url: string }[] {
   const remotes: { name: string; url: string }[] = [];
   for (const line of out.split('\n')) {
     const m = /^(\S+)\t(.*) \(fetch\)$/.exec(line.trimEnd());
-    if (m) remotes.push({ name: m[1]!, url: redactUrls(m[2]!) });
+    if (m) remotes.push({ name: m[1]!, url: m[2]! });
   }
   return remotes;
+}
+
+/** The format `parseLog` reads: fields split by NUL, records ended by 0x1e, so a subject can hold anything printable. */
+export const LOG_FORMAT = '%H%x00%h%x00%an%x00%ct%x00%s%x1e';
+
+/** `git log --format=LOG_FORMAT`. `unpushed` holds the full hashes on no remote. */
+export function parseLog(out: string, unpushed: ReadonlySet<string>): GitCommit[] {
+  const commits: GitCommit[] = [];
+  for (const rec of out.split('\x1e')) {
+    const f = rec.replace(/^\n+/, '').split('\0');
+    if (f.length < 5 || !f[0]) continue;
+    const at = Number(f[3]);
+    commits.push({ sha: f[0], short: f[1] ?? '', author: f[2] ?? '', at: Number.isFinite(at) ? at : 0, subject: f[4] ?? '', unpushed: unpushed.has(f[0]) });
+  }
+  return commits;
+}
+
+/** `git log --numstat --format=`: lines added and removed, binary files ("-") left out. */
+export function sumNumstat(out: string): { added: number; removed: number } {
+  let added = 0;
+  let removed = 0;
+  for (const line of out.split('\n')) {
+    const m = /^(\d+)\t(\d+)\t/.exec(line);
+    if (m) {
+      added += Number(m[1]);
+      removed += Number(m[2]);
+    }
+  }
+  return { added, removed };
+}
+
+/** Commit times (unix seconds, one per line) counted into `weeks` week-long buckets ending at `nowSec`, oldest first. */
+export function weeklyCounts(out: string, nowSec: number, weeks: number): number[] {
+  const counts = new Array<number>(weeks).fill(0);
+  const week = 7 * 24 * 3600;
+  for (const line of out.split('\n')) {
+    const at = Number(line.trim());
+    if (line.trim() === '' || !Number.isFinite(at)) continue;
+    const back = Math.floor((nowSec - at) / week);
+    if (back >= 0 && back < weeks) counts[weeks - 1 - back]! += 1;
+  }
+  return counts;
 }
 
 /**

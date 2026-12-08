@@ -100,6 +100,11 @@ describe('the Nextcloud tab is one tab across its parts', () => {
     expect(resolveHalves(['issues', 'deck', 'files'], 'wiki', split({ lower: 'deck' }))).toEqual({ top: 'wiki', bottom: 'issues' });
   });
 
+  it('Issues and Git are one tab too, as Git takes Issues’ place', () => {
+    expect(sameTab('issues', 'git')).toBe(true);
+    expect(showTab('files', split({ lower: 'git' }), 'issues')).toEqual({ top: 'files', lower: 'issues' });
+  });
+
   it('a swap carries the part that was open', () => {
     expect(pickTab('bottom', 'deck', { top: 'wiki', bottom: 'files' })).toEqual({ top: 'files', bottom: 'wiki' });
     expect(pickTab('top', 'deck', { top: 'wiki', bottom: 'files' })).toEqual({ top: 'wiki', bottom: 'files' });

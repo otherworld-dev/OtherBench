@@ -197,6 +197,11 @@ export interface Container {
   /** Whether a folder exists, for resolving chat folders; unset means the real disk. Tests set it. */
   pathExists?: (path: string) => boolean;
   /**
+   * Lets a local folder be an app's git remote (spec 2026-12-08-git-tab-design), so a test can clone from a bare repo
+   * it made. Tests only: nothing in `createContainer` or the CLI sets it, and a normal run refuses such a remote.
+   */
+  allowLocalRemotes?: boolean;
+  /**
    * The Code tab's GitHub issues, through the machine's own `gh` (spec
    * 2026-10-20-code-tab-design). Unset means `githubService(ghRunner())`, the
    * real gh (routes/apps.ts); tests pass a fake so no test ever runs gh.

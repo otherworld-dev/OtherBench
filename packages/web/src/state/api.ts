@@ -30,7 +30,7 @@ export type { CreateConnectionBody, MediaModelsResult } from './api/connections.
 export type { CreateProfileBody, ProfilePatchBody, ToolPolicyBody } from './api/profiles.js';
 export type { ChatMessagesResult, ChatPatchBody, CreateChatBody, CreateTurnBody, RegenerateResult, SearchResult, SendNoteBody, TurnResult } from './api/chats.js';
 export type { CreateProjectBody, FolderEntry, GlobalMemoryView, PatchProjectBody } from './api/projects.js';
-export type { CodeErrorCode, CreateAppBody, DetectRepoResult, GitBranch, PatchAppBody } from './api/code.js';
+export type { CloneAppBody, CodeErrorCode, CreateAppBody, DetectRepoResult, GitBranch, GithubStatsView, PatchAppBody } from './api/code.js';
 export type { AdoptLocationBody, InferLocationResult, LocationView, PairingView, PeersOverview, PeerView, VersionMismatchView } from './api/machines.js';
 export type { CreateScheduleBody, PatchScheduleBody } from './api/schedules.js';
 export type { ArtifactDetail, ArtifactSummary, LiveOutcome, LiveStatus } from './api/artifacts.js';

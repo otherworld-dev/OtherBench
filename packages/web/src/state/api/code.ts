@@ -1,6 +1,24 @@
 /** Code mode calls and shapes: `api.appFolders`, `api.apps`, `api.terminals` and `api.appNotes`. */
 import type { App, AppFolder, AppNotesVersion } from '@otherbench/core/ports/store.js';
-import type { FeatureOffCode, GhErrorCode, GitErrorCode, GitStatus, IssueDetail, IssueSummary, PullRequestDetail } from '@otherbench/core/types/code.js';
+import type {
+  AppRepoState,
+  DiscussionDetail,
+  DiscussionSummary,
+  FeatureOffCode,
+  GhErrorCode,
+  GitCommit,
+  GitErrorCode,
+  GitLocalStats,
+  GitRemotesView,
+  GithubRepoStats,
+  GitStatus,
+  IssueDetail,
+  IssueSummary,
+  MergeMethod,
+  PullDetail,
+  PullRequestDetail,
+  PullSummary,
+} from '@otherbench/core/types/code.js';
 import type { AppNotesVersionSummary, AppNotesView, FactSaved, PlacedFact } from '@otherbench/core/domain/app-notes.js';
 import type { Bookmark, DeckBoardView, DeckCardDetail, NextcloudErrorCode, WikiPage, WikiTree } from '@otherbench/core/types/nextcloud.js';
 import type { TerminalInfo, TerminalStatus } from '@otherbench/core/types/terminal.js';
@@ -13,7 +31,7 @@ import { request, post, put, patch, del } from './http.js';
  * "Error states the panels must handle"; server `code/route-errors.ts`). The
  * panels pick their one-line copy by it.
  */
-export type CodeErrorCode = GitErrorCode | GhErrorCode | 'not-on-this-machine' | 'no-github-repo' | NextcloudErrorCode | FeatureOffCode;
+export type CodeErrorCode = GitErrorCode | GhErrorCode | 'not-on-this-machine' | 'no-github-repo' | 'no-remotes' | NextcloudErrorCode | FeatureOffCode;
 
 /** `POST /api/apps` (spec 2026-10-20-code-tab-design, "The New app form"). The folder is required. */
 export interface CreateAppBody {
@@ -40,7 +58,16 @@ export interface CreateAppBody {
 }
 
 /** `PATCH /api/apps/:id`: any of these. The folder can't be cleared; a new one moves every chat in the app with it. */
-export type PatchAppBody = Partial<CreateAppBody> & { open?: boolean };
+export type PatchAppBody = Partial<CreateAppBody> & { open?: boolean; /** One of the app's stored remotes, by name; null for origin, else the first. */ cloneRemote?: string | null };
+
+/** `GET /api/apps/:id/github-stats`: GitHub's numbers, and the commits since its latest release where this machine's folder has that tag. */
+export type GithubStatsView = GithubRepoStats & { commitsSinceRelease: number | null };
+
+/** What a clone needs when the app's folder doesn't resolve here: this machine's folder for its location, or a folder to clone under. */
+export interface CloneAppBody {
+  locationPath?: string;
+  parentPath?: string;
+}
 
 /** `GET /api/apps/detect-repo`: `isRepo` only for a repo's top level; its GitHub `origin`, when it has one. */
 export interface DetectRepoResult {
@@ -88,14 +115,57 @@ export const appsApi = {
     commit: (id: string, body: { message: string; paths?: string[] | 'all' }) => post<{ sha: string }>(`/apps/${encodeURIComponent(id)}/git/commit`, body),
     pull: (id: string) => post<{ output: string }>(`/apps/${encodeURIComponent(id)}/git/pull`),
     /** `setUpstream` for a branch with no upstream yet ("Push and set upstream"). */
-    push: (id: string, opts: { setUpstream?: boolean } = {}) => post<{ output: string }>(`/apps/${encodeURIComponent(id)}/git/push`, opts),
+    push: (id: string, opts: { setUpstream?: boolean; remote?: string } = {}) => post<{ output: string }>(`/apps/${encodeURIComponent(id)}/git/push`, opts),
+    /** Every remote; nothing is merged. (Git tab) */
+    fetch: (id: string) => post<{ output: string }>(`/apps/${encodeURIComponent(id)}/git/fetch`),
+    /** The current branch's log, newest first. (Git tab) */
+    log: (id: string, opts: { skip?: number; limit?: number } = {}) =>
+      request<{ commits: GitCommit[]; more: boolean }>(`/apps/${encodeURIComponent(id)}/git/log?skip=${opts.skip ?? 0}&limit=${opts.limit ?? 50}`),
+    /** One commit with its diff. (Git tab) */
+    show: (id: string, sha: string) => request<{ commit: GitCommit; diff: string }>(`/apps/${encodeURIComponent(id)}/git/commits/${encodeURIComponent(sha)}`),
+    stats: (id: string) => request<GitLocalStats>(`/apps/${encodeURIComponent(id)}/git/stats`),
+    /** Where the current branch stands against each remote, as of the last fetch. (Git tab) */
+    remotes: (id: string) => request<GitRemotesView>(`/apps/${encodeURIComponent(id)}/git/remotes`),
     branches: (id: string) => request<{ branches: GitBranch[] }>(`/apps/${encodeURIComponent(id)}/git/branches`),
     /** Switches to an existing branch (204); refetch the status after. */
     checkout: (id: string, branch: string) => post<void>(`/apps/${encodeURIComponent(id)}/git/checkout`, { branch }),
     /** Creates the branch and switches to it (204); refetch the status after. */
     branch: (id: string, branch: string) => post<void>(`/apps/${encodeURIComponent(id)}/git/branch`, { branch }),
   },
+  /**
+   * The app's repo on this machine against its stored remotes (spec 2026-12-08-git-tab-design). Every call answers
+   * 409 `git-tab-off` until the Git tab is turned on in Settings, Features.
+   */
+  repo: {
+    get: (id: string) => request<AppRepoState>(`/apps/${encodeURIComponent(id)}/repo`),
+    /** Stores this folder's remotes on the app; `onlyIfNone` leaves an app that already has some alone. */
+    record: (id: string, opts: { onlyIfNone?: boolean } = {}) => post<{ app: App; repo: AppRepoState; skipped: string[] }>(`/apps/${encodeURIComponent(id)}/repo/record`, opts),
+    /** Adds the stored remotes the folder lacks and sets changed URLs; never removes one. */
+    apply: (id: string) => post<{ added: string[]; changed: string[]; repo: AppRepoState }>(`/apps/${encodeURIComponent(id)}/repo/apply`, {}),
+    /** Makes a folder with files a repo, with the stored remotes. */
+    init: (id: string) => post<{ repo: AppRepoState }>(`/apps/${encodeURIComponent(id)}/repo/init`, {}),
+    /** Clones the repo onto this machine and adds every remote. Can take minutes. */
+    clone: (id: string, body: CloneAppBody = {}) => post<{ output: string; app: App; repo: AppRepoState }>(`/apps/${encodeURIComponent(id)}/repo/clone`, body),
+  },
+  githubStats: (id: string) => request<GithubStatsView>(`/apps/${encodeURIComponent(id)}/github-stats`),
+  /** Pull requests in the Git tab (`pulls.get` below is the older, smaller one a chat is started from). */
+  prs: {
+    list: (id: string, state?: 'open' | 'closed') => request<{ repo: string; pulls: PullSummary[] }>(`/apps/${encodeURIComponent(id)}/prs${state !== undefined ? `?state=${state}` : ''}`),
+    get: (id: string, n: number) => request<PullDetail>(`/apps/${encodeURIComponent(id)}/prs/${n}`),
+    create: (id: string, body: { title: string; body?: string; head: string; base: string; draft?: boolean }) => post<{ number: number; url: string }>(`/apps/${encodeURIComponent(id)}/prs`, body),
+    comment: (id: string, n: number, body: string) => post<void>(`/apps/${encodeURIComponent(id)}/prs/${n}/comment`, { body }),
+    close: (id: string, n: number) => post<void>(`/apps/${encodeURIComponent(id)}/prs/${n}/close`),
+    reopen: (id: string, n: number) => post<void>(`/apps/${encodeURIComponent(id)}/prs/${n}/reopen`),
+    merge: (id: string, n: number, method: MergeMethod) => post<void>(`/apps/${encodeURIComponent(id)}/prs/${n}/merge`, { method }),
+  },
+  discussions: {
+    /** `enabled` false for a repo with discussions turned off. */
+    list: (id: string) => request<{ repo: string; enabled: boolean; discussions: DiscussionSummary[] }>(`/apps/${encodeURIComponent(id)}/discussions`),
+    get: (id: string, n: number) => request<DiscussionDetail>(`/apps/${encodeURIComponent(id)}/discussions/${n}`),
+  },
   issues: {
+    /** Opens an issue. (Git tab) */
+    create: (id: string, body: { title: string; body?: string }) => post<{ number: number; url: string }>(`/apps/${encodeURIComponent(id)}/issues`, body),
     /** Open issues unless `state` says closed. */
     list: (id: string, state?: 'open' | 'closed') =>
       request<{ repo: string; issues: IssueSummary[] }>(`/apps/${encodeURIComponent(id)}/issues${state !== undefined ? `?state=${state}` : ''}`),

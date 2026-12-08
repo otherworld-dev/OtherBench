@@ -16,6 +16,7 @@ import { openChatFromClick } from '../state/openChatFromClick.js';
 import { showNewChat } from '../state/showNewChat.js';
 import { useOtherBenchStore } from '../state/store.js';
 import { IssuesTab } from './IssuesTab.js';
+import { AppRepoCard } from './git/AppRepoCard.js';
 import { hasAppNotesContent } from '@otherbench/core/domain/app-notes.js';
 import { MarkdownBody } from '../components/MarkdownBody.js';
 import { useAppNotes } from '../state/appNotes.js';
@@ -60,6 +61,7 @@ function AppHomeBody({ app }: { app: App }): JSX.Element {
   const overlayOpen = useOtherBenchStore((s) => s.inspectorOverlayOpen);
   const setOverlayOpen = useOtherBenchStore((s) => s.setInspectorOverlayOpen);
   const github = useFeatures((s) => s.github);
+  const gitTab = useFeatures((s) => s.gitTab);
   const openAllApps = useOtherBenchStore((s) => s.openAllApps);
   const folderName = useOtherBenchStore((s) => s.appFolders.find((f) => f.id === app.folderId)?.name ?? 'Unfiled');
   const [openError, setOpenError] = useState<string | null>(null);
@@ -138,6 +140,7 @@ function AppHomeBody({ app }: { app: App }): JSX.Element {
           submitLabel="Start"
         />
         <AppChats app={app} />
+        {gitTab && <AppRepoCard app={app} />}
         <AppNotesCard app={app} />
         {github && (
           <section data-testid="app-home-issues" aria-label="Open issues" className="min-w-0">

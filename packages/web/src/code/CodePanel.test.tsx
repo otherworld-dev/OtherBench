@@ -7,6 +7,13 @@ vi.mock('../panes/Inspector.js', () => ({
   Inspector: ({ chat }: { chat: Chat | null }) => <div data-testid="inspector-stub">{chat?.id ?? 'none'}</div>,
 }));
 vi.mock('./IssuesTab.js', () => ({ IssuesTab: ({ app, owner }: { app: App; owner: string }) => <div data-testid="issues-stub" data-owner={owner}>{app.id}</div> }));
+vi.mock('./GitTab.js', () => ({
+  GitTab: ({ app, owner, showIssues, onShownIssues }: { app: App; owner: string; showIssues?: boolean; onShownIssues?: () => void }) => (
+    <button type="button" data-testid="git-stub" data-owner={owner} data-show-issues={String(showIssues === true)} onClick={() => onShownIssues?.()}>
+      {app.id}
+    </button>
+  ),
+}));
 vi.mock('./terminal/TerminalTab.js', () => ({ TerminalTab: ({ app }: { app: App }) => <div data-testid="terminal-stub">{app.id}</div> }));
 const terminalStatus = vi.hoisted(() => ({ value: null as null | { available: boolean; shells: never[] } }));
 vi.mock('./terminal/status.js', () => ({ useTerminalStatus: () => terminalStatus.value }));
@@ -19,7 +26,9 @@ import { appTabId } from '../state/appTab.js';
 import { useFeatures } from '../state/features.js';
 import { DEFAULT_PANE_STATE } from '../state/panes.js';
 import { useOtherBenchStore } from '../state/store.js';
+import { openApp } from '../overview/openFromOverview.js';
 import { CodePanel } from './CodePanel.js';
+import { useGitTab } from './git/gitTabState.js';
 
 const app = (id: string): App => ({ id, name: `App ${id}`, workspace: null, githubRepo: null, linkedProjectId: null, defaultProfileId: null, deckBoardId: null, wikiCollective: null, wikiPagePath: null, bookmarkTag: null, folderId: null, open: true, sortOrder: 0, createdAt: 1, updatedAt: 1 });
 const chat = (id: string, appId: string | null): Chat => ({
@@ -34,7 +43,8 @@ function focus(id: string | null): void {
 beforeEach(() => {
   terminalStatus.value = null;
   window.localStorage.clear();
-  useFeatures.setState({ github: true, nextcloud: true, chatAgenda: false, deck: true, wiki: true, links: true });
+  useFeatures.setState({ github: true, nextcloud: true, chatAgenda: false, gitTab: false, deck: true, wiki: true, links: true });
+  useGitTab.setState({ views: {}, issuesRequested: false });
   useOtherBenchStore.setState(useOtherBenchStore.getInitialState(), true);
   useOtherBenchStore.setState({ mode: 'code', apps: [app('a1'), app('a2')], appsLoaded: true, chats: [chat('c1', 'a2')] });
 });
@@ -45,6 +55,67 @@ afterEach(() => {
 });
 
 describe('CodePanel', () => {
+  describe('with the Git tab on (spec 2026-12-08-git-tab-design)', () => {
+    beforeEach(() => useFeatures.setState({ gitTab: true }));
+
+    it('has Git in the place of Issues', () => {
+      useOtherBenchStore.setState({ codePanelTab: 'git' });
+      focus('c1');
+      render(<CodePanel collapsed={false} onToggleCollapsed={() => {}} />);
+      const labels = screen.getAllByRole('tab').map((t) => t.textContent);
+      expect(labels[0]).toBe('Git');
+      expect(labels).not.toContain('Issues');
+      expect(screen.getByTestId('git-stub')).toHaveTextContent('a2');
+      expect(screen.getByTestId('git-stub')).toHaveAttribute('data-owner', 'c1');
+      expect(screen.getByTestId('git-stub')).toHaveAttribute('data-show-issues', 'false');
+    });
+
+    it('a saved or default Issues tab is the Git tab, opened where it was left, not on Issues', () => {
+      useOtherBenchStore.setState({ codePanelTab: 'issues' });
+      focus(appTabId('a1'));
+      render(<CodePanel collapsed={false} onToggleCollapsed={() => {}} />);
+      expect(screen.getByRole('tab', { name: 'Git' })).toHaveAttribute('aria-selected', 'true');
+      expect(screen.getByTestId('git-stub')).toHaveAttribute('data-show-issues', 'false');
+    });
+
+    it('the Overview asking for an app’s issues opens the Git tab on its Issues view, once', async () => {
+      openApp('a1');
+      render(<CodePanel collapsed={false} onToggleCollapsed={() => {}} />);
+      expect(screen.getByRole('tab', { name: 'Git' })).toHaveAttribute('aria-selected', 'true');
+      expect(screen.getByTestId('git-stub')).toHaveAttribute('data-show-issues', 'true');
+      // The tab says it has shown them, and the request is spent.
+      await userEvent.click(screen.getByTestId('git-stub'));
+      expect(screen.getByTestId('git-stub')).toHaveAttribute('data-show-issues', 'false');
+    });
+
+    it('stays when GitHub is turned off, since its local views need no GitHub', () => {
+      useFeatures.setState({ github: false });
+      useOtherBenchStore.setState({ codePanelTab: 'git' });
+      focus(appTabId('a1'));
+      render(<CodePanel collapsed={false} onToggleCollapsed={() => {}} />);
+      expect(screen.getByRole('tab', { name: 'Git' })).toHaveAttribute('aria-selected', 'true');
+    });
+
+    it('sits beside the Nextcloud tab, which still opens its parts', async () => {
+      useOtherBenchStore.setState({ codePanelTab: 'git' });
+      focus(appTabId('a1'));
+      render(<CodePanel collapsed={false} onToggleCollapsed={() => {}} />);
+      await userEvent.click(screen.getByRole('tab', { name: 'Nextcloud' }));
+      expect(screen.getByTestId('deck-stub')).toBeInTheDocument();
+      await userEvent.click(screen.getByRole('tab', { name: 'Git' }));
+      expect(screen.getByTestId('git-stub')).toBeInTheDocument();
+    });
+  });
+
+  it('with the Git tab off, a saved Git tab shows Issues and there is no Git tab', () => {
+    useOtherBenchStore.setState({ codePanelTab: 'git' });
+    focus(appTabId('a1'));
+    render(<CodePanel collapsed={false} onToggleCollapsed={() => {}} />);
+    expect(screen.queryByRole('tab', { name: 'Git' })).toBeNull();
+    expect(screen.getByRole('tab', { name: 'Issues' })).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByTestId('issues-stub')).toBeInTheDocument();
+  });
+
   it('puts the Agenda tab first only while the chat agenda is on, and shows the focused chat agenda', async () => {
     focus('c1');
     const { unmount } = render(<CodePanel collapsed={false} onToggleCollapsed={() => {}} />);
@@ -253,6 +324,20 @@ describe('CodePanel', () => {
       render(<CodePanel collapsed={false} onToggleCollapsed={() => {}} />);
       await userEvent.setup().click(screen.getByRole('button', { name: 'Show bottom half' }));
       expect(screen.getByTestId('code-panel-lower-tab-nextcloud')).toHaveAttribute('aria-selected', 'true');
+    });
+
+    it('a saved bottom Issues tab is the Git tab while that is on, and never sits beside it in the top', () => {
+      useFeatures.setState({ gitTab: true });
+      useOtherBenchStore.setState({ codePanelTab: 'files', codePanelLayout: { ...useOtherBenchStore.getState().codePanelLayout, split: true, lower: 'issues' } });
+      focus(appTabId('a1'));
+      const { unmount } = render(<CodePanel collapsed={false} onToggleCollapsed={() => {}} />);
+      expect(screen.getByTestId('code-panel-lower-tab-git')).toHaveAttribute('aria-selected', 'true');
+      expect(screen.getByTestId('git-stub')).toHaveTextContent('a1');
+      unmount();
+      useOtherBenchStore.setState({ codePanelTab: 'issues' });
+      render(<CodePanel collapsed={false} onToggleCollapsed={() => {}} />);
+      expect(screen.getByTestId('code-panel-tab-git')).toHaveAttribute('aria-selected', 'true');
+      expect(screen.getAllByTestId('git-stub')).toHaveLength(1);
     });
 
     it("the Nextcloud tab's switcher in the bottom half changes that half's part, and the top keeps its tab", async () => {
