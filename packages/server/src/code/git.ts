@@ -472,8 +472,16 @@ export const git = {
     for (const r of remotes) await run(root, ['remote', 'add', '--', r.name, r.url]);
   },
 
-  /** Adds each of `remotes` the folder lacks and sets the URL of each that differs. Never removes one. */
-  async applyRemotes(root: string, remotes: readonly AppRemote[], opts: { allowLocal?: boolean } = {}): Promise<{ added: string[]; changed: string[] }> {
+  /**
+   * Adds each of `remotes` the folder lacks, and sets the URL of each that differs only when its name is in
+   * `mayChange`: the remotes whose old and new address the user was shown before clicking. Stored remotes can arrive
+   * by sync, so an address already in the folder is never replaced on their say alone. Never removes one.
+   */
+  async applyRemotes(
+    root: string,
+    remotes: readonly AppRemote[],
+    opts: { allowLocal?: boolean; mayChange?: ReadonlySet<string> } = {}
+  ): Promise<{ added: string[]; changed: string[] }> {
     for (const r of remotes) checkRemote(r, opts);
     const here = await this.remotesRaw(root);
     const added: string[] = [];
@@ -489,7 +497,7 @@ export const git = {
       // is the same remote, and rewriting it would throw the token away. One OtherBench wouldn't store at all (http://,
       // a local path) is the folder's own choice and is left as it is.
       const comparable = sanitizeRemoteUrl(existing.url, opts);
-      if (comparable !== null && !sameRemoteUrl(comparable, r.url)) {
+      if (comparable !== null && !sameRemoteUrl(comparable, r.url) && opts.mayChange?.has(r.name) === true) {
         await run(root, ['remote', 'set-url', '--', r.name, r.url]);
         changed.push(r.name);
       }

@@ -140,8 +140,12 @@ export const appsApi = {
     get: (id: string) => request<AppRepoState>(`/apps/${encodeURIComponent(id)}/repo`),
     /** Stores this folder's remotes on the app; `onlyIfNone` leaves an app that already has some alone. */
     record: (id: string, opts: { onlyIfNone?: boolean } = {}) => post<{ app: App; repo: AppRepoState; skipped: string[] }>(`/apps/${encodeURIComponent(id)}/repo/record`, opts),
-    /** Adds the stored remotes the folder lacks and sets changed URLs; never removes one. */
-    apply: (id: string) => post<{ added: string[]; changed: string[]; repo: AppRepoState }>(`/apps/${encodeURIComponent(id)}/repo/apply`, {}),
+    /**
+     * Adds the stored remotes the folder lacks, and changes the address of those in `change`, each with the new
+     * address the user was shown (the server refuses if the stored one is no longer that). Never removes one.
+     */
+    apply: (id: string, change: { name: string; to: string }[] = []) =>
+      post<{ added: string[]; changed: string[]; repo: AppRepoState }>(`/apps/${encodeURIComponent(id)}/repo/apply`, { change }),
     /** Makes a folder with files a repo, with the stored remotes. */
     init: (id: string) => post<{ repo: AppRepoState }>(`/apps/${encodeURIComponent(id)}/repo/init`, {}),
     /** Clones the repo onto this machine and adds every remote. Can take minutes. */

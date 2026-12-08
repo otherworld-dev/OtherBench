@@ -200,7 +200,19 @@ describe.skipIf(!hasGit)('recording remotes', () => {
     g(dir, 'remote', 'add', 'fork', 'https://git.example.com/fork/x.git');
     newApp('a1', dir, { remotes: [{ name: 'origin', url: 'https://git.example.com/me/x.git' }], cloneRemote: 'origin' });
 
-    const applied = await json<{ added: string[]; changed: string[]; repo: AppRepoState }>(await send('POST', '/api/apps/a1/repo/apply', {}));
+    // Without naming it, an address the folder already has is left alone: stored remotes can arrive by sync.
+    expect(await json(await send('POST', '/api/apps/a1/repo/apply', {}))).toMatchObject({ added: [], changed: [] });
+    expect(g(dir, 'remote', 'get-url', 'origin').trim()).toBe('https://old.example.com/me/x.git');
+    // Nor when the stored address is no longer the one the card showed.
+    const stale = await send('POST', '/api/apps/a1/repo/apply', { change: [{ name: 'origin', to: 'https://shown-earlier.example.com/me/x.git' }] });
+    expect(stale.status).toBe(409);
+    expect((await json(stale)).error).toMatch(/has changed since it was shown/);
+    expect(g(dir, 'remote', 'get-url', 'origin').trim()).toBe('https://old.example.com/me/x.git');
+    expect((await send('POST', '/api/apps/a1/repo/apply', { change: 'origin' })).status).toBe(400);
+
+    const applied = await json<{ added: string[]; changed: string[]; repo: AppRepoState }>(
+      await send('POST', '/api/apps/a1/repo/apply', { change: [{ name: 'origin', to: 'https://git.example.com/me/x.git' }] })
+    );
     expect(applied).toMatchObject({ added: [], changed: ['origin'] });
     // The folder's extra remote is still there, and still reported as not stored.
     expect(applied.repo.folder).toMatchObject({ differs: [{ name: 'fork', kind: 'not-stored' }] });

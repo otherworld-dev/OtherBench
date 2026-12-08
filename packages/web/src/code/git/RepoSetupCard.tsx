@@ -1,5 +1,4 @@
 import { useState, type JSX } from 'react';
-import { remoteLabel } from '@otherbench/core/domain/app-remotes.js';
 import type { App } from '@otherbench/core/ports/store.js';
 import type { AppRepoState, RemoteDiff } from '@otherbench/core/types/code.js';
 import { isDesktop, pickFolder } from '../../desktop/bridge.js';
@@ -153,6 +152,8 @@ export function RepoSetupCard({ app, repo, onChanged }: { app: App; repo: AppRep
     );
   } else if (folder.state === 'repo' && folder.differs.length > 0 && repo.remotes.length > 0) {
     const fixable = folder.differs.some((d) => d.kind !== 'not-stored');
+    // Only the addresses shown below may be replaced, each with the new one shown.
+    const changes = folder.differs.flatMap((d) => (d.kind === 'url-differs' && d.stored !== null ? [{ name: d.name, to: d.stored }] : []));
     body = (
       <>
         <p className="text-sm">This folder&apos;s remotes differ from the ones stored on the app.</p>
@@ -160,7 +161,14 @@ export function RepoSetupCard({ app, repo, onChanged }: { app: App; repo: AppRep
           {folder.differs.map((d) => (
             <li key={`${d.name}:${d.kind}`}>
               {diffLine(d)}
-              {d.stored !== null && d.kind === 'url-differs' && <span className="font-mono">{` (stored: ${remoteLabel(d.stored)})`}</span>}
+              {/* Both addresses in full: the stored one may have come from another machine, and fixing replaces this folder's. */}
+              {d.kind === 'url-differs' && d.stored !== null && d.here !== null && (
+                <span data-testid={`remote-change-${d.name}`} className="mt-0.5 block font-mono [overflow-wrap:anywhere]">
+                  <span className="block">{`this folder: ${d.here}`}</span>
+                  <span className="block">{`fixing sets: ${d.stored}`}</span>
+                </span>
+              )}
+              {d.kind === 'missing-here' && d.stored !== null && <span className="mt-0.5 block font-mono [overflow-wrap:anywhere]">{`fixing adds: ${d.stored}`}</span>}
             </li>
           ))}
         </ul>
@@ -174,7 +182,7 @@ export function RepoSetupCard({ app, repo, onChanged }: { app: App; repo: AppRep
             Use this folder&apos;s remotes
           </button>
           {fixable && (
-            <button type="button" className="btn px-2.5 py-1" disabled={working} onClick={() => void run('apply', async () => ({ ...(await api.apps.repo.apply(app.id)), note: 'Fixed this folder.' }))}>
+            <button type="button" className="btn px-2.5 py-1" disabled={working} onClick={() => void run('apply', async () => ({ ...(await api.apps.repo.apply(app.id, changes)), note: 'Fixed this folder.' }))}>
               Fix this folder
             </button>
           )}
