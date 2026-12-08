@@ -1176,10 +1176,16 @@ describe('Code mode: apps and a pane state per mode (spec 2026-10-20-code-tab-de
     expect(s().codePanelTab).toBe('issues');
     s().moveTerminal('chat');
     expect(s().codePanelLayout).toMatchObject({ split: false, terminal: 'chat', dockOpen: true });
+    // Back into a collapsed panel expands it, or it would vanish.
+    s().setInspectorCollapsed(true);
+    s().moveTerminal('top');
+    expect(s().inspectorCollapsed).toBe(false);
+    expect(s().codePanelTab).toBe('terminal');
+    s().moveTerminal('chat');
     s().setCodePanelLayout({ dockOpen: false });
     s().showTerminal();
     expect(s().codePanelLayout.dockOpen).toBe(true);
-    expect(s().codePanelTab).toBe('issues');
+    expect(s().codePanelTab).toBe('files');
     s().setCodePanelHalves('files', 'deck');
     expect(s().codePanelTab).toBe('files');
     expect(s().codePanelLayout.lower).toBe('deck');

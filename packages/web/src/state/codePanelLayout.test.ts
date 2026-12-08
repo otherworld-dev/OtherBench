@@ -100,6 +100,10 @@ describe('movedTerminal', () => {
     expect(movedTerminal('issues', split(), 'chat')).toEqual({ top: 'issues', layout: { ...D, split: false, terminal: 'chat', dockOpen: true } });
   });
 
+  it('reads a bottom tab the same as the top as stale: the terminal is in the top half', () => {
+    expect(movedTerminal('terminal', split(), 'chat')).toEqual({ top: 'files', layout: split({ terminal: 'chat', dockOpen: true }) });
+  });
+
   it('moves it into the bottom half, swapping with what that showed', () => {
     expect(movedTerminal('terminal', { ...D, lower: 'deck' }, 'bottom')).toEqual({ top: 'deck', layout: { ...D, split: true, lower: 'terminal' } });
     expect(movedTerminal('issues', { ...D, terminal: 'chat', dockOpen: true }, 'bottom')).toEqual({ top: 'issues', layout: { ...D, split: true, lower: 'terminal', dockOpen: true } });

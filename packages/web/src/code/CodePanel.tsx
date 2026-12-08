@@ -114,7 +114,22 @@ export function CodePanel({ collapsed, onToggleCollapsed }: { collapsed: boolean
         )}
         <button
           type="button"
-          onClick={() => setLayout({ split: !layout.split })}
+          // Opening writes the tab the bottom half will show, so a saved one the same as the top's never lingers.
+          onClick={() =>
+            setLayout(
+              layout.split
+                ? { split: false }
+                : {
+                    split: true,
+                    lower:
+                      resolveHalves(
+                        TABS.map((t) => t.id),
+                        top,
+                        { ...layout, split: true }
+                      ).bottom ?? layout.lower,
+                  }
+            )
+          }
           aria-label={layout.split ? 'Hide bottom half' : 'Show bottom half'}
           aria-pressed={layout.split}
           title={layout.split ? 'Hide bottom half' : 'Show bottom half'}

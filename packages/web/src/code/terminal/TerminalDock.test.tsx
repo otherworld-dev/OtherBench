@@ -51,27 +51,30 @@ describe('TerminalDock', () => {
     expect(screen.getByTestId('terminal-stub')).toHaveAttribute('data-place', 'chat');
   });
 
-  it('shows nothing while the terminal is in the panel, the strip is hidden, terminals are off, or in Chat mode', () => {
+  it('shows nothing while the terminal is in the panel, terminals are off, or in Chat mode', () => {
     for (const set of [
       () => useOtherBenchStore.setState({ codePanelLayout: DEFAULT_CODE_PANEL_LAYOUT }),
-      () => useOtherBenchStore.setState({ codePanelLayout: { ...underChat, dockOpen: false } }),
       () => (terminalStatus.value = { available: false, shells: [] }),
       () => useOtherBenchStore.setState({ mode: 'chat' }),
     ]) {
       set();
       const { unmount } = render(<TerminalDock />);
       expect(screen.queryByTestId('terminal-dock')).toBeNull();
+      expect(screen.queryByTestId('terminal-dock-bar')).toBeNull();
       unmount();
       terminalStatus.value = { available: true, shells: [] };
       useOtherBenchStore.setState({ mode: 'code', codePanelLayout: underChat });
     }
   });
 
-  it('hiding keeps the terminal living under the chat', async () => {
+  it('hiding keeps the terminal living under the chat, as a bar that opens it again', async () => {
     render(<TerminalDock />);
-    await userEvent.setup().click(screen.getByRole('button', { name: 'hide' }));
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: 'hide' }));
     expect(useOtherBenchStore.getState().codePanelLayout).toMatchObject({ terminal: 'chat', dockOpen: false });
     expect(screen.queryByTestId('terminal-dock')).toBeNull();
+    await user.click(screen.getByRole('button', { name: 'Show terminal' }));
+    expect(screen.getByTestId('terminal-stub')).toHaveTextContent('a1');
   });
 
   it('its top edge resizes it: up is taller, keys step, double-click resets', () => {

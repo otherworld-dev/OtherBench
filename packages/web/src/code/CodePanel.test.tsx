@@ -194,6 +194,16 @@ describe('CodePanel', () => {
       expect(useOtherBenchStore.getState().codePanelLayout.split).toBe(false);
     });
 
+    it('opening the bottom half under a top Terminal saves the tab it shows, so nothing thinks the terminal is below', async () => {
+      terminalStatus.value = { available: true, shells: [] };
+      useOtherBenchStore.setState({ codePanelTab: 'terminal' });
+      focus('c1');
+      render(<CodePanel collapsed={false} onToggleCollapsed={() => {}} />);
+      await userEvent.setup().click(screen.getByRole('button', { name: 'Show bottom half' }));
+      expect(screen.getByTestId('code-panel-lower-tab-issues')).toHaveAttribute('aria-selected', 'true');
+      expect(useOtherBenchStore.getState().codePanelLayout.lower).toBe('issues');
+    });
+
     it("without terminals the bottom half opens on the first tab the top isn't showing", async () => {
       useOtherBenchStore.setState({ codePanelTab: 'issues' });
       focus(appTabId('a1'));

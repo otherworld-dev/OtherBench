@@ -741,7 +741,8 @@ export const useOtherBenchStore = create<OtherBenchState>()((set, get) => ({
   moveTerminal: (to) =>
     set((s) => {
       const next = movedTerminal(s.codePanelTab, s.codePanelLayout, to);
-      return { codePanelTab: next.top, codePanelLayout: next.layout };
+      // Into the panel: expanded, or the terminal would vanish into a collapsed one.
+      return { codePanelTab: next.top, codePanelLayout: next.layout, inspectorCollapsed: to === 'chat' ? s.inspectorCollapsed : false };
     }),
   showTerminal: () =>
     set((s) => {

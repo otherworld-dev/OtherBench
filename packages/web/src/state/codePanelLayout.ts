@@ -90,7 +90,8 @@ export function showTab(top: CodePanelTab, layout: CodePanelLayout, tab: CodePan
  * Files); out of the bottom half, the bottom half closes; into a half, whatever that half showed swaps with it.
  */
 export function movedTerminal(top: CodePanelTab, layout: CodePanelLayout, to: TerminalMove): { top: CodePanelTab; layout: CodePanelLayout } {
-  const inBottom = layout.split && layout.lower === 'terminal';
+  // A bottom tab the same as the top is stale (the half shows another, resolveHalves): the terminal is in the top then.
+  const inBottom = layout.split && layout.lower === 'terminal' && top !== 'terminal';
   if (to === 'chat') {
     const bottomStays = layout.split && !inBottom ? layout.lower : null;
     const nextTop: CodePanelTab = top !== 'terminal' ? top : bottomStays === 'files' ? 'chat' : 'files';
