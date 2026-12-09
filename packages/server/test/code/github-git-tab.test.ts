@@ -157,6 +157,34 @@ describe('discussions', () => {
     expect(f.calls[0]!.args.slice(-2)).toEqual(['-F', 'number=7']);
   });
 
+  it('a reply looks the discussion up, then sends its text as the request body on stdin', async () => {
+    const calls: { args: string[]; input?: string }[] = [];
+    const answers = [JSON.stringify({ data: { repository: { discussion: { id: 'D_kwDOabc' } } } }), JSON.stringify({ data: { addDiscussionComment: { comment: { id: 'DC_1' } } } })];
+    const run: Runner = async (args, input) => {
+      calls.push({ args, ...(input !== undefined ? { input } : {}) });
+      return ok(answers[calls.length - 1] ?? '{}');
+    };
+    const text = 'Thanks, try "v2" & see --help\nsecond line';
+    await githubService(run).discussionReply('o/r', 7, text);
+    expect(calls).toHaveLength(2);
+    expect(calls[0]!.args.slice(-2)).toEqual(['-F', 'number=7']);
+    expect(calls[1]!.args).toEqual(['api', 'graphql', '--input', '-']);
+    const sent = JSON.parse(calls[1]!.input ?? '{}') as { query: string; variables: { id: string; body: string } };
+    expect(sent.variables).toEqual({ id: 'D_kwDOabc', body: text });
+    // The text is a variable's value, never part of the query or of argv.
+    expect(sent.query).not.toContain('Thanks');
+    expect(calls.flatMap((c) => c.args).join(' ')).not.toContain('Thanks');
+  });
+
+  it('a reply to a discussion that is not there, or an empty one, posts nothing', async () => {
+    const f = fake(ok(JSON.stringify({ data: { repository: { discussion: null } } })));
+    expect(await code(githubService(f.run).discussionReply('o/r', 3, 'hello'))).toBe('gh-failed');
+    expect(f.calls).toHaveLength(1);
+    const g = fake(ok('{}'));
+    expect(await code(githubService(g.run).discussionReply('o/r', 3, '   '))).toBe('gh-failed');
+    expect(g.calls).toEqual([]);
+  });
+
   it('a missing repo or discussion, or an errors-only answer, is a failure with a code', async () => {
     expect(await code(githubService(fake(ok(JSON.stringify({ data: { repository: null } }))).run).discussions('o/r'))).toBe('repo-not-found');
     expect(await code(githubService(fake(ok(JSON.stringify({ data: { repository: { discussion: null } } }))).run).discussion('o/r', 3))).toBe('gh-failed');
@@ -199,3 +227,86 @@ describe('repoStats', () => {
     expect(await githubService(f.run).repoStats('o/r', null)).toEqual({ openIssues: 0, openPulls: 0, checks: 'none', latestRelease: null, discussionsEnabled: false, defaultBranch: null });
   });
 });
+
+describe('workflow runs', () => {
+  const raw = (id: number, over: Record<string, unknown> = {}) => ({
+    databaseId: id,
+    displayTitle: `run ${id}`,
+    workflowName: 'ci',
+    status: 'COMPLETED',
+    conclusion: 'SUCCESS',
+    headBranch: 'dev',
+    headSha: 'abcdef1234567890',
+    event: 'push',
+    createdAt: '2026-12-08T03:13:32Z',
+    updatedAt: '2026-12-08T03:47:48Z',
+    url: `https://github.com/o/r/actions/runs/${id}`,
+    ...over,
+  });
+
+  it('lists runs for one branch or all of them, in lower case', async () => {
+    const f = fake(ok(JSON.stringify([raw(47977113787), raw(2, { status: 'IN_PROGRESS', conclusion: null })])));
+    const gh = githubService(f.run);
+    const out = await gh.runs('o/r', 'dev');
+    expect(out[0]).toMatchObject({ id: 47977113787, title: 'run 47977113787', workflow: 'ci', status: 'completed', conclusion: 'success', branch: 'dev' });
+    expect(out[1]).toMatchObject({ status: 'in_progress', conclusion: '' });
+    expect(f.calls[0]!.args.slice(0, 4)).toEqual(['run', 'list', '--repo', 'o/r']);
+    expect(f.calls[0]!.args.slice(-2)).toEqual(['--branch', 'dev']);
+    await gh.runs('o/r', null);
+    expect(f.calls[1]!.args).not.toContain('--branch');
+  });
+
+  it('one run carries its jobs', async () => {
+    const f = fake(ok(JSON.stringify(raw(5, { jobs: [{ name: 'test', status: 'completed', conclusion: 'failure', startedAt: 'a', completedAt: 'b', url: 'u' }] }))));
+    const d = await githubService(f.run).run('o/r', 5);
+    expect(d.jobs).toEqual([{ name: 'test', status: 'completed', conclusion: 'failure', startedAt: 'a', completedAt: 'b', url: 'u' }]);
+    expect(f.calls[0]!.args.slice(0, 5)).toEqual(['run', 'view', '5', '--repo', 'o/r']);
+  });
+
+  it('re-runs the whole run or only what failed', async () => {
+    const f = fake(ok(''));
+    const gh = githubService(f.run);
+    await gh.runRerun('o/r', 5, false);
+    await gh.runRerun('o/r', 5, true);
+    expect(f.calls.map((c) => c.args)).toEqual([
+      ['run', 'rerun', '5', '--repo', 'o/r'],
+      ['run', 'rerun', '5', '--repo', 'o/r', '--failed'],
+    ]);
+  });
+
+  it('refuses a branch that could be read as an option, and a bad run id, without running gh', async () => {
+    const f = fake(ok('[]'));
+    const gh = githubService(f.run);
+    expect(await code(gh.runs('o/r', '--repo=evil/x'))).toBe('gh-failed');
+    expect(await code(gh.run('o/r', 0))).toBe('gh-failed');
+    expect(await code(gh.runRerun('o/r', -3, false))).toBe('gh-failed');
+    expect(f.calls).toEqual([]);
+  });
+});
+
+describe('releases', () => {
+  it('lists releases with what kind each is', async () => {
+    const f = fake(ok(JSON.stringify([{ tagName: 'v1.0.0', name: 'One', isDraft: false, isPrerelease: false, isLatest: true, publishedAt: '2026-11-01T00:00:00Z' }, { tagName: 'v1.1.0-beta.1', isPrerelease: true }])));
+    const out = await githubService(f.run).releases('o/r');
+    expect(out).toEqual([
+      { tag: 'v1.0.0', name: 'One', draft: false, prerelease: false, latest: true, publishedAt: '2026-11-01T00:00:00Z' },
+      { tag: 'v1.1.0-beta.1', name: '', draft: false, prerelease: true, latest: false, publishedAt: '' },
+    ]);
+    expect(f.calls[0]!.args.slice(0, 4)).toEqual(['release', 'list', '--repo', 'o/r']);
+  });
+
+  it('one release carries its notes and files', async () => {
+    const f = fake(ok(JSON.stringify({ tagName: 'v1.0.0', name: 'One', body: 'Notes', url: 'https://github.com/o/r/releases/tag/v1.0.0', assets: [{ name: 'setup.exe', size: 10, downloadCount: 3, url: 'https://x/setup.exe' }] })));
+    const d = await githubService(f.run).release('o/r', 'v1.0.0');
+    expect(d).toMatchObject({ tag: 'v1.0.0', body: 'Notes', commitsSince: null, assets: [{ name: 'setup.exe', size: 10, downloads: 3, url: 'https://x/setup.exe' }] });
+    expect(f.calls[0]!.args.slice(0, 5)).toEqual(['release', 'view', 'v1.0.0', '--repo', 'o/r']);
+  });
+
+  it('refuses a tag that could be read as an option, without running gh', async () => {
+    const f = fake(ok('{}'));
+    const gh = githubService(f.run);
+    for (const tag of ['--web', '-R', '', 'has space', 'tab\there']) expect(await code(gh.release('o/r', tag)), tag).toBe('gh-failed');
+    expect(f.calls).toEqual([]);
+  });
+});
+

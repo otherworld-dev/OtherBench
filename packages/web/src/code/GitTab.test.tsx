@@ -12,11 +12,14 @@ vi.mock('../state/api.js', async (importOriginal) => {
       ...actual.api,
       apps: {
         ...actual.api.apps,
-        repo: { get: vi.fn(), record: vi.fn(), apply: vi.fn(), init: vi.fn(), clone: vi.fn() },
+        repo: { get: vi.fn(), record: vi.fn(), apply: vi.fn(), init: vi.fn(), clone: vi.fn(), cloneCancel: vi.fn() },
         git: { status: vi.fn(), diff: vi.fn(), branches: vi.fn(), commit: vi.fn(), pull: vi.fn(), push: vi.fn(), fetch: vi.fn(), log: vi.fn(), show: vi.fn(), stats: vi.fn(), remotes: vi.fn(), checkout: vi.fn(), branch: vi.fn() },
         githubStats: vi.fn(),
         prs: { list: vi.fn(), get: vi.fn(), create: vi.fn(), comment: vi.fn(), close: vi.fn(), reopen: vi.fn(), merge: vi.fn() },
         discussions: { list: vi.fn(), get: vi.fn() },
+        gitea: { info: vi.fn(), saveToken: vi.fn(), removeToken: vi.fn(), issues: vi.fn(), issue: vi.fn(), pulls: vi.fn(), pull: vi.fn(), comment: vi.fn() },
+        runs: { list: vi.fn(), get: vi.fn(), rerun: vi.fn() },
+        releases: { list: vi.fn(), get: vi.fn() },
         issues: { ...actual.api.apps.issues, create: vi.fn() },
       },
     },
@@ -75,6 +78,8 @@ function mockAll(repo: AppRepoState = repoHere()): void {
   vi.mocked(api.apps.discussions.list).mockResolvedValue({ repo: 'o/swarf', enabled: true, discussions: [] });
   vi.mocked(api.apps.git.push).mockResolvedValue({ output: 'pushed' });
   vi.mocked(api.apps.git.fetch).mockResolvedValue({ output: '' });
+  vi.mocked(api.apps.gitea.info).mockResolvedValue(null);
+  vi.mocked(api.apps.gitea.issues).mockResolvedValue({ repo: 'me/swarf', issues: [] });
 }
 
 function renderTab(a: App = app(), c: Chat | null = null) {
@@ -116,13 +121,13 @@ describe('GitTab', () => {
     expect(within(stats).getByRole('img', { name: /Commits per week over the last 12 weeks/ })).toBeInTheDocument();
   });
 
-  it('has the five views with their counts and switches between them', async () => {
+  it('has its views with their counts and switches between them', async () => {
     const user = userEvent.setup();
     renderTab();
     await waitFor(() => expect(screen.getByTestId('git-view-changes')).toHaveTextContent('Changes1'));
     await waitFor(() => expect(screen.getByTestId('git-view-issues')).toHaveTextContent('Issues12'));
     expect(screen.getByTestId('git-view-pulls')).toHaveTextContent('PRs3');
-    expect(screen.getAllByRole('tab').map((t) => t.textContent?.replace(/\d+$/, ''))).toEqual(['Changes', 'Commits', 'Issues', 'PRs', 'Discussions']);
+    expect(screen.getAllByRole('tab').map((t) => t.textContent?.replace(/\d+$/, ''))).toEqual(['Changes', 'Commits', 'Branches', 'Issues', 'PRs', 'Checks', 'Releases', 'Discussions']);
     expect(await screen.findByTestId('git-panel')).toBeInTheDocument();
 
     await user.click(screen.getByTestId('git-view-commits'));
@@ -151,11 +156,32 @@ describe('GitTab', () => {
     expect(within(screen.getByTestId('git-stats')).getByText('v0.3.0, 14 commits since')).toBeInTheDocument();
   });
 
+  it('an app on a Gitea server gets its issues and pull requests from there, and no GitHub views', async () => {
+    const user = userEvent.setup();
+    vi.mocked(api.apps.gitea.info).mockResolvedValue({ host: 'git.example.com', owner: 'me', repo: 'swarf', hasToken: true, login: 'me' });
+    renderTab(app({ githubRepo: null }));
+    await waitFor(() => expect(screen.getAllByRole('tab').map((t) => t.textContent?.replace(/\d+$/, ''))).toEqual(['Changes', 'Commits', 'Branches', 'Issues', 'PRs']));
+    await user.click(screen.getByTestId('git-view-issues'));
+    expect(await screen.findByTestId('gitea-signed-in')).toHaveTextContent('git.example.com · me/swarf · as me');
+    expect(await screen.findByText('No open issues')).toBeInTheDocument();
+    expect(api.apps.gitea.issues).toHaveBeenCalledWith('a1', 'open');
+    // GitHub is never asked about it, and the GitHub actions aren't offered.
+    expect(api.apps.githubStats).not.toHaveBeenCalled();
+    expect(screen.queryByRole('button', { name: 'New issue…' })).toBeNull();
+  });
+
+  it('GitHub wins for an app that has both: the Gitea server is not asked', async () => {
+    vi.mocked(api.apps.gitea.info).mockResolvedValue({ host: 'git.example.com', owner: 'me', repo: 'swarf', hasToken: true, login: 'me' });
+    renderTab();
+    await waitFor(() => expect(screen.getByTestId('git-view-issues')).toHaveTextContent('12'));
+    expect(api.apps.gitea.info).not.toHaveBeenCalled();
+  });
+
   it('with GitHub turned off there are only the local views, and gh is never asked', async () => {
     useFeatures.setState({ github: false });
     renderTab();
     await waitFor(() => expect(screen.getByTestId('stat-commits')).toBeInTheDocument());
-    expect(screen.getAllByRole('tab').map((t) => t.textContent?.replace(/\d+$/, ''))).toEqual(['Changes', 'Commits']);
+    expect(screen.getAllByRole('tab').map((t) => t.textContent?.replace(/\d+$/, ''))).toEqual(['Changes', 'Commits', 'Branches']);
     expect(api.apps.githubStats).not.toHaveBeenCalled();
   });
 
@@ -188,6 +214,35 @@ describe('GitTab', () => {
     expect(api.apps.repo.clone).toHaveBeenCalledWith('a1', {});
     await waitFor(() => expect(api.apps.git.status).toHaveBeenCalled());
   });
+
+  it('while it clones it shows git’s progress and a Cancel that stops it', async () => {
+    const user = userEvent.setup();
+    const empty = repoHere({ folder: { state: 'empty', root: 'E:\\Git\\swarf' } });
+    mockAll(empty);
+    let fail: (err: unknown) => void = () => {};
+    vi.mocked(api.apps.repo.clone).mockReturnValue(new Promise((_resolve, reject) => (fail = reject)));
+    vi.mocked(api.apps.repo.cloneCancel).mockResolvedValue(undefined);
+    renderTab();
+    const card = await screen.findByTestId('repo-setup');
+    await user.click(within(card).getByRole('button', { name: 'Clone here' }));
+    expect(within(card).getByRole('button', { name: 'Cloning…' })).toBeDisabled();
+    expect(within(card).getByTestId('clone-progress')).toHaveTextContent('Starting…');
+
+    // The server's state carries git's latest line while the clone runs.
+    vi.mocked(api.apps.repo.get).mockResolvedValue({ ...empty, cloning: true, cloneProgress: 'Receiving objects:  42% (420/1000)' });
+    await waitFor(() => expect(within(card).getByTestId('clone-progress')).toHaveTextContent('Receiving objects: 42% (420/1000)'), { timeout: 4000 });
+
+    await user.click(within(card).getByRole('button', { name: 'Cancel' }));
+    expect(api.apps.repo.cloneCancel).toHaveBeenCalledWith('a1');
+    expect(within(card).getByRole('button', { name: 'Cancelling…' })).toBeDisabled();
+
+    // The clone's own request is what ends it, with git's "Cancelled."
+    vi.mocked(api.apps.repo.get).mockResolvedValue(empty);
+    fail(new ApiError(409, 'Cancelled.', undefined, { code: 'git-failed', stderr: '' }));
+    expect(await screen.findByTestId('repo-setup-error')).toHaveTextContent('Cancelled.');
+    await waitFor(() => expect(screen.queryByTestId('clone-progress')).toBeNull());
+    expect(within(screen.getByTestId('repo-setup')).getByRole('button', { name: 'Clone here' })).toBeEnabled();
+  }, 15_000);
 
   it('a folder bound to another machine needs a folder here before it clones', async () => {
     const user = userEvent.setup();

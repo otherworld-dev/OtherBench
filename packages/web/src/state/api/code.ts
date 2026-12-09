@@ -1,12 +1,15 @@
 /** Code mode calls and shapes: `api.appFolders`, `api.apps`, `api.terminals` and `api.appNotes`. */
 import type { App, AppFolder, AppNotesVersion } from '@otherbench/core/ports/store.js';
 import type {
+  AppGiteaInfo,
   AppRemote,
   AppRepoState,
   DiscussionDetail,
   DiscussionSummary,
   FeatureOffCode,
   GhErrorCode,
+  GiteaErrorCode,
+  GitBranchList,
   GitCommit,
   GitErrorCode,
   GitLocalStats,
@@ -19,6 +22,10 @@ import type {
   PullDetail,
   PullRequestDetail,
   PullSummary,
+  ReleaseDetail,
+  ReleaseSummary,
+  WorkflowRun,
+  WorkflowRunDetail,
 } from '@otherbench/core/types/code.js';
 import type { AppNotesVersionSummary, AppNotesView, FactSaved, PlacedFact } from '@otherbench/core/domain/app-notes.js';
 import type { Bookmark, DeckBoardView, DeckCardDetail, NextcloudErrorCode, WikiPage, WikiTree } from '@otherbench/core/types/nextcloud.js';
@@ -32,7 +39,7 @@ import { request, post, put, patch, del } from './http.js';
  * "Error states the panels must handle"; server `code/route-errors.ts`). The
  * panels pick their one-line copy by it.
  */
-export type CodeErrorCode = GitErrorCode | GhErrorCode | 'not-on-this-machine' | 'no-github-repo' | 'no-remotes' | NextcloudErrorCode | FeatureOffCode;
+export type CodeErrorCode = GitErrorCode | GhErrorCode | GiteaErrorCode | 'not-on-this-machine' | 'no-github-repo' | 'no-remotes' | NextcloudErrorCode | FeatureOffCode;
 
 /** `POST /api/apps` (spec 2026-10-20-code-tab-design, "The New app form"). The folder is required. */
 export interface CreateAppBody {
@@ -131,6 +138,10 @@ export const appsApi = {
       request<{ commits: GitCommit[]; more: boolean }>(`/apps/${encodeURIComponent(id)}/git/log?skip=${opts.skip ?? 0}&limit=${opts.limit ?? 50}`),
     /** One commit with its diff. (Git tab) */
     show: (id: string, sha: string) => request<{ commit: GitCommit; diff: string }>(`/apps/${encodeURIComponent(id)}/git/commits/${encodeURIComponent(sha)}`),
+    /** Every local branch against the default one. (Git tab) */
+    branchList: (id: string) => request<GitBranchList>(`/apps/${encodeURIComponent(id)}/git/branch-list`),
+    /** Deletes a local branch the safe way: git refuses one that isn't merged (204 otherwise). */
+    branchDelete: (id: string, branch: string) => post<void>(`/apps/${encodeURIComponent(id)}/git/branch-delete`, { branch }),
     stats: (id: string) => request<GitLocalStats>(`/apps/${encodeURIComponent(id)}/git/stats`),
     /** Where the current branch stands against each remote, as of the last fetch. (Git tab) */
     remotes: (id: string) => request<GitRemotesView>(`/apps/${encodeURIComponent(id)}/git/remotes`),
@@ -155,6 +166,8 @@ export const appsApi = {
       post<{ added: string[]; changed: string[]; repo: AppRepoState }>(`/apps/${encodeURIComponent(id)}/repo/apply`, { change }),
     /** Makes a folder with files a repo, with the stored remotes. */
     init: (id: string) => post<{ repo: AppRepoState }>(`/apps/${encodeURIComponent(id)}/repo/init`, {}),
+    /** Stops the clone running for this app on this machine; 409 when there is none. */
+    cloneCancel: (id: string) => post<void>(`/apps/${encodeURIComponent(id)}/repo/clone-cancel`, {}),
     /** Clones the repo onto this machine and adds every remote. Can take minutes. */
     clone: (id: string, body: CloneAppBody = {}) => post<{ output: string; app: App; repo: AppRepoState }>(`/apps/${encodeURIComponent(id)}/repo/clone`, body),
   },
@@ -169,10 +182,44 @@ export const appsApi = {
     reopen: (id: string, n: number) => post<void>(`/apps/${encodeURIComponent(id)}/prs/${n}/reopen`),
     merge: (id: string, n: number, method: MergeMethod) => post<void>(`/apps/${encodeURIComponent(id)}/prs/${n}/merge`, { method }),
   },
+  /** Checks: the repo's GitHub Actions runs, for one branch or all of them. */
+  runs: {
+    list: (id: string, branch?: string) => request<{ repo: string; runs: WorkflowRun[] }>(`/apps/${encodeURIComponent(id)}/runs${branch ? `?branch=${encodeURIComponent(branch)}` : ''}`),
+    get: (id: string, run: number) => request<WorkflowRunDetail>(`/apps/${encodeURIComponent(id)}/runs/${run}`),
+    /** Every job again, or with `failed` only the ones that failed. */
+    rerun: (id: string, run: number, failed = false) => post<void>(`/apps/${encodeURIComponent(id)}/runs/${run}/rerun`, { failed }),
+  },
+  /** The repo's releases, read-only. */
+  releases: {
+    list: (id: string) => request<{ repo: string; releases: ReleaseSummary[] }>(`/apps/${encodeURIComponent(id)}/releases`),
+    get: (id: string, tag: string) => request<ReleaseDetail>(`/apps/${encodeURIComponent(id)}/release?tag=${encodeURIComponent(tag)}`),
+  },
+  /**
+   * The app's repo on a Gitea (or Forgejo) server: its issues and pull requests, read with an access token saved for
+   * that host on this machine. The token can be saved and removed, and is never sent back.
+   */
+  gitea: {
+    /** Where the repo is and whether this machine has a token for it; null when the app isn't on a Gitea server. */
+    info: (id: string) => request<AppGiteaInfo | null>(`/apps/${encodeURIComponent(id)}/gitea`),
+    /**
+     * Saved only once the server has confirmed whose token it is. `host` is the host the user was shown: the server
+     * refuses, sending the token nowhere, if the app's repo is no longer on it.
+     */
+    saveToken: (id: string, host: string, token: string) => put<AppGiteaInfo>(`/apps/${encodeURIComponent(id)}/gitea/token`, { host, token }),
+    removeToken: (id: string) => del(`/apps/${encodeURIComponent(id)}/gitea/token`),
+    issues: (id: string, state?: 'open' | 'closed') => request<{ repo: string; issues: IssueSummary[] }>(`/apps/${encodeURIComponent(id)}/gitea/issues${state !== undefined ? `?state=${state}` : ''}`),
+    issue: (id: string, n: number) => request<IssueDetail>(`/apps/${encodeURIComponent(id)}/gitea/issues/${n}`),
+    pulls: (id: string, state?: 'open' | 'closed') => request<{ repo: string; pulls: PullSummary[] }>(`/apps/${encodeURIComponent(id)}/gitea/pulls${state !== undefined ? `?state=${state}` : ''}`),
+    pull: (id: string, n: number) => request<PullDetail>(`/apps/${encodeURIComponent(id)}/gitea/pulls/${n}`),
+    /** On an issue or a pull request: they share numbers and a conversation. */
+    comment: (id: string, n: number, body: string) => post<void>(`/apps/${encodeURIComponent(id)}/gitea/issues/${n}/comment`, { body }),
+  },
   discussions: {
     /** `enabled` false for a repo with discussions turned off. */
     list: (id: string) => request<{ repo: string; enabled: boolean; discussions: DiscussionSummary[] }>(`/apps/${encodeURIComponent(id)}/discussions`),
     get: (id: string, n: number) => request<DiscussionDetail>(`/apps/${encodeURIComponent(id)}/discussions/${n}`),
+    /** Posts a reply (204); fetch the discussion again after. */
+    reply: (id: string, n: number, body: string) => post<void>(`/apps/${encodeURIComponent(id)}/discussions/${n}/reply`, { body }),
   },
   issues: {
     /** Opens an issue. (Git tab) */

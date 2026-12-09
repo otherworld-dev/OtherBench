@@ -15,6 +15,10 @@ import type {
   PullDetail,
   PullRequestDetail,
   PullSummary,
+  ReleaseDetail,
+  ReleaseSummary,
+  WorkflowRun,
+  WorkflowRunDetail,
 } from '@otherbench/core/types/code.js';
 import { ExecutableNotFoundError, resolveExecutable } from '@otherbench/tools/mcp/spawn.js';
 import { redactUrls } from './git-parse.js';
@@ -366,6 +370,23 @@ export function githubService(run: Runner) {
     },
 
     /**
+     * Replies to a discussion. Its node id is looked up first; the reply then goes to GitHub as the JSON body of the
+     * request, on stdin, so its text is never part of a command line or of the query.
+     */
+    async discussionReply(repo: string, n: number, body: string): Promise<void> {
+      checkRepo(repo);
+      checkNumber(n);
+      if (body.trim() === '') throw new GhError('gh-failed', 'A reply needs some text.');
+      const [owner, name] = repo.split('/') as [string, string];
+      const found = graphqlData<{ repository: { discussion?: { id?: string } | null } | null }>(
+        await gh(['api', 'graphql', '-f', `query=${DISCUSSION_ID_QUERY}`, '-f', `owner=${owner}`, '-f', `name=${name}`, '-F', `number=${n}`])
+      );
+      const id = found.repository?.discussion?.id;
+      if (!id) throw new GhError('gh-failed', `There is no discussion #${n} in ${repo}.`);
+      graphqlData<unknown>(await gh(['api', 'graphql', '--input', '-'], JSON.stringify({ query: DISCUSSION_REPLY_MUTATION, variables: { id, body } })));
+    },
+
+    /**
      * What only GitHub knows for the Git tab's stats, in one call: open issue and pull request counts, the latest
      * release, and the checks on `branch` (the folder's current branch; none when GitHub doesn't have it).
      */
@@ -388,6 +409,66 @@ export function githubService(run: Runner) {
         defaultBranch: r.defaultBranchRef?.name ?? null,
       };
     },
+
+    // --- Checks: GitHub Actions runs ----------------------------------------------------------------------------
+
+    /** The repo's newest workflow runs, for one branch or (with null) all of them. */
+    async runs(repo: string, branch: string | null): Promise<WorkflowRun[]> {
+      checkRepo(repo);
+      const args = ['run', 'list', '--repo', repo, '--limit', String(RUN_LIST_LIMIT), '--json', RUN_FIELDS];
+      if (branch !== null) {
+        checkBranchName(branch);
+        args.push('--branch', branch);
+      }
+      return parse<RawRun[]>(await gh(args)).map(workflowRun);
+    },
+
+    /** One run with its jobs. */
+    async run(repo: string, id: number): Promise<WorkflowRunDetail> {
+      checkRepo(repo);
+      checkNumber(id);
+      const r = parse<RawRun>(await gh(['run', 'view', String(id), '--repo', repo, '--json', `${RUN_FIELDS},jobs`]));
+      return {
+        ...workflowRun(r),
+        jobs: (r.jobs ?? []).map((j) => ({
+          name: j.name ?? '',
+          status: (j.status ?? '').toLowerCase(),
+          conclusion: (j.conclusion ?? '').toLowerCase(),
+          startedAt: j.startedAt ?? '',
+          completedAt: j.completedAt ?? '',
+          url: j.url ?? '',
+        })),
+      };
+    },
+
+    /** Runs it again: every job, or with `failedOnly` just the ones that failed. */
+    async runRerun(repo: string, id: number, failedOnly: boolean): Promise<void> {
+      checkRepo(repo);
+      checkNumber(id);
+      await gh(['run', 'rerun', String(id), '--repo', repo, ...(failedOnly ? ['--failed'] : [])]);
+    },
+
+    // --- Releases (read-only) -----------------------------------------------------------------------------------
+
+    async releases(repo: string): Promise<ReleaseSummary[]> {
+      checkRepo(repo);
+      const out = await gh(['release', 'list', '--repo', repo, '--limit', String(RELEASE_LIST_LIMIT), '--json', RELEASE_FIELDS]);
+      return parse<RawRelease[]>(out).map(releaseSummary);
+    },
+
+    /** One release with its notes and files. `commitsSince` is the caller's to fill in from the folder. */
+    async release(repo: string, tag: string): Promise<ReleaseDetail> {
+      checkRepo(repo);
+      checkTag(tag);
+      const r = parse<RawRelease>(await gh(['release', 'view', tag, '--repo', repo, '--json', `${RELEASE_VIEW_FIELDS},body,url,assets`]));
+      return {
+        ...releaseSummary(r),
+        body: r.body ?? '',
+        url: r.url ?? '',
+        assets: (r.assets ?? []).map((a) => ({ name: a.name ?? '', size: a.size ?? 0, downloads: a.downloadCount ?? 0, url: a.url ?? '' })),
+        commitsSince: null,
+      };
+    },
   };
 
   /** `gh api graphql` answers `{ data, errors }`; errors with no data is a failure with GitHub's own first message. */
@@ -396,6 +477,66 @@ export function githubService(run: Runner) {
     if (body.data === undefined || body.data === null) throw new GhError('gh-failed', body.errors?.[0]?.message ?? 'GitHub returned no data.');
     return body.data;
   }
+}
+
+const RELEASE_LIST_LIMIT = 30;
+const RELEASE_FIELDS = 'tagName,name,isDraft,isPrerelease,isLatest,publishedAt';
+/** `gh release view` has no `isLatest`; the list says which one is. */
+const RELEASE_VIEW_FIELDS = 'tagName,name,isDraft,isPrerelease,publishedAt';
+
+interface RawRelease {
+  tagName?: string;
+  name?: string;
+  isDraft?: boolean;
+  isPrerelease?: boolean;
+  isLatest?: boolean;
+  publishedAt?: string | null;
+  body?: string;
+  url?: string;
+  assets?: { name?: string; size?: number; downloadCount?: number; url?: string }[];
+}
+
+function releaseSummary(r: RawRelease): ReleaseSummary {
+  return { tag: r.tagName ?? '', name: r.name ?? '', draft: r.isDraft === true, prerelease: r.isPrerelease === true, latest: r.isLatest === true, publishedAt: r.publishedAt ?? '' };
+}
+
+/** A tag as the one argument after `gh release view`: never a leading `-`, no spaces or control characters. */
+function checkTag(tag: string): void {
+  if (tag === '' || tag.startsWith('-') || tag.length > 255 || /[\0-\x20\x7f]/.test(tag)) throw new GhError('gh-failed', `"${tag}" is not a release tag.`);
+}
+
+const RUN_LIST_LIMIT = 30;
+const RUN_FIELDS = 'databaseId,displayTitle,workflowName,status,conclusion,headBranch,headSha,event,createdAt,updatedAt,url';
+
+interface RawRun {
+  databaseId: number;
+  displayTitle?: string;
+  workflowName?: string;
+  status?: string;
+  conclusion?: string | null;
+  headBranch?: string;
+  headSha?: string;
+  event?: string;
+  createdAt?: string;
+  updatedAt?: string;
+  url?: string;
+  jobs?: { name?: string; status?: string; conclusion?: string | null; startedAt?: string; completedAt?: string; url?: string }[];
+}
+
+function workflowRun(r: RawRun): WorkflowRun {
+  return {
+    id: r.databaseId,
+    title: r.displayTitle ?? '',
+    workflow: r.workflowName ?? '',
+    status: (r.status ?? '').toLowerCase(),
+    conclusion: (r.conclusion ?? '').toLowerCase(),
+    branch: r.headBranch ?? '',
+    sha: r.headSha ?? '',
+    event: r.event ?? '',
+    createdAt: r.createdAt ?? '',
+    updatedAt: r.updatedAt ?? '',
+    url: r.url ?? '',
+  };
 }
 
 const PR_FIELDS = 'number,title,state,isDraft,author,headRefName,baseRefName,createdAt,updatedAt,url,reviewDecision,statusCheckRollup,comments';
@@ -523,5 +664,7 @@ function createdFrom(out: string, segment: 'issues' | 'pull'): { number: number;
 const DISCUSSION_FIELDS = 'number title url createdAt updatedAt isAnswered author { login } category { name isAnswerable } comments { totalCount }';
 const DISCUSSIONS_QUERY = `query($owner: String!, $name: String!) { repository(owner: $owner, name: $name) { hasDiscussionsEnabled discussions(first: 50, orderBy: { field: UPDATED_AT, direction: DESC }) { nodes { ${DISCUSSION_FIELDS} } } } }`;
 const DISCUSSION_QUERY = `query($owner: String!, $name: String!, $number: Int!) { repository(owner: $owner, name: $name) { discussion(number: $number) { ${DISCUSSION_FIELDS} body commentList: comments(first: 50) { nodes { body createdAt author { login } } } } } }`;
+const DISCUSSION_ID_QUERY = 'query($owner: String!, $name: String!, $number: Int!) { repository(owner: $owner, name: $name) { discussion(number: $number) { id } } }';
+const DISCUSSION_REPLY_MUTATION = 'mutation($id: ID!, $body: String!) { addDiscussionComment(input: { discussionId: $id, body: $body }) { comment { id } } }';
 const STATS_QUERY =
   'query($owner: String!, $name: String!, $ref: String!) { repository(owner: $owner, name: $name) { hasDiscussionsEnabled issues(states: OPEN) { totalCount } pullRequests(states: OPEN) { totalCount } latestRelease { tagName publishedAt } defaultBranchRef { name } ref(qualifiedName: $ref) { target { ... on Commit { statusCheckRollup { state } } } } } }';

@@ -5,16 +5,21 @@ import { create } from 'zustand';
  * what is open in it, per owner (a chat or an app home), as the Issues view
  * is kept per owner. In memory only; a reload starts on Changes.
  */
-export type GitView = 'changes' | 'commits' | 'issues' | 'pulls' | 'discussions';
+export type GitView = 'changes' | 'commits' | 'branches' | 'issues' | 'pulls' | 'checks' | 'releases' | 'discussions';
 
 export interface GitTabView {
   view: GitView;
   commit: string | null;
   pull: number | null;
+  /** The issue open in the Issues view of an app on a Gitea server (GitHub's is kept with the Issues tab's own state). */
+  issue: number | null;
   discussion: number | null;
+  /** The workflow run open in Checks, and the release open in Releases (by tag). */
+  run: number | null;
+  release: string | null;
 }
 
-const START: GitTabView = { view: 'changes', commit: null, pull: null, discussion: null };
+const START: GitTabView = { view: 'changes', commit: null, pull: null, issue: null, discussion: null, run: null, release: null };
 
 interface GitTabState {
   views: Record<string, GitTabView>;

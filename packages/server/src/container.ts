@@ -1,3 +1,4 @@
+import type { GiteaService } from './code/gitea.js';
 import { randomBytes } from 'node:crypto';
 import { mkdirSync, mkdtempSync, realpathSync } from 'node:fs';
 import { createRequire } from 'node:module';
@@ -201,6 +202,11 @@ export interface Container {
    * it made. Tests only: nothing in `createContainer` or the CLI sets it, and a normal run refuses such a remote.
    */
   allowLocalRemotes?: boolean;
+  /**
+   * The Git tab's Gitea calls (code/gitea.ts). Unset means the real service over `fetch`; tests pass a fake so no test
+   * ever reaches a server.
+   */
+  gitea?: GiteaService;
   /**
    * The Code tab's GitHub issues, through the machine's own `gh` (spec
    * 2026-10-20-code-tab-design). Unset means `githubService(ghRunner())`, the

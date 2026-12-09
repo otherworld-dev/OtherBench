@@ -117,6 +117,45 @@ describe.skipIf(!hasGit)('git repo set-up', () => {
     expect((await git.remotes(target)).map((r) => r.name)).toEqual(['up']);
   }, 30_000);
 
+  it('reports git’s progress while it clones', async () => {
+    const lines: string[] = [];
+    const target = join(tmp(), 'app');
+    await git.clone(target, { name: 'origin', url: bare() }, [], { ...LOCAL, onProgress: (line) => lines.push(line) });
+    expect(lines.length).toBeGreaterThan(0);
+    expect(lines.join(' ')).toMatch(/Cloning into|objects|done/i);
+    // One line at a time, never a carriage return or a newline inside it.
+    expect(lines.every((l) => !/[\r\n]/.test(l) && l.length <= 200)).toBe(true);
+  }, 30_000);
+
+  it('a cancelled clone fails as cancelled and leaves nothing behind', async () => {
+    const stop = new AbortController();
+    stop.abort();
+    const target = join(tmp(), 'app');
+    await expect(git.clone(target, { name: 'origin', url: bare() }, [], { ...LOCAL, signal: stop.signal })).rejects.toThrow('Cancelled.');
+    expect(existsSync(target)).toBe(false);
+  }, 30_000);
+
+  it('a cancelled clone into a folder that was there, empty, leaves it there and empty', async () => {
+    const stop = new AbortController();
+    const target = tmp();
+    let seen = 0;
+    const cloning = git.clone(target, { name: 'origin', url: bare() }, [{ name: 'github', url: 'git@github.com:o/n.git' }], {
+      ...LOCAL,
+      signal: stop.signal,
+      // Stopped once git has started writing, so there is something half-made to take away.
+      onProgress: () => {
+        if (++seen === 1) stop.abort();
+      },
+    });
+    await expect(cloning).rejects.toThrow('Cancelled.');
+    expect(existsSync(target)).toBe(true);
+    expect(readdirSync(target)).toEqual([]);
+    // So it still counts as empty, and the clone can be tried again.
+    expect(await git.folderState(target)).toBe('empty');
+    await git.clone(target, { name: 'origin', url: bare() }, [], LOCAL);
+    expect(existsSync(join(target, 'a.txt'))).toBe(true);
+  }, 60_000);
+
   it('refuses to clone over files, before git runs', async () => {
     const target = tmp();
     writeFileSync(join(target, 'keep.txt'), 'mine');
@@ -322,4 +361,47 @@ describe.skipIf(!hasGit)('git tab reads', () => {
     expect(await git.commitsSinceTag(dir, 'v9')).toBeNull();
     expect(await git.commitsSinceTag(dir, '--all')).toBeNull();
   }, 30_000);
+
+  it('branchList puts each branch against the default one, and deleteBranch only takes a merged one that is not checked out', async () => {
+    const { dir } = await cloned();
+    g(dir, 'switch', '-q', '-c', 'done');
+    commit(dir, 'd.txt', 'd\n', 'done work');
+    g(dir, 'switch', '-q', 'main');
+    g(dir, 'merge', '-q', '--no-ff', '-m', 'merge done', 'done');
+    g(dir, 'switch', '-q', '-c', 'wip');
+    commit(dir, 'w.txt', 'w\n', 'work in progress');
+
+    const list = await git.branchList(dir);
+    expect(list.base).toBe('main');
+    expect(list.truncated).toBe(false);
+    const by = Object.fromEntries(list.branches.map((b) => [b.name, b]));
+    expect(Object.keys(by).sort()).toEqual(['done', 'main', 'wip']);
+    // origin/main is one commit (the clone's); local main is two ahead of it, and wip three.
+    expect(by['wip']).toMatchObject({ current: true, merged: false, ahead: 3, behind: 0, upstream: null, subject: 'work in progress' });
+    expect(by['main']).toMatchObject({ current: false, upstream: 'origin/main', merged: false, ahead: 2 });
+    expect(by['done']).toMatchObject({ current: false, merged: false, ahead: 1 });
+
+    // The branch that is checked out is never deleted, and one with unmerged commits is refused by git itself.
+    await expect(git.deleteBranch(dir, 'wip')).rejects.toThrow(/the branch you are on/);
+    g(dir, 'switch', '-q', 'main');
+    expect(await code(git.deleteBranch(dir, 'wip'))).toBe('git-failed');
+    expect((await git.branchList(dir)).branches.map((b) => b.name)).toContain('wip');
+    // "done" is merged into main, which is checked out, so the safe delete takes it.
+    await git.deleteBranch(dir, 'done');
+    expect((await git.branchList(dir)).branches.map((b) => b.name).sort()).toEqual(['main', 'wip']);
+    expect(await code(git.deleteBranch(dir, '--force'))).toBe('bad-branch');
+    // A name git would expand to some other branch is refused before git sees it.
+    expect(await code(git.deleteBranch(dir, '@{-1}'))).toBe('bad-branch');
+    expect((await git.branchList(dir)).branches.map((b) => b.name).sort()).toEqual(['main', 'wip']);
+    expect(await code(git.deleteBranch(dir, 'nope'))).toBe('git-failed');
+  }, 30_000);
+
+  it('branchList in a repo with no default branch leaves the comparison out', async () => {
+    const dir = repo();
+    g(dir, 'switch', '-q', '-c', 'topic');
+    commit(dir, 'a.txt', 'a\n', 'first');
+    const list = await git.branchList(dir);
+    expect(list.base).toBeNull();
+    expect(list.branches).toEqual([expect.objectContaining({ name: 'topic', current: true, ahead: null, behind: null, merged: null })]);
+  });
 });

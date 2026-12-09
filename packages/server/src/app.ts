@@ -11,6 +11,7 @@ import type { PushService } from './push/service.js';
 import { pushRoutes } from './routes/push.js';
 import { appNextcloudRoutes } from './routes/app-nextcloud.js';
 import { appRepoRoutes } from './routes/app-repo.js';
+import { appGiteaRoutes, giteaRoutes } from './routes/gitea.js';
 import { appNotesRoutes } from './routes/app-notes.js';
 import { appFoldersRoutes } from './routes/app-folders.js';
 import { appsRoutes } from './routes/apps.js';
@@ -160,6 +161,9 @@ export function createApp(container: Container, options: AppOptions = {}): Hono 
   authed.route('/apps', appNextcloudRoutes(container));
   // App repos and the Git tab (spec 2026-12-08-git-tab-design): the same rule, never on the peer listener.
   authed.route('/apps', appRepoRoutes(container));
+  // Gitea issues and pull requests, and the token each host needs: this machine's own, never on the peer listener.
+  authed.route('/apps', appGiteaRoutes(container));
+  authed.route('/gitea', giteaRoutes(container));
   authed.route('/apps', appNotesRoutes(container));
   authed.route('/apps', appsRoutes(container));
   authed.route('/app-folders', appFoldersRoutes(container));

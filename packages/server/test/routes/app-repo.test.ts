@@ -110,10 +110,10 @@ describe('the peer listener', () => {
   it('has none of the repo routes', async () => {
     newApp('a1', tmp(), { githubRepo: 'o/r' });
     const api = forwardedApi(container);
-    for (const path of ['/apps/a1/repo', '/apps/a1/git/log', '/apps/a1/git/stats', '/apps/a1/git/remotes', '/apps/a1/prs', '/apps/a1/discussions', '/apps/a1/github-stats']) {
+    for (const path of ['/apps/a1/runs', '/apps/a1/runs/1', '/apps/a1/git/branch-list', '/apps/a1/releases', '/apps/a1/repo', '/apps/a1/git/log', '/apps/a1/git/stats', '/apps/a1/git/remotes', '/apps/a1/prs', '/apps/a1/discussions', '/apps/a1/github-stats']) {
       expect((await api.request(path, {}, { peerNodeId: 'node-laptop' })).status, path).toBe(404);
     }
-    for (const path of ['/apps/a1/repo/clone', '/apps/a1/repo/record', '/apps/a1/repo/apply', '/apps/a1/repo/init', '/apps/a1/git/fetch', '/apps/a1/prs', '/apps/a1/prs/1/merge', '/apps/a1/issues']) {
+    for (const path of ['/apps/a1/discussions/1/reply', '/apps/a1/repo/clone-cancel', '/apps/a1/git/branch-delete', '/apps/a1/runs/1/rerun', '/apps/a1/repo/clone', '/apps/a1/repo/record', '/apps/a1/repo/apply', '/apps/a1/repo/init', '/apps/a1/git/fetch', '/apps/a1/prs', '/apps/a1/prs/1/merge', '/apps/a1/issues']) {
       const res = await api.request(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' }, { peerNodeId: 'node-laptop' });
       expect(res.status, path).toBe(404);
     }
@@ -343,6 +343,15 @@ describe.skipIf(!hasGit)('setting a folder up', () => {
     expect((await json(again)).error).toMatch(/already has files/);
   }, 60_000);
 
+  it('there is nothing to cancel when no clone is running, and the state says so', async () => {
+    newApp('a1', join(tmp(), 'nothing'), { remotes: [{ name: 'origin', url: 'https://git.example.com/me/x.git' }] });
+    const res = await send('POST', '/api/apps/a1/repo/clone-cancel', {});
+    expect(res.status).toBe(409);
+    expect((await json(res)).error).toMatch(/No clone of this app is running/);
+    expect(await json<AppRepoState>(await send('GET', '/api/apps/a1/repo'))).toMatchObject({ cloning: false, cloneProgress: null });
+    expect((await send('POST', '/api/apps/nope/repo/clone-cancel', {})).status).toBe(404);
+  });
+
   it('an app with no remotes stored has nothing to clone', async () => {
     newApp('a1', join(tmp(), 'nothing'));
     const res = await send('POST', '/api/apps/a1/repo/clone', {});
@@ -451,6 +460,25 @@ describe.skipIf(!hasGit)('the Git tab’s reads', () => {
     expect(await json<GitRemotesView>(await send('GET', '/api/apps/a1/git/remotes'))).toMatchObject({ branch: 'main', remotes: [] });
   });
 
+  it('lists branches and deletes one the safe way', async () => {
+    const dir = repo();
+    g(dir, 'branch', 'old');
+    newApp('a1', dir);
+    const list = await json<{ base: string | null; branches: { name: string; merged: boolean | null }[] }>(await send('GET', '/api/apps/a1/git/branch-list'));
+    expect(list.base).toBe('main');
+    expect(list.branches.map((b) => b.name).sort()).toEqual(['main', 'old']);
+    expect((await send('POST', '/api/apps/a1/git/branch-delete', { branch: 'old' })).status).toBe(204);
+    const gone = await json<{ branches: { name: string }[] }>(await send('GET', '/api/apps/a1/git/branch-list'));
+    expect(gone.branches.map((b) => b.name)).toEqual(['main']);
+    const current = await send('POST', '/api/apps/a1/git/branch-delete', { branch: 'main' });
+    expect(current.status).toBe(409);
+    expect((await json(current)).error).toMatch(/the branch you are on/);
+    const bad = await send('POST', '/api/apps/a1/git/branch-delete', { branch: '-D' });
+    expect(bad.status).toBe(400);
+    expect((await json(bad)).code).toBe('bad-branch');
+    expect((await send('POST', '/api/apps/a1/git/branch-delete', {})).status).toBe(400);
+  });
+
   it('answers not-on-this-machine for an app whose folder is elsewhere', async () => {
     store.apps.create({ id: 'a1', name: 'x', workspace: { kind: 'machine', nodeId: 'node-laptop', root: 'D:\\x' } });
     for (const path of ['/git/log', '/git/stats', '/git/remotes']) {
@@ -535,6 +563,45 @@ describe('GitHub through the app', () => {
     const bad = await send('POST', '/api/apps/a1/prs', { title: 'Add it', head: '--web', base: 'dev' });
     expect(bad.status).toBe(409);
     expect((await json(bad)).code).toBe('gh-failed');
+  });
+
+  it('lists workflow runs for a branch, opens one by its long id, and re-runs it', async () => {
+    expect(await json(await send('GET', '/api/apps/a1/runs?branch=dev'))).toEqual({ repo: 'o/r', runs: [] });
+    expect(ghCalls[0]!.args.slice(-2)).toEqual(['--branch', 'dev']);
+    await send('GET', '/api/apps/a1/runs');
+    expect(ghCalls[1]!.args).not.toContain('--branch');
+    const bad = await send('GET', '/api/apps/a1/runs?branch=--web');
+    expect(bad.status).toBe(409);
+    expect((await json(bad)).code).toBe('gh-failed');
+
+    expect((await send('POST', '/api/apps/a1/runs/47977113787/rerun', { failed: true })).status).toBe(204);
+    expect(ghCalls.at(-1)!.args).toEqual(['run', 'rerun', '47977113787', '--repo', 'o/r', '--failed']);
+    expect((await send('POST', '/api/apps/a1/runs/47977113787/rerun', { failed: 'yes' })).status).toBe(400);
+    expect((await send('POST', '/api/apps/a1/runs/x/rerun', {})).status).toBe(400);
+    expect((await send('GET', '/api/apps/a2/runs')).status).toBe(409);
+  });
+
+  it('lists releases and opens one by its tag, which may hold a slash', async () => {
+    expect(await json(await send('GET', '/api/apps/a1/releases'))).toEqual({ repo: 'o/r', releases: [] });
+    ghAnswer = JSON.stringify({ tagName: 'release/v1', name: 'One', body: 'Notes', url: 'https://github.com/o/r/releases/tag/release/v1', assets: [] });
+    const one = await json(await send('GET', `/api/apps/a1/release?tag=${encodeURIComponent('release/v1')}`));
+    // No folder on this machine, so the commits since it can't be counted.
+    expect(one).toMatchObject({ tag: 'release/v1', body: 'Notes', commitsSince: null });
+    expect(ghCalls.at(-1)!.args.slice(0, 3)).toEqual(['release', 'view', 'release/v1']);
+    expect((await send('GET', '/api/apps/a1/release')).status).toBe(400);
+    const bad = await send('GET', `/api/apps/a1/release?tag=${encodeURIComponent('--web')}`);
+    expect(bad.status).toBe(409);
+    expect((await json(bad)).code).toBe('gh-failed');
+    expect((await send('GET', '/api/apps/a2/releases')).status).toBe(409);
+  });
+
+  it('a discussion reply needs text and a discussion number', async () => {
+    expect((await send('POST', '/api/apps/a1/discussions/4/reply', { body: '  ' })).status).toBe(400);
+    expect((await send('POST', '/api/apps/a1/discussions/x/reply', { body: 'hi' })).status).toBe(400);
+    expect(ghCalls).toEqual([]);
+    ghAnswer = JSON.stringify({ data: { repository: { discussion: { id: 'D_1' } }, addDiscussionComment: { comment: { id: 'DC_1' } } } });
+    expect((await send('POST', '/api/apps/a1/discussions/4/reply', { body: 'hi there' })).status).toBe(204);
+    expect(JSON.parse(ghCalls.at(-1)!.input ?? '{}')).toMatchObject({ variables: { id: 'D_1', body: 'hi there' } });
   });
 
   it('github-stats works with no folder here, leaving the commits since the release unknown', async () => {

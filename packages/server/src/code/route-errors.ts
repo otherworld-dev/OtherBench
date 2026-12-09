@@ -1,8 +1,9 @@
 import { HTTPException } from 'hono/http-exception';
-import type { FeatureOffCode, GhErrorCode, GitErrorCode } from '@otherbench/core/types/code.js';
+import type { FeatureOffCode, GhErrorCode, GiteaErrorCode, GitErrorCode } from '@otherbench/core/types/code.js';
 import type { NextcloudErrorCode } from '@otherbench/core/types/nextcloud.js';
 import { NextcloudError } from '../nextcloud/client.js';
 import { GhError } from './github.js';
+import { GiteaError } from './gitea.js';
 import { GitError } from './git.js';
 import type { TerminalErrorCode } from '../terminal/manager.js';
 import { ExecutableMissingError } from './process.js';
@@ -20,7 +21,7 @@ import { ExecutableMissingError } from './process.js';
  * reading still finds the message and no other route's response changes.
  */
 export type CodeRouteErrorCode =
-  | GitErrorCode | GhErrorCode | 'not-on-this-machine' | 'no-github-repo' | TerminalErrorCode | NextcloudErrorCode | FeatureOffCode | 'notes-full' | 'no-remotes';
+  | GitErrorCode | GhErrorCode | 'not-on-this-machine' | 'no-github-repo' | TerminalErrorCode | NextcloudErrorCode | FeatureOffCode | 'notes-full' | 'no-remotes' | GiteaErrorCode;
 
 export class CodeRouteError extends HTTPException {
   constructor(
@@ -62,6 +63,8 @@ export function asCodeRouteError(err: unknown): never {
     throw new CodeRouteError(status, err.code, err.message, err.code === 'git-failed' ? (err.stderr ?? '') : undefined);
   }
   if (err instanceof NextcloudError) throw new CodeRouteError(err.code === 'nextcloud-not-found' ? 404 : 409, err.code, err.message);
+  // Its message is the service's own fixed wording: never a response body, a URL or anything that could hold a token.
+  if (err instanceof GiteaError) throw new CodeRouteError(err.code === 'gitea-not-found' ? 404 : 409, err.code, err.message);
   if (err instanceof GhError) throw new CodeRouteError(409, err.code, err.message, err.code === 'gh-failed' ? (err.stderr ?? '') : undefined);
   if (err instanceof ExecutableMissingError) {
     throw err.command === 'gh'

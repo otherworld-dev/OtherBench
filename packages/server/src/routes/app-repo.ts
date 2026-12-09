@@ -8,7 +8,7 @@ import { containPath } from '@otherbench/core/domain/paths.js';
 import { joinSubpath, samePath } from '@otherbench/core/domain/workspace.js';
 import type { App } from '@otherbench/core/ports/store.js';
 import type { Container } from '../container.js';
-import { isCloning, recordRemotes, remoteOpts, repoState, splitLastSegment, whileCloning } from '../code/app-repo.js';
+import { cancelClone, isCloning, recordRemotes, remoteOpts, repoState, splitLastSegment, whileCloning } from '../code/app-repo.js';
 import { git } from '../code/git.js';
 import { CodeRouteError, codeCall } from '../code/route-errors.js';
 import { readJsonBody } from '../validation.js';
@@ -39,7 +39,8 @@ interface CloneBody {
 }
 
 function numberOf(raw: string, what: string): number {
-  const n = /^\d{1,9}$/.test(raw) ? Number(raw) : NaN;
+  // Up to 15 digits: a workflow run's id is past the nine an issue number fits in, and still a safe integer.
+  const n = /^\d{1,15}$/.test(raw) ? Number(raw) : NaN;
   if (!Number.isInteger(n) || n <= 0) throw new HTTPException(400, { message: `"${raw}" is not ${what} number.` });
   return n;
 }
@@ -239,15 +240,24 @@ export function appRepoRoutes(container: Container): Hono {
     if (!from) throw new CodeRouteError(409, 'no-remotes', 'This app has no git remote stored, so there is nothing to clone. Open it on the machine that has its folder first.');
     if (isCloning(id)) throw new CodeRouteError(409, 'git-failed', 'A clone of this app is already running on this machine.');
     // Marked as cloning before the first await, so a second click (the app home's card and the Git tab's) can't start another.
-    const { result, after } = await whileCloning(id, async (claimFolder) => {
+    const { result, after } = await whileCloning(id, async (job) => {
       const where = await cloneTarget(container, current, body);
-      if (!claimFolder(where.target)) throw new CodeRouteError(409, 'git-failed', 'Another clone is already running into that folder.');
-      return { result: await codeCall(() => git.clone(where.target, from, remotes.filter((r) => r.name !== from.name), opts)), after: where.after };
+      if (!job.claimFolder(where.target)) throw new CodeRouteError(409, 'git-failed', 'Another clone is already running into that folder.');
+      const others = remotes.filter((r) => r.name !== from.name);
+      return { result: await codeCall(() => git.clone(where.target, from, others, { ...opts, signal: job.signal, onProgress: job.report })), after: where.after };
     });
     const updated = after();
     // Its chats' folders resolve now: tell every window, as setting a location's path does.
     for (const chat of container.store.chats.list()) if (chat.appId === id) container.events?.emit({ type: 'chat-updated', chat });
     return c.json({ output: result.output, app: appView(container, updated), repo: await codeCall(() => repoState(container, updated)) });
+  });
+
+  /** Stops this app's running clone ("Cancel"). The clone's own request then fails with "Cancelled." and removes what it made. */
+  app.post('/:id/repo/clone-cancel', (c) => {
+    const id = c.req.param('id');
+    appOf(id);
+    if (!cancelClone(id)) throw new CodeRouteError(409, 'git-failed', 'No clone of this app is running on this machine.');
+    return c.body(null, 204);
   });
 
   // --- The Git tab's local reads (Stage 2) -----------------------------------------------------------------------
@@ -271,6 +281,20 @@ export function appRepoRoutes(container: Container): Hono {
   app.get('/:id/git/remotes', async (c) => {
     const root = rootOf(c.req.param('id'));
     return c.json(await codeCall(() => git.remotesView(root)));
+  });
+
+  // Branches: every local branch against the default one, and deleting one the safe way.
+  app.get('/:id/git/branch-list', async (c) => {
+    const root = rootOf(c.req.param('id'));
+    return c.json(await codeCall(() => git.branchList(root)));
+  });
+
+  app.post('/:id/git/branch-delete', async (c) => {
+    const root = rootOf(c.req.param('id'));
+    const branch = ((await readJsonBody(c)) as { branch?: unknown }).branch;
+    if (typeof branch !== 'string' || branch.includes('\0')) throw new CodeRouteError(400, 'bad-branch', '"branch" is required and must be a string.');
+    await codeCall(() => git.deleteBranch(root, branch));
+    return c.body(null, 204);
   });
 
   app.post('/:id/git/fetch', async (c) => {
@@ -354,6 +378,47 @@ export function appRepoRoutes(container: Container): Hono {
     return c.body(null, 204);
   });
 
+  // Checks: the repo's GitHub Actions runs. `branch` narrows to one branch; left out, every branch.
+  app.get('/:id/runs', async (c) => {
+    const repo = githubRepoOrThrow(appOf(c.req.param('id')));
+    const raw = c.req.query('branch');
+    const branch = raw === undefined || raw === '' ? null : raw;
+    return c.json({ repo, runs: await codeCall(() => githubOf(container).runs(repo, branch)) });
+  });
+
+  app.get('/:id/runs/:run', async (c) => {
+    const repo = githubRepoOrThrow(appOf(c.req.param('id')));
+    const run = numberOf(c.req.param('run'), 'a run');
+    return c.json(await codeCall(() => githubOf(container).run(repo, run)));
+  });
+
+  app.post('/:id/runs/:run/rerun', async (c) => {
+    const repo = githubRepoOrThrow(appOf(c.req.param('id')));
+    const run = numberOf(c.req.param('run'), 'a run');
+    const failed = ((await readJsonBody(c)) as { failed?: unknown }).failed;
+    if (failed !== undefined && typeof failed !== 'boolean') throw new HTTPException(400, { message: '"failed" must be true or false.' });
+    await codeCall(() => githubOf(container).runRerun(repo, run, failed === true));
+    return c.body(null, 204);
+  });
+
+  // Releases: read-only here. Publishing one is never done from this tab.
+  app.get('/:id/releases', async (c) => {
+    const repo = githubRepoOrThrow(appOf(c.req.param('id')));
+    return c.json({ repo, releases: await codeCall(() => githubOf(container).releases(repo)) });
+  });
+
+  /** One release by `?tag=` (a tag can hold a `/`, so it isn't a path segment), with the commits since it where the folder is here and has the tag. */
+  app.get('/:id/release', async (c) => {
+    const current = appOf(c.req.param('id'));
+    const repo = githubRepoOrThrow(current);
+    const tag = c.req.query('tag');
+    if (tag === undefined || tag === '') throw new HTTPException(400, { message: '"tag" is required.' });
+    const release = await codeCall(() => githubOf(container).release(repo, tag));
+    const status = workspaceResolver(container)(current.workspace);
+    const commitsSince = status.status === 'ok' ? await git.commitsSinceTag(status.root, release.tag).catch(() => null) : null;
+    return c.json({ ...release, commitsSince });
+  });
+
   app.get('/:id/discussions', async (c) => {
     const repo = githubRepoOrThrow(appOf(c.req.param('id')));
     return c.json({ repo, ...(await codeCall(() => githubOf(container).discussions(repo))) });
@@ -363,6 +428,14 @@ export function appRepoRoutes(container: Container): Hono {
     const repo = githubRepoOrThrow(appOf(c.req.param('id')));
     const n = numberOf(c.req.param('n'), 'a discussion');
     return c.json(await codeCall(() => githubOf(container).discussion(repo, n)));
+  });
+
+  app.post('/:id/discussions/:n/reply', async (c) => {
+    const repo = githubRepoOrThrow(appOf(c.req.param('id')));
+    const n = numberOf(c.req.param('n'), 'a discussion');
+    const text = requireText(((await readJsonBody(c)) as { body?: unknown }).body, 'body', 60_000);
+    await codeCall(() => githubOf(container).discussionReply(repo, n, text));
+    return c.body(null, 204);
   });
 
   return app;

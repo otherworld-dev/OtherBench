@@ -23,6 +23,8 @@ export interface GitActionsProps {
   readOnly: boolean;
   /** GitHub is on and the app has a repo there. */
   github: boolean;
+  /** The app's issues and pull requests come from a Gitea server: the GitHub actions don't apply, and its own are in the view. */
+  gitea?: boolean;
   status: GitStatus | null;
   remotes: GitRemotesView | null;
   /** The base branch a new pull request starts with. */
@@ -45,7 +47,7 @@ export interface GitActionsProps {
  * named push never changes an upstream the branch already has. Every failure
  * shows git's or gh's own words, and every action ends by refreshing.
  */
-export function GitActions({ app, view, repoHere, readOnly, github, status, remotes, defaultBase, onDone, onIssueCreated, onPullCreated }: GitActionsProps): JSX.Element | null {
+export function GitActions({ app, view, repoHere, readOnly, github, gitea = false, status, remotes, defaultBase, onDone, onIssueCreated, onPullCreated }: GitActionsProps): JSX.Element | null {
   const [form, setForm] = useState<Form>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [outcome, setOutcome] = useState<Outcome | null>(null);
@@ -174,8 +176,8 @@ export function GitActions({ app, view, repoHere, readOnly, github, status, remo
   );
 
   let buttons: JSX.Element | null = null;
-  if (view === 'changes' || view === 'commits') buttons = remoteButtons;
-  else if (!github) buttons = null;
+  if (view === 'changes' || view === 'commits' || view === 'branches') buttons = remoteButtons;
+  else if (!github || gitea) buttons = null;
   else if (view === 'issues') {
     buttons = (
       <>
@@ -202,10 +204,12 @@ export function GitActions({ app, view, repoHere, readOnly, github, status, remo
       </>
     );
   } else {
+    // The views that are read here and acted on at GitHub: each opens its own page there.
+    const page = view === 'checks' ? 'actions' : view === 'releases' ? 'releases' : 'discussions';
     buttons = (
       <>
         <span className={GROUP}>GitHub</span>
-        <button type="button" className="btn px-2 py-0.5 text-xs" onClick={() => void openInBrowser(`https://github.com/${app.githubRepo ?? ''}/discussions`)}>
+        <button type="button" className="btn px-2 py-0.5 text-xs" onClick={() => void openInBrowser(`https://github.com/${app.githubRepo ?? ''}/${page}`)}>
           Open on GitHub
         </button>
       </>
@@ -285,7 +289,7 @@ export function GitActions({ app, view, repoHere, readOnly, github, status, remo
       )}
 
       {buttons !== null && <div className="flex flex-wrap items-center gap-1.5">{buttons}</div>}
-      {readOnly && (view === 'changes' || view === 'commits') && <p className="text-xs text-[var(--text-muted)]">This chat runs on another machine, so fetch, pull and push are off here.</p>}
+      {readOnly && (view === 'changes' || view === 'commits' || view === 'branches') && <p className="text-xs text-[var(--text-muted)]">This chat runs on another machine, so fetch, pull and push are off here.</p>}
     </div>
   );
 }
