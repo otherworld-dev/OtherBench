@@ -4,7 +4,7 @@ import { ApiError, api } from '../../state/api.js';
 import { applyFeatures, refreshFeatures, useFeatures } from '../../state/features.js';
 import { StartCommandsSection } from './StartCommandsSection.js';
 
-type FeatureKey = 'githubEnabled' | 'nextcloudEnabled' | 'chatAgenda' | NextcloudPartKey;
+type FeatureKey = 'githubEnabled' | 'nextcloudEnabled' | 'chatAgenda' | 'chatNotes' | NextcloudPartKey;
 type NextcloudPartKey = 'nextcloudDeck' | 'nextcloudWiki' | 'nextcloudLinks' | 'appNotesToCollectives';
 
 const FEATURES: { key: FeatureKey; label: string; detail: string }[] = [
@@ -23,6 +23,11 @@ const FEATURES: { key: FeatureKey; label: string; detail: string }[] = [
     label: 'Chat agenda',
     detail:
       "Off by default. The agent keeps a short topic and list of action points for each chat, shown in Code mode's Agenda tab and the Inspector's Agenda section. It starts with each chat's next reply.",
+  },
+  {
+    key: 'chatNotes',
+    label: 'Chat notes',
+    detail: "Off by default. A My notes box in the Inspector for your own reminders about each chat. Only you see them: they're never sent to a model.",
   },
 ];
 
@@ -53,6 +58,7 @@ export function FeaturesPanel(): JSX.Element {
     githubEnabled: features.github,
     nextcloudEnabled: features.nextcloud,
     chatAgenda: features.chatAgenda,
+    chatNotes: features.chatNotes,
     nextcloudDeck: features.deck,
     nextcloudWiki: features.wiki,
     nextcloudLinks: features.links,
