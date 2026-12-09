@@ -48,6 +48,11 @@ export interface Chat {
    */
   dealtWithAt?: number | null;
   /**
+   * The user's own note on the chat (spec 2026-12-09-chat-notes-design), shown in the
+   * Inspector's My notes section. Never sent to a model. Absent is null.
+   */
+  notes?: string | null;
+  /**
    * The message at the chat's tip, or null when it has none (or is archived). Only in what the API sends, never
    * stored: the sidebar needs it to tell which chats need the user (`chatNeedsYou`).
    */

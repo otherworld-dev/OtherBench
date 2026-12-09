@@ -345,6 +345,21 @@ describe('sync (Task 50)', () => {
     for (const n of [a, b]) expect(n.store.chats.get('c')).toMatchObject({ dealtWithAt: 5000, title: 'Renamed on B' });
   });
 
+  it('notes is a field of its own: written on one machine while the other renames the chat, both stand', () => {
+    const a = node('a');
+    const b = node('b');
+    const s = pair(a, b);
+    seedProfile(a);
+    chat(a, 'c');
+    s.both();
+
+    a.store.chats.update('c', { notes: 'left off at step 3' });
+    b.store.chats.update('c', { title: 'Renamed on B' });
+    s.both();
+
+    for (const n of [a, b]) expect(n.store.chats.get('c')).toMatchObject({ notes: 'left off at step 3', title: 'Renamed on B' });
+  });
+
   it('unread is a field of its own: read on one machine while the other renames the chat, both stand', () => {
     const a = node('a');
     const b = node('b');
