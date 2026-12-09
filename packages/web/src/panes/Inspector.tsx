@@ -8,6 +8,7 @@ import { ClaudeCodeSection } from './ClaudeCodeSection.js';
 import { isClaudeLoginChat } from '../state/claudeAccounts.js';
 import { InspectorMemory } from './InspectorMemory.js';
 import { InspectorProject } from './InspectorProject.js';
+import { InspectorNotes } from './InspectorNotes.js';
 import { Section } from './InspectorSection.js';
 import { TodoChecklist } from '../components/TodoChecklist.js';
 import { AgendaView } from '../components/AgendaView.js';
@@ -81,6 +82,7 @@ export function Inspector({ chat, profile, collapsed, onToggleCollapsed, disable
   // The chat's project, when it's loaded: the memory section needs both.
   const memoryProject = useOtherBenchStore((s) => (chat?.projectId ? (s.projects.find((p) => p.id === chat.projectId) ?? null) : null));
   const agenda = useFeatures((f) => f.chatAgenda);
+  const chatNotes = useFeatures((f) => f.chatNotes);
   // Code mode shows the agenda in its own tab; the Inspector inside the Code panel's Chat tab doesn't repeat it.
   const codeMode = useOtherBenchStore(showsCodePanel);
   if (collapsed) {
@@ -120,6 +122,13 @@ export function Inspector({ chat, profile, collapsed, onToggleCollapsed, disable
       <Section title="Project" collapsible={false}>
         {chat ? <InspectorProject chat={chat} /> : <EmptyState>No chat selected.</EmptyState>}
       </Section>
+
+      {/* The user's own note (spec 2026-12-09-chat-notes-design): in both modes, keyed so a save goes to the chat it was typed in. */}
+      {chat && chatNotes && (
+        <Section title="My notes" defaultOpen={!!chat.notes}>
+          <InspectorNotes key={chat.id} chat={chat} />
+        </Section>
+      )}
 
       {chat && agenda && !codeMode && (
         <Section title="Agenda" collapsible={false}>
