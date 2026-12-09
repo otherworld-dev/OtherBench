@@ -12,6 +12,7 @@ import { ChecksView } from './git/ChecksView.js';
 import { CommitsView } from './git/CommitsView.js';
 import { DiscussionsView } from './git/DiscussionsView.js';
 import { GitActions } from './git/GitActions.js';
+import { GiteaItemsView } from './git/GiteaViews.js';
 import { gitViewOf, useGitTab, type GitView } from './git/gitTabState.js';
 import { PullsView } from './git/PullsView.js';
 import { ReleasesView } from './git/ReleasesView.js';
@@ -78,6 +79,11 @@ export function GitTab({ app, owner, chat, showIssues = false, onShownIssues }: 
   const stats = useFetched(repoHere ? `stats:${app.id}` : null, () => api.apps.git.stats(app.id), tick);
   const github = githubOn && app.githubRepo !== null;
   const gh = useFetched(github ? `gh:${app.id}:${app.githubRepo ?? ''}` : null, () => api.apps.githubStats(app.id), tick);
+  // An app with no GitHub repo may have its repo on a Gitea server instead: its issues and pull requests then come
+  // from there. GitHub wins for an app that has both, since that is where its issues are kept.
+  const [giteaTick, setGiteaTick] = useState(0);
+  const giteaInfo = useFetched(app.githubRepo === null ? `gitea:${app.id}` : null, () => api.apps.gitea.info(app.id), tick + giteaTick);
+  const gitea = app.githubRepo === null ? giteaInfo.data : null;
 
   // An app made before the Git tab has no remotes stored: the first time its repo is seen here, they are read from
   // the folder, once. The server leaves an app that already has some alone.
@@ -104,7 +110,10 @@ export function GitTab({ app, owner, chat, showIssues = false, onShownIssues }: 
     { id: 'commits', label: 'Commits', count: null },
     { id: 'branches', label: 'Branches', count: stats.data ? stats.data.branches : null },
   ];
-  if (githubOn) {
+  if (gitea) {
+    views.push({ id: 'issues', label: 'Issues', count: null });
+    views.push({ id: 'pulls', label: 'PRs', count: null });
+  } else if (githubOn) {
     views.push({ id: 'issues', label: 'Issues', count: gh.data ? gh.data.openIssues : null });
     views.push({ id: 'pulls', label: 'PRs', count: gh.data ? gh.data.openPulls : null });
     if (github) views.push({ id: 'checks', label: 'Checks', count: null });
@@ -138,6 +147,20 @@ export function GitTab({ app, owner, chat, showIssues = false, onShownIssues }: 
     body = !repoHere ? noRepo() : <CommitsView app={app} tick={tick} selected={where.commit} onSelect={(sha) => setWhere(owner, { commit: sha })} />;
   } else if (view === 'branches') {
     body = !repoHere ? noRepo() : <BranchesView app={app} tick={tick} readOnly={readOnly} onChanged={refresh} />;
+  } else if (gitea && (view === 'issues' || view === 'pulls')) {
+    const isIssues = view === 'issues';
+    body = (
+      <GiteaItemsView
+        key={view}
+        app={app}
+        info={gitea}
+        kind={view}
+        tick={tick}
+        selected={isIssues ? where.issue : where.pull}
+        onSelect={(n) => setWhere(owner, isIssues ? { issue: n } : { pull: n })}
+        onChanged={() => setGiteaTick((n) => n + 1)}
+      />
+    );
   } else if (view === 'issues') {
     body = <IssuesTab key={owner} app={app} owner={owner} />;
   } else if (view === 'pulls') {
@@ -187,6 +210,7 @@ export function GitTab({ app, owner, chat, showIssues = false, onShownIssues }: 
         repoHere={repoHere}
         readOnly={readOnly}
         github={github}
+        gitea={gitea !== null && gitea !== undefined}
         status={status.data}
         remotes={remotes.data}
         defaultBase={gh.data?.defaultBranch ?? null}

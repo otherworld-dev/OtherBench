@@ -1,12 +1,14 @@
 /** Code mode calls and shapes: `api.appFolders`, `api.apps`, `api.terminals` and `api.appNotes`. */
 import type { App, AppFolder, AppNotesVersion } from '@otherbench/core/ports/store.js';
 import type {
+  AppGiteaInfo,
   AppRemote,
   AppRepoState,
   DiscussionDetail,
   DiscussionSummary,
   FeatureOffCode,
   GhErrorCode,
+  GiteaErrorCode,
   GitBranchList,
   GitCommit,
   GitErrorCode,
@@ -37,7 +39,7 @@ import { request, post, put, patch, del } from './http.js';
  * "Error states the panels must handle"; server `code/route-errors.ts`). The
  * panels pick their one-line copy by it.
  */
-export type CodeErrorCode = GitErrorCode | GhErrorCode | 'not-on-this-machine' | 'no-github-repo' | 'no-remotes' | NextcloudErrorCode | FeatureOffCode;
+export type CodeErrorCode = GitErrorCode | GhErrorCode | GiteaErrorCode | 'not-on-this-machine' | 'no-github-repo' | 'no-remotes' | NextcloudErrorCode | FeatureOffCode;
 
 /** `POST /api/apps` (spec 2026-10-20-code-tab-design, "The New app form"). The folder is required. */
 export interface CreateAppBody {
@@ -191,6 +193,23 @@ export const appsApi = {
   releases: {
     list: (id: string) => request<{ repo: string; releases: ReleaseSummary[] }>(`/apps/${encodeURIComponent(id)}/releases`),
     get: (id: string, tag: string) => request<ReleaseDetail>(`/apps/${encodeURIComponent(id)}/release?tag=${encodeURIComponent(tag)}`),
+  },
+  /**
+   * The app's repo on a Gitea (or Forgejo) server: its issues and pull requests, read with an access token saved for
+   * that host on this machine. The token can be saved and removed, and is never sent back.
+   */
+  gitea: {
+    /** Where the repo is and whether this machine has a token for it; null when the app isn't on a Gitea server. */
+    info: (id: string) => request<AppGiteaInfo | null>(`/apps/${encodeURIComponent(id)}/gitea`),
+    /** Saved only once the server has confirmed whose token it is. */
+    saveToken: (id: string, token: string) => put<AppGiteaInfo>(`/apps/${encodeURIComponent(id)}/gitea/token`, { token }),
+    removeToken: (id: string) => del(`/apps/${encodeURIComponent(id)}/gitea/token`),
+    issues: (id: string, state?: 'open' | 'closed') => request<{ repo: string; issues: IssueSummary[] }>(`/apps/${encodeURIComponent(id)}/gitea/issues${state !== undefined ? `?state=${state}` : ''}`),
+    issue: (id: string, n: number) => request<IssueDetail>(`/apps/${encodeURIComponent(id)}/gitea/issues/${n}`),
+    pulls: (id: string, state?: 'open' | 'closed') => request<{ repo: string; pulls: PullSummary[] }>(`/apps/${encodeURIComponent(id)}/gitea/pulls${state !== undefined ? `?state=${state}` : ''}`),
+    pull: (id: string, n: number) => request<PullDetail>(`/apps/${encodeURIComponent(id)}/gitea/pulls/${n}`),
+    /** On an issue or a pull request: they share numbers and a conversation. */
+    comment: (id: string, n: number, body: string) => post<void>(`/apps/${encodeURIComponent(id)}/gitea/issues/${n}/comment`, { body }),
   },
   discussions: {
     /** `enabled` false for a repo with discussions turned off. */

@@ -282,3 +282,27 @@ export interface ReleaseDetail extends ReleaseSummary {
   /** Commits on this machine's HEAD since the release's tag; null when the folder isn't here or lacks the tag. */
   commitsSince: number | null;
 }
+
+// --- Gitea (and Forgejo) issues and pull requests in the Git tab ---------------------------------------------------
+
+/**
+ * Why a call to a Gitea server failed: no token saved for its host on this machine, the token refused, the repo or
+ * item not there, or anything else (the server unreachable, an answer that wasn't what Gitea sends).
+ */
+export type GiteaErrorCode = 'gitea-no-token' | 'gitea-auth' | 'gitea-not-found' | 'gitea-failed';
+
+/** `GET /api/apps/:id/gitea`: the app's repo on a Gitea server, and whether this machine has a token for that host. */
+export interface AppGiteaInfo {
+  host: string;
+  owner: string;
+  repo: string;
+  hasToken: boolean;
+  /** The account the saved token belongs to, as the server said when it was saved; null with no token. */
+  login: string | null;
+}
+
+/** One Gitea host this machine has a token for. The token itself is never sent to the UI. */
+export interface GiteaHostView {
+  host: string;
+  login: string;
+}

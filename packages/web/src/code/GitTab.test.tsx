@@ -17,6 +17,9 @@ vi.mock('../state/api.js', async (importOriginal) => {
         githubStats: vi.fn(),
         prs: { list: vi.fn(), get: vi.fn(), create: vi.fn(), comment: vi.fn(), close: vi.fn(), reopen: vi.fn(), merge: vi.fn() },
         discussions: { list: vi.fn(), get: vi.fn() },
+        gitea: { info: vi.fn(), saveToken: vi.fn(), removeToken: vi.fn(), issues: vi.fn(), issue: vi.fn(), pulls: vi.fn(), pull: vi.fn(), comment: vi.fn() },
+        runs: { list: vi.fn(), get: vi.fn(), rerun: vi.fn() },
+        releases: { list: vi.fn(), get: vi.fn() },
         issues: { ...actual.api.apps.issues, create: vi.fn() },
       },
     },
@@ -75,6 +78,8 @@ function mockAll(repo: AppRepoState = repoHere()): void {
   vi.mocked(api.apps.discussions.list).mockResolvedValue({ repo: 'o/swarf', enabled: true, discussions: [] });
   vi.mocked(api.apps.git.push).mockResolvedValue({ output: 'pushed' });
   vi.mocked(api.apps.git.fetch).mockResolvedValue({ output: '' });
+  vi.mocked(api.apps.gitea.info).mockResolvedValue(null);
+  vi.mocked(api.apps.gitea.issues).mockResolvedValue({ repo: 'me/swarf', issues: [] });
 }
 
 function renderTab(a: App = app(), c: Chat | null = null) {
@@ -149,6 +154,27 @@ describe('GitTab', () => {
     expect(api.apps.githubStats).not.toHaveBeenCalled();
     // With no release from GitHub, the folder's own latest tag is shown.
     expect(within(screen.getByTestId('git-stats')).getByText('v0.3.0, 14 commits since')).toBeInTheDocument();
+  });
+
+  it('an app on a Gitea server gets its issues and pull requests from there, and no GitHub views', async () => {
+    const user = userEvent.setup();
+    vi.mocked(api.apps.gitea.info).mockResolvedValue({ host: 'git.example.com', owner: 'me', repo: 'swarf', hasToken: true, login: 'me' });
+    renderTab(app({ githubRepo: null }));
+    await waitFor(() => expect(screen.getAllByRole('tab').map((t) => t.textContent?.replace(/\d+$/, ''))).toEqual(['Changes', 'Commits', 'Branches', 'Issues', 'PRs']));
+    await user.click(screen.getByTestId('git-view-issues'));
+    expect(await screen.findByTestId('gitea-signed-in')).toHaveTextContent('git.example.com · me/swarf · as me');
+    expect(await screen.findByText('No open issues')).toBeInTheDocument();
+    expect(api.apps.gitea.issues).toHaveBeenCalledWith('a1', 'open');
+    // GitHub is never asked about it, and the GitHub actions aren't offered.
+    expect(api.apps.githubStats).not.toHaveBeenCalled();
+    expect(screen.queryByRole('button', { name: 'New issue…' })).toBeNull();
+  });
+
+  it('GitHub wins for an app that has both: the Gitea server is not asked', async () => {
+    vi.mocked(api.apps.gitea.info).mockResolvedValue({ host: 'git.example.com', owner: 'me', repo: 'swarf', hasToken: true, login: 'me' });
+    renderTab();
+    await waitFor(() => expect(screen.getByTestId('git-view-issues')).toHaveTextContent('12'));
+    expect(api.apps.gitea.info).not.toHaveBeenCalled();
   });
 
   it('with GitHub turned off there are only the local views, and gh is never asked', async () => {
