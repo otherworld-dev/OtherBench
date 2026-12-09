@@ -454,18 +454,17 @@ export const git = {
         env: { GIT_ALLOW_PROTOCOL: opts.allowLocal === true ? 'https:ssh:file' : 'https:ssh' },
       });
     } catch (err) {
-      if (state === 'missing') {
-        try {
-          rmSync(target, { recursive: true, force: true, maxRetries: 3 });
-        } catch {
-          // A file still held open (Windows, after a timeout): what git left stays, and git's own failure is what is reported.
-        }
-      }
+      undoClone(target, state);
       throw err;
     }
     // The clone is there now, so a remote that can't be added is said, not thrown: the app must still be pointed at it.
     const notAdded: string[] = [];
     for (const o of others) {
+      // A Cancel that arrives while the remotes are being added still cancels: the clone is taken away again.
+      if (opts.signal?.aborted) {
+        undoClone(target, state);
+        throw new GitError('git-failed', 'Cancelled.');
+      }
       try {
         await run(target, ['remote', 'add', '--', o.name, o.url]);
       } catch {
@@ -662,6 +661,8 @@ export const git = {
    */
   async deleteBranch(root: string, branch: string): Promise<void> {
     await requireTopLevel(root);
+    // `@{-1}` and its kind pass git's own name check by expanding to some other branch; a delete names its branch outright.
+    if (branch.includes('@{')) throw new GitError('bad-branch', `"${branch}" is not a branch name.`);
     await checkBranch(root, branch);
     const status = parseStatusV2((await run(root, ['status', '--porcelain=v2', '--branch', '--untracked-files=no', '-z'])).stdout);
     if (status.branch === branch) throw new GitError('git-failed', `"${branch}" is the branch you are on. Switch to another one first.`);
@@ -698,6 +699,21 @@ function shortDefault(ref: string): string {
 
 /** Most branches the Branches view lists, newest first. */
 const BRANCH_LIST_MAX = 60;
+
+/**
+ * Takes away what a failed or cancelled clone left. A folder the clone made is removed; one that was there, empty,
+ * is emptied again and kept (a killed git leaves a half-written `.git` in it, and it would no longer count as
+ * empty, so the clone couldn't be tried again). `before` is what the target was when the clone started, which is
+ * what makes everything in it now the clone's own.
+ */
+function undoClone(target: string, before: FolderKind): void {
+  try {
+    if (before === 'missing') rmSync(target, { recursive: true, force: true, maxRetries: 3 });
+    else if (before === 'empty') for (const entry of readdirSync(target)) rmSync(join(target, entry), { recursive: true, force: true, maxRetries: 3 });
+  } catch {
+    // A file still held open (Windows, after a timeout): what git left stays, and git's own failure is what is reported.
+  }
+}
 
 /** git rewrites its progress line in place with carriage returns: the last piece that says something is the current one. */
 function reportProgress(text: string, report: (line: string) => void): void {

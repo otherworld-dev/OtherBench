@@ -135,6 +135,27 @@ describe.skipIf(!hasGit)('git repo set-up', () => {
     expect(existsSync(target)).toBe(false);
   }, 30_000);
 
+  it('a cancelled clone into a folder that was there, empty, leaves it there and empty', async () => {
+    const stop = new AbortController();
+    const target = tmp();
+    let seen = 0;
+    const cloning = git.clone(target, { name: 'origin', url: bare() }, [{ name: 'github', url: 'git@github.com:o/n.git' }], {
+      ...LOCAL,
+      signal: stop.signal,
+      // Stopped once git has started writing, so there is something half-made to take away.
+      onProgress: () => {
+        if (++seen === 1) stop.abort();
+      },
+    });
+    await expect(cloning).rejects.toThrow('Cancelled.');
+    expect(existsSync(target)).toBe(true);
+    expect(readdirSync(target)).toEqual([]);
+    // So it still counts as empty, and the clone can be tried again.
+    expect(await git.folderState(target)).toBe('empty');
+    await git.clone(target, { name: 'origin', url: bare() }, [], LOCAL);
+    expect(existsSync(join(target, 'a.txt'))).toBe(true);
+  }, 60_000);
+
   it('refuses to clone over files, before git runs', async () => {
     const target = tmp();
     writeFileSync(join(target, 'keep.txt'), 'mine');
@@ -369,6 +390,9 @@ describe.skipIf(!hasGit)('git tab reads', () => {
     await git.deleteBranch(dir, 'done');
     expect((await git.branchList(dir)).branches.map((b) => b.name).sort()).toEqual(['main', 'wip']);
     expect(await code(git.deleteBranch(dir, '--force'))).toBe('bad-branch');
+    // A name git would expand to some other branch is refused before git sees it.
+    expect(await code(git.deleteBranch(dir, '@{-1}'))).toBe('bad-branch');
+    expect((await git.branchList(dir)).branches.map((b) => b.name).sort()).toEqual(['main', 'wip']);
     expect(await code(git.deleteBranch(dir, 'nope'))).toBe('git-failed');
   }, 30_000);
 

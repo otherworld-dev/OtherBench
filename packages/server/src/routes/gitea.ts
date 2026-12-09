@@ -66,11 +66,20 @@ export function appGiteaRoutes(container: Container): Hono {
   /** Where the app's repo is on a Gitea server and whether this machine has a token for it; `null` when it isn't on one. */
   app.get('/:id/gitea', async (c) => c.json(await appGitea(container, appOf(c.req.param('id')))));
 
-  /** Saves an access token for the app's Gitea host, after the server has confirmed whose it is. */
+  /**
+   * Saves an access token for the app's Gitea host, after the server has confirmed whose it is. `host` is the host
+   * the card named when the token was typed: the app's remotes can change under an open card (a paired machine's
+   * edit arriving by sync), and the token must never be checked against, and so sent to, a host the user didn't see.
+   * A request whose host is no longer the app's is refused before anything is sent anywhere.
+   */
   app.put('/:id/gitea/token', async (c) => {
     const info = await appGitea(container, appOf(c.req.param('id')));
     if (!info) throw new HTTPException(404, { message: "This app's repository isn't on a Gitea server." });
-    const token = ((await readJsonBody(c)) as { token?: unknown }).token;
+    const { token, host } = (await readJsonBody(c)) as { token?: unknown; host?: unknown };
+    if (typeof host !== 'string' || host === '') throw new HTTPException(400, { message: '"host" is required: the server the token is for.' });
+    if (host !== info.host) {
+      throw new HTTPException(409, { message: `This app's repository is now on ${info.host}, not ${host}. Nothing was sent or saved. Look again before saving a token.` });
+    }
     if (typeof token !== 'string' || token.trim() === '' || token.length > 512 || /[\0-\x20\x7f]/.test(token.trim())) {
       throw new HTTPException(400, { message: '"token" must be the access token, with no spaces in it.' });
     }

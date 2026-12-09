@@ -11,6 +11,8 @@ const MUTED = 'text-xs text-[var(--text-muted)]';
 const EMPTY = 'text-sm text-[var(--text-faint)]';
 /** How often the view asks again while a run is still going. Nothing is asked once every run has finished. */
 const POLL_MS = 20_000;
+/** How many more times a run is asked for after a re-run, even while GitHub still calls it completed. */
+const RERUN_NUDGES = 3;
 
 type RunState = 'passing' | 'failing' | 'running' | 'cancelled' | 'skipped';
 
@@ -90,7 +92,8 @@ function RunList({ app, tick, branch, onOpen }: { app: App; tick: number; branch
   const scope = all || branch === null ? null : branch;
   const [poll, setPoll] = useState(0);
   const list = useFetched(`runs:${app.id}:${scope ?? '*'}`, () => api.apps.runs.list(app.id, scope ?? undefined), tick + poll);
-  usePoll(list.data?.runs.some((r) => runState(r) === 'running') ?? false, () => setPoll((n) => n + 1));
+  // Not while the last ask failed: a list that can't be read would otherwise be asked for every 20 seconds for good.
+  usePoll(list.error === null && (list.data?.runs.some((r) => runState(r) === 'running') ?? false), () => setPoll((n) => n + 1));
 
   return (
     <div className="space-y-2">
@@ -143,7 +146,12 @@ function RunList({ app, tick, branch, onOpen }: { app: App; tick: number; branch
 function RunView({ app, run, tick, onBack }: { app: App; run: number; tick: number; onBack: () => void }): JSX.Element {
   const [reload, setReload] = useState(0);
   const loaded = useFetched(`run:${app.id}:${run}`, () => api.apps.runs.get(app.id, run), tick + reload);
-  usePoll(loaded.data ? runState(loaded.data) === 'running' : false, () => setReload((n) => n + 1));
+  // After a re-run GitHub can go on calling the run completed for a moment, so it is asked a few more times anyway.
+  const [nudges, setNudges] = useState(0);
+  usePoll(loaded.error === null && (nudges > 0 || (loaded.data ? runState(loaded.data) === 'running' : false)), () => {
+    setNudges((n) => Math.max(0, n - 1));
+    setReload((n) => n + 1);
+  });
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<unknown>(null);
   const [note, setNote] = useState<string | null>(null);
@@ -171,6 +179,7 @@ function RunView({ app, run, tick, onBack }: { app: App; run: number; tick: numb
     try {
       await api.apps.runs.rerun(app.id, run, failed);
       setNote(failed ? 'Asked GitHub to run the failed jobs again.' : 'Asked GitHub to run it again.');
+      setNudges(RERUN_NUDGES);
       setReload((n) => n + 1);
     } catch (err) {
       console.error(`[otherbench-web] re-running workflow run ${run} failed:`, err);

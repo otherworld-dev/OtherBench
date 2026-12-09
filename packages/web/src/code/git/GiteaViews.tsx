@@ -78,7 +78,7 @@ export function GiteaTokenCard({ app, info, onChanged }: { app: App; info: AppGi
           onChange={(e) => setToken(e.target.value)}
           className="min-w-0 flex-1 rounded border border-[var(--border)] bg-[var(--bg)] px-1.5 py-0.5 font-mono text-xs"
         />
-        <button type="button" className="btn btn-primary shrink-0 px-2.5 py-0.5 text-xs" disabled={busy || token.trim() === ''} onClick={() => void run(() => api.apps.gitea.saveToken(app.id, token.trim()))}>
+        <button type="button" className="btn btn-primary shrink-0 px-2.5 py-0.5 text-xs" disabled={busy || token.trim() === ''} onClick={() => void run(() => api.apps.gitea.saveToken(app.id, info.host, token.trim()))}>
           {busy ? 'Checking…' : 'Save token'}
         </button>
       </div>

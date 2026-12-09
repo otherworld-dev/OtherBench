@@ -58,7 +58,8 @@ describe('GiteaItemsView', () => {
     expect(within(card).getByRole('button', { name: 'Save token' })).toBeDisabled();
     await user.type(box, '  tok_abc  ');
     await user.click(within(card).getByRole('button', { name: 'Save token' }));
-    expect(api.apps.gitea.saveToken).toHaveBeenCalledWith('a1', 'tok_abc');
+    // With the host the card named, so the server can refuse if the app has moved since.
+    expect(api.apps.gitea.saveToken).toHaveBeenCalledWith('a1', 'git.example.com', 'tok_abc');
     await waitFor(() => expect(onChanged).toHaveBeenCalled());
     // The box is emptied once it is saved: the token isn't kept on the page.
     expect(box).toHaveValue('');

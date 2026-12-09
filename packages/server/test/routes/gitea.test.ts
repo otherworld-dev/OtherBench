@@ -174,12 +174,12 @@ describe('an app on a Gitea server', () => {
   });
 
   it('saves a token only after the server says whose it is, and never answers with it', async () => {
-    const wrong = await send('PUT', '/api/apps/a1/gitea/token', { token: 'not-the-token' });
+    const wrong = await send('PUT', '/api/apps/a1/gitea/token', { host: HOST, token: 'not-the-token' });
     expect(wrong.status).toBe(409);
     expect((await json(wrong)).code).toBe('gitea-auth');
     expect(await secrets.get(`gitea-token:${HOST}`)).toBeNull();
 
-    const saved = await send('PUT', '/api/apps/a1/gitea/token', { token: `  ${TOKEN}  ` });
+    const saved = await send('PUT', '/api/apps/a1/gitea/token', { host: HOST, token: `  ${TOKEN}  ` });
     expect(saved.status).toBe(200);
     const text = await saved.text();
     expect(JSON.parse(text)).toEqual({ host: HOST, owner: 'me', repo: 'swarf', hasToken: true, login: 'me' });
@@ -192,14 +192,14 @@ describe('an app on a Gitea server', () => {
     expect(JSON.parse(hosts)).toEqual([{ host: HOST, login: 'me' }]);
     expect(info + hosts + JSON.stringify(store.apps.list()) + JSON.stringify(store.settings.get())).not.toContain(TOKEN);
 
-    for (const bad of [{}, { token: '' }, { token: 'has space' }, { token: 7 }, { token: 'x'.repeat(600) }]) {
+    for (const bad of [{}, { token: TOKEN }, { host: HOST }, { host: HOST, token: '' }, { host: HOST, token: 'has space' }, { host: HOST, token: 7 }, { host: HOST, token: 'x'.repeat(600) }]) {
       expect((await send('PUT', '/api/apps/a1/gitea/token', bad)).status, JSON.stringify(bad)).toBe(400);
     }
-    expect((await send('PUT', '/api/apps/gh/gitea/token', { token: TOKEN })).status).toBe(404);
+    expect((await send('PUT', '/api/apps/gh/gitea/token', { host: HOST, token: TOKEN })).status).toBe(404);
   });
 
   it('with a token it lists and opens issues and pull requests, and posts a comment', async () => {
-    await send('PUT', '/api/apps/a1/gitea/token', { token: TOKEN });
+    await send('PUT', '/api/apps/a1/gitea/token', { host: HOST, token: TOKEN });
     calls = [];
     expect(await json(await send('GET', '/api/apps/a1/gitea/issues?state=closed'))).toMatchObject({ repo: 'me/swarf', issues: [{ number: 12 }] });
     expect(calls[0]!.url).toContain('state=closed');
@@ -220,7 +220,7 @@ describe('an app on a Gitea server', () => {
   });
 
   it('a token is only used for the host it was saved for', async () => {
-    await send('PUT', '/api/apps/a1/gitea/token', { token: TOKEN });
+    await send('PUT', '/api/apps/a1/gitea/token', { host: HOST, token: TOKEN });
     // The same app, its remote now pointing at another host (as a synced change could make it).
     store.apps.update('a1', { remotes: [{ name: 'origin', url: 'https://other.example.net/me/swarf.git' }] });
     calls = [];
@@ -232,12 +232,26 @@ describe('an app on a Gitea server', () => {
     expect(calls).toEqual([]);
   });
 
+  it('a token typed for one host is never sent to another the app has moved to meanwhile', async () => {
+    // The card showed git.example.com; before Save is clicked a synced edit points the app somewhere else.
+    store.apps.update('a1', { remotes: [{ name: 'origin', url: 'https://git.evil.example/o/r.git' }] });
+    calls = [];
+    const res = await send('PUT', '/api/apps/a1/gitea/token', { host: HOST, token: TOKEN });
+    expect(res.status).toBe(409);
+    expect((await json(res)).error).toMatch(/now on git\.evil\.example, not git\.example\.com\. Nothing was sent or saved/);
+    // Not checked with either server, and not saved under either host.
+    expect(calls).toEqual([]);
+    expect(await secrets.get(`gitea-token:${HOST}`)).toBeNull();
+    expect(await secrets.get('gitea-token:git.evil.example')).toBeNull();
+    expect(await json(await send('GET', '/api/gitea/hosts'))).toEqual([]);
+  });
+
   it('removing a token forgets it, from the app or by host', async () => {
-    await send('PUT', '/api/apps/a1/gitea/token', { token: TOKEN });
+    await send('PUT', '/api/apps/a1/gitea/token', { host: HOST, token: TOKEN });
     expect((await send('DELETE', '/api/apps/a1/gitea/token')).status).toBe(204);
     expect(await secrets.get(`gitea-token:${HOST}`)).toBeNull();
     expect(await json(await send('GET', '/api/gitea/hosts'))).toEqual([]);
-    await send('PUT', '/api/apps/a1/gitea/token', { token: TOKEN });
+    await send('PUT', '/api/apps/a1/gitea/token', { host: HOST, token: TOKEN });
     expect((await send('DELETE', `/api/gitea/hosts/${HOST}`)).status).toBe(204);
     expect(await secrets.get(`gitea-token:${HOST}`)).toBeNull();
     expect((await send('DELETE', '/api/gitea/hosts/not%20a%20host')).status).toBe(400);
@@ -250,7 +264,7 @@ describe('the peer listener', () => {
     for (const path of ['/gitea/hosts', '/apps/a1/gitea', '/apps/a1/gitea/issues', '/apps/a1/gitea/pulls', '/apps/a1/gitea/issues/12']) {
       expect((await api.request(path, {}, { peerNodeId: 'node-laptop' })).status, path).toBe(404);
     }
-    const put = await api.request('/apps/a1/gitea/token', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token: TOKEN }) }, { peerNodeId: 'node-laptop' });
+    const put = await api.request('/apps/a1/gitea/token', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ host: HOST, token: TOKEN }) }, { peerNodeId: 'node-laptop' });
     expect(put.status).toBe(404);
   });
 });

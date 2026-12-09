@@ -121,6 +121,39 @@ describe('ChecksView', () => {
     expect(await screen.findByText('Asked GitHub to run the failed jobs again.')).toBeInTheDocument();
   });
 
+  it('after a re-run it keeps asking for a while, even while GitHub still calls the run finished', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime.bind(vi) });
+    render(<ChecksView app={app} tick={0} branch="dev" selected={1} onSelect={onSelect} />);
+    await user.click(await screen.findByRole('button', { name: 'Re-run all jobs' }));
+    await screen.findByText('Asked GitHub to run it again.');
+    const after = vi.mocked(api.apps.runs.get).mock.calls.length;
+    // The run then shows as going, and from there the view follows it as any running one.
+    vi.mocked(api.apps.runs.get).mockResolvedValue(detail({ status: 'in_progress', conclusion: '', jobs: [] }));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(20_000);
+    });
+    await waitFor(() => expect(vi.mocked(api.apps.runs.get).mock.calls.length).toBeGreaterThan(after));
+    expect(await screen.findByTestId('run-state')).toHaveTextContent('running');
+  });
+
+  it('stops asking once asking fails, rather than every 20 seconds for good', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    vi.mocked(api.apps.runs.list).mockResolvedValueOnce({ repo: 'o/swarf', runs: [run({ status: 'in_progress', conclusion: '' })] });
+    render(<ChecksView app={app} tick={0} branch="dev" selected={null} onSelect={onSelect} />);
+    await screen.findByText('running');
+    vi.mocked(api.apps.runs.list).mockRejectedValue(new ApiError(409, 'gh failed', undefined, { code: 'gh-failed', stderr: '' }));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(20_000);
+    });
+    await screen.findByRole('alert');
+    const asked = vi.mocked(api.apps.runs.list).mock.calls.length;
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(60_000);
+    });
+    expect(vi.mocked(api.apps.runs.list).mock.calls.length).toBe(asked);
+  });
+
   it('a run that is still going offers no re-run, and one with nothing failed only the whole run', async () => {
     vi.mocked(api.apps.runs.get).mockResolvedValue(detail({ status: 'in_progress', conclusion: '', jobs: [] }));
     const { unmount } = render(<ChecksView app={app} tick={0} branch="dev" selected={1} onSelect={onSelect} />);

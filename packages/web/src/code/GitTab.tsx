@@ -82,7 +82,8 @@ export function GitTab({ app, owner, chat, showIssues = false, onShownIssues }: 
   // An app with no GitHub repo may have its repo on a Gitea server instead: its issues and pull requests then come
   // from there. GitHub wins for an app that has both, since that is where its issues are kept.
   const [giteaTick, setGiteaTick] = useState(0);
-  const giteaInfo = useFetched(app.githubRepo === null ? `gitea:${app.id}` : null, () => api.apps.gitea.info(app.id), tick + giteaTick);
+  // Keyed by the app's last change too, so an edit to its remotes (here or arriving by sync) is read at once.
+  const giteaInfo = useFetched(app.githubRepo === null ? `gitea:${app.id}:${app.updatedAt}` : null, () => api.apps.gitea.info(app.id), tick + giteaTick);
   const gitea = app.githubRepo === null ? giteaInfo.data : null;
 
   // An app made before the Git tab has no remotes stored: the first time its repo is seen here, they are read from

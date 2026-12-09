@@ -201,8 +201,11 @@ export const appsApi = {
   gitea: {
     /** Where the repo is and whether this machine has a token for it; null when the app isn't on a Gitea server. */
     info: (id: string) => request<AppGiteaInfo | null>(`/apps/${encodeURIComponent(id)}/gitea`),
-    /** Saved only once the server has confirmed whose token it is. */
-    saveToken: (id: string, token: string) => put<AppGiteaInfo>(`/apps/${encodeURIComponent(id)}/gitea/token`, { token }),
+    /**
+     * Saved only once the server has confirmed whose token it is. `host` is the host the user was shown: the server
+     * refuses, sending the token nowhere, if the app's repo is no longer on it.
+     */
+    saveToken: (id: string, host: string, token: string) => put<AppGiteaInfo>(`/apps/${encodeURIComponent(id)}/gitea/token`, { host, token }),
     removeToken: (id: string) => del(`/apps/${encodeURIComponent(id)}/gitea/token`),
     issues: (id: string, state?: 'open' | 'closed') => request<{ repo: string; issues: IssueSummary[] }>(`/apps/${encodeURIComponent(id)}/gitea/issues${state !== undefined ? `?state=${state}` : ''}`),
     issue: (id: string, n: number) => request<IssueDetail>(`/apps/${encodeURIComponent(id)}/gitea/issues/${n}`),
