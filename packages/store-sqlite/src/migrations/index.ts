@@ -66,6 +66,7 @@ import { MIGRATION_064_LOCATION_CHAT_PREFIX } from './064-location-chat-prefix.j
 import { MIGRATION_065_RELEASE_COMMAND_OPTIONAL } from './065-release-command-optional.js';
 import { MIGRATION_066_RELEASE_COMMAND_EMULATOR } from './066-release-command-emulator.js';
 import { MIGRATION_067_APP_REMOTES } from './067-app-remotes.js';
+import { MIGRATION_068_CHAT_NOTES } from './068-chat-notes.js';
 import { newestBackup } from '../backup.js';
 import type { Migration } from './types.js';
 
@@ -139,6 +140,7 @@ export const MIGRATIONS: Migration[] = [
   MIGRATION_065_RELEASE_COMMAND_OPTIONAL,
   MIGRATION_066_RELEASE_COMMAND_EMULATOR,
   MIGRATION_067_APP_REMOTES,
+  MIGRATION_068_CHAT_NOTES,
 ];
 
 /** The schema version a fully migrated database has: compared between machines before syncing. */

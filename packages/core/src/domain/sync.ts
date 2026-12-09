@@ -135,6 +135,7 @@ export const CHAT_FIELDS: Record<string, string[]> = {
   projectPinned: ['project_pinned'],
   unread: ['unread'],
   dealtWithAt: ['dealt_with_at'],
+  notes: ['notes'],
   archivedAt: ['archived_at'],
   autoMode: ['auto_mode'],
   planMode: ['plan_mode'],

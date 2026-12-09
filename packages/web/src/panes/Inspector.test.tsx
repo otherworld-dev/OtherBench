@@ -1227,6 +1227,52 @@ describe('Inspector Agenda', () => {
   });
 });
 
+describe('Inspector My notes', () => {
+  beforeEach(() => {
+    mockedUsageGet.mockReset().mockResolvedValue(makeRollup());
+  });
+  afterEach(() => {
+    cleanup();
+    useFeatures.setState({ chatNotes: false });
+    useOtherBenchStore.setState({ mode: 'chat' });
+  });
+  const notesHeader = (): HTMLElement | null => screen.queryByRole('button', { name: /^My notes/ });
+
+  it('shows My notes only while Chat notes is on, in Chat and Code mode', () => {
+    useFeatures.setState({ chatNotes: false });
+    const { rerender } = render(<Inspector chat={makeChat()} profile={makeProfile()} collapsed={false} onToggleCollapsed={() => {}} />);
+    expect(notesHeader()).toBeNull();
+    act(() => useFeatures.setState({ chatNotes: true }));
+    rerender(<Inspector chat={makeChat()} profile={makeProfile()} collapsed={false} onToggleCollapsed={() => {}} />);
+    expect(notesHeader()).toBeInTheDocument();
+    act(() => useOtherBenchStore.setState({ mode: 'code' }));
+    rerender(<Inspector chat={makeChat()} profile={makeProfile()} collapsed={false} onToggleCollapsed={() => {}} />);
+    expect(notesHeader()).toBeInTheDocument();
+  });
+
+  it("summarises the section with the note's first line, and opens it when there is a note", () => {
+    useFeatures.setState({ chatNotes: true });
+    render(<Inspector chat={makeChat({ notes: '\nfirst line here\nsecond' })} profile={makeProfile()} collapsed={false} onToggleCollapsed={() => {}} />);
+    expect(notesHeader()).toHaveTextContent('first line here');
+    expect(notesHeader()).toHaveAttribute('aria-expanded', 'true');
+  });
+
+  it("stays open while the note is deleted, so the box doesn't fold away mid-edit", () => {
+    useFeatures.setState({ chatNotes: true });
+    const { rerender } = render(<Inspector chat={makeChat({ notes: 'old' })} profile={makeProfile()} collapsed={false} onToggleCollapsed={() => {}} />);
+    expect(notesHeader()).toHaveAttribute('aria-expanded', 'true');
+    rerender(<Inspector chat={makeChat({ notes: null })} profile={makeProfile()} collapsed={false} onToggleCollapsed={() => {}} />);
+    expect(notesHeader()).toHaveAttribute('aria-expanded', 'true');
+  });
+
+  it('says None and starts closed for a chat with no note', () => {
+    useFeatures.setState({ chatNotes: true });
+    render(<Inspector chat={makeChat()} profile={makeProfile()} collapsed={false} onToggleCollapsed={() => {}} />);
+    expect(notesHeader()).toHaveTextContent('None');
+    expect(notesHeader()).toHaveAttribute('aria-expanded', 'false');
+  });
+});
+
 describe('Inspector Progress', () => {
   beforeEach(() => {
     mockedUsageGet.mockReset().mockResolvedValue(makeRollup());

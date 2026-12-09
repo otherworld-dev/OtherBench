@@ -133,6 +133,14 @@ describe('POST /api/chats/:id/handover', () => {
     expect(container.store.chats.get(event.toChatId)!.memoryExcluded).toBe(true);
   });
 
+  it('leaves the note on the old chat', async () => {
+    container.store.chats.update('chat-1', { notes: 'old' });
+    expect((await post('chat-1', { messageId: 'a1' })).status).toBe(202);
+    const event = await handedOver();
+    expect(container.store.chats.get(event.toChatId)!.notes ?? null).toBeNull();
+    expect(container.store.chats.get('chat-1')!.notes).toBe('old');
+  });
+
   it('runs one handover at a time for a chat', async () => {
     let release!: () => void;
     hold = new Promise<void>((resolve) => (release = resolve));

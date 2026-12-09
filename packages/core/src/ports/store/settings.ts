@@ -42,6 +42,11 @@ export interface AppSettings {
    */
   chatAgenda: boolean;
   /**
+   * Chat notes (spec 2026-12-09-chat-notes-design), off by default: on, the Inspector shows a My notes section where the
+   * user keeps their own note on each chat. UI only; the note is never sent to a model either way.
+   */
+  chatNotes: boolean;
+  /**
    * The parts of the Code panel's Nextcloud tab (spec 2026-12-08-nextcloud-tab-design), each on by default and only
    * shown while `nextcloudEnabled` is on too. UI only: the model's Nextcloud tools and the Overview don't read them.
    * With Deck off, "d123" in a message is plain text and an Overview card opens in Nextcloud in the browser.

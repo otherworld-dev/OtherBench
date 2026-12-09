@@ -13,7 +13,7 @@ import { FeaturesPanel } from './FeaturesPanel.js';
 
 const mockedGet = vi.mocked(api.settings.get);
 const mockedPatch = vi.mocked(api.settings.patch);
-const settings = (githubEnabled: boolean, nextcloudEnabled: boolean) => ({ memoryProfileId: null, githubEnabled, nextcloudEnabled, peerComputerControl: true, peerScheduleControl: false, peerChatSends: false, handoverEnabled: true, handoverThresholdTokens: 300_000, deckStartCommand: '', issueStartCommand: '', chatAgenda: false, nextcloudDeck: true, nextcloudWiki: true, nextcloudLinks: true, appNotesToCollectives: true });
+const settings = (githubEnabled: boolean, nextcloudEnabled: boolean) => ({ memoryProfileId: null, githubEnabled, nextcloudEnabled, peerComputerControl: true, peerScheduleControl: false, peerChatSends: false, handoverEnabled: true, handoverThresholdTokens: 300_000, deckStartCommand: '', issueStartCommand: '', chatAgenda: false, chatNotes: false, nextcloudDeck: true, nextcloudWiki: true, nextcloudLinks: true, appNotesToCollectives: true });
 
 beforeEach(() => {
   window.localStorage.clear();
@@ -38,7 +38,7 @@ describe('FeaturesPanel', () => {
     expect(mockedPatch).toHaveBeenCalledWith({ githubEnabled: false });
     await waitFor(() => expect(useFeatures.getState().github).toBe(false));
     expect(screen.getByTestId('feature-githubEnabled')).not.toBeChecked();
-    expect(JSON.parse(window.localStorage.getItem('otherbench.features') ?? '{}')).toEqual({ github: false, nextcloud: true, handoverEnabled: true, handoverThresholdTokens: 300_000, deckStartCommand: '', issueStartCommand: '', chatAgenda: false, deck: true, wiki: true, links: true, notesToCollectives: true });
+    expect(JSON.parse(window.localStorage.getItem('otherbench.features') ?? '{}')).toEqual({ github: false, nextcloud: true, handoverEnabled: true, handoverThresholdTokens: 300_000, deckStartCommand: '', issueStartCommand: '', chatAgenda: false, chatNotes: false, deck: true, wiki: true, links: true, notesToCollectives: true });
   });
 
   it('lists the Nextcloud parts and the notes copy under Nextcloud, saves each, and greys them out while Nextcloud is off', async () => {
@@ -58,6 +58,16 @@ describe('FeaturesPanel', () => {
     render(<FeaturesPanel />);
     await waitFor(() => expect(screen.getByTestId('feature-nextcloudDeck')).toBeDisabled());
     expect(screen.getByTestId('feature-appNotesToCollectives')).toBeDisabled();
+  });
+
+  it('saves the Chat notes switch, which starts off', async () => {
+    mockedPatch.mockResolvedValue({ ...settings(true, true), chatNotes: true });
+    render(<FeaturesPanel />);
+    expect(screen.getByText('Chat notes')).toBeInTheDocument();
+    expect(screen.getByTestId('feature-chatNotes')).not.toBeChecked();
+    await userEvent.setup().click(screen.getByTestId('feature-chatNotes'));
+    expect(mockedPatch).toHaveBeenCalledWith({ chatNotes: true });
+    await waitFor(() => expect(useFeatures.getState().chatNotes).toBe(true));
   });
 
   it("says why when the server won't save it, and leaves the switch as it was", async () => {

@@ -926,6 +926,18 @@ export function runStoreContract(
       });
     });
 
+    describe('chats: notes', () => {
+      it('defaults to null and round-trips through update, get and list', () => {
+        const { profileId } = seedProfile(store, 'profile-a');
+        expect(store.chats.create(makeChatInput({ id: 'chat-a', profileId })).notes ?? null).toBeNull();
+        store.chats.update('chat-a', { notes: 'waiting on the supplier\nthen resend' });
+        expect(store.chats.get('chat-a')!.notes).toBe('waiting on the supplier\nthen resend');
+        expect(store.chats.list().find((c) => c.id === 'chat-a')!.notes).toBe('waiting on the supplier\nthen resend');
+        store.chats.update('chat-a', { notes: null });
+        expect(store.chats.get('chat-a')!.notes ?? null).toBeNull();
+      });
+    });
+
     describe('chats: claude account', () => {
       it('defaults to no account and no auto-switch, and round-trips through update, get and list', () => {
         const { profileId } = seedProfile(store, 'profile-a');

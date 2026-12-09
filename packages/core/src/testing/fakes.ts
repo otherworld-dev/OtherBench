@@ -795,6 +795,7 @@ class InMemoryChatRepo implements ChatRepo {
       appId: c.appId ?? null,
       memoryCursor: c.memoryCursor ?? null,
       memoryExcluded: c.memoryExcluded ?? false,
+      notes: c.notes ?? null,
       projectPinned: c.projectPinned ?? false,
       unread: c.unread ?? false,
       globalMemoryCursor: c.globalMemoryCursor ?? null,
