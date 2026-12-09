@@ -70,6 +70,8 @@ export type ChatPatchBody = Partial<{
   appId: string | null;
   /** "Don't add to project memory": the summariser skips this chat. Never changes its place in the list. */
   memoryExcluded: boolean;
+  /** The user's own note on the chat; never sent to a model. '' or null clears it. Not chat activity. */
+  notes: string | null;
   /** Where the fresh chat card asks again after Not now (tokens per call); null uses the setting. Not chat activity. */
   handoverAskAt: number | null;
   /** False stops the fresh chat card for this chat. Not chat activity. */

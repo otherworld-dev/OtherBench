@@ -46,18 +46,22 @@ interface ChatBody {
   projectId?: unknown;
   appId?: unknown;
   memoryExcluded?: unknown;
+  notes?: unknown;
   sortOrder?: unknown;
   runsOn?: unknown;
   unread?: unknown;
 }
 
 /** PATCH keys that file or configure a chat rather than use it: a PATCH of only these leaves `updatedAt` (the list order) alone. */
-const NON_ACTIVITY_KEYS: ReadonlySet<string> = new Set(['autoMode', 'planMode', 'effort', 'claudeAccount', 'accountAutoSwitch', 'handoverAskAt', 'handoverSuggest', 'folders', 'projectId', 'appId', 'projectPinned', 'memoryExcluded', 'sortOrder', 'unread', 'dealtWithAt']);
+const NON_ACTIVITY_KEYS: ReadonlySet<string> = new Set(['autoMode', 'planMode', 'effort', 'claudeAccount', 'accountAutoSwitch', 'handoverAskAt', 'handoverSuggest', 'folders', 'projectId', 'appId', 'projectPinned', 'memoryExcluded', 'sortOrder', 'unread', 'dealtWithAt', 'notes']);
 
 /** Spec 2026-10-20-code-tab-design, "Calls I made": an app chat's folder is the app's folder, so it can't be set on the chat. */
 const APP_FOLDER_LOCKED = "An app chat uses its app's folder.";
 
 const DEFAULT_TITLE = 'New Chat';
+
+/** The longest note a chat can hold, in characters. */
+const MAX_NOTES_LENGTH = 10_000;
 const DEFAULT_SEARCH_LIMIT = 50;
 /** `scope=chats`: chats, not messages, so this bounds how many chats the sidebar's search can show. */
 const DEFAULT_CHAT_SEARCH_LIMIT = 200;
@@ -306,6 +310,14 @@ export function chatsRoutes(container: Container): Hono {
     }
     if (body.handoverSuggest !== undefined) patch.handoverSuggest = optionalBoolean(body.handoverSuggest, 'handoverSuggest', true);
     if (body.memoryExcluded !== undefined) patch.memoryExcluded = optionalBoolean(body.memoryExcluded, 'memoryExcluded', false);
+    // The user's own note (spec 2026-12-09-chat-notes-design): never sent to a model, and not chat activity.
+    if (body.notes !== undefined) {
+      if (body.notes !== null && typeof body.notes !== 'string') throw new HTTPException(400, { message: '"notes" must be text or null.' });
+      if (typeof body.notes === 'string' && body.notes.length > MAX_NOTES_LENGTH) {
+        throw new HTTPException(400, { message: '"notes" can be at most 10,000 characters.' });
+      }
+      patch.notes = body.notes === '' ? null : body.notes;
+    }
     if (body.unread !== undefined) patch.unread = optionalBoolean(body.unread, 'unread', false);
     if (body.sortOrder !== undefined) {
       if (typeof body.sortOrder !== 'number' || !Number.isFinite(body.sortOrder)) {

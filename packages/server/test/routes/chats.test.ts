@@ -1189,6 +1189,37 @@ describe('chats in projects', () => {
     expect(await json(await patchChat(id, { memoryExcluded: false }))).toMatchObject({ memoryExcluded: false, updatedAt });
   });
 
+  it("sets and clears a chat's notes without moving it in the list", async () => {
+    const id = (await json(await post({ projectId: 'proj-1' })))['id'] as string;
+    const updatedAt = container.store.chats.get(id)!.updatedAt;
+
+    const set = await patchChat(id, { notes: 'a\nb' });
+    expect(set.status).toBe(200);
+    expect(await json(set)).toMatchObject({ notes: 'a\nb', updatedAt });
+    expect(await json(await patchChat(id, { notes: '' }))).toMatchObject({ notes: null, updatedAt });
+    await patchChat(id, { notes: 'again' });
+    expect(await json(await patchChat(id, { notes: null }))).toMatchObject({ notes: null, updatedAt });
+  });
+
+  it('refuses notes that are not text or over 10,000 characters', async () => {
+    const id = (await json(await post({ projectId: 'proj-1' })))['id'] as string;
+    const bad = await patchChat(id, { notes: 5 });
+    expect(bad.status).toBe(400);
+    expect((await json(bad))['error']).toBe('"notes" must be text or null.');
+    const long = await patchChat(id, { notes: 'x'.repeat(10_001) });
+    expect(long.status).toBe(400);
+    expect((await json(long))['error']).toBe('"notes" can be at most 10,000 characters.');
+    expect(container.store.chats.get(id)!.notes ?? null).toBeNull();
+    expect((await patchChat(id, { notes: 'x'.repeat(10_000) })).status).toBe(200);
+  });
+
+  it('lets a locked chat take a note', async () => {
+    container.store.chats.create({ id: 'job-chat', title: 'Job', profileId: 'profile-1', headMessageId: null, workspaceRoot: null, pinned: false, archivedAt: null, locked: 'job' });
+    const res = await patchChat('job-chat', { notes: 'n' });
+    expect(res.status).toBe(200);
+    expect(container.store.chats.get('job-chat')!.notes).toBe('n');
+  });
+
   it('a new chat starts with sortOrder at its creation time; PATCH sortOrder reorders it without counting as activity', async () => {
     const created = await json(await post({ projectId: 'proj-1' }));
     const id = created['id'] as string;
