@@ -162,6 +162,8 @@ export const appsApi = {
       post<{ added: string[]; changed: string[]; repo: AppRepoState }>(`/apps/${encodeURIComponent(id)}/repo/apply`, { change }),
     /** Makes a folder with files a repo, with the stored remotes. */
     init: (id: string) => post<{ repo: AppRepoState }>(`/apps/${encodeURIComponent(id)}/repo/init`, {}),
+    /** Stops the clone running for this app on this machine; 409 when there is none. */
+    cloneCancel: (id: string) => post<void>(`/apps/${encodeURIComponent(id)}/repo/clone-cancel`, {}),
     /** Clones the repo onto this machine and adds every remote. Can take minutes. */
     clone: (id: string, body: CloneAppBody = {}) => post<{ output: string; app: App; repo: AppRepoState }>(`/apps/${encodeURIComponent(id)}/repo/clone`, body),
   },

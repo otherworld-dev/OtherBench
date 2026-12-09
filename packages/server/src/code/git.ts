@@ -128,7 +128,7 @@ function gitMissing(): GitError {
 async function run(
   root: string,
   args: string[],
-  opts: { timeoutMs?: number; okCodes?: number[]; indexFile?: string; env?: Record<string, string> } = {}
+  opts: { timeoutMs?: number; okCodes?: number[]; indexFile?: string; env?: Record<string, string>; signal?: AbortSignal; onStderr?: (text: string) => void } = {}
 ): Promise<RunResult> {
   const exe = gitExecutable();
   let result: RunResult;
@@ -138,6 +138,8 @@ async function run(
       // indexFile is only ever a scratch index this module made (partialCommit), never anything from outside.
       env: { ...gitEnv(), ...(opts.indexFile === undefined ? {} : { GIT_INDEX_FILE: opts.indexFile }), ...(opts.env ?? {}) },
       ...(opts.timeoutMs !== undefined ? { timeoutMs: opts.timeoutMs } : {}),
+      ...(opts.signal !== undefined ? { signal: opts.signal } : {}),
+      ...(opts.onStderr !== undefined ? { onStderr: opts.onStderr } : {}),
     });
   } catch (err) {
     if (err instanceof ExecutableMissingError) throw gitMissing();
@@ -145,6 +147,7 @@ async function run(
     const reason = err instanceof Error ? err.message : String(err);
     throw new GitError('git-failed', `Could not start git: ${redactUrls(reason)}`);
   }
+  if (result.aborted) throw new GitError('git-failed', 'Cancelled.');
   if (result.timedOut) throw new GitError('git-failed', `git ${args[0] ?? ''} timed out.`, redactUrls(result.stderr));
   if (result.code !== 0 && !(opts.okCodes ?? []).includes(result.code ?? -1)) {
     const stderr = redactUrls(result.stderr);
@@ -425,7 +428,12 @@ export const git = {
    * are no submodules, and prompts are off as everywhere, so a machine that isn't signed in fails with git's own
    * message instead of waiting. A clone that fails removes the folder it made, and only if it made it.
    */
-  async clone(target: string, from: AppRemote, others: readonly AppRemote[], opts: { allowLocal?: boolean } = {}): Promise<{ output: string }> {
+  async clone(
+    target: string,
+    from: AppRemote,
+    others: readonly AppRemote[],
+    opts: { allowLocal?: boolean; /** Stops the clone; what it made is removed, as for any failed clone. */ signal?: AbortSignal; /** git's latest progress line ("Receiving objects: 42% ..."), credentials redacted. */ onProgress?: (line: string) => void } = {}
+  ): Promise<{ output: string }> {
     for (const r of [from, ...others]) checkRemote(r, opts);
     const parent = dirname(target);
     const state = await this.folderState(target);
@@ -437,8 +445,12 @@ export const git = {
     }
     let r: RunResult;
     try {
-      r = await run(parent, ['-c', 'protocol.ext.allow=never', 'clone', '--origin', from.name, '--no-recurse-submodules', '--', from.url, target], {
+      const onProgress = opts.onProgress;
+      // `--progress`: git only reports progress to a terminal unless told to, and this has none.
+      r = await run(parent, ['-c', 'protocol.ext.allow=never', 'clone', '--progress', '--origin', from.name, '--no-recurse-submodules', '--', from.url, target], {
         timeoutMs: CLONE_TIMEOUT_MS,
+        ...(opts.signal !== undefined ? { signal: opts.signal } : {}),
+        ...(onProgress !== undefined ? { onStderr: (text: string) => reportProgress(text, onProgress) } : {}),
         env: { GIT_ALLOW_PROTOCOL: opts.allowLocal === true ? 'https:ssh:file' : 'https:ssh' },
       });
     } catch (err) {
@@ -686,6 +698,12 @@ function shortDefault(ref: string): string {
 
 /** Most branches the Branches view lists, newest first. */
 const BRANCH_LIST_MAX = 60;
+
+/** git rewrites its progress line in place with carriage returns: the last piece that says something is the current one. */
+function reportProgress(text: string, report: (line: string) => void): void {
+  const line = text.split(/[\r\n]+/).map((l) => l.trim()).filter((l) => l !== '').at(-1);
+  if (line !== undefined) report(redactUrls(line).slice(0, 200));
+}
 
 /** A clone talks to a network and brings a whole history. */
 const CLONE_TIMEOUT_MS = 600_000;

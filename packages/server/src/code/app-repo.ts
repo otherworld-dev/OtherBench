@@ -13,31 +13,65 @@ import { git } from './git.js';
  * or changes a folder (routes/app-repo.ts does, on a click).
  */
 
+/** A clone running on this machine: git's latest progress line, and the way to stop it. */
+interface CloneJob {
+  progress: string | null;
+  controller: AbortController;
+}
+
 /** Apps with a clone running on this machine (one at a time each), and the folders being cloned into. */
-const cloning = new Set<string>();
+const cloning = new Map<string, CloneJob>();
 const cloningInto = new Set<string>();
 
 export function isCloning(appId: string): boolean {
   return cloning.has(appId);
 }
 
+/** git's latest progress line for the app's running clone; null with none running or nothing said yet. */
+export function cloneProgress(appId: string): string | null {
+  return cloning.get(appId)?.progress ?? null;
+}
+
+/** Stops the app's running clone; false when there is none. What it made is removed by the clone itself. */
+export function cancelClone(appId: string): boolean {
+  const job = cloning.get(appId);
+  if (!job) return false;
+  job.controller.abort();
+  return true;
+}
+
 const folderKey = (path: string): string => path.replace(/[\\/]+$/, '').replace(/\\/g, '/').toLowerCase();
+
+/** What a running clone is handed: where to claim its folder, how to stop, and where to say how far it has got. */
+export interface CloneRun {
+  /** False means another clone already has that folder. */
+  claimFolder: (target: string) => boolean;
+  signal: AbortSignal;
+  report: (line: string) => void;
+}
 
 /**
  * Runs `fn` as the app's one clone. The app is marked before anything is awaited, so two requests can't both start;
  * `claimFolder` then marks where it lands, so two apps sharing a folder can't clone into it at once either (the
- * loser's clean-up would otherwise remove the winner's clone). False from `claimFolder` means another clone has it.
+ * loser's clean-up would otherwise remove the winner's clone).
  */
-export async function whileCloning<T>(appId: string, fn: (claimFolder: (target: string) => boolean) => Promise<T>): Promise<T> {
-  cloning.add(appId);
+export async function whileCloning<T>(appId: string, fn: (run: CloneRun) => Promise<T>): Promise<T> {
+  const job: CloneJob = { progress: null, controller: new AbortController() };
+  cloning.set(appId, job);
   let claimed: string | null = null;
   try {
-    return await fn((target) => {
-      const key = folderKey(target);
-      if (cloningInto.has(key)) return false;
-      cloningInto.add(key);
-      claimed = key;
-      return true;
+    return await fn({
+      claimFolder: (target) => {
+        const key = folderKey(target);
+        if (cloningInto.has(key)) return false;
+        cloningInto.add(key);
+        claimed = key;
+        return true;
+      },
+      signal: job.controller.signal,
+      report: (line) => {
+        job.progress = line;
+      },
     });
   } finally {
     cloning.delete(appId);
@@ -101,6 +135,7 @@ export async function repoState(container: Container, app: App): Promise<AppRepo
     cloneRemote: pickCloneRemote(remotes, app.cloneRemote)?.name ?? null,
     folder: await folderState(container, app, remotes),
     cloning: isCloning(app.id),
+    cloneProgress: cloneProgress(app.id),
   };
 }
 

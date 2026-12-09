@@ -1,4 +1,4 @@
-import { useState, type JSX } from 'react';
+import { useEffect, useRef, useState, type JSX } from 'react';
 import type { App } from '@otherbench/core/ports/store.js';
 import type { AppRepoState, RemoteDiff } from '@otherbench/core/types/code.js';
 import { isDesktop, pickFolder } from '../../desktop/bridge.js';
@@ -7,6 +7,8 @@ import { useOtherBenchStore } from '../../state/store.js';
 import { CodeErrorLine } from '../CodeError.js';
 
 const MUTED = 'text-xs text-[var(--text-muted)]';
+/** How often a running clone's progress is read. */
+const CLONE_POLL_MS = 1000;
 
 function diffLine(d: RemoteDiff): string {
   if (d.kind === 'missing-here') return `${d.name} is not set in this folder`;
@@ -32,6 +34,58 @@ export function RepoSetupCard({ app, repo, onChanged }: { app: App; repo: AppRep
   const [path, setPath] = useState('');
   const folder = repo.folder;
   const working = busy !== null || repo.cloning;
+  // A clone is running: started from this card, or seen running from another window.
+  const cloning = busy === 'clone' || repo.cloning;
+  const [progress, setProgress] = useState<string | null>(repo.cloneProgress ?? null);
+  const [cancelling, setCancelling] = useState(false);
+  const latestChanged = useRef(onChanged);
+  useEffect(() => {
+    latestChanged.current = onChanged;
+  });
+  // While it runs, git's latest progress line is read once a second. A clone watched from another window ends when
+  // the server says it is no longer cloning, and the card then shows what is there now.
+  useEffect(() => {
+    if (!cloning) return;
+    const started = busy === 'clone';
+    const timer = setInterval(() => {
+      api.apps.repo.get(app.id).then(
+        (next) => {
+          setProgress(next.cloneProgress ?? null);
+          if (!next.cloning && !started) latestChanged.current(next);
+        },
+        () => {
+          // The next tick asks again; the clone's own answer is what reports a failure.
+        }
+      );
+    }, CLONE_POLL_MS);
+    return () => {
+      clearInterval(timer);
+      setProgress(null);
+      setCancelling(false);
+    };
+  }, [cloning, busy, app.id]);
+
+  async function cancel(): Promise<void> {
+    if (cancelling) return;
+    setCancelling(true);
+    try {
+      await api.apps.repo.cloneCancel(app.id);
+    } catch (err) {
+      // Already finished, most likely: the clone's own answer says how it ended.
+      console.error(`[otherbench-web] cancelling the clone of app ${app.id} failed:`, err);
+      setCancelling(false);
+    }
+  }
+
+  /** git's progress and a way to stop, under whichever Clone here button is showing. */
+  const cloneStatus = cloning ? (
+    <div data-testid="clone-progress" className="flex flex-wrap items-center gap-2">
+      <span className="min-w-0 flex-1 font-mono text-xs text-[var(--text-muted)] [overflow-wrap:anywhere]">{progress ?? 'Starting…'}</span>
+      <button type="button" className="btn shrink-0 px-2 py-0.5 text-xs" disabled={cancelling} onClick={() => void cancel()}>
+        {cancelling ? 'Cancelling…' : 'Cancel'}
+      </button>
+    </div>
+  ) : null;
 
   async function run(what: string, action: () => Promise<{ repo: AppRepoState; app?: App; note?: string }>): Promise<void> {
     if (working) return;
@@ -98,6 +152,7 @@ export function RepoSetupCard({ app, repo, onChanged }: { app: App; repo: AppRep
               {busy === 'clone' || repo.cloning ? 'Cloning…' : 'Clone here'}
             </button>
           </div>
+          {cloneStatus}
           <p className={MUTED}>{cloneLine}</p>
         </>
       );
@@ -114,6 +169,7 @@ export function RepoSetupCard({ app, repo, onChanged }: { app: App; repo: AppRep
             </button>
           </div>
         )}
+        {cloneStatus}
         <p className={MUTED}>{cloneLine ?? 'No git remote is stored for this app yet, so there is nothing to clone.'}</p>
       </>
     );
@@ -133,6 +189,7 @@ export function RepoSetupCard({ app, repo, onChanged }: { app: App; repo: AppRep
             </button>
           </div>
         )}
+        {cloneStatus}
         <p className={MUTED}>{cloneLine ?? 'No git remote is stored for this app yet, so there is nothing to clone.'}</p>
       </>
     );

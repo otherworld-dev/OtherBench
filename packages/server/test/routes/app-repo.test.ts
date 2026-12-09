@@ -113,7 +113,7 @@ describe('the peer listener', () => {
     for (const path of ['/apps/a1/runs', '/apps/a1/runs/1', '/apps/a1/git/branch-list', '/apps/a1/releases', '/apps/a1/repo', '/apps/a1/git/log', '/apps/a1/git/stats', '/apps/a1/git/remotes', '/apps/a1/prs', '/apps/a1/discussions', '/apps/a1/github-stats']) {
       expect((await api.request(path, {}, { peerNodeId: 'node-laptop' })).status, path).toBe(404);
     }
-    for (const path of ['/apps/a1/repo/clone', '/apps/a1/repo/record', '/apps/a1/repo/apply', '/apps/a1/repo/init', '/apps/a1/git/fetch', '/apps/a1/prs', '/apps/a1/prs/1/merge', '/apps/a1/issues']) {
+    for (const path of ['/apps/a1/repo/clone-cancel', '/apps/a1/git/branch-delete', '/apps/a1/runs/1/rerun', '/apps/a1/repo/clone', '/apps/a1/repo/record', '/apps/a1/repo/apply', '/apps/a1/repo/init', '/apps/a1/git/fetch', '/apps/a1/prs', '/apps/a1/prs/1/merge', '/apps/a1/issues']) {
       const res = await api.request(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' }, { peerNodeId: 'node-laptop' });
       expect(res.status, path).toBe(404);
     }
@@ -342,6 +342,15 @@ describe.skipIf(!hasGit)('setting a folder up', () => {
     expect(again.status).toBe(409);
     expect((await json(again)).error).toMatch(/already has files/);
   }, 60_000);
+
+  it('there is nothing to cancel when no clone is running, and the state says so', async () => {
+    newApp('a1', join(tmp(), 'nothing'), { remotes: [{ name: 'origin', url: 'https://git.example.com/me/x.git' }] });
+    const res = await send('POST', '/api/apps/a1/repo/clone-cancel', {});
+    expect(res.status).toBe(409);
+    expect((await json(res)).error).toMatch(/No clone of this app is running/);
+    expect(await json<AppRepoState>(await send('GET', '/api/apps/a1/repo'))).toMatchObject({ cloning: false, cloneProgress: null });
+    expect((await send('POST', '/api/apps/nope/repo/clone-cancel', {})).status).toBe(404);
+  });
 
   it('an app with no remotes stored has nothing to clone', async () => {
     newApp('a1', join(tmp(), 'nothing'));

@@ -12,7 +12,7 @@ vi.mock('../state/api.js', async (importOriginal) => {
       ...actual.api,
       apps: {
         ...actual.api.apps,
-        repo: { get: vi.fn(), record: vi.fn(), apply: vi.fn(), init: vi.fn(), clone: vi.fn() },
+        repo: { get: vi.fn(), record: vi.fn(), apply: vi.fn(), init: vi.fn(), clone: vi.fn(), cloneCancel: vi.fn() },
         git: { status: vi.fn(), diff: vi.fn(), branches: vi.fn(), commit: vi.fn(), pull: vi.fn(), push: vi.fn(), fetch: vi.fn(), log: vi.fn(), show: vi.fn(), stats: vi.fn(), remotes: vi.fn(), checkout: vi.fn(), branch: vi.fn() },
         githubStats: vi.fn(),
         prs: { list: vi.fn(), get: vi.fn(), create: vi.fn(), comment: vi.fn(), close: vi.fn(), reopen: vi.fn(), merge: vi.fn() },
@@ -188,6 +188,35 @@ describe('GitTab', () => {
     expect(api.apps.repo.clone).toHaveBeenCalledWith('a1', {});
     await waitFor(() => expect(api.apps.git.status).toHaveBeenCalled());
   });
+
+  it('while it clones it shows git’s progress and a Cancel that stops it', async () => {
+    const user = userEvent.setup();
+    const empty = repoHere({ folder: { state: 'empty', root: 'E:\\Git\\swarf' } });
+    mockAll(empty);
+    let fail: (err: unknown) => void = () => {};
+    vi.mocked(api.apps.repo.clone).mockReturnValue(new Promise((_resolve, reject) => (fail = reject)));
+    vi.mocked(api.apps.repo.cloneCancel).mockResolvedValue(undefined);
+    renderTab();
+    const card = await screen.findByTestId('repo-setup');
+    await user.click(within(card).getByRole('button', { name: 'Clone here' }));
+    expect(within(card).getByRole('button', { name: 'Cloning…' })).toBeDisabled();
+    expect(within(card).getByTestId('clone-progress')).toHaveTextContent('Starting…');
+
+    // The server's state carries git's latest line while the clone runs.
+    vi.mocked(api.apps.repo.get).mockResolvedValue({ ...empty, cloning: true, cloneProgress: 'Receiving objects:  42% (420/1000)' });
+    await waitFor(() => expect(within(card).getByTestId('clone-progress')).toHaveTextContent('Receiving objects: 42% (420/1000)'), { timeout: 4000 });
+
+    await user.click(within(card).getByRole('button', { name: 'Cancel' }));
+    expect(api.apps.repo.cloneCancel).toHaveBeenCalledWith('a1');
+    expect(within(card).getByRole('button', { name: 'Cancelling…' })).toBeDisabled();
+
+    // The clone's own request is what ends it, with git's "Cancelled."
+    vi.mocked(api.apps.repo.get).mockResolvedValue(empty);
+    fail(new ApiError(409, 'Cancelled.', undefined, { code: 'git-failed', stderr: '' }));
+    expect(await screen.findByTestId('repo-setup-error')).toHaveTextContent('Cancelled.');
+    await waitFor(() => expect(screen.queryByTestId('clone-progress')).toBeNull());
+    expect(within(screen.getByTestId('repo-setup')).getByRole('button', { name: 'Clone here' })).toBeEnabled();
+  }, 15_000);
 
   it('a folder bound to another machine needs a folder here before it clones', async () => {
     const user = userEvent.setup();

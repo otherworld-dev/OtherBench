@@ -8,7 +8,7 @@ import { containPath } from '@otherbench/core/domain/paths.js';
 import { joinSubpath, samePath } from '@otherbench/core/domain/workspace.js';
 import type { App } from '@otherbench/core/ports/store.js';
 import type { Container } from '../container.js';
-import { isCloning, recordRemotes, remoteOpts, repoState, splitLastSegment, whileCloning } from '../code/app-repo.js';
+import { cancelClone, isCloning, recordRemotes, remoteOpts, repoState, splitLastSegment, whileCloning } from '../code/app-repo.js';
 import { git } from '../code/git.js';
 import { CodeRouteError, codeCall } from '../code/route-errors.js';
 import { readJsonBody } from '../validation.js';
@@ -240,15 +240,24 @@ export function appRepoRoutes(container: Container): Hono {
     if (!from) throw new CodeRouteError(409, 'no-remotes', 'This app has no git remote stored, so there is nothing to clone. Open it on the machine that has its folder first.');
     if (isCloning(id)) throw new CodeRouteError(409, 'git-failed', 'A clone of this app is already running on this machine.');
     // Marked as cloning before the first await, so a second click (the app home's card and the Git tab's) can't start another.
-    const { result, after } = await whileCloning(id, async (claimFolder) => {
+    const { result, after } = await whileCloning(id, async (job) => {
       const where = await cloneTarget(container, current, body);
-      if (!claimFolder(where.target)) throw new CodeRouteError(409, 'git-failed', 'Another clone is already running into that folder.');
-      return { result: await codeCall(() => git.clone(where.target, from, remotes.filter((r) => r.name !== from.name), opts)), after: where.after };
+      if (!job.claimFolder(where.target)) throw new CodeRouteError(409, 'git-failed', 'Another clone is already running into that folder.');
+      const others = remotes.filter((r) => r.name !== from.name);
+      return { result: await codeCall(() => git.clone(where.target, from, others, { ...opts, signal: job.signal, onProgress: job.report })), after: where.after };
     });
     const updated = after();
     // Its chats' folders resolve now: tell every window, as setting a location's path does.
     for (const chat of container.store.chats.list()) if (chat.appId === id) container.events?.emit({ type: 'chat-updated', chat });
     return c.json({ output: result.output, app: appView(container, updated), repo: await codeCall(() => repoState(container, updated)) });
+  });
+
+  /** Stops this app's running clone ("Cancel"). The clone's own request then fails with "Cancelled." and removes what it made. */
+  app.post('/:id/repo/clone-cancel', (c) => {
+    const id = c.req.param('id');
+    appOf(id);
+    if (!cancelClone(id)) throw new CodeRouteError(409, 'git-failed', 'No clone of this app is running on this machine.');
+    return c.body(null, 204);
   });
 
   // --- The Git tab's local reads (Stage 2) -----------------------------------------------------------------------

@@ -117,6 +117,24 @@ describe.skipIf(!hasGit)('git repo set-up', () => {
     expect((await git.remotes(target)).map((r) => r.name)).toEqual(['up']);
   }, 30_000);
 
+  it('reports git’s progress while it clones', async () => {
+    const lines: string[] = [];
+    const target = join(tmp(), 'app');
+    await git.clone(target, { name: 'origin', url: bare() }, [], { ...LOCAL, onProgress: (line) => lines.push(line) });
+    expect(lines.length).toBeGreaterThan(0);
+    expect(lines.join(' ')).toMatch(/Cloning into|objects|done/i);
+    // One line at a time, never a carriage return or a newline inside it.
+    expect(lines.every((l) => !/[\r\n]/.test(l) && l.length <= 200)).toBe(true);
+  }, 30_000);
+
+  it('a cancelled clone fails as cancelled and leaves nothing behind', async () => {
+    const stop = new AbortController();
+    stop.abort();
+    const target = join(tmp(), 'app');
+    await expect(git.clone(target, { name: 'origin', url: bare() }, [], { ...LOCAL, signal: stop.signal })).rejects.toThrow('Cancelled.');
+    expect(existsSync(target)).toBe(false);
+  }, 30_000);
+
   it('refuses to clone over files, before git runs', async () => {
     const target = tmp();
     writeFileSync(join(target, 'keep.txt'), 'mine');

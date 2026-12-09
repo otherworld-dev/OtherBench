@@ -65,7 +65,7 @@ function collector(cap: number): { push(chunk: Buffer): void; text(): string; tr
 export async function runProcess(
   command: string,
   args: string[],
-  opts: { cwd: string; timeoutMs?: number; env?: Record<string, string>; input?: string; signal?: AbortSignal },
+  opts: { cwd: string; timeoutMs?: number; env?: Record<string, string>; input?: string; signal?: AbortSignal; /** Each piece of stderr as it arrives, for a caller that shows progress; the whole of it still comes back in the result. */ onStderr?: (text: string) => void },
 ): Promise<RunResult> {
   let file: string;
   try {
@@ -103,7 +103,10 @@ export async function runProcess(
     else opts.signal?.addEventListener('abort', onAbort, { once: true });
 
     child.stdout?.on('data', (c: Buffer) => out.push(c));
-    child.stderr?.on('data', (c: Buffer) => err.push(c));
+    child.stderr?.on('data', (c: Buffer) => {
+      err.push(c);
+      opts.onStderr?.(c.toString('utf8'));
+    });
     child.on('error', (e: NodeJS.ErrnoException) => {
       if (settled) return;
       settled = true;

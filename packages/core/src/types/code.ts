@@ -100,6 +100,8 @@ export interface AppRepoState {
   folder: RepoFolderState;
   /** A clone of this app is running on this machine. */
   cloning: boolean;
+  /** git's latest progress line for that clone ("Receiving objects: 42% ..."); null with none running or nothing said yet. */
+  cloneProgress?: string | null;
 }
 
 /** One commit in the Git tab's log. */
