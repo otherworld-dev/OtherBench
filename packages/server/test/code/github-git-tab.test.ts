@@ -199,3 +199,59 @@ describe('repoStats', () => {
     expect(await githubService(f.run).repoStats('o/r', null)).toEqual({ openIssues: 0, openPulls: 0, checks: 'none', latestRelease: null, discussionsEnabled: false, defaultBranch: null });
   });
 });
+
+describe('workflow runs', () => {
+  const raw = (id: number, over: Record<string, unknown> = {}) => ({
+    databaseId: id,
+    displayTitle: `run ${id}`,
+    workflowName: 'ci',
+    status: 'COMPLETED',
+    conclusion: 'SUCCESS',
+    headBranch: 'dev',
+    headSha: 'abcdef1234567890',
+    event: 'push',
+    createdAt: '2026-12-08T03:13:32Z',
+    updatedAt: '2026-12-08T03:47:48Z',
+    url: `https://github.com/o/r/actions/runs/${id}`,
+    ...over,
+  });
+
+  it('lists runs for one branch or all of them, in lower case', async () => {
+    const f = fake(ok(JSON.stringify([raw(47977113787), raw(2, { status: 'IN_PROGRESS', conclusion: null })])));
+    const gh = githubService(f.run);
+    const out = await gh.runs('o/r', 'dev');
+    expect(out[0]).toMatchObject({ id: 47977113787, title: 'run 47977113787', workflow: 'ci', status: 'completed', conclusion: 'success', branch: 'dev' });
+    expect(out[1]).toMatchObject({ status: 'in_progress', conclusion: '' });
+    expect(f.calls[0]!.args.slice(0, 4)).toEqual(['run', 'list', '--repo', 'o/r']);
+    expect(f.calls[0]!.args.slice(-2)).toEqual(['--branch', 'dev']);
+    await gh.runs('o/r', null);
+    expect(f.calls[1]!.args).not.toContain('--branch');
+  });
+
+  it('one run carries its jobs', async () => {
+    const f = fake(ok(JSON.stringify(raw(5, { jobs: [{ name: 'test', status: 'completed', conclusion: 'failure', startedAt: 'a', completedAt: 'b', url: 'u' }] }))));
+    const d = await githubService(f.run).run('o/r', 5);
+    expect(d.jobs).toEqual([{ name: 'test', status: 'completed', conclusion: 'failure', startedAt: 'a', completedAt: 'b', url: 'u' }]);
+    expect(f.calls[0]!.args.slice(0, 5)).toEqual(['run', 'view', '5', '--repo', 'o/r']);
+  });
+
+  it('re-runs the whole run or only what failed', async () => {
+    const f = fake(ok(''));
+    const gh = githubService(f.run);
+    await gh.runRerun('o/r', 5, false);
+    await gh.runRerun('o/r', 5, true);
+    expect(f.calls.map((c) => c.args)).toEqual([
+      ['run', 'rerun', '5', '--repo', 'o/r'],
+      ['run', 'rerun', '5', '--repo', 'o/r', '--failed'],
+    ]);
+  });
+
+  it('refuses a branch that could be read as an option, and a bad run id, without running gh', async () => {
+    const f = fake(ok('[]'));
+    const gh = githubService(f.run);
+    expect(await code(gh.runs('o/r', '--repo=evil/x'))).toBe('gh-failed');
+    expect(await code(gh.run('o/r', 0))).toBe('gh-failed');
+    expect(await code(gh.runRerun('o/r', -3, false))).toBe('gh-failed');
+    expect(f.calls).toEqual([]);
+  });
+});

@@ -19,6 +19,8 @@ import type {
   PullDetail,
   PullRequestDetail,
   PullSummary,
+  WorkflowRun,
+  WorkflowRunDetail,
 } from '@otherbench/core/types/code.js';
 import type { AppNotesVersionSummary, AppNotesView, FactSaved, PlacedFact } from '@otherbench/core/domain/app-notes.js';
 import type { Bookmark, DeckBoardView, DeckCardDetail, NextcloudErrorCode, WikiPage, WikiTree } from '@otherbench/core/types/nextcloud.js';
@@ -168,6 +170,13 @@ export const appsApi = {
     close: (id: string, n: number) => post<void>(`/apps/${encodeURIComponent(id)}/prs/${n}/close`),
     reopen: (id: string, n: number) => post<void>(`/apps/${encodeURIComponent(id)}/prs/${n}/reopen`),
     merge: (id: string, n: number, method: MergeMethod) => post<void>(`/apps/${encodeURIComponent(id)}/prs/${n}/merge`, { method }),
+  },
+  /** Checks: the repo's GitHub Actions runs, for one branch or all of them. */
+  runs: {
+    list: (id: string, branch?: string) => request<{ repo: string; runs: WorkflowRun[] }>(`/apps/${encodeURIComponent(id)}/runs${branch ? `?branch=${encodeURIComponent(branch)}` : ''}`),
+    get: (id: string, run: number) => request<WorkflowRunDetail>(`/apps/${encodeURIComponent(id)}/runs/${run}`),
+    /** Every job again, or with `failed` only the ones that failed. */
+    rerun: (id: string, run: number, failed = false) => post<void>(`/apps/${encodeURIComponent(id)}/runs/${run}/rerun`, { failed }),
   },
   discussions: {
     /** `enabled` false for a repo with discussions turned off. */

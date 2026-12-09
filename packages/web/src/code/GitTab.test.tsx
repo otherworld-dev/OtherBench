@@ -116,13 +116,13 @@ describe('GitTab', () => {
     expect(within(stats).getByRole('img', { name: /Commits per week over the last 12 weeks/ })).toBeInTheDocument();
   });
 
-  it('has the five views with their counts and switches between them', async () => {
+  it('has its views with their counts and switches between them', async () => {
     const user = userEvent.setup();
     renderTab();
     await waitFor(() => expect(screen.getByTestId('git-view-changes')).toHaveTextContent('Changes1'));
     await waitFor(() => expect(screen.getByTestId('git-view-issues')).toHaveTextContent('Issues12'));
     expect(screen.getByTestId('git-view-pulls')).toHaveTextContent('PRs3');
-    expect(screen.getAllByRole('tab').map((t) => t.textContent?.replace(/\d+$/, ''))).toEqual(['Changes', 'Commits', 'Issues', 'PRs', 'Discussions']);
+    expect(screen.getAllByRole('tab').map((t) => t.textContent?.replace(/\d+$/, ''))).toEqual(['Changes', 'Commits', 'Issues', 'PRs', 'Checks', 'Discussions']);
     expect(await screen.findByTestId('git-panel')).toBeInTheDocument();
 
     await user.click(screen.getByTestId('git-view-commits'));

@@ -39,7 +39,8 @@ interface CloneBody {
 }
 
 function numberOf(raw: string, what: string): number {
-  const n = /^\d{1,9}$/.test(raw) ? Number(raw) : NaN;
+  // Up to 15 digits: a workflow run's id is past the nine an issue number fits in, and still a safe integer.
+  const n = /^\d{1,15}$/.test(raw) ? Number(raw) : NaN;
   if (!Number.isInteger(n) || n <= 0) throw new HTTPException(400, { message: `"${raw}" is not ${what} number.` });
   return n;
 }
@@ -351,6 +352,29 @@ export function appRepoRoutes(container: Container): Hono {
     const method = ((await readJsonBody(c)) as { method?: unknown }).method;
     if (method !== 'merge' && method !== 'squash' && method !== 'rebase') throw new HTTPException(400, { message: '"method" must be "merge", "squash" or "rebase".' });
     await codeCall(() => githubOf(container).prMerge(repo, n, method));
+    return c.body(null, 204);
+  });
+
+  // Checks: the repo's GitHub Actions runs. `branch` narrows to one branch; left out, every branch.
+  app.get('/:id/runs', async (c) => {
+    const repo = githubRepoOrThrow(appOf(c.req.param('id')));
+    const raw = c.req.query('branch');
+    const branch = raw === undefined || raw === '' ? null : raw;
+    return c.json({ repo, runs: await codeCall(() => githubOf(container).runs(repo, branch)) });
+  });
+
+  app.get('/:id/runs/:run', async (c) => {
+    const repo = githubRepoOrThrow(appOf(c.req.param('id')));
+    const run = numberOf(c.req.param('run'), 'a run');
+    return c.json(await codeCall(() => githubOf(container).run(repo, run)));
+  });
+
+  app.post('/:id/runs/:run/rerun', async (c) => {
+    const repo = githubRepoOrThrow(appOf(c.req.param('id')));
+    const run = numberOf(c.req.param('run'), 'a run');
+    const failed = ((await readJsonBody(c)) as { failed?: unknown }).failed;
+    if (failed !== undefined && typeof failed !== 'boolean') throw new HTTPException(400, { message: '"failed" must be true or false.' });
+    await codeCall(() => githubOf(container).runRerun(repo, run, failed === true));
     return c.body(null, 204);
   });
 

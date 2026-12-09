@@ -110,7 +110,7 @@ describe('the peer listener', () => {
   it('has none of the repo routes', async () => {
     newApp('a1', tmp(), { githubRepo: 'o/r' });
     const api = forwardedApi(container);
-    for (const path of ['/apps/a1/repo', '/apps/a1/git/log', '/apps/a1/git/stats', '/apps/a1/git/remotes', '/apps/a1/prs', '/apps/a1/discussions', '/apps/a1/github-stats']) {
+    for (const path of ['/apps/a1/runs', '/apps/a1/runs/1', '/apps/a1/git/branch-list', '/apps/a1/releases', '/apps/a1/repo', '/apps/a1/git/log', '/apps/a1/git/stats', '/apps/a1/git/remotes', '/apps/a1/prs', '/apps/a1/discussions', '/apps/a1/github-stats']) {
       expect((await api.request(path, {}, { peerNodeId: 'node-laptop' })).status, path).toBe(404);
     }
     for (const path of ['/apps/a1/repo/clone', '/apps/a1/repo/record', '/apps/a1/repo/apply', '/apps/a1/repo/init', '/apps/a1/git/fetch', '/apps/a1/prs', '/apps/a1/prs/1/merge', '/apps/a1/issues']) {
@@ -535,6 +535,22 @@ describe('GitHub through the app', () => {
     const bad = await send('POST', '/api/apps/a1/prs', { title: 'Add it', head: '--web', base: 'dev' });
     expect(bad.status).toBe(409);
     expect((await json(bad)).code).toBe('gh-failed');
+  });
+
+  it('lists workflow runs for a branch, opens one by its long id, and re-runs it', async () => {
+    expect(await json(await send('GET', '/api/apps/a1/runs?branch=dev'))).toEqual({ repo: 'o/r', runs: [] });
+    expect(ghCalls[0]!.args.slice(-2)).toEqual(['--branch', 'dev']);
+    await send('GET', '/api/apps/a1/runs');
+    expect(ghCalls[1]!.args).not.toContain('--branch');
+    const bad = await send('GET', '/api/apps/a1/runs?branch=--web');
+    expect(bad.status).toBe(409);
+    expect((await json(bad)).code).toBe('gh-failed');
+
+    expect((await send('POST', '/api/apps/a1/runs/47977113787/rerun', { failed: true })).status).toBe(204);
+    expect(ghCalls.at(-1)!.args).toEqual(['run', 'rerun', '47977113787', '--repo', 'o/r', '--failed']);
+    expect((await send('POST', '/api/apps/a1/runs/47977113787/rerun', { failed: 'yes' })).status).toBe(400);
+    expect((await send('POST', '/api/apps/a1/runs/x/rerun', {})).status).toBe(400);
+    expect((await send('GET', '/api/apps/a2/runs')).status).toBe(409);
   });
 
   it('github-stats works with no folder here, leaving the commits since the release unknown', async () => {

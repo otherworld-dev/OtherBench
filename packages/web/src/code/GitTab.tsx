@@ -7,6 +7,7 @@ import { useOtherBenchStore } from '../state/store.js';
 import { CodeErrorLine } from './CodeError.js';
 import { GitPanel } from './GitPanel.js';
 import { IssuesTab } from './IssuesTab.js';
+import { ChecksView } from './git/ChecksView.js';
 import { CommitsView } from './git/CommitsView.js';
 import { DiscussionsView } from './git/DiscussionsView.js';
 import { GitActions } from './git/GitActions.js';
@@ -103,6 +104,7 @@ export function GitTab({ app, owner, chat, showIssues = false, onShownIssues }: 
   if (githubOn) {
     views.push({ id: 'issues', label: 'Issues', count: gh.data ? gh.data.openIssues : null });
     views.push({ id: 'pulls', label: 'PRs', count: gh.data ? gh.data.openPulls : null });
+    if (github) views.push({ id: 'checks', label: 'Checks', count: null });
     // Left out once GitHub has said the repo has discussions turned off.
     if (github && gh.data?.discussionsEnabled !== false) views.push({ id: 'discussions', label: 'Discussions', count: null });
   }
@@ -134,6 +136,8 @@ export function GitTab({ app, owner, chat, showIssues = false, onShownIssues }: 
     body = <IssuesTab key={owner} app={app} owner={owner} />;
   } else if (view === 'pulls') {
     body = <PullsView app={app} tick={tick} selected={where.pull} onSelect={(n) => setWhere(owner, { pull: n })} onChanged={refresh} />;
+  } else if (view === 'checks') {
+    body = <ChecksView app={app} tick={tick} branch={repoHere ? (status.data?.branch ?? null) : null} selected={where.run} onSelect={(run) => setWhere(owner, { run })} />;
   } else {
     body = <DiscussionsView app={app} tick={tick} selected={where.discussion} onSelect={(n) => setWhere(owner, { discussion: n })} />;
   }

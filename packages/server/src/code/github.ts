@@ -15,6 +15,8 @@ import type {
   PullDetail,
   PullRequestDetail,
   PullSummary,
+  WorkflowRun,
+  WorkflowRunDetail,
 } from '@otherbench/core/types/code.js';
 import { ExecutableNotFoundError, resolveExecutable } from '@otherbench/tools/mcp/spawn.js';
 import { redactUrls } from './git-parse.js';
@@ -388,6 +390,44 @@ export function githubService(run: Runner) {
         defaultBranch: r.defaultBranchRef?.name ?? null,
       };
     },
+
+    // --- Checks: GitHub Actions runs ----------------------------------------------------------------------------
+
+    /** The repo's newest workflow runs, for one branch or (with null) all of them. */
+    async runs(repo: string, branch: string | null): Promise<WorkflowRun[]> {
+      checkRepo(repo);
+      const args = ['run', 'list', '--repo', repo, '--limit', String(RUN_LIST_LIMIT), '--json', RUN_FIELDS];
+      if (branch !== null) {
+        checkBranchName(branch);
+        args.push('--branch', branch);
+      }
+      return parse<RawRun[]>(await gh(args)).map(workflowRun);
+    },
+
+    /** One run with its jobs. */
+    async run(repo: string, id: number): Promise<WorkflowRunDetail> {
+      checkRepo(repo);
+      checkNumber(id);
+      const r = parse<RawRun>(await gh(['run', 'view', String(id), '--repo', repo, '--json', `${RUN_FIELDS},jobs`]));
+      return {
+        ...workflowRun(r),
+        jobs: (r.jobs ?? []).map((j) => ({
+          name: j.name ?? '',
+          status: (j.status ?? '').toLowerCase(),
+          conclusion: (j.conclusion ?? '').toLowerCase(),
+          startedAt: j.startedAt ?? '',
+          completedAt: j.completedAt ?? '',
+          url: j.url ?? '',
+        })),
+      };
+    },
+
+    /** Runs it again: every job, or with `failedOnly` just the ones that failed. */
+    async runRerun(repo: string, id: number, failedOnly: boolean): Promise<void> {
+      checkRepo(repo);
+      checkNumber(id);
+      await gh(['run', 'rerun', String(id), '--repo', repo, ...(failedOnly ? ['--failed'] : [])]);
+    },
   };
 
   /** `gh api graphql` answers `{ data, errors }`; errors with no data is a failure with GitHub's own first message. */
@@ -396,6 +436,40 @@ export function githubService(run: Runner) {
     if (body.data === undefined || body.data === null) throw new GhError('gh-failed', body.errors?.[0]?.message ?? 'GitHub returned no data.');
     return body.data;
   }
+}
+
+const RUN_LIST_LIMIT = 30;
+const RUN_FIELDS = 'databaseId,displayTitle,workflowName,status,conclusion,headBranch,headSha,event,createdAt,updatedAt,url';
+
+interface RawRun {
+  databaseId: number;
+  displayTitle?: string;
+  workflowName?: string;
+  status?: string;
+  conclusion?: string | null;
+  headBranch?: string;
+  headSha?: string;
+  event?: string;
+  createdAt?: string;
+  updatedAt?: string;
+  url?: string;
+  jobs?: { name?: string; status?: string; conclusion?: string | null; startedAt?: string; completedAt?: string; url?: string }[];
+}
+
+function workflowRun(r: RawRun): WorkflowRun {
+  return {
+    id: r.databaseId,
+    title: r.displayTitle ?? '',
+    workflow: r.workflowName ?? '',
+    status: (r.status ?? '').toLowerCase(),
+    conclusion: (r.conclusion ?? '').toLowerCase(),
+    branch: r.headBranch ?? '',
+    sha: r.headSha ?? '',
+    event: r.event ?? '',
+    createdAt: r.createdAt ?? '',
+    updatedAt: r.updatedAt ?? '',
+    url: r.url ?? '',
+  };
 }
 
 const PR_FIELDS = 'number,title,state,isDraft,author,headRefName,baseRefName,createdAt,updatedAt,url,reviewDecision,statusCheckRollup,comments';

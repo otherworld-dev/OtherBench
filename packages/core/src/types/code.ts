@@ -207,3 +207,76 @@ export interface DiscussionDetail extends DiscussionSummary {
   body: string;
   commentList: { author: string; body: string; createdAt: string }[];
 }
+
+// --- The Git tab's later views: checks, branches, releases --------------------------------------------------------
+
+/** One GitHub Actions run. `status` and `conclusion` are GitHub's words, lower-cased (`completed` / `success`, ...). */
+export interface WorkflowRun {
+  id: number;
+  title: string;
+  workflow: string;
+  status: string;
+  /** '' while the run hasn't finished. */
+  conclusion: string;
+  branch: string;
+  sha: string;
+  event: string;
+  createdAt: string;
+  updatedAt: string;
+  url: string;
+}
+
+export interface WorkflowJob {
+  name: string;
+  status: string;
+  conclusion: string;
+  startedAt: string;
+  completedAt: string;
+  url: string;
+}
+
+export interface WorkflowRunDetail extends WorkflowRun {
+  jobs: WorkflowJob[];
+}
+
+/** One local branch, for the Git tab's Branches view. */
+export interface GitBranchInfo {
+  name: string;
+  current: boolean;
+  short: string;
+  subject: string;
+  /** Unix seconds of its last commit. */
+  at: number;
+  upstream: string | null;
+  /** Commits it has that the default branch lacks, and the other way; null with no default branch to compare with. */
+  ahead: number | null;
+  behind: number | null;
+  /** Everything on it is already in the default branch; null with no default branch. */
+  merged: boolean | null;
+}
+
+/** `GET /api/apps/:id/git/branch-list`. */
+export interface GitBranchList {
+  /** The branch the others are compared with, as a short name (`main`, `origin/main`); null when there is none. */
+  base: string | null;
+  branches: GitBranchInfo[];
+  /** More branches than were listed. */
+  truncated: boolean;
+}
+
+export interface ReleaseSummary {
+  tag: string;
+  name: string;
+  draft: boolean;
+  prerelease: boolean;
+  latest: boolean;
+  publishedAt: string;
+}
+
+export interface ReleaseDetail extends ReleaseSummary {
+  body: string;
+  url: string;
+  assets: { name: string; size: number; downloads: number; url: string }[];
+  /** Commits on this machine's HEAD since the release's tag; null when the folder isn't here or lacks the tag. */
+  commitsSince: number | null;
+}
