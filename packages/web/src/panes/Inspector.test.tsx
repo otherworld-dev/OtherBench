@@ -1257,6 +1257,14 @@ describe('Inspector My notes', () => {
     expect(notesHeader()).toHaveAttribute('aria-expanded', 'true');
   });
 
+  it("stays open while the note is deleted, so the box doesn't fold away mid-edit", () => {
+    useFeatures.setState({ chatNotes: true });
+    const { rerender } = render(<Inspector chat={makeChat({ notes: 'old' })} profile={makeProfile()} collapsed={false} onToggleCollapsed={() => {}} />);
+    expect(notesHeader()).toHaveAttribute('aria-expanded', 'true');
+    rerender(<Inspector chat={makeChat({ notes: null })} profile={makeProfile()} collapsed={false} onToggleCollapsed={() => {}} />);
+    expect(notesHeader()).toHaveAttribute('aria-expanded', 'true');
+  });
+
   it('says None and starts closed for a chat with no note', () => {
     useFeatures.setState({ chatNotes: true });
     render(<Inspector chat={makeChat()} profile={makeProfile()} collapsed={false} onToggleCollapsed={() => {}} />);

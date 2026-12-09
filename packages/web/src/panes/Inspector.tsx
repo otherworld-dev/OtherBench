@@ -1,4 +1,4 @@
-import { useMemo, type JSX } from 'react';
+import { useMemo, useState, type JSX } from 'react';
 import { latestTodos } from '@otherbench/core/domain/thread-tools.js';
 import type { Chat } from '@otherbench/core/ports/store.js';
 import type { Profile } from '@otherbench/core/types/config.js';
@@ -55,6 +55,19 @@ function ProgressSection({ chatId }: { chatId: string }): JSX.Element | null {
           </div>
         ))}
       </div>
+    </Section>
+  );
+}
+
+/**
+ * My notes (spec 2026-12-09-chat-notes-design). Keyed by chat id: whether it starts open is settled once per chat, so
+ * deleting the note to rewrite it doesn't fold the box away mid-edit, and a save goes to the chat it was typed in.
+ */
+function NotesSection({ chat }: { chat: Chat }): JSX.Element {
+  const [startsOpen] = useState(() => !!chat.notes);
+  return (
+    <Section title="My notes" defaultOpen={startsOpen}>
+      <InspectorNotes chat={chat} />
     </Section>
   );
 }
@@ -123,12 +136,8 @@ export function Inspector({ chat, profile, collapsed, onToggleCollapsed, disable
         {chat ? <InspectorProject chat={chat} /> : <EmptyState>No chat selected.</EmptyState>}
       </Section>
 
-      {/* The user's own note (spec 2026-12-09-chat-notes-design): in both modes, keyed so a save goes to the chat it was typed in. */}
-      {chat && chatNotes && (
-        <Section title="My notes" defaultOpen={!!chat.notes}>
-          <InspectorNotes key={chat.id} chat={chat} />
-        </Section>
-      )}
+      {/* The user's own note: in both modes. */}
+      {chat && chatNotes && <NotesSection key={chat.id} chat={chat} />}
 
       {chat && agenda && !codeMode && (
         <Section title="Agenda" collapsible={false}>

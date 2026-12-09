@@ -3,6 +3,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Chat } from '@otherbench/core/ports/store.js';
 import { InspectorNotes, NOTES_SAVE_DELAY_MS } from './InspectorNotes.js';
 import { ApiError, api } from '../state/api.js';
+import { useOtherBenchStore } from '../state/store.js';
+import { useToasts } from '../lib/toasts.js';
 
 vi.mock('../state/api.js', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../state/api.js')>();
@@ -46,7 +48,14 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   vi.useRealTimers();
+  useOtherBenchStore.setState({ chats: [] });
+  useToasts.setState({ toasts: [] });
 });
+
+/** The chat as the store has it, as a sync or another window would leave it. */
+function syncIn(chat: Chat): void {
+  useOtherBenchStore.setState({ chats: [chat] });
+}
 
 describe('InspectorNotes', () => {
   it('shows the stored note', () => {
@@ -116,5 +125,55 @@ describe('InspectorNotes', () => {
     await flush();
     expect(screen.getByRole('alert')).toHaveTextContent('Couldn\'t save the note: "notes" can be at most 10,000 characters.');
     expect(box()).toHaveValue('too long');
+  });
+
+  it('clears a note that arrived from elsewhere', async () => {
+    syncIn(makeChat());
+    const { rerender } = render(<InspectorNotes chat={makeChat()} />);
+    syncIn(makeChat('B'));
+    rerender(<InspectorNotes chat={makeChat('B')} />);
+    expect(box()).toHaveValue('B');
+    fireEvent.change(box(), { target: { value: '' } });
+    await act(async () => void (await vi.advanceTimersByTimeAsync(800)));
+    expect(mockedPatch).toHaveBeenCalledWith('chat-1', { notes: null });
+  });
+
+  it('saves what was typed on blur when a change from elsewhere came in after the last save', async () => {
+    syncIn(makeChat());
+    const { rerender } = render(<InspectorNotes chat={makeChat()} />);
+    fireEvent.focus(box());
+    fireEvent.change(box(), { target: { value: 'X' } });
+    await act(async () => void (await vi.advanceTimersByTimeAsync(800)));
+    expect(mockedPatch).toHaveBeenCalledWith('chat-1', { notes: 'X' });
+    syncIn(makeChat('B'));
+    rerender(<InspectorNotes chat={makeChat('B')} />);
+    expect(box()).toHaveValue('X');
+    fireEvent.blur(box());
+    expect(mockedPatch).toHaveBeenLastCalledWith('chat-1', { notes: 'X' });
+    expect(mockedPatch).toHaveBeenCalledTimes(2);
+  });
+
+  it("doesn't save on focus and blur alone", () => {
+    syncIn(makeChat('kept'));
+    render(<InspectorNotes chat={makeChat('kept')} />);
+    fireEvent.focus(box());
+    fireEvent.blur(box());
+    expect(mockedPatch).not.toHaveBeenCalled();
+  });
+
+  it('stops typing at 10,000 characters, the most the server takes', () => {
+    render(<InspectorNotes chat={makeChat()} />);
+    expect(box()).toHaveAttribute('maxlength', '10000');
+  });
+
+  it('says so in a toast when the save made on leaving the chat fails', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    mockedPatch.mockRejectedValue(new Error('offline'));
+    syncIn(makeChat());
+    const { unmount } = render(<InspectorNotes chat={makeChat()} />);
+    fireEvent.change(box(), { target: { value: 'unsaved' } });
+    unmount();
+    await flush();
+    expect(useToasts.getState().toasts).toEqual([expect.objectContaining({ tone: 'error', chatId: 'chat-1', text: "Couldn't save your note on A chat: offline" })]);
   });
 });
