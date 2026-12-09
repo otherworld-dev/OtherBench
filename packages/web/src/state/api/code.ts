@@ -196,6 +196,8 @@ export const appsApi = {
     /** `enabled` false for a repo with discussions turned off. */
     list: (id: string) => request<{ repo: string; enabled: boolean; discussions: DiscussionSummary[] }>(`/apps/${encodeURIComponent(id)}/discussions`),
     get: (id: string, n: number) => request<DiscussionDetail>(`/apps/${encodeURIComponent(id)}/discussions/${n}`),
+    /** Posts a reply (204); fetch the discussion again after. */
+    reply: (id: string, n: number, body: string) => post<void>(`/apps/${encodeURIComponent(id)}/discussions/${n}/reply`, { body }),
   },
   issues: {
     /** Opens an issue. (Git tab) */

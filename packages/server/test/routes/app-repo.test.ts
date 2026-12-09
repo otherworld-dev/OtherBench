@@ -113,7 +113,7 @@ describe('the peer listener', () => {
     for (const path of ['/apps/a1/runs', '/apps/a1/runs/1', '/apps/a1/git/branch-list', '/apps/a1/releases', '/apps/a1/repo', '/apps/a1/git/log', '/apps/a1/git/stats', '/apps/a1/git/remotes', '/apps/a1/prs', '/apps/a1/discussions', '/apps/a1/github-stats']) {
       expect((await api.request(path, {}, { peerNodeId: 'node-laptop' })).status, path).toBe(404);
     }
-    for (const path of ['/apps/a1/repo/clone-cancel', '/apps/a1/git/branch-delete', '/apps/a1/runs/1/rerun', '/apps/a1/repo/clone', '/apps/a1/repo/record', '/apps/a1/repo/apply', '/apps/a1/repo/init', '/apps/a1/git/fetch', '/apps/a1/prs', '/apps/a1/prs/1/merge', '/apps/a1/issues']) {
+    for (const path of ['/apps/a1/discussions/1/reply', '/apps/a1/repo/clone-cancel', '/apps/a1/git/branch-delete', '/apps/a1/runs/1/rerun', '/apps/a1/repo/clone', '/apps/a1/repo/record', '/apps/a1/repo/apply', '/apps/a1/repo/init', '/apps/a1/git/fetch', '/apps/a1/prs', '/apps/a1/prs/1/merge', '/apps/a1/issues']) {
       const res = await api.request(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' }, { peerNodeId: 'node-laptop' });
       expect(res.status, path).toBe(404);
     }
@@ -593,6 +593,15 @@ describe('GitHub through the app', () => {
     expect(bad.status).toBe(409);
     expect((await json(bad)).code).toBe('gh-failed');
     expect((await send('GET', '/api/apps/a2/releases')).status).toBe(409);
+  });
+
+  it('a discussion reply needs text and a discussion number', async () => {
+    expect((await send('POST', '/api/apps/a1/discussions/4/reply', { body: '  ' })).status).toBe(400);
+    expect((await send('POST', '/api/apps/a1/discussions/x/reply', { body: 'hi' })).status).toBe(400);
+    expect(ghCalls).toEqual([]);
+    ghAnswer = JSON.stringify({ data: { repository: { discussion: { id: 'D_1' } }, addDiscussionComment: { comment: { id: 'DC_1' } } } });
+    expect((await send('POST', '/api/apps/a1/discussions/4/reply', { body: 'hi there' })).status).toBe(204);
+    expect(JSON.parse(ghCalls.at(-1)!.input ?? '{}')).toMatchObject({ variables: { id: 'D_1', body: 'hi there' } });
   });
 
   it('github-stats works with no folder here, leaving the commits since the release unknown', async () => {

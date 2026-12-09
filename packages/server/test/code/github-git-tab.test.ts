@@ -157,6 +157,34 @@ describe('discussions', () => {
     expect(f.calls[0]!.args.slice(-2)).toEqual(['-F', 'number=7']);
   });
 
+  it('a reply looks the discussion up, then sends its text as the request body on stdin', async () => {
+    const calls: { args: string[]; input?: string }[] = [];
+    const answers = [JSON.stringify({ data: { repository: { discussion: { id: 'D_kwDOabc' } } } }), JSON.stringify({ data: { addDiscussionComment: { comment: { id: 'DC_1' } } } })];
+    const run: Runner = async (args, input) => {
+      calls.push({ args, ...(input !== undefined ? { input } : {}) });
+      return ok(answers[calls.length - 1] ?? '{}');
+    };
+    const text = 'Thanks, try "v2" & see --help\nsecond line';
+    await githubService(run).discussionReply('o/r', 7, text);
+    expect(calls).toHaveLength(2);
+    expect(calls[0]!.args.slice(-2)).toEqual(['-F', 'number=7']);
+    expect(calls[1]!.args).toEqual(['api', 'graphql', '--input', '-']);
+    const sent = JSON.parse(calls[1]!.input ?? '{}') as { query: string; variables: { id: string; body: string } };
+    expect(sent.variables).toEqual({ id: 'D_kwDOabc', body: text });
+    // The text is a variable's value, never part of the query or of argv.
+    expect(sent.query).not.toContain('Thanks');
+    expect(calls.flatMap((c) => c.args).join(' ')).not.toContain('Thanks');
+  });
+
+  it('a reply to a discussion that is not there, or an empty one, posts nothing', async () => {
+    const f = fake(ok(JSON.stringify({ data: { repository: { discussion: null } } })));
+    expect(await code(githubService(f.run).discussionReply('o/r', 3, 'hello'))).toBe('gh-failed');
+    expect(f.calls).toHaveLength(1);
+    const g = fake(ok('{}'));
+    expect(await code(githubService(g.run).discussionReply('o/r', 3, '   '))).toBe('gh-failed');
+    expect(g.calls).toEqual([]);
+  });
+
   it('a missing repo or discussion, or an errors-only answer, is a failure with a code', async () => {
     expect(await code(githubService(fake(ok(JSON.stringify({ data: { repository: null } }))).run).discussions('o/r'))).toBe('repo-not-found');
     expect(await code(githubService(fake(ok(JSON.stringify({ data: { repository: { discussion: null } } }))).run).discussion('o/r', 3))).toBe('gh-failed');

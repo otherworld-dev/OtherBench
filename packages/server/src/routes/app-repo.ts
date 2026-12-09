@@ -430,5 +430,13 @@ export function appRepoRoutes(container: Container): Hono {
     return c.json(await codeCall(() => githubOf(container).discussion(repo, n)));
   });
 
+  app.post('/:id/discussions/:n/reply', async (c) => {
+    const repo = githubRepoOrThrow(appOf(c.req.param('id')));
+    const n = numberOf(c.req.param('n'), 'a discussion');
+    const text = requireText(((await readJsonBody(c)) as { body?: unknown }).body, 'body', 60_000);
+    await codeCall(() => githubOf(container).discussionReply(repo, n, text));
+    return c.body(null, 204);
+  });
+
   return app;
 }

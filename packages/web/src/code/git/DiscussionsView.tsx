@@ -20,8 +20,9 @@ function when(iso: string): string {
 /**
  * The Git tab's Discussions view (spec 2026-12-08-git-tab-design): the repo's
  * newest discussions, read through `gh api graphql`, and one discussion with
- * its replies. Read-only here: replying is done on GitHub, or in a chat
- * started on it.
+ * its replies, where a reply can be written and posted, or a chat started on
+ * it. A reply is posted only by its button, and its text goes to GitHub as
+ * the body of the request, never on a command line.
  */
 export function DiscussionsView({ app, tick, selected, onSelect }: { app: App; tick: number; selected: number | null; onSelect: (n: number | null) => void }): JSX.Element {
   if (!app.githubRepo) return <p className="text-sm text-[var(--text-muted)]">{NO_GITHUB_REPO}</p>;
@@ -53,9 +54,30 @@ function DiscussionList({ app, tick, onOpen }: { app: App; tick: number; onOpen:
 }
 
 function DiscussionView({ app, number, tick, onBack }: { app: App; number: number; tick: number; onBack: () => void }): JSX.Element {
-  const loaded = useFetched(`discussion:${app.id}:${number}`, () => api.apps.discussions.get(app.id, number), tick);
+  const [reload, setReload] = useState(0);
+  const loaded = useFetched(`discussion:${app.id}:${number}`, () => api.apps.discussions.get(app.id, number), tick + reload);
   const [starting, setStarting] = useState(false);
   const [error, setError] = useState<unknown>(null);
+  const [reply, setReply] = useState('');
+  const [posting, setPosting] = useState(false);
+  const [replyError, setReplyError] = useState<unknown>(null);
+
+  async function postReply(): Promise<void> {
+    const text = reply.trim();
+    if (text === '' || posting) return;
+    setPosting(true);
+    setReplyError(null);
+    try {
+      await api.apps.discussions.reply(app.id, number, text);
+      setReply('');
+      setReload((n) => n + 1);
+    } catch (err) {
+      console.error(`[otherbench-web] replying to discussion #${number} failed:`, err);
+      setReplyError(err);
+    } finally {
+      setPosting(false);
+    }
+  }
   const back = (
     <button type="button" onClick={onBack} aria-label="Back to discussions" className="text-xs text-[var(--text-muted)] hover:text-[var(--text)]">
       <span aria-hidden="true">← Discussions</span>
@@ -134,6 +156,19 @@ function DiscussionView({ app, number, tick, onBack }: { app: App; number: numbe
             </li>
           ))}
         </ul>
+        <textarea
+          aria-label="Reply"
+          placeholder="Write a reply…"
+          value={reply}
+          readOnly={posting}
+          rows={3}
+          onChange={(e) => setReply(e.target.value)}
+          className="w-full resize-y rounded border border-[var(--border-strong)] bg-[var(--bg)] px-2 py-1.5 text-sm read-only:opacity-60 focus:border-[var(--accent)] focus:outline-none"
+        />
+        <button type="button" disabled={posting || reply.trim() === ''} onClick={() => void postReply()} className="btn px-2.5 py-1">
+          {posting ? 'Posting…' : 'Reply'}
+        </button>
+        {replyError !== null && <CodeErrorLine error={replyError} fallback="Couldn't post the reply." testId="discussion-reply-error" />}
       </section>
     </div>
   );

@@ -370,6 +370,23 @@ export function githubService(run: Runner) {
     },
 
     /**
+     * Replies to a discussion. Its node id is looked up first; the reply then goes to GitHub as the JSON body of the
+     * request, on stdin, so its text is never part of a command line or of the query.
+     */
+    async discussionReply(repo: string, n: number, body: string): Promise<void> {
+      checkRepo(repo);
+      checkNumber(n);
+      if (body.trim() === '') throw new GhError('gh-failed', 'A reply needs some text.');
+      const [owner, name] = repo.split('/') as [string, string];
+      const found = graphqlData<{ repository: { discussion?: { id?: string } | null } | null }>(
+        await gh(['api', 'graphql', '-f', `query=${DISCUSSION_ID_QUERY}`, '-f', `owner=${owner}`, '-f', `name=${name}`, '-F', `number=${n}`])
+      );
+      const id = found.repository?.discussion?.id;
+      if (!id) throw new GhError('gh-failed', `There is no discussion #${n} in ${repo}.`);
+      graphqlData<unknown>(await gh(['api', 'graphql', '--input', '-'], JSON.stringify({ query: DISCUSSION_REPLY_MUTATION, variables: { id, body } })));
+    },
+
+    /**
      * What only GitHub knows for the Git tab's stats, in one call: open issue and pull request counts, the latest
      * release, and the checks on `branch` (the folder's current branch; none when GitHub doesn't have it).
      */
@@ -647,5 +664,7 @@ function createdFrom(out: string, segment: 'issues' | 'pull'): { number: number;
 const DISCUSSION_FIELDS = 'number title url createdAt updatedAt isAnswered author { login } category { name isAnswerable } comments { totalCount }';
 const DISCUSSIONS_QUERY = `query($owner: String!, $name: String!) { repository(owner: $owner, name: $name) { hasDiscussionsEnabled discussions(first: 50, orderBy: { field: UPDATED_AT, direction: DESC }) { nodes { ${DISCUSSION_FIELDS} } } } }`;
 const DISCUSSION_QUERY = `query($owner: String!, $name: String!, $number: Int!) { repository(owner: $owner, name: $name) { discussion(number: $number) { ${DISCUSSION_FIELDS} body commentList: comments(first: 50) { nodes { body createdAt author { login } } } } } }`;
+const DISCUSSION_ID_QUERY = 'query($owner: String!, $name: String!, $number: Int!) { repository(owner: $owner, name: $name) { discussion(number: $number) { id } } }';
+const DISCUSSION_REPLY_MUTATION = 'mutation($id: ID!, $body: String!) { addDiscussionComment(input: { discussionId: $id, body: $body }) { comment { id } } }';
 const STATS_QUERY =
   'query($owner: String!, $name: String!, $ref: String!) { repository(owner: $owner, name: $name) { hasDiscussionsEnabled issues(states: OPEN) { totalCount } pullRequests(states: OPEN) { totalCount } latestRelease { tagName publishedAt } defaultBranchRef { name } ref(qualifiedName: $ref) { target { ... on Commit { statusCheckRollup { state } } } } } }';
