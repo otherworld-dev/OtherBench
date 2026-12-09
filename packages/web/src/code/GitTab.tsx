@@ -7,6 +7,7 @@ import { useOtherBenchStore } from '../state/store.js';
 import { CodeErrorLine } from './CodeError.js';
 import { GitPanel } from './GitPanel.js';
 import { IssuesTab } from './IssuesTab.js';
+import { BranchesView } from './git/BranchesView.js';
 import { ChecksView } from './git/ChecksView.js';
 import { CommitsView } from './git/CommitsView.js';
 import { DiscussionsView } from './git/DiscussionsView.js';
@@ -100,6 +101,7 @@ export function GitTab({ app, owner, chat, showIssues = false, onShownIssues }: 
   const views: { id: GitView; label: string; count: number | null }[] = [
     { id: 'changes', label: 'Changes', count: status.data ? status.data.files.length : null },
     { id: 'commits', label: 'Commits', count: null },
+    { id: 'branches', label: 'Branches', count: stats.data ? stats.data.branches : null },
   ];
   if (githubOn) {
     views.push({ id: 'issues', label: 'Issues', count: gh.data ? gh.data.openIssues : null });
@@ -132,6 +134,8 @@ export function GitTab({ app, owner, chat, showIssues = false, onShownIssues }: 
     );
   } else if (view === 'commits') {
     body = !repoHere ? noRepo() : <CommitsView app={app} tick={tick} selected={where.commit} onSelect={(sha) => setWhere(owner, { commit: sha })} />;
+  } else if (view === 'branches') {
+    body = !repoHere ? noRepo() : <BranchesView app={app} tick={tick} readOnly={readOnly} onChanged={refresh} />;
   } else if (view === 'issues') {
     body = <IssuesTab key={owner} app={app} owner={owner} />;
   } else if (view === 'pulls') {

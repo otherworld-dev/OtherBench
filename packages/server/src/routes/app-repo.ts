@@ -274,6 +274,20 @@ export function appRepoRoutes(container: Container): Hono {
     return c.json(await codeCall(() => git.remotesView(root)));
   });
 
+  // Branches: every local branch against the default one, and deleting one the safe way.
+  app.get('/:id/git/branch-list', async (c) => {
+    const root = rootOf(c.req.param('id'));
+    return c.json(await codeCall(() => git.branchList(root)));
+  });
+
+  app.post('/:id/git/branch-delete', async (c) => {
+    const root = rootOf(c.req.param('id'));
+    const branch = ((await readJsonBody(c)) as { branch?: unknown }).branch;
+    if (typeof branch !== 'string' || branch.includes('\0')) throw new CodeRouteError(400, 'bad-branch', '"branch" is required and must be a string.');
+    await codeCall(() => git.deleteBranch(root, branch));
+    return c.body(null, 204);
+  });
+
   app.post('/:id/git/fetch', async (c) => {
     const root = rootOf(c.req.param('id'));
     return c.json(await codeCall(() => git.fetch(root)));

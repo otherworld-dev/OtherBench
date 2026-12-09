@@ -451,6 +451,25 @@ describe.skipIf(!hasGit)('the Git tab’s reads', () => {
     expect(await json<GitRemotesView>(await send('GET', '/api/apps/a1/git/remotes'))).toMatchObject({ branch: 'main', remotes: [] });
   });
 
+  it('lists branches and deletes one the safe way', async () => {
+    const dir = repo();
+    g(dir, 'branch', 'old');
+    newApp('a1', dir);
+    const list = await json<{ base: string | null; branches: { name: string; merged: boolean | null }[] }>(await send('GET', '/api/apps/a1/git/branch-list'));
+    expect(list.base).toBe('main');
+    expect(list.branches.map((b) => b.name).sort()).toEqual(['main', 'old']);
+    expect((await send('POST', '/api/apps/a1/git/branch-delete', { branch: 'old' })).status).toBe(204);
+    const gone = await json<{ branches: { name: string }[] }>(await send('GET', '/api/apps/a1/git/branch-list'));
+    expect(gone.branches.map((b) => b.name)).toEqual(['main']);
+    const current = await send('POST', '/api/apps/a1/git/branch-delete', { branch: 'main' });
+    expect(current.status).toBe(409);
+    expect((await json(current)).error).toMatch(/the branch you are on/);
+    const bad = await send('POST', '/api/apps/a1/git/branch-delete', { branch: '-D' });
+    expect(bad.status).toBe(400);
+    expect((await json(bad)).code).toBe('bad-branch');
+    expect((await send('POST', '/api/apps/a1/git/branch-delete', {})).status).toBe(400);
+  });
+
   it('answers not-on-this-machine for an app whose folder is elsewhere', async () => {
     store.apps.create({ id: 'a1', name: 'x', workspace: { kind: 'machine', nodeId: 'node-laptop', root: 'D:\\x' } });
     for (const path of ['/git/log', '/git/stats', '/git/remotes']) {

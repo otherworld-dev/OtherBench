@@ -5,7 +5,7 @@ import { dirname, join, relative, resolve, sep } from 'node:path';
 import { withoutServerSecrets } from '@otherbench/core/domain/child-env.js';
 import { containPath } from '@otherbench/core/domain/paths.js';
 import { isRemoteName, isRemoteUrl, sameRemoteUrl, sanitizeRemoteUrl } from '@otherbench/core/domain/app-remotes.js';
-import type { AppRemote, GitCommit, GitErrorCode, GitLocalStats, GitRemotesView, GitRemoteState, GitStatus } from '@otherbench/core/types/code.js';
+import type { AppRemote, GitBranchInfo, GitBranchList, GitCommit, GitErrorCode, GitLocalStats, GitRemotesView, GitRemoteState, GitStatus } from '@otherbench/core/types/code.js';
 import { ExecutableNotFoundError, resolveExecutable } from '@otherbench/tools/mcp/spawn.js';
 import { LOG_FORMAT, parseBranches, parseLog, parseRemotes, parseRemotesRaw, parseStatusV2, redactUrls, sumNumstat, weeklyCounts } from './git-parse.js';
 import { ExecutableMissingError, runProcess, STDOUT_CAP_BYTES, type RunResult } from './process.js';
@@ -580,11 +580,7 @@ export const git = {
     const last = Number((await lines(['log', '-1', '--format=%ct', 'HEAD']))[0]);
     const heads = await lines(['for-each-ref', '--format=%(refname:short)', 'refs/heads']);
 
-    // The default branch: what a remote's HEAD points at (origin's first, else any remote's, which a clone under
-    // another name sets), else a local main or master.
-    const remoteHeads = await lines(['for-each-ref', '--format=%(symref)', 'refs/remotes']);
-    const remoteHead = remoteHeads.find((r) => r.startsWith('refs/remotes/origin/')) ?? remoteHeads[0] ?? null;
-    const defaultRef = remoteHead ?? (heads.includes('main') ? 'refs/heads/main' : heads.includes('master') ? 'refs/heads/master' : null);
+    const defaultRef = await defaultBranchRef(root, heads);
     const unmerged = defaultRef === null ? null : (await lines(['for-each-ref', `--no-merged=${defaultRef}`, '--format=%(refname:short)', 'refs/heads'])).length;
 
     const tag = (await lines(['describe', '--tags', '--abbrev=0', 'HEAD'], [128]))[0] ?? null;
@@ -597,10 +593,67 @@ export const git = {
       lastCommitAt: Number.isFinite(last) ? last : null,
       branches: heads.length,
       unmerged,
-      defaultBranch: defaultRef === null ? null : defaultRef.replace(/^refs\/heads\//, '').replace(/^refs\/remotes\/[^/]+\//, ''),
+      defaultBranch: defaultRef === null ? null : shortDefault(defaultRef),
       latestTag,
       lines30d: numstat.truncated ? null : sumNumstat(numstat.stdout),
     };
+  },
+
+  /**
+   * Every local branch, newest commit first, with how it stands against the default branch: commits ahead and
+   * behind, and whether everything on it is already merged there. With no default branch the comparison is left
+   * out (null), never guessed.
+   */
+  async branchList(root: string): Promise<GitBranchList> {
+    await requireTopLevel(root);
+    const format = '%(HEAD)%00%(refname:short)%00%(objectname:short)%00%(committerdate:unix)%00%(upstream:short)%00%(contents:subject)%1e';
+    const out = (await run(root, ['for-each-ref', '--sort=-committerdate', `--format=${format}`, 'refs/heads'])).stdout;
+    const rows = out
+      .split('\x1e')
+      .map((rec) => rec.replace(/^\n+/, '').split('\0'))
+      .filter((f) => f.length >= 6 && f[1]);
+    const names = rows.map((f) => f[1]!);
+    const baseRef = await defaultBranchRef(root, names);
+    const merged = new Set(
+      baseRef === null ? [] : (await run(root, ['for-each-ref', `--merged=${baseRef}`, '--format=%(refname:short)', 'refs/heads'])).stdout.split('\n').filter((l) => l !== '')
+    );
+    const branches: GitBranchInfo[] = [];
+    for (const f of rows.slice(0, BRANCH_LIST_MAX)) {
+      const name = f[1]!;
+      let ahead: number | null = null;
+      let behind: number | null = null;
+      if (baseRef !== null) {
+        // A name git itself listed, and only ever inside `refs/heads/...`, so it can't be read as an option.
+        const m = /^(\d+)\s+(\d+)/.exec((await run(root, ['rev-list', '--left-right', '--count', `refs/heads/${name}...${baseRef}`])).stdout);
+        ahead = m ? Number(m[1]) : 0;
+        behind = m ? Number(m[2]) : 0;
+      }
+      const at = Number(f[3]);
+      branches.push({
+        name,
+        current: f[0] === '*',
+        short: f[2] ?? '',
+        at: Number.isFinite(at) ? at : 0,
+        upstream: f[4] ? f[4] : null,
+        subject: f[5] ?? '',
+        ahead,
+        behind,
+        merged: baseRef === null ? null : merged.has(name),
+      });
+    }
+    return { base: baseRef === null ? null : shortDefault(baseRef), branches, truncated: rows.length > BRANCH_LIST_MAX };
+  },
+
+  /**
+   * Deletes a local branch the safe way (`git branch -d`): git refuses one whose commits aren't merged, and its
+   * refusal is shown as it is. Never the branch that is checked out, and never anything on a remote.
+   */
+  async deleteBranch(root: string, branch: string): Promise<void> {
+    await requireTopLevel(root);
+    await checkBranch(root, branch);
+    const status = parseStatusV2((await run(root, ['status', '--porcelain=v2', '--branch', '--untracked-files=no', '-z'])).stdout);
+    if (status.branch === branch) throw new GitError('git-failed', `"${branch}" is the branch you are on. Switch to another one first.`);
+    await run(root, ['branch', '-d', '--', branch]);
   },
 
   /** Commits on HEAD since the tag `tag` (a release's, from GitHub); null when this folder doesn't have that tag. */
@@ -615,6 +668,24 @@ export const git = {
 };
 
 export type FolderKind = 'missing' | 'empty' | 'repo' | 'not-repo';
+
+/**
+ * The default branch as a full ref: what a remote's HEAD points at (origin's first, else any remote's, which a clone
+ * under another name sets), else a local main or master; null when there is none. `heads` is the local branch names.
+ */
+async function defaultBranchRef(root: string, heads: readonly string[]): Promise<string | null> {
+  const remoteHeads = (await run(root, ['for-each-ref', '--format=%(symref)', 'refs/remotes'])).stdout.split('\n').filter((l) => l !== '');
+  const remoteHead = remoteHeads.find((r) => r.startsWith('refs/remotes/origin/')) ?? remoteHeads[0] ?? null;
+  return remoteHead ?? (heads.includes('main') ? 'refs/heads/main' : heads.includes('master') ? 'refs/heads/master' : null);
+}
+
+/** A default branch ref as its plain name: `main` for `refs/heads/main` and for `refs/remotes/origin/main`. */
+function shortDefault(ref: string): string {
+  return ref.replace(/^refs\/heads\//, '').replace(/^refs\/remotes\/[^/]+\//, '');
+}
+
+/** Most branches the Branches view lists, newest first. */
+const BRANCH_LIST_MAX = 60;
 
 /** A clone talks to a network and brings a whole history. */
 const CLONE_TIMEOUT_MS = 600_000;

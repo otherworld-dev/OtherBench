@@ -7,6 +7,7 @@ import type {
   DiscussionSummary,
   FeatureOffCode,
   GhErrorCode,
+  GitBranchList,
   GitCommit,
   GitErrorCode,
   GitLocalStats,
@@ -133,6 +134,10 @@ export const appsApi = {
       request<{ commits: GitCommit[]; more: boolean }>(`/apps/${encodeURIComponent(id)}/git/log?skip=${opts.skip ?? 0}&limit=${opts.limit ?? 50}`),
     /** One commit with its diff. (Git tab) */
     show: (id: string, sha: string) => request<{ commit: GitCommit; diff: string }>(`/apps/${encodeURIComponent(id)}/git/commits/${encodeURIComponent(sha)}`),
+    /** Every local branch against the default one. (Git tab) */
+    branchList: (id: string) => request<GitBranchList>(`/apps/${encodeURIComponent(id)}/git/branch-list`),
+    /** Deletes a local branch the safe way: git refuses one that isn't merged (204 otherwise). */
+    branchDelete: (id: string, branch: string) => post<void>(`/apps/${encodeURIComponent(id)}/git/branch-delete`, { branch }),
     stats: (id: string) => request<GitLocalStats>(`/apps/${encodeURIComponent(id)}/git/stats`),
     /** Where the current branch stands against each remote, as of the last fetch. (Git tab) */
     remotes: (id: string) => request<GitRemotesView>(`/apps/${encodeURIComponent(id)}/git/remotes`),
