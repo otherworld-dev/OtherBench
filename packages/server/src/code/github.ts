@@ -15,6 +15,8 @@ import type {
   PullDetail,
   PullRequestDetail,
   PullSummary,
+  ReleaseDetail,
+  ReleaseSummary,
   WorkflowRun,
   WorkflowRunDetail,
 } from '@otherbench/core/types/code.js';
@@ -428,6 +430,28 @@ export function githubService(run: Runner) {
       checkNumber(id);
       await gh(['run', 'rerun', String(id), '--repo', repo, ...(failedOnly ? ['--failed'] : [])]);
     },
+
+    // --- Releases (read-only) -----------------------------------------------------------------------------------
+
+    async releases(repo: string): Promise<ReleaseSummary[]> {
+      checkRepo(repo);
+      const out = await gh(['release', 'list', '--repo', repo, '--limit', String(RELEASE_LIST_LIMIT), '--json', RELEASE_FIELDS]);
+      return parse<RawRelease[]>(out).map(releaseSummary);
+    },
+
+    /** One release with its notes and files. `commitsSince` is the caller's to fill in from the folder. */
+    async release(repo: string, tag: string): Promise<ReleaseDetail> {
+      checkRepo(repo);
+      checkTag(tag);
+      const r = parse<RawRelease>(await gh(['release', 'view', tag, '--repo', repo, '--json', `${RELEASE_VIEW_FIELDS},body,url,assets`]));
+      return {
+        ...releaseSummary(r),
+        body: r.body ?? '',
+        url: r.url ?? '',
+        assets: (r.assets ?? []).map((a) => ({ name: a.name ?? '', size: a.size ?? 0, downloads: a.downloadCount ?? 0, url: a.url ?? '' })),
+        commitsSince: null,
+      };
+    },
   };
 
   /** `gh api graphql` answers `{ data, errors }`; errors with no data is a failure with GitHub's own first message. */
@@ -436,6 +460,32 @@ export function githubService(run: Runner) {
     if (body.data === undefined || body.data === null) throw new GhError('gh-failed', body.errors?.[0]?.message ?? 'GitHub returned no data.');
     return body.data;
   }
+}
+
+const RELEASE_LIST_LIMIT = 30;
+const RELEASE_FIELDS = 'tagName,name,isDraft,isPrerelease,isLatest,publishedAt';
+/** `gh release view` has no `isLatest`; the list says which one is. */
+const RELEASE_VIEW_FIELDS = 'tagName,name,isDraft,isPrerelease,publishedAt';
+
+interface RawRelease {
+  tagName?: string;
+  name?: string;
+  isDraft?: boolean;
+  isPrerelease?: boolean;
+  isLatest?: boolean;
+  publishedAt?: string | null;
+  body?: string;
+  url?: string;
+  assets?: { name?: string; size?: number; downloadCount?: number; url?: string }[];
+}
+
+function releaseSummary(r: RawRelease): ReleaseSummary {
+  return { tag: r.tagName ?? '', name: r.name ?? '', draft: r.isDraft === true, prerelease: r.isPrerelease === true, latest: r.isLatest === true, publishedAt: r.publishedAt ?? '' };
+}
+
+/** A tag as the one argument after `gh release view`: never a leading `-`, no spaces or control characters. */
+function checkTag(tag: string): void {
+  if (tag === '' || tag.startsWith('-') || tag.length > 255 || /[\0-\x20\x7f]/.test(tag)) throw new GhError('gh-failed', `"${tag}" is not a release tag.`);
 }
 
 const RUN_LIST_LIMIT = 30;

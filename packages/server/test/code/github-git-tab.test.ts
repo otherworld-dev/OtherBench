@@ -255,3 +255,30 @@ describe('workflow runs', () => {
     expect(f.calls).toEqual([]);
   });
 });
+
+describe('releases', () => {
+  it('lists releases with what kind each is', async () => {
+    const f = fake(ok(JSON.stringify([{ tagName: 'v1.0.0', name: 'One', isDraft: false, isPrerelease: false, isLatest: true, publishedAt: '2026-11-01T00:00:00Z' }, { tagName: 'v1.1.0-beta.1', isPrerelease: true }])));
+    const out = await githubService(f.run).releases('o/r');
+    expect(out).toEqual([
+      { tag: 'v1.0.0', name: 'One', draft: false, prerelease: false, latest: true, publishedAt: '2026-11-01T00:00:00Z' },
+      { tag: 'v1.1.0-beta.1', name: '', draft: false, prerelease: true, latest: false, publishedAt: '' },
+    ]);
+    expect(f.calls[0]!.args.slice(0, 4)).toEqual(['release', 'list', '--repo', 'o/r']);
+  });
+
+  it('one release carries its notes and files', async () => {
+    const f = fake(ok(JSON.stringify({ tagName: 'v1.0.0', name: 'One', body: 'Notes', url: 'https://github.com/o/r/releases/tag/v1.0.0', assets: [{ name: 'setup.exe', size: 10, downloadCount: 3, url: 'https://x/setup.exe' }] })));
+    const d = await githubService(f.run).release('o/r', 'v1.0.0');
+    expect(d).toMatchObject({ tag: 'v1.0.0', body: 'Notes', commitsSince: null, assets: [{ name: 'setup.exe', size: 10, downloads: 3, url: 'https://x/setup.exe' }] });
+    expect(f.calls[0]!.args.slice(0, 5)).toEqual(['release', 'view', 'v1.0.0', '--repo', 'o/r']);
+  });
+
+  it('refuses a tag that could be read as an option, without running gh', async () => {
+    const f = fake(ok('{}'));
+    const gh = githubService(f.run);
+    for (const tag of ['--web', '-R', '', 'has space', 'tab\there']) expect(await code(gh.release('o/r', tag)), tag).toBe('gh-failed');
+    expect(f.calls).toEqual([]);
+  });
+});
+

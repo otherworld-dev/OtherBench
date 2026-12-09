@@ -122,7 +122,7 @@ describe('GitTab', () => {
     await waitFor(() => expect(screen.getByTestId('git-view-changes')).toHaveTextContent('Changes1'));
     await waitFor(() => expect(screen.getByTestId('git-view-issues')).toHaveTextContent('Issues12'));
     expect(screen.getByTestId('git-view-pulls')).toHaveTextContent('PRs3');
-    expect(screen.getAllByRole('tab').map((t) => t.textContent?.replace(/\d+$/, ''))).toEqual(['Changes', 'Commits', 'Branches', 'Issues', 'PRs', 'Checks', 'Discussions']);
+    expect(screen.getAllByRole('tab').map((t) => t.textContent?.replace(/\d+$/, ''))).toEqual(['Changes', 'Commits', 'Branches', 'Issues', 'PRs', 'Checks', 'Releases', 'Discussions']);
     expect(await screen.findByTestId('git-panel')).toBeInTheDocument();
 
     await user.click(screen.getByTestId('git-view-commits'));

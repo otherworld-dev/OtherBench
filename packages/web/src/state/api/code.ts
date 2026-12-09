@@ -20,6 +20,8 @@ import type {
   PullDetail,
   PullRequestDetail,
   PullSummary,
+  ReleaseDetail,
+  ReleaseSummary,
   WorkflowRun,
   WorkflowRunDetail,
 } from '@otherbench/core/types/code.js';
@@ -184,6 +186,11 @@ export const appsApi = {
     get: (id: string, run: number) => request<WorkflowRunDetail>(`/apps/${encodeURIComponent(id)}/runs/${run}`),
     /** Every job again, or with `failed` only the ones that failed. */
     rerun: (id: string, run: number, failed = false) => post<void>(`/apps/${encodeURIComponent(id)}/runs/${run}/rerun`, { failed }),
+  },
+  /** The repo's releases, read-only. */
+  releases: {
+    list: (id: string) => request<{ repo: string; releases: ReleaseSummary[] }>(`/apps/${encodeURIComponent(id)}/releases`),
+    get: (id: string, tag: string) => request<ReleaseDetail>(`/apps/${encodeURIComponent(id)}/release?tag=${encodeURIComponent(tag)}`),
   },
   discussions: {
     /** `enabled` false for a repo with discussions turned off. */

@@ -581,6 +581,20 @@ describe('GitHub through the app', () => {
     expect((await send('GET', '/api/apps/a2/runs')).status).toBe(409);
   });
 
+  it('lists releases and opens one by its tag, which may hold a slash', async () => {
+    expect(await json(await send('GET', '/api/apps/a1/releases'))).toEqual({ repo: 'o/r', releases: [] });
+    ghAnswer = JSON.stringify({ tagName: 'release/v1', name: 'One', body: 'Notes', url: 'https://github.com/o/r/releases/tag/release/v1', assets: [] });
+    const one = await json(await send('GET', `/api/apps/a1/release?tag=${encodeURIComponent('release/v1')}`));
+    // No folder on this machine, so the commits since it can't be counted.
+    expect(one).toMatchObject({ tag: 'release/v1', body: 'Notes', commitsSince: null });
+    expect(ghCalls.at(-1)!.args.slice(0, 3)).toEqual(['release', 'view', 'release/v1']);
+    expect((await send('GET', '/api/apps/a1/release')).status).toBe(400);
+    const bad = await send('GET', `/api/apps/a1/release?tag=${encodeURIComponent('--web')}`);
+    expect(bad.status).toBe(409);
+    expect((await json(bad)).code).toBe('gh-failed');
+    expect((await send('GET', '/api/apps/a2/releases')).status).toBe(409);
+  });
+
   it('github-stats works with no folder here, leaving the commits since the release unknown', async () => {
     ghAnswer = JSON.stringify({ data: { repository: { issues: { totalCount: 2 }, pullRequests: { totalCount: 1 }, latestRelease: { tagName: 'v1', publishedAt: '2026-01-01T00:00:00Z' }, ref: null } } });
     expect(await json(await send('GET', '/api/apps/a1/github-stats'))).toMatchObject({ openIssues: 2, openPulls: 1, checks: 'none', latestRelease: { tag: 'v1' }, commitsSinceRelease: null });

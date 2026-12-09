@@ -401,6 +401,24 @@ export function appRepoRoutes(container: Container): Hono {
     return c.body(null, 204);
   });
 
+  // Releases: read-only here. Publishing one is never done from this tab.
+  app.get('/:id/releases', async (c) => {
+    const repo = githubRepoOrThrow(appOf(c.req.param('id')));
+    return c.json({ repo, releases: await codeCall(() => githubOf(container).releases(repo)) });
+  });
+
+  /** One release by `?tag=` (a tag can hold a `/`, so it isn't a path segment), with the commits since it where the folder is here and has the tag. */
+  app.get('/:id/release', async (c) => {
+    const current = appOf(c.req.param('id'));
+    const repo = githubRepoOrThrow(current);
+    const tag = c.req.query('tag');
+    if (tag === undefined || tag === '') throw new HTTPException(400, { message: '"tag" is required.' });
+    const release = await codeCall(() => githubOf(container).release(repo, tag));
+    const status = workspaceResolver(container)(current.workspace);
+    const commitsSince = status.status === 'ok' ? await git.commitsSinceTag(status.root, release.tag).catch(() => null) : null;
+    return c.json({ ...release, commitsSince });
+  });
+
   app.get('/:id/discussions', async (c) => {
     const repo = githubRepoOrThrow(appOf(c.req.param('id')));
     return c.json({ repo, ...(await codeCall(() => githubOf(container).discussions(repo))) });
