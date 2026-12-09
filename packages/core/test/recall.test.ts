@@ -136,6 +136,17 @@ describe('recall: search', () => {
   });
 });
 
+describe('recall: chat notes', () => {
+  it("never searches or shows a chat's notes", () => {
+    store.chats.update('other', { notes: 'zebracorn' });
+    const found = runRecallCommand(store, { chatId: 'asking' }, { command: 'search', query: 'zebracorn' });
+    expect(JSON.stringify(found)).not.toContain('zebracorn');
+    expect((found as { chats: unknown[] }).chats).toEqual([]);
+    const read = runRecallCommand(store, { chatId: 'asking' }, { command: 'read', chatId: 'other' });
+    expect(JSON.stringify(read)).not.toContain('zebracorn');
+  });
+});
+
 describe('recall: read', () => {
   it("reads a chat's conversation as text, the most recent part when no message is given", () => {
     const outcome = runRecallCommand(store, { chatId: 'asking' }, { command: 'read', chatId: 'other' });

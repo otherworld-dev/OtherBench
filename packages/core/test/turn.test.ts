@@ -3266,6 +3266,25 @@ describe('TurnRunner: a long attached text file becomes an artifact', () => {
   });
 });
 
+describe('TurnRunner and chat notes', () => {
+  const finish: EngineEvent = { type: 'finish', usage: { tokensIn: 1, tokensOut: 1, tokensCached: 0, tokensReasoning: 0 }, finishReason: 'stop' };
+
+  it("never sends the chat's notes to the model", async () => {
+    const store = new InMemoryStore();
+    store.settings.update({ chatAgenda: true });
+    store.chats.create({ id: 'chat-1', title: 'T', profileId: 'profile-1', headMessageId: null, workspaceRoot: null, pinned: false, archivedAt: null, notes: 'NOTE-SENTINEL-7f3' });
+    const engine = new FakeChatEngine([finish]);
+    const result = await new TurnRunner(store, engine, { toolProvider: new FakeToolProvider({ tools: [] }) }).run({
+      chatId: 'chat-1', parentId: null, userParts: [{ type: 'text', text: 'go' }], profiles: [makeResolvedProfile()],
+    });
+    await vi.waitFor(() => expect(store.messages.get(result.assistantMessageIds[0]!)!.status).toBe('complete'));
+    expect(store.chats.get('chat-1')!.notes).toBe('NOTE-SENTINEL-7f3');
+    // The request does carry the chat's content (the message typed), so a note spread into it would show here.
+    expect(JSON.stringify(engine.requests[0])).toContain('"text":"go"');
+    expect(JSON.stringify(engine.requests[0])).not.toContain('NOTE-SENTINEL-7f3');
+  });
+});
+
 describe('TurnRunner and the chat agenda', () => {
   const agendaSpec = { name: 'set_chat_agenda', description: '', parameters: { type: 'object', properties: {} }, risk: 'read' as const, source: 'thread' as const, execute: async () => null };
   const finish: EngineEvent = { type: 'finish', usage: { tokensIn: 1, tokensOut: 1, tokensCached: 0, tokensReasoning: 0 }, finishReason: 'stop' };
