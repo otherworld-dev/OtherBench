@@ -243,6 +243,38 @@ describe('publishing a job branch', () => {
       expect(await jg.publish(ask({ headCommit: tip }))).toMatchObject({ ok: false, note: expect.stringMatching(/never overwrites/) });
       expect(remoteRef(`refs/heads/${BRANCH}`)).toBe(head);
     });
+
+    it('moves the branch on as a fast-forward from the commit an earlier job published, and only from that', async () => {
+      expect(await jg.publish({ appRepo: app, folder, jobId: JOB, branch: BRANCH, headCommit: head, remote: 'origin' })).toEqual({ ok: true, already: false });
+      const tip = more();
+      const before = appState();
+      // A commit the earlier jobs weren't published at doesn't count, even listed.
+      expect(await jg.publish(ask({ headCommit: tip, earlier: ['f'.repeat(40)] }))).toMatchObject({ ok: false, note: expect.stringMatching(/never overwrites/) });
+      expect(await jg.publish(ask({ headCommit: tip, earlier: [head] }))).toEqual({ ok: true, already: false });
+      expect(remoteRef(`refs/heads/${BRANCH}`)).toBe(tip);
+      expect(appState()).toEqual(before);
+      expect(readdirSync(markers)).toEqual([]);
+      expect(await jg.publish(ask({ headCommit: tip, earlier: [head] }))).toEqual({ ok: true, already: true });
+    });
+
+    it('never moves on a branch the continued job does not build on (a rewritten history)', async () => {
+      expect(await jg.publish({ appRepo: app, folder, jobId: JOB, branch: BRANCH, headCommit: head, remote: 'origin' })).toEqual({ ok: true, already: false });
+      // The job rewrote its branch: a new commit in place of the published one.
+      writeFileSync(join(folder, 'a.txt'), 'rewritten\n');
+      git(folder, '-c', 'core.hooksPath=/nonexistent', 'commit', '-q', '--amend', '-am', 'rewritten');
+      const tip = git(folder, 'rev-parse', 'HEAD');
+      expect(await jg.publish(ask({ headCommit: tip, earlier: [head] }))).toMatchObject({ ok: false, note: expect.stringMatching(/doesn't build on/) });
+      expect(remoteRef(`refs/heads/${BRANCH}`)).toBe(head);
+    });
+
+    it('refuses earlier commits for a job that continues nothing, or that are not full ids, before any git runs', async () => {
+      const run = vi.fn();
+      const guarded = new JobGit({ root: join(tmp, 'ob'), branchPrefix: 'test', run });
+      expect(await guarded.publish({ appRepo: app, folder, jobId: JOB, branch: BRANCH, headCommit: head, remote: 'origin', earlier: [head] })).toMatchObject({ ok: false });
+      expect(await guarded.publish(ask({ earlier: [head.slice(0, 7)] }))).toMatchObject({ ok: false });
+      expect(await guarded.publish(ask({ earlier: ['--force'] }))).toMatchObject({ ok: false });
+      expect(run).not.toHaveBeenCalled();
+    });
   });
 
   it('refuses a job folder whose .git sends git elsewhere', async () => {
