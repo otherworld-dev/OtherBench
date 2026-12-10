@@ -38,9 +38,14 @@ function ago(at: number, now: number): string {
   return hours < 24 ? `${hours} h ago` : `${Math.floor(hours / 24)} d ago`;
 }
 
-function ChatLink({ chatId, title }: { chatId: string; title: string }): JSX.Element {
+function ChatLink({ chatId, title, truncate = false }: { chatId: string; title: string; truncate?: boolean }): JSX.Element {
   return (
-    <button type="button" onClick={(e) => openChatFromClick(chatId, e)} className="text-[var(--accent)] underline-offset-2 hover:underline">
+    <button
+      type="button"
+      onClick={(e) => openChatFromClick(chatId, e)}
+      title={truncate ? title : undefined}
+      className={`text-[var(--accent)] underline-offset-2 hover:underline ${truncate ? 'block max-w-full truncate text-left' : ''}`}
+    >
       {title}
     </button>
   );
@@ -62,12 +67,16 @@ function Item({ item }: { item: AgendaItem }): JSX.Element {
         {MARK[item.state]}
       </span>
       <span className="sr-only">{WORD[item.state]}: </span>
-      <span className="min-w-0 flex-1">{item.text}</span>
-      {item.state === 'away' && item.chatId && (
-        <span className="shrink-0 text-xs no-underline">
-          <ChatLink chatId={item.chatId} title={title ?? 'open chat'} />
-        </span>
-      )}
+      {/* The link to the chat that took the item sits on its own line under the text, cut short: a chat title can be
+          long, and beside the text it took the whole row and left the text squeezed to nothing underneath it. */}
+      <span className="min-w-0 flex-1 break-words">
+        {item.text}
+        {item.state === 'away' && item.chatId && (
+          <span data-testid="chat-agenda-away-link" className="mt-0.5 block text-xs">
+            <ChatLink chatId={item.chatId} title={title ?? 'open chat'} truncate />
+          </span>
+        )}
+      </span>
     </li>
   );
 }
