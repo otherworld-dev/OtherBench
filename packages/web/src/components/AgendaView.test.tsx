@@ -72,6 +72,21 @@ describe('AgendaView', () => {
     expect(screen.getByText(/Updated by the agent just now/)).toBeInTheDocument();
   });
 
+  it("puts a handed-off item's chat link on its own cut-short line under the text, so a long title can't squeeze the text", () => {
+    const long = 'Heads-up from the Otherworld-Services chat about the rename that is far too long to fit';
+    load(
+      [chat('c', 'a1'), chat('child', null, long)],
+      [msg('u1', 'c', null, 'user', [{ type: 'text', text: 'plan it' }]), msg('a1', 'c', 'u1', 'assistant', agendaParts(AGENDA))]
+    );
+    render(<AgendaView chatId="c" />);
+    const link = screen.getByRole('button', { name: long });
+    expect(link).toHaveAttribute('title', long);
+    expect(link.className).toContain('truncate');
+    const holder = screen.getByTestId('chat-agenda-away-link');
+    expect(holder.parentElement).toHaveTextContent(/^e2e test/);
+    expect(holder.parentElement!.tagName).toBe('SPAN');
+  });
+
   it('reads the newest agenda on the shown branch only', () => {
     load(
       [chat('c', 'a1')],
