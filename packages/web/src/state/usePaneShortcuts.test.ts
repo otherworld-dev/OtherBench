@@ -73,5 +73,20 @@ describe('usePaneShortcuts (#824)', () => {
     expect(useOtherBenchStore.getState().paneState.focusedPane).toBe(1);
     terminal.remove();
   });
+
+  it('Ctrl+B folds the sidebar and brings it back, narrow too, but not from inside the terminal', () => {
+    ({ unmount } = renderHook(() => usePaneShortcuts(true)));
+    expect(press({ key: 'b', code: 'KeyB', ctrlKey: true })).toBe(false);
+    expect(useOtherBenchStore.getState().sidebarCollapsed).toBe(true);
+    press({ key: 'b', code: 'KeyB', ctrlKey: true });
+    expect(useOtherBenchStore.getState().sidebarCollapsed).toBe(false);
+    expect(press({ key: 'B', code: 'KeyB', ctrlKey: true, shiftKey: true })).toBe(true);
+    const terminal = document.createElement('div');
+    terminal.setAttribute('data-terminal', '');
+    document.body.appendChild(terminal);
+    expect(terminal.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, cancelable: true, key: 'b', code: 'KeyB', ctrlKey: true }))).toBe(true);
+    expect(useOtherBenchStore.getState().sidebarCollapsed).toBe(false);
+    terminal.remove();
+  });
 });
 

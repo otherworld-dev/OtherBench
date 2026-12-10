@@ -76,6 +76,16 @@ export function AppsIcon({ className }: IconProps): JSX.Element {
   );
 }
 
+/** A window with a column down its left side: folds the sidebar away, or brings it back. */
+export function SidebarIcon({ className }: IconProps): JSX.Element {
+  return (
+    <Svg className={className}>
+      <rect x="1.5" y="2.5" width="13" height="11" rx="1" />
+      <path d="M6 2.5v11" />
+    </Svg>
+  );
+}
+
 /** Three lines: opens the sidebar drawer on a phone. */
 export function MenuIcon({ className }: IconProps): JSX.Element {
   return (

@@ -4,11 +4,13 @@ import { dock, undock } from '../../desktop/bridge.js';
 import { inDesktopApp, windowForMode, type DockView } from '../../desktop/windows.js';
 import { isModePlace, type Mode } from '../../state/mode.js';
 import { selectOverviewTotal, useOtherBenchStore, WINDOW_ROLE } from '../../state/store.js';
+import { SidebarCollapseButton } from './SidebarStrip.js';
 
 /**
  * The Chat | Code | Sets | Overview switch at the top of the sidebar (spec 2026-10-20-code-tab-design, Goal 1; Sets is
  * spec 2026-12-02-tab-sets-design), and in the
- * desktop app the button beside it that moves what is showing into a window of its own or back.
+ * desktop app the button beside it that moves what is showing into a window of its own or back. Last in the row,
+ * the button that folds the sidebar to a strip (SidebarStrip).
  */
 export function ModeSwitch(): JSX.Element {
   const mode = useOtherBenchStore((s) => s.mode);
@@ -102,6 +104,7 @@ export function ModeSwitch(): JSX.Element {
           {dockAction.out ? <PopOutIcon /> : <DockIcon />}
         </button>
       )}
+      <SidebarCollapseButton />
     </div>
   );
 }

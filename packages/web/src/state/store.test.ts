@@ -30,7 +30,9 @@ import {
   loadDeckViews,
   loadInspectorCollapsed,
   loadOverviewOpen,
+  loadSidebarCollapsed,
   OVERVIEW_OPEN_STORAGE_KEY,
+  SIDEBAR_COLLAPSED_STORAGE_KEY,
   selectOverviewTotal,
   loadIssueViews,
   loadWikiViews,
@@ -706,6 +708,31 @@ describe('inspector collapsed state', () => {
     expect(window.localStorage.getItem(INSPECTOR_COLLAPSED_STORAGE_KEY)).toBe('true');
     useOtherBenchStore.getState().setInspectorCollapsed(false);
     expect(window.localStorage.getItem(INSPECTOR_COLLAPSED_STORAGE_KEY)).toBe('false');
+  });
+});
+
+describe('sidebar collapsed state', () => {
+  beforeEach(() => {
+    useOtherBenchStore.setState(useOtherBenchStore.getInitialState(), true);
+    window.localStorage.clear();
+  });
+
+  it('loads false with nothing stored or unreadable storage, true when stored', () => {
+    expect(loadSidebarCollapsed()).toBe(false);
+    window.localStorage.setItem(SIDEBAR_COLLAPSED_STORAGE_KEY, 'true');
+    expect(loadSidebarCollapsed()).toBe(true);
+    const get = vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => {
+      throw new Error('blocked');
+    });
+    expect(loadSidebarCollapsed()).toBe(false);
+    get.mockRestore();
+  });
+
+  it('saves when it changes', () => {
+    useOtherBenchStore.getState().setSidebarCollapsed(true);
+    expect(window.localStorage.getItem(SIDEBAR_COLLAPSED_STORAGE_KEY)).toBe('true');
+    useOtherBenchStore.getState().setSidebarCollapsed(false);
+    expect(window.localStorage.getItem(SIDEBAR_COLLAPSED_STORAGE_KEY)).toBe('false');
   });
 });
 
