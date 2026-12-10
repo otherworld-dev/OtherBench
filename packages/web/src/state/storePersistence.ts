@@ -25,6 +25,25 @@ export function saveInspectorCollapsed(collapsed: boolean): void {
   }
 }
 
+/** localStorage key: whether the left sidebar is collapsed to its slim strip. Per device. */
+export const SIDEBAR_COLLAPSED_STORAGE_KEY = 'otherbench.sidebarCollapsed';
+
+export function loadSidebarCollapsed(): boolean {
+  try {
+    return window.localStorage.getItem(SIDEBAR_COLLAPSED_STORAGE_KEY) === 'true';
+  } catch {
+    return false;
+  }
+}
+
+export function saveSidebarCollapsed(collapsed: boolean): void {
+  try {
+    window.localStorage.setItem(SIDEBAR_COLLAPSED_STORAGE_KEY, String(collapsed));
+  } catch {
+    // storage blocked or full -- the choice still applies for this session.
+  }
+}
+
 /** localStorage key: whether the Overview window is showing. Per browser. */
 export const OVERVIEW_OPEN_STORAGE_KEY = 'otherbench.overviewOpen';
 

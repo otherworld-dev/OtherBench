@@ -499,6 +499,9 @@ export interface OtherBenchState {
   // --- UI ---------------------------------------------------------------------
   inspectorCollapsed: boolean;
   setInspectorCollapsed(collapsed: boolean): void;
+  /** Whether the left sidebar is folded to its slim strip (not on a phone, where it is a drawer). Per device. */
+  sidebarCollapsed: boolean;
+  setSidebarCollapsed(collapsed: boolean): void;
   /** Narrow layout only: whether the inspector overlay is open. Never remembered; it starts closed. */
   inspectorOverlayOpen: boolean;
   setInspectorOverlayOpen(open: boolean): void;

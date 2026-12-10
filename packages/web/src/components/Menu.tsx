@@ -237,7 +237,8 @@ export function Menu({ label, items, position, onClose }: MenuProps): JSX.Elemen
   }, []);
 
   return (
-    <div ref={rootRef} className="fixed z-50 w-max" style={{ left: placed.x, top: placed.y }}>
+    // visible: shows even when drawn by a hidden owner, like the folded sidebar's list opening a tab's menu (App.tsx).
+    <div ref={rootRef} className="visible fixed z-50 w-max" style={{ left: placed.x, top: placed.y }}>
       <MenuList
         label={label}
         items={items}

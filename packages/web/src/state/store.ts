@@ -48,6 +48,7 @@ import {
   loadNextcloudTab,
   loadOverviewOpen,
   loadSentNotes,
+  loadSidebarCollapsed,
   loadWikiViews,
   saveCodePanelTab,
   saveNextcloudTab,
@@ -55,6 +56,7 @@ import {
   saveIssueViews,
   saveOverviewOpen,
   saveSentNotes,
+  saveSidebarCollapsed,
   saveViews,
   WIKI_VIEWS_STORAGE_KEY,
 } from './storePersistence.js';
@@ -90,10 +92,12 @@ export {
   loadIssueViews,
   loadNextcloudTab,
   loadOverviewOpen,
+  loadSidebarCollapsed,
   loadWikiViews,
   NEXTCLOUD_TAB_STORAGE_KEY,
   OVERVIEW_OPEN_STORAGE_KEY,
   SENT_NOTES_STORAGE_KEY,
+  SIDEBAR_COLLAPSED_STORAGE_KEY,
   WIKI_VIEWS_STORAGE_KEY,
 } from './storePersistence.js';
 
@@ -1093,6 +1097,8 @@ export const useOtherBenchStore = create<OtherBenchState>()((set, get) => ({
 
   inspectorCollapsed: loadInspectorCollapsed(),
   setInspectorCollapsed: (collapsed) => set({ inspectorCollapsed: collapsed }),
+  sidebarCollapsed: loadSidebarCollapsed(),
+  setSidebarCollapsed: (collapsed) => set({ sidebarCollapsed: collapsed }),
   inspectorOverlayOpen: false,
   setInspectorOverlayOpen: (open) => set({ inspectorOverlayOpen: open }),
   projectPage: null,
@@ -1148,6 +1154,7 @@ useOtherBenchStore.subscribe((state, previous) => {
   if (state.deckViews !== previous.deckViews) saveViews(DECK_VIEWS_STORAGE_KEY, state.deckViews);
   if (state.wikiViews !== previous.wikiViews) saveViews(WIKI_VIEWS_STORAGE_KEY, state.wikiViews);
   if (state.inspectorCollapsed !== previous.inspectorCollapsed) saveInspectorCollapsed(state.inspectorCollapsed);
+  if (state.sidebarCollapsed !== previous.sidebarCollapsed) saveSidebarCollapsed(state.sidebarCollapsed);
   if (state.sentNotes !== previous.sentNotes) saveSentNotes(state.sentNotes);
   // A chat switch or pane change (never a stream chunk): the message pool forgets chats nobody is looking at. Last,
   // since it sets the store again.

@@ -14,6 +14,7 @@ import { ChatList } from './panes/ChatList.js';
 import { Inspector } from './panes/Inspector.js';
 import { PaneGrid } from './panes/PaneGrid.js';
 import { SidebarResizer } from './panes/sidebar/SidebarResizer.js';
+import { SidebarStrip } from './panes/sidebar/SidebarStrip.js';
 import { PanelResizer } from './panes/PanelResizer.js';
 import { CODE_PANEL_CSS_WIDTH, codePanelWidth } from './state/codePanelWidth.js';
 import { TerminalDock } from './code/terminal/TerminalDock.js';
@@ -153,6 +154,7 @@ function MainApp(): JSX.Element {
   const activeChatId = useOtherBenchStore((s) => s.activeChatId);
   const inspectorCollapsed = useOtherBenchStore((s) => s.inspectorCollapsed);
   const setInspectorCollapsed = useOtherBenchStore((s) => s.setInspectorCollapsed);
+  const sidebarCollapsed = useOtherBenchStore((s) => s.sidebarCollapsed);
   const projectPage = useOtherBenchStore((s) => s.projectPage);
   const closeProjectPage = useOtherBenchStore((s) => s.closeProjectPage);
   const appPage = useOtherBenchStore((s) => s.appPage);
@@ -208,13 +210,37 @@ function MainApp(): JSX.Element {
 
   const activeChat = chats.find((c) => c.id === activeChatId) ?? null;
   const activeProfile = activeChat ? (profiles.find((p) => p.id === activeChat.profileId) ?? null) : null;
+  // Folded to its slim strip (SidebarStrip). A phone ignores it: there the sidebar is a drawer.
+  const stripOnly = sidebarCollapsed && !isPhone;
+
+  // Settings and Usage are app-level overlays, so App owns them; they render in the sidebar's footer, or down the strip.
+  const sidebarFooter = (
+    <>
+      <button type="button" onClick={() => setSettingsViewOpen(true)} aria-label="Settings" title="Settings" className="btn px-2 py-1.5">
+        <GearIcon />
+      </button>
+      <button type="button" onClick={() => setUsageViewOpen(true)} aria-label="Usage" title="Usage" className="btn px-2 py-1.5">
+        <ChartIcon />
+      </button>
+      <button type="button" onClick={() => openSchedules()} aria-label="Scheduled tasks" title="Scheduled tasks" className="btn px-2 py-1.5">
+        <ClockIcon />
+      </button>
+      {signedInRemotely && (
+        <button type="button" onClick={() => void signOut()} aria-label="Sign out" title="Sign out" className="btn px-2 py-1.5">
+          <SignOutIcon />
+        </button>
+      )}
+    </>
+  );
 
   return (
     <div
       className="grid h-screen grid-rows-[auto_minmax(0,1fr)] overflow-hidden"
       // --sidebar-w comes from state/sidebarWidth.ts; never more than 40% of the window (SIDEBAR_WIDTH_MAX_SHARE),
       // whatever was saved on a bigger screen.
-      style={{ gridTemplateColumns: isPhone ? 'minmax(0, 1fr)' : 'min(var(--sidebar-w, 16.25rem), 40vw) minmax(0, 1fr)' }}
+      style={{
+        gridTemplateColumns: isPhone ? 'minmax(0, 1fr)' : stripOnly ? 'auto minmax(0, 1fr)' : 'min(var(--sidebar-w, 16.25rem), 40vw) minmax(0, 1fr)',
+      }}
       data-narrow={isNarrow || undefined}
       data-phone={isPhone || undefined}
     >
@@ -255,31 +281,15 @@ function MainApp(): JSX.Element {
         // Tapping a chat closes the drawer, the open one included (its id doesn't change then).
         onClick={isPhone ? (e) => (e.target as Element).closest('[data-row-main]') && setDrawerOpen(false) : undefined}
       >
-        {/* Settings and Usage are app-level overlays, so App owns them; they just render in the sidebar's footer. */}
         <ErrorBoundary what="the sidebar">
-        <ChatList
-          wrapFooter={signedInRemotely}
-          footer={
-            <>
-              <button type="button" onClick={() => setSettingsViewOpen(true)} aria-label="Settings" title="Settings" className="btn px-2 py-1.5">
-                <GearIcon />
-              </button>
-              <button type="button" onClick={() => setUsageViewOpen(true)} aria-label="Usage" title="Usage" className="btn px-2 py-1.5">
-                <ChartIcon />
-              </button>
-              <button type="button" onClick={() => openSchedules()} aria-label="Scheduled tasks" title="Scheduled tasks" className="btn px-2 py-1.5">
-                <ClockIcon />
-              </button>
-              {signedInRemotely && (
-                <button type="button" onClick={() => void signOut()} aria-label="Sign out" title="Sign out" className="btn px-2 py-1.5">
-                  <SignOutIcon />
-                </button>
-              )}
-            </>
-          }
-        />
+          {stripOnly && <SidebarStrip footer={sidebarFooter} />}
+          {/* Folded, the list stays mounted but unseen: it also draws a tab's right-click menu and answers the tray's
+              New chat. Its menus and dialogs are fixed and marked visible, so they still show. */}
+          <div className={stripOnly ? 'invisible absolute h-0 w-0 overflow-hidden' : 'h-full'} data-testid={stripOnly ? 'sidebar-list-folded' : undefined}>
+            <ChatList wrapFooter={signedInRemotely} footer={stripOnly ? undefined : sidebarFooter} />
+          </div>
         </ErrorBoundary>
-        {!isPhone && <SidebarResizer />}
+        {!isPhone && !stripOnly && <SidebarResizer />}
       </div>
 
       <div className="relative row-start-2 grid h-full min-h-0 min-w-0 grid-cols-[minmax(0,1fr)_auto] grid-rows-[minmax(0,1fr)]">

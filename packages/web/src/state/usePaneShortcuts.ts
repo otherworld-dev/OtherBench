@@ -7,13 +7,22 @@ import { useOtherBenchStore } from './store.js';
  *  - Ctrl+Tab / Ctrl+Shift+Tab moves to the next / previous tab. A browser
  *    keeps Ctrl+Tab for its own tabs; the desktop app gets it.
  *  - Ctrl+Shift+Enter maximises the focused pane, or puts it back.
+ *  - Ctrl+B folds the sidebar to its strip, or brings it back (not in a terminal, where it is the shell's).
  * Pane shortcuts do nothing in a narrow window, which shows one pane.
  */
 export function usePaneShortcuts(narrow: boolean): void {
   useEffect(() => {
     function onKeyDown(e: KeyboardEvent): void {
-      const { paneState, activeChatId, focusPane, setActiveChatId, toggleMaximised } = useOtherBenchStore.getState();
+      const { paneState, activeChatId, focusPane, setActiveChatId, toggleMaximised, sidebarCollapsed, setSidebarCollapsed } =
+        useOtherBenchStore.getState();
       const ctrl = e.ctrlKey || e.metaKey;
+
+      if (ctrl && !e.shiftKey && !e.altKey && e.code === 'KeyB') {
+        if (e.target instanceof Element && e.target.closest('[data-terminal]') !== null) return;
+        e.preventDefault();
+        setSidebarCollapsed(!sidebarCollapsed);
+        return;
+      }
 
       if (ctrl && e.key === 'Tab') {
         const tabs = paneState.tabs;

@@ -289,6 +289,35 @@ describe('App view', () => {
     expect((container.firstElementChild as HTMLElement).style.gridTemplateColumns).toBe('min(var(--sidebar-w, 16.25rem), 40vw) minmax(0, 1fr)');
     expect(screen.getByRole('separator', { name: 'Resize sidebar' })).toBeInTheDocument();
   });
+
+  it('folds the sidebar to a strip that keeps Settings, remembers it, and brings it back', async () => {
+    const user = userEvent.setup();
+    const { container } = render(<App />);
+    const root = container.firstElementChild as HTMLElement;
+    await user.click(screen.getByRole('button', { name: 'Collapse sidebar' }));
+
+    expect(screen.getByTestId('sidebar-strip')).toBeInTheDocument();
+    expect(root.style.gridTemplateColumns).toBe('auto minmax(0, 1fr)');
+    expect(screen.queryByRole('separator', { name: 'Resize sidebar' })).toBeNull();
+    expect(window.localStorage.getItem('otherbench.sidebarCollapsed')).toBe('true');
+    // The list stays mounted (it draws a tab's menu), folded away, and without a second set of footer buttons.
+    expect(screen.getByTestId('sidebar-list-folded')).toHaveClass('invisible');
+    expect(screen.getAllByRole('button', { name: 'Settings' })).toHaveLength(1);
+
+    await user.click(screen.getByRole('button', { name: 'Settings' }));
+    expect(await screen.findByTestId('settings-view')).toBeInTheDocument();
+  });
+
+  it('Expand sidebar on the strip puts the full sidebar back', async () => {
+    useOtherBenchStore.setState({ sidebarCollapsed: true });
+    const user = userEvent.setup();
+    const { container } = render(<App />);
+    await user.click(screen.getByRole('button', { name: 'Expand sidebar' }));
+    expect(screen.queryByTestId('sidebar-strip')).toBeNull();
+    expect(screen.queryByTestId('sidebar-list-folded')).toBeNull();
+    expect((container.firstElementChild as HTMLElement).style.gridTemplateColumns).toBe('min(var(--sidebar-w, 16.25rem), 40vw) minmax(0, 1fr)');
+    expect(screen.getByRole('button', { name: 'Collapse sidebar' })).toBeInTheDocument();
+  });
 });
 
 describe('App on a phone (below 640px)', () => {
@@ -308,6 +337,14 @@ describe('App on a phone (below 640px)', () => {
     }));
   });
   afterEach(() => cleanup());
+
+  it('ignores a folded sidebar saved on a bigger screen and offers no Collapse button', () => {
+    useOtherBenchStore.setState({ sidebarCollapsed: true });
+    render(<App />);
+    expect(screen.queryByTestId('sidebar-strip')).toBeNull();
+    expect(screen.queryByTestId('sidebar-list-folded')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Collapse sidebar' })).toBeNull();
+  });
 
   it('puts the sidebar in a drawer opened from the bar at the top, closed by the backdrop or by opening Settings', async () => {
     const user = userEvent.setup();
