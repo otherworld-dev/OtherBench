@@ -52,7 +52,8 @@ test("a project's name opens its page, and a chat started there opens in the pan
   await group.getByRole('button', { name: new RegExp(`^${projectName}`) }).click();
   const home = page.getByTestId('project-home');
   await expect(home.getByRole('heading', { name: projectName })).toBeVisible();
-  const tabs = page.getByRole('tablist', { name: 'Open tabs' }).getByRole('tab');
+  // Shown as a preview only, not kept as a tab.
+  const tabs = page.locator('[data-testid^="tab-bar"] div:not([data-preview]) > [role="tab"]');
   await expect(tabs).toHaveCount(0);
   await expect(home.getByText('No chats yet')).toBeVisible();
 

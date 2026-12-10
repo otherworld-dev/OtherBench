@@ -14,7 +14,7 @@ import type { Overview } from '@otherbench/core/types/overview.js';
 import type { DockView } from '../desktop/windows.js';
 import type { Place } from './mode.js';
 import type { CodePanelLayout, TerminalMove } from './codePanelLayout.js';
-import type { Layout, PaneState } from './panes.js';
+import type { Direction, Layout, PaneState } from './panes.js';
 import type { MessageExtras } from './reducer.js';
 import type { PeersOverview } from './api.js';
 import type { AwayPanes } from './storePanes.js';
@@ -135,6 +135,10 @@ export interface OtherBenchState {
   /** Removes the tab only; a pane showing the chat keeps it. */
   closeTab(chatId: string): void;
   moveTab(chatId: string, beforeId: string | null): void;
+  /** Sends a tab (or the chat a pane shows without one) to the pane on that side, as a tab there (spec 2026-12-10-pane-tabs-design). */
+  moveTabToward(chatId: string, direction: Direction): void;
+  /** A tab, or a chat dragged from the sidebar, dropped on pane `index`'s strip before `beforeId` (null = the end). */
+  dropTabInPane(index: number, chatId: string, beforeId: string | null): void;
   setLayout(layout: Layout): void;
   focusPane(index: number): void;
   /** Pins pane `index` so nothing opened elsewhere replaces its chat, or unpins it. */

@@ -144,12 +144,14 @@ test('Open in new tab from any project, two side by side, and tabs and layout su
   const nav = page.getByRole('navigation', { name: 'Chats' });
   // A sidebar click shows a chat without opening a tab.
   await nav.getByTestId(`chat-row-${loose.id}`).locator('[data-row-main]').click();
-  await expect(page.getByRole('tablist', { name: 'Open tabs' }).getByRole('tab')).toHaveCount(0);
+  // Only a faded preview of it, not a kept tab (spec 2026-12-10-pane-tabs-design).
+  await expect(page.locator('[data-testid^="tab-bar"] div:not([data-preview]) > [role="tab"]')).toHaveCount(0);
 
   // Opening another chat in a new tab makes only that one a tab, and opens it beside the one on show, not over it.
   await nav.getByTestId(`chat-row-${inProject.id}`).locator('[data-row-main]').click({ button: 'right' });
   await page.getByRole('menuitem', { name: 'Open in new tab' }).click();
-  const tabs = page.getByRole('tablist', { name: 'Open tabs' }).getByRole('tab');
+  // With two panes each has its own strip, so the kept tabs are counted across them.
+  const tabs = page.locator('[data-testid^="tab-bar"] div:not([data-preview]) > [role="tab"]');
   await expect(tabs).toHaveCount(1);
   await expect(tabs.nth(0)).toContainText(`Planning ${run}`);
   await expect(page.getByRole('button', { name: 'Layout: Two side by side' })).toBeVisible();

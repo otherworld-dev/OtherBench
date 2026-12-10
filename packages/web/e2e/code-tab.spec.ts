@@ -110,8 +110,8 @@ test('an app chat runs in Code mode with its git bar and files, and stays out of
   const rows = group.locator('li[data-testid^="chat-row-"]');
   await expect(rows).toHaveCount(1);
   const chatId = (await rows.first().getAttribute('data-testid'))!.replace(/^chat-row-/, '');
-  // Shown in the pane, not made a tab: only what the user asks to be a tab becomes one.
-  await expect(page.getByRole('tablist', { name: 'Open tabs' }).getByRole('tab')).toHaveCount(0);
+  // Shown in the pane, not made a tab (only a faded preview): only what the user asks to be a tab becomes one.
+  await expect(page.locator('[data-testid^="tab-bar"] div:not([data-preview]) > [role="tab"]')).toHaveCount(0);
 
   // Files lists the repo's file. The panel may be too narrow for its tab, which is then under More tabs.
   const panel = page.getByTestId('code-panel');

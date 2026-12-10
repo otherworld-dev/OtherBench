@@ -1,5 +1,5 @@
 import { ReadOnlyChip } from '../components/ReadOnlyChip.js';
-import { useEffect, useMemo, useRef, useState, type DragEvent, type JSX, type KeyboardEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type DragEvent, type JSX, type KeyboardEvent, type ReactNode } from 'react';
 import { projectDisplayNameById } from '@otherbench/core/domain/projects.js';
 import { AppsIcon, FileIcon, FolderIcon, PinIcon } from '../components/icons.js';
 import { InlineNameInput } from '../components/InlineNameInput.js';
@@ -19,13 +19,14 @@ import { doneAt, useTabTidy } from '../state/tabTidy.js';
 import { isAllAppsTab } from '../state/allAppsTab.js';
 import { parseAppTab } from '../state/appTab.js';
 import { openChatFromClick } from '../state/openChatFromClick.js';
-import { LAYOUTS, type Layout } from '../state/panes.js';
+import { LAYOUTS, paneTabs, type Layout } from '../state/panes.js';
 import { isChatTab, parseProjectTab } from '../state/projectTab.js';
 import { useOtherBenchStore, WINDOW_ROLE } from '../state/store.js';
 import { setHoveredTabOwner } from '../state/tabHover.js';
 import { tabKind, tabOwner, tabTint, type TabKind } from '../state/tabTint.js';
 import { CHAT_DRAG_MIME, isContextMenuKey } from './sidebar/ChatRow.js';
 import { itemName, parseViewTab } from '../viewer/items.js';
+import { tabStripItems } from './tabStripMenu.js';
 
 /** `dataTransfer` type a dragged tab carries; its value is the chat id. */
 export const TAB_DRAG_MIME = 'application/x-otherbench-tab';
@@ -76,8 +77,26 @@ const KIND_ICONS: Partial<Record<TabKind, typeof FileIcon>> = { file: FileIcon, 
  *
  * Tabs of one app or project share a tint, and a file, app or project tab has a small icon
  * (spec 2026-11-29-tab-tints-design); the open tab has a line of the accent along its top.
+ *
+ * With several panes each has its own strip above it (spec 2026-12-10-pane-tabs-design): `pane` says whose, and it
+ * holds only that pane's tabs. A tab clicked there shows in that pane, even a pinned one; one dropped there joins it.
+ * The menu's Move items send a tab to the pane beside it. A chat a pane shows without a tab (opened from the
+ * sidebar) sits at the end of its strip as a faded, italic preview: double-click it, or move it, to keep it as a tab.
+ * The layout picker sits in the top-right pane's strip, `layoutPicker`.
  */
-export function TabBar({ narrow }: { narrow: boolean }): JSX.Element | null {
+export function TabBar({
+  narrow,
+  pane,
+  trailing,
+  layoutPicker = pane === undefined,
+}: {
+  narrow: boolean;
+  /** The pane whose strip this is; none for the one strip over a lone pane or a narrow window, which holds every tab. */
+  pane?: number;
+  /** Controls at the strip's right end: a pane's pin and maximise. */
+  trailing?: ReactNode;
+  layoutPicker?: boolean;
+}): JSX.Element | null {
   const chats = useOtherBenchStore((s) => s.chats);
   const projects = useOtherBenchStore((s) => s.projects);
   const projectsLoaded = useOtherBenchStore((s) => s.projectsLoaded);
@@ -90,6 +109,9 @@ export function TabBar({ narrow }: { narrow: boolean }): JSX.Element | null {
   const tidy = useTabTidy();
   const setActiveChatId = useOtherBenchStore((s) => s.setActiveChatId);
   const openTab = useOtherBenchStore((s) => s.openTab);
+  const placeChat = useOtherBenchStore((s) => s.placeChat);
+  const dropTabInPane = useOtherBenchStore((s) => s.dropTabInPane);
+  const focusComposer = useOtherBenchStore((s) => s.focusComposer);
   const mode = useOtherBenchStore((s) => s.mode);
   const saveTabsAsSet = useOtherBenchStore((s) => s.saveTabsAsSet);
   const moveTab = useOtherBenchStore((s) => s.moveTab);
@@ -115,24 +137,35 @@ export function TabBar({ narrow }: { narrow: boolean }): JSX.Element | null {
   const currentLayout = LAYOUTS.find((l) => l.id === paneState.layout) ?? LAYOUTS[0]!;
 
   const inSet = !isModePlace(mode);
-  const tabs = useMemo(
-    () =>
-      paneState.tabs.flatMap((id) => {
-        const title = tabTitle(id, { chats, projects, projectsLoaded, apps, appsLoaded });
-        if (title === null) return [];
-        // An archived chat stays in its set but waits out of sight, back if it is unarchived.
-        if (inSet && !paneState.panes.includes(id) && (chats.find((c) => c.id === id)?.archivedAt ?? null) !== null) return [];
-        return [{ id, title }];
-      }),
-    [paneState.tabs, paneState.panes, inSet, chats, projects, projectsLoaded, apps, appsLoaded]
-  );
+  // What this strip's pane shows (the focused pane's is the active chat); the lone strip's is the focused pane's.
+  const shownHere = pane === undefined || pane === paneState.focusedPane ? activeChatId : (paneState.panes[pane] ?? null);
+  const tabs = useMemo(() => {
+    const ids = pane === undefined ? paneState.tabs : paneTabs(paneState, pane);
+    const titled = ids.flatMap((id) => {
+      const title = tabTitle(id, { chats, projects, projectsLoaded, apps, appsLoaded });
+      if (title === null) return [];
+      // An archived chat stays in its set but waits out of sight, back if it is unarchived.
+      if (inSet && !paneState.panes.includes(id) && (chats.find((c) => c.id === id)?.archivedAt ?? null) !== null) return [];
+      return [{ id, title, preview: false }];
+    });
+    // The chat on show without a tab, as a preview at the end.
+    if (shownHere === null || paneState.tabs.includes(shownHere)) return titled;
+    const title = tabTitle(shownHere, { chats, projects, projectsLoaded, apps, appsLoaded });
+    return title === null ? titled : [...titled, { id: shownHere, title, preview: true }];
+  }, [paneState, pane, shownHere, inSet, chats, projects, projectsLoaded, apps, appsLoaded]);
   const multi = !narrow && paneState.panes.length > 1;
   const paneOf = (chatId: string): number => (paneState.focusedPane >= 0 && chatId === activeChatId ? paneState.focusedPane : paneState.panes.indexOf(chatId));
 
   if (tabs.length === 0 && narrow && !inSet) return null;
 
+  /** Shows `id`: in this strip's pane, or for the lone strip where the sidebar would. */
+  function show(id: string): void {
+    if (pane === undefined) setActiveChatId(id);
+    else placeChat(pane, id);
+  }
+
   function select(id: string): void {
-    setActiveChatId(id);
+    show(id);
     setTimeout(() => tabRefs.current.get(id)?.focus(), 0);
   }
 
@@ -179,6 +212,10 @@ export function TabBar({ narrow }: { narrow: boolean }): JSX.Element | null {
     e.preventDefault();
     e.stopPropagation();
     const id = tabId || chatId;
+    if (pane !== undefined) {
+      dropTabInPane(pane, id, beforeId);
+      return;
+    }
     if (!paneState.tabs.includes(id)) openTab(id);
     moveTab(id, beforeId);
   }
@@ -193,8 +230,8 @@ export function TabBar({ narrow }: { narrow: boolean }): JSX.Element | null {
 
   return (
     <div
-      data-testid="tab-bar"
-      className="flex items-center gap-1 border-b border-[var(--border)] bg-[var(--bg-raised)] px-2 pt-1.5"
+      data-testid={pane === undefined ? 'tab-bar' : `tab-bar-${pane}`}
+      className={`flex items-center gap-1 border-b border-[var(--border)] bg-[var(--bg-raised)] ${pane === undefined ? 'px-2 pt-1.5' : 'px-1 pt-1'}`}
       onDragOver={(e) => onDragOver(e, null)}
       onDragLeave={(e) => {
         if (e.relatedTarget instanceof Node && e.currentTarget.contains(e.relatedTarget)) return;
@@ -202,10 +239,10 @@ export function TabBar({ narrow }: { narrow: boolean }): JSX.Element | null {
       }}
       onDrop={(e) => onDrop(e, null)}
     >
-      <div role="tablist" aria-label="Open tabs" className="flex min-w-0 flex-1 items-end gap-0.5 overflow-x-auto">
+      <div role="tablist" aria-label={pane === undefined ? 'Open tabs' : `Pane ${pane + 1} tabs`} className="flex min-w-0 flex-1 items-end gap-0.5 overflow-x-auto">
         {tabs.map((t, index) => {
-          const pane = paneOf(t.id);
-          const active = t.id === activeChatId;
+          const inPane = paneOf(t.id);
+          const active = t.id === shownHere;
           // Only a chat has a reply to wait on; a viewer or project tab never shows a word.
           const chat = isChatTab(t.id) ? chats.find((c) => c.id === t.id) : undefined;
           const status = chat ? chatStatus(chat, activity, now) : null;
@@ -220,6 +257,7 @@ export function TabBar({ narrow }: { narrow: boolean }): JSX.Element | null {
               data-active={active ? 'true' : undefined}
               data-tint={tint ?? undefined}
               data-done={faded ? 'true' : undefined}
+              data-preview={t.preview ? 'true' : undefined}
               style={tabTintStyle(tint)}
               draggable={renamingId !== t.id}
               onDragStart={(e) => {
@@ -227,8 +265,10 @@ export function TabBar({ narrow }: { narrow: boolean }): JSX.Element | null {
                 e.dataTransfer.effectAllowed = 'move';
               }}
               onDragEnd={() => setDropBefore(undefined)}
-              onDragOver={(e) => onDragOver(e, t.id)}
-              onDrop={(e) => onDrop(e, t.id)}
+              onDragOver={(e) => onDragOver(e, t.preview ? null : t.id)}
+              onDrop={(e) => onDrop(e, t.preview ? null : t.id)}
+              // A preview double-clicked is kept as a tab, where it is.
+              onDoubleClick={t.preview ? () => openTab(t.id) : undefined}
               onContextMenu={(e) => {
                 e.preventDefault();
                 openMenu(t.id, { x: e.clientX, y: e.clientY });
@@ -242,7 +282,7 @@ export function TabBar({ narrow }: { narrow: boolean }): JSX.Element | null {
                 hoveredId.current = null;
                 setHoveredTabOwner(null);
               }}
-              className={`group flex max-w-[14rem] shrink-0 items-center ${tabShellClass(active, tint !== null)} ${dropBefore === t.id ? 'shadow-[inset_2px_0_0_var(--accent)]' : ''} ${faded ? 'opacity-50 hover:opacity-100' : ''}`}
+              className={`group flex max-w-[14rem] shrink-0 items-center ${tabShellClass(active, tint !== null)} ${dropBefore === t.id ? 'shadow-[inset_2px_0_0_var(--accent)]' : ''} ${faded || t.preview ? 'opacity-60 hover:opacity-100' : ''} ${t.preview ? 'italic' : ''}`}
             >
               {renamingId === t.id && chat ? (
                 <span className="w-44 px-1 py-0.5">
@@ -265,11 +305,18 @@ export function TabBar({ narrow }: { narrow: boolean }): JSX.Element | null {
                 type="button"
                 role="tab"
                 aria-selected={active}
-                tabIndex={active || (!tabs.some((x) => x.id === activeChatId) && index === 0) ? 0 : -1}
+                tabIndex={active || (!tabs.some((x) => x.id === shownHere) && index === 0) ? 0 : -1}
                 // A click goes on to the message box; the arrow keys (and Enter) keep to the tabs.
-                onClick={(e) => (e.detail > 0 && isChatTab(t.id) ? openChatFromClick(t.id, e) : select(t.id))}
+                onClick={(e) => {
+                  if (e.detail === 0 || !isChatTab(t.id)) select(t.id);
+                  else if (pane === undefined) openChatFromClick(t.id, e);
+                  else {
+                    show(t.id);
+                    focusComposer(t.id);
+                  }
+                }}
                 onKeyDown={(e) => onKeyDown(e, index)}
-                title={t.title}
+                title={t.preview ? `${t.title} (not kept as a tab: double-click to keep it)` : t.title}
                 className={`flex min-w-0 items-center gap-1.5 py-1 pl-2.5 pr-1 text-xs ${active ? 'text-[var(--text)]' : 'text-[var(--text-muted)]'}`}
               >
                 {KindIcon && (
@@ -278,20 +325,21 @@ export function TabBar({ narrow }: { narrow: boolean }): JSX.Element | null {
                   </span>
                 )}
                 {status && <StatusWord status={status} left={chat?.head?.agentStatus?.left} testId={`tab-status-${t.id}`} />}
-                {paneState.pinned.some((i) => paneState.panes[i] === t.id) && (
+                {pane === undefined && paneState.pinned.some((i) => paneState.panes[i] === t.id) && (
                   <span data-testid={`tab-pinned-${t.id}`} className="shrink-0" title="Pinned">
                     <PinIcon filled className="h-3 w-3" />
                   </span>
                 )}
                 <span className="truncate">{t.title}</span>
                 <ReadOnlyChip chat={chats.find((c) => c.id === t.id)} />
-                {multi && pane !== -1 && (
-                  <span data-testid={`tab-pane-${t.id}`} className="shrink-0 rounded bg-[var(--bg-sunken)] px-1 text-[0.65rem] tabular-nums" aria-label={`in pane ${pane + 1}`}>
-                    {pane + 1}
+                {multi && pane === undefined && inPane !== -1 && (
+                  <span data-testid={`tab-pane-${t.id}`} className="shrink-0 rounded bg-[var(--bg-sunken)] px-1 text-[0.65rem] tabular-nums" aria-label={`in pane ${inPane + 1}`}>
+                    {inPane + 1}
                   </span>
                 )}
               </button>
               )}
+              {!t.preview && (
               <button
                 type="button"
                 aria-label={`Close tab ${t.title}`}
@@ -311,6 +359,7 @@ export function TabBar({ narrow }: { narrow: boolean }): JSX.Element | null {
               >
                 ✕
               </button>
+              )}
             </div>
           );
         })}
@@ -319,13 +368,7 @@ export function TabBar({ narrow }: { narrow: boolean }): JSX.Element | null {
             label="Tab actions"
             position={{ x: tabMenu.x, y: tabMenu.y }}
             items={[
-              { id: 'close-tab', label: 'Close tab', onSelect: () => closeTabs([tabMenu.id]) },
-              {
-                id: 'close-others',
-                label: 'Close other tabs',
-                disabled: paneState.tabs.every((id) => id === tabMenu.id),
-                onSelect: () => closeTabs(paneState.tabs.filter((id) => id !== tabMenu.id)),
-              },
+              ...tabStripItems(tabMenu.id),
               ...(inSet || WINDOW_ROLE !== 'main' ? [] : [{ id: 'save-set', label: 'Save these tabs as a set', onSelect: saveTabsAsSet }]),
             ]}
             onClose={(reason) => {
@@ -335,7 +378,9 @@ export function TabBar({ narrow }: { narrow: boolean }): JSX.Element | null {
           />
         )}
         {tabs.length === 0 && (
-          <span className="px-2 pb-1 text-xs text-[var(--text-faint)]">{inSet ? 'Press + to add a chat to this set.' : 'Right-click a chat and choose Open in new tab, or drag one here.'}</span>
+          <span className="truncate px-2 pb-1 text-xs text-[var(--text-faint)]">
+            {pane !== undefined ? 'Empty: pick a chat, or drag a tab here' : inSet ? 'Press + to add a chat to this set.' : 'Right-click a chat and choose Open in new tab, or drag one here.'}
+          </span>
         )}
         {inSet && (
           <button type="button" aria-label="Add a chat to this set" title="Add a chat to this set (Ctrl+K)" onClick={openQuickFind} className="shrink-0 rounded px-2 py-1 text-sm text-[var(--text-muted)] hover:bg-[var(--bg-sunken)] hover:text-[var(--text)]">
@@ -343,8 +388,10 @@ export function TabBar({ narrow }: { narrow: boolean }): JSX.Element | null {
           </button>
         )}
       </div>
-      {!narrow && (
-        <div className="mb-1 flex shrink-0 items-center">
+      {trailing && <div className="mb-1 flex shrink-0 items-center gap-0.5">{trailing}</div>}
+      {!narrow && layoutPicker && (
+        // The picker is the whole chat area's, not its pane's: using it doesn't focus the pane it sits over.
+        <div className="mb-1 flex shrink-0 items-center" data-no-pane-focus="">
           <button
             ref={layoutButton}
             type="button"

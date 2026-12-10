@@ -69,7 +69,7 @@ describe('TabBar tab menus', () => {
     render(<TabBar narrow={false} />);
     fireEvent.contextMenu(screen.getByTestId(`tab-${appTabId('gone')}`), { clientX: 5, clientY: 5 });
     expect(asked).not.toHaveBeenCalled();
-    expect(screen.getAllByRole('menuitem').map((i) => i.textContent)).toEqual(['Close tab', 'Close other tabs', 'Save these tabs as a set']);
+    expect(screen.getAllByRole('menuitem').map((i) => i.textContent)).toEqual(['Close tab', 'Close other tabs', 'Move right', 'Move down', 'Save these tabs as a set']);
     await userEvent.click(screen.getByRole('menuitem', { name: 'Close other tabs' }));
     expect(useOtherBenchStore.getState().paneState.tabs).toEqual([appTabId('gone')]);
     fireEvent.contextMenu(screen.getByTestId(`tab-${appTabId('gone')}`), { clientX: 5, clientY: 5 });

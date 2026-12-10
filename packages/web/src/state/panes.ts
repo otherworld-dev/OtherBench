@@ -65,6 +65,12 @@ export const MIN_SPLIT_SHARE = 0.15;
 export interface PaneState {
   /** Chat ids open as tabs, in tab order. */
   tabs: string[];
+  /**
+   * The pane each tab belongs to (spec 2026-12-10-pane-tabs-design): its strip of tabs sits above that pane. A tab
+   * on show belongs to the pane showing it; one with no entry (a layout saved before panes had tabs of their own) or
+   * one past the layout belongs to the focused pane. Read it through `tabPane`.
+   */
+  tabPanes?: Record<string, number>;
   layout: Layout;
   /** The chat in each pane (null = empty), one entry per pane of `layout`. */
   panes: (string | null)[];
@@ -79,7 +85,7 @@ export interface PaneState {
   lastFree: number;
 }
 
-export const DEFAULT_PANE_STATE: PaneState = { tabs: [], layout: 'single', panes: [null], focusedPane: 0, sizes: {}, maximised: false, pinned: [], lastFree: 0 };
+export const DEFAULT_PANE_STATE: PaneState = { tabs: [], tabPanes: {}, layout: 'single', panes: [null], focusedPane: 0, sizes: {}, maximised: false, pinned: [], lastFree: 0 };
 
 /** localStorage key for the tabs, layout and what each pane shows. Per device. Chat mode's, and every layout saved before Code mode. */
 export const PANE_STATE_STORAGE_KEY = 'otherbench.panes';
@@ -92,6 +98,47 @@ export const CODE_PANE_STATE_STORAGE_KEY = PANE_STATE_STORAGE_KEY + '.code';
 
 export function paneCount(layout: Layout): number {
   return LAYOUTS.find((l) => l.id === layout)?.panes ?? 1;
+}
+
+/** The pane tab `id` belongs to: the one showing it, else its own, else the focused one. */
+export function tabPane(state: PaneState, id: string): number {
+  const shown = state.panes.indexOf(id);
+  if (shown !== -1) return shown;
+  const own = state.tabPanes?.[id];
+  return own !== undefined && own >= 0 && own < state.panes.length ? own : state.focusedPane;
+}
+
+/** Pane `index`'s tabs, in tab order. */
+export function paneTabs(state: PaneState, index: number): string[] {
+  return state.tabs.filter((id) => tabPane(state, id) === index);
+}
+
+/**
+ * Every tab's pane written down, and nothing else. A pane change first settles the state, so a tab that stops
+ * showing stays with the pane it was in rather than following focus.
+ */
+function settled(state: PaneState): PaneState {
+  const tabPanes: Record<string, number> = {};
+  for (const id of state.tabs) tabPanes[id] = tabPane(state, id);
+  return { ...state, tabPanes };
+}
+
+/** `id` made a tab (at the end, if it wasn't one) of pane `index`. */
+export function withTabIn(state: PaneState, id: string, index: number): PaneState {
+  const next = settled(state);
+  return { ...next, tabs: next.tabs.includes(id) ? next.tabs : [...next.tabs, id], tabPanes: { ...next.tabPanes, [id]: index } };
+}
+
+/**
+ * What pane `index` shows once `goneId` leaves it: the tab after it in the pane's strip, else the one before, else
+ * (for a chat that wasn't a tab) the pane's last tab; null when the pane has nothing else.
+ */
+function successor(state: PaneState, index: number, goneId: string): string | null {
+  const strip = paneTabs(state, index);
+  const free = (id: string): boolean => id !== goneId && !state.panes.includes(id);
+  const at = strip.indexOf(goneId);
+  if (at === -1) return strip.filter(free).at(-1) ?? null;
+  return strip.slice(at + 1).find(free) ?? strip.slice(0, at).reverse().find(free) ?? null;
 }
 
 /** `index` focused, remembered as the pane to fall back on unless it's pinned. */
@@ -143,18 +190,145 @@ export function showChat(state: PaneState, chatId: string | null): PaneState {
   if (chatId === null) return withoutEmptyPins({ ...state, panes: state.panes.map((id, i) => (i === state.focusedPane ? null : id)) });
   const at = state.panes.indexOf(chatId);
   if (at !== -1) return at === state.focusedPane ? state : withFocus(state, at);
-  const target = freePane(state);
-  if (target === null) return inNewPane(state, chatId) ?? state;
-  const panes = state.panes.map((id, i) => (i === target ? chatId : id));
+  const base = settled(state);
+  // A tab shows in its own pane, unless that pane is pinned: then it goes where any chat would, and its tab with it.
+  const own = base.tabs.includes(chatId) ? tabPane(base, chatId) : null;
+  const target = own !== null && !base.pinned.includes(own) ? own : freePane(base);
+  if (target === null) return inNewPane(base, chatId) ?? state;
+  const panes = base.panes.map((id, i) => (i === target ? chatId : id));
+  const tabPanes = own === null ? base.tabPanes : { ...base.tabPanes, [chatId]: target };
   // Maximised, a chat sent to another pane would be out of sight with the pinned one hidden too.
-  return withFocus({ ...state, panes, maximised: state.maximised && target === state.focusedPane }, target);
+  return withFocus({ ...base, panes, tabPanes, maximised: base.maximised && target === base.focusedPane }, target);
 }
 
-/** Puts `chatId` in pane `index` whether or not it's pinned, as dragging it there does; a chat already showing is only focused. */
+/**
+ * Puts `chatId` in pane `index` whether or not it's pinned, as dragging it there does. A chat showing in another
+ * pane moves: that pane shows its next tab, or empties. A tab moves to pane `index`'s strip.
+ */
 export function placeInPane(state: PaneState, index: number, chatId: string): PaneState {
-  const at = state.panes.indexOf(chatId);
-  if (at !== -1) return withFocus(state, at);
-  return withFocus({ ...state, panes: state.panes.map((id, i) => (i === index ? chatId : id)) }, index);
+  if (index < 0 || index >= state.panes.length) return state;
+  const from = state.panes.indexOf(chatId);
+  if (from === index) return withFocus(state, index);
+  const base = settled(state);
+  const panes = [...base.panes];
+  if (from !== -1) panes[from] = successor(base, from, chatId);
+  panes[index] = chatId;
+  const tabPanes = base.tabs.includes(chatId) ? { ...base.tabPanes, [chatId]: index } : base.tabPanes;
+  return withFocus(withoutEmptyPins({ ...base, panes, tabPanes }), index);
+}
+
+/** Which way a tab can be sent from its pane. */
+export type Direction = 'left' | 'right' | 'up' | 'down';
+
+export const DIRECTIONS: readonly Direction[] = ['left', 'right', 'up', 'down'];
+
+interface Rect {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+/** Each pane's box in the chat area, as shares of its width and height, from the layout and its split sizes. */
+export function paneRects(layout: Layout, sizes: Record<string, number[]> = {}): Rect[] {
+  const rects: Rect[] = [];
+  const walk = (node: SplitNode, box: Rect): void => {
+    if (!('split' in node)) {
+      rects[node.pane] = box;
+      return;
+    }
+    const stored = sizes[splitKey(layout, node.id)];
+    const weights = stored && stored.length === node.children.length ? stored : defaultSizes(layout, node.id, node.children.length);
+    const total = weights.reduce((a, b) => a + b, 0);
+    let offset = 0;
+    node.children.forEach((child, i) => {
+      const share = (weights[i] ?? 1) / total;
+      walk(
+        child,
+        node.split === 'row'
+          ? { x: box.x + offset * box.w, y: box.y, w: share * box.w, h: box.h }
+          : { x: box.x, y: box.y + offset * box.h, w: box.w, h: share * box.h }
+      );
+      offset += share;
+    });
+  };
+  walk(LAYOUT_TREES[layout], { x: 0, y: 0, w: 1, h: 1 });
+  return rects;
+}
+
+/** The pane in the chat area's top-right corner, whose strip holds the layout picker. */
+export function cornerPane(layout: Layout): number {
+  const rects = paneRects(layout);
+  const at = rects.findIndex((r) => r.y < 1e-6 && Math.abs(r.x + r.w - 1) < 1e-6);
+  return at === -1 ? 0 : at;
+}
+
+/** The pane next to pane `index` on its `direction` side, the one sharing most of that edge; null at the edge of the chat area. */
+export function neighbourPane(state: PaneState, index: number, direction: Direction): number | null {
+  const rects = paneRects(state.layout, state.sizes);
+  const from = rects[index];
+  if (!from) return null;
+  const eps = 1e-6;
+  const overlap = (a0: number, a1: number, b0: number, b1: number): number => Math.min(a1, b1) - Math.max(a0, b0);
+  let best: number | null = null;
+  let bestShared = eps;
+  rects.forEach((r, i) => {
+    if (i === index) return;
+    const touches =
+      direction === 'right' ? Math.abs(r.x - (from.x + from.w)) < eps
+      : direction === 'left' ? Math.abs(r.x + r.w - from.x) < eps
+      : direction === 'down' ? Math.abs(r.y - (from.y + from.h)) < eps
+      : Math.abs(r.y + r.h - from.y) < eps;
+    if (!touches) return;
+    const shared = direction === 'left' || direction === 'right' ? overlap(r.y, r.y + r.h, from.y, from.y + from.h) : overlap(r.x, r.x + r.w, from.x, from.x + from.w);
+    if (shared > bestShared) {
+      best = i;
+      bestShared = shared;
+    }
+  });
+  return best;
+}
+
+/** The pane `id` sits in: the one showing it, else its tab's; null when it's neither shown nor a tab. */
+function paneOfItem(state: PaneState, id: string): number | null {
+  const shown = state.panes.indexOf(id);
+  if (shown !== -1) return shown;
+  return state.tabs.includes(id) ? tabPane(state, id) : null;
+}
+
+/**
+ * The ways `id`'s tab can be moved: towards each neighbouring pane, and from a lone pane right or down, which splits
+ * the chat area in two.
+ */
+export function tabMoves(state: PaneState, id: string): Direction[] {
+  const from = paneOfItem(state, id);
+  if (from === null) return [];
+  if (state.panes.length === 1) return ['right', 'down'];
+  return DIRECTIONS.filter((d) => neighbourPane(state, from, d) !== null);
+}
+
+/**
+ * Moves `id` (a tab, or the chat a pane shows without one) into the pane on its `direction` side, as a tab there,
+ * shown and focused. From a lone pane, right or down splits the chat area first. Unchanged when there's no pane that way.
+ */
+export function moveTabToward(state: PaneState, id: string, direction: Direction): PaneState {
+  const from = paneOfItem(state, id);
+  if (from === null) return state;
+  let base = settled(state);
+  let to = neighbourPane(base, from, direction);
+  if (to === null) {
+    if (base.panes.length !== 1 || (direction !== 'right' && direction !== 'down')) return state;
+    base = { ...base, layout: direction === 'right' ? 'columns-2' : 'rows-2', panes: [...base.panes, null], maximised: false };
+    to = 1;
+  }
+  return withTabIn(placeInPane(base, to, id), id, to);
+}
+
+/** `id` dropped on pane `index`'s strip, before `beforeId` (null = the end): made one of its tabs, shown and focused there. */
+export function dropTabInPane(state: PaneState, index: number, id: string, beforeId: string | null): PaneState {
+  if (index < 0 || index >= state.panes.length) return state;
+  const placed = withTabIn(placeInPane(state, index, id), id, index);
+  return moveTab(placed, id, beforeId);
 }
 
 export function focusPane(state: PaneState, index: number): PaneState {
@@ -176,6 +350,7 @@ export function togglePanePin(state: PaneState, index: number): PaneState {
  * already showing. Pins go with their panes, and all of them in one chat.
  */
 export function setLayout(state: PaneState, layout: Layout): PaneState {
+  state = settled(state);
   const count = paneCount(layout);
   const pinned = count > 1 ? state.pinned.filter((i) => i < count) : [];
   const panes = state.panes.slice(0, count);
@@ -185,9 +360,18 @@ export function setLayout(state: PaneState, layout: Layout): PaneState {
     if (!pinned.includes(count - 1)) panes[count - 1] = state.panes[focusedPane] ?? null;
     focusedPane = count - 1;
   }
-  const waiting = state.tabs.filter((id) => !panes.includes(id));
-  for (let i = 0; i < panes.length; i++) if (panes[i] === null && waiting.length > 0) panes[i] = waiting.shift()!;
-  return { ...state, layout, panes, focusedPane, maximised: false, pinned };
+  // A pane that goes hands its tabs to the last pane left.
+  const tabPanes: Record<string, number> = {};
+  for (const [id, pane] of Object.entries(state.tabPanes ?? {})) tabPanes[id] = Math.min(pane, count - 1);
+  // An empty pane shows one of its own tabs, else takes a tab no pane is showing.
+  for (let i = 0; i < panes.length; i++) {
+    if (panes[i] !== null) continue;
+    const pick = state.tabs.find((id) => !panes.includes(id) && tabPanes[id] === i) ?? state.tabs.find((id) => !panes.includes(id));
+    if (pick === undefined) continue;
+    panes[i] = pick;
+    tabPanes[pick] = i;
+  }
+  return { ...state, layout, panes, tabPanes, focusedPane, maximised: false, pinned };
 }
 
 /** Remembers a split's sizes. Ignores a list of the wrong length or with a non-positive size. */
@@ -231,14 +415,22 @@ export function resizeSplit(sizes: number[], index: number, delta: number): numb
  * the layout gains a pane, or in four panes the chat on show gives way.
  */
 export function openTab(state: PaneState, chatId: string): PaneState {
-  const next = { ...state, tabs: state.tabs.includes(chatId) ? state.tabs : [...state.tabs, chatId] };
+  // Already a tab: it shows in its own pane.
+  if (state.tabs.includes(chatId)) return showChat(state, chatId);
+  state = settled(state);
   const shown = state.panes[state.focusedPane] ?? null;
-  if (shown === null || state.panes.includes(chatId) || parseViewTab(chatId) !== null) return showChat(next, chatId);
-  if (state.panes.length === 1) return withFocus({ ...next, layout: 'columns-2', panes: [shown, chatId], maximised: false }, 1);
+  if (shown === null || state.panes.includes(chatId) || parseViewTab(chatId) !== null) return asTabWhereShown(showChat(state, chatId), chatId);
+  if (state.panes.length === 1) return withTabIn(withFocus({ ...state, layout: 'columns-2', panes: [shown, chatId], maximised: false }, 1), chatId, 1);
   const empty = state.panes.indexOf(null);
   const target = empty !== -1 ? empty : state.pinned.includes(state.focusedPane) ? freePane(state) : (freePanesAfterFocused(state)[0] ?? null);
-  if (target === null) return inNewPane(next, chatId) ?? showChat(next, chatId);
-  return withFocus({ ...next, panes: state.panes.map((id, i) => (i === target ? chatId : id)), maximised: false }, target);
+  if (target === null) return asTabWhereShown(inNewPane(state, chatId) ?? showChat(state, chatId), chatId);
+  return withTabIn(withFocus({ ...state, panes: state.panes.map((id, i) => (i === target ? chatId : id)), maximised: false }, target), chatId, target);
+}
+
+/** `chatId` made a tab of the pane it shows in (the focused one when nowhere had room for it). */
+function asTabWhereShown(state: PaneState, chatId: string): PaneState {
+  const at = state.panes.indexOf(chatId);
+  return withTabIn(state, chatId, at === -1 ? state.focusedPane : at);
 }
 
 /**
@@ -247,7 +439,8 @@ export function openTab(state: PaneState, chatId: string): PaneState {
  * file in VS Code adds a tab to the current group. Code mode's app pop-out, quick find and breadcrumb open chats so.
  */
 export function showAsTab(state: PaneState, chatId: string): PaneState {
-  return showChat({ ...state, tabs: state.tabs.includes(chatId) ? state.tabs : [...state.tabs, chatId] }, chatId);
+  if (state.tabs.includes(chatId)) return showChat(state, chatId);
+  return asTabWhereShown(showChat(state, chatId), chatId);
 }
 
 /**
@@ -263,26 +456,30 @@ export function closeTab(state: PaneState, chatId: string): PaneState {
   if (parseAppTab(chatId) !== null) return forgetApp(state, parseAppTab(chatId)!);
   if (isAllAppsTab(chatId)) return forgetPage(state, chatId);
   if (!state.tabs.includes(chatId)) return state;
+  state = settled(state);
   const tabs = state.tabs.filter((id) => id !== chatId);
-  if (!state.panes.includes(chatId)) return { ...state, tabs };
+  const { [chatId]: _gone, ...tabPanes } = state.tabPanes ?? {};
+  const at = state.panes.indexOf(chatId);
+  if (at === -1) return { ...state, tabs, tabPanes };
+  // A viewer tab hands its pane back to its chat, unless the chat is a tab of another pane or on show elsewhere.
   const view = parseViewTab(chatId);
-  const panes = state.panes.map((id) => (id === chatId ? null : id));
-  const waiting = view && !panes.includes(view.chatId) ? [view.chatId] : tabs.filter((id) => !panes.includes(id));
-  const pinned = state.pinned.filter((i) => state.panes[i] !== chatId);
-  return { ...state, tabs, panes: panes.map((id, i) => (state.panes[i] === chatId ? (waiting.shift() ?? null) : id)), pinned };
+  const back = view && !state.panes.includes(view.chatId) && (!tabs.includes(view.chatId) || tabPanes[view.chatId] === at) ? view.chatId : null;
+  const panes = state.panes.map((id, i) => (i === at ? (back ?? successor(state, at, chatId)) : id));
+  const pinned = state.pinned.filter((i) => i !== at);
+  return { ...state, tabs, tabPanes, panes, pinned };
 }
 
 /** A deleted chat leaves the tabs and every pane, with its viewer tabs. */
 export function forgetChat(state: PaneState, chatId: string): PaneState {
   const gone = (id: string | null): boolean => id === chatId || (id !== null && parseViewTab(id)?.chatId === chatId);
   if (!state.tabs.some(gone) && !state.panes.some(gone)) return state;
-  return withoutEmptyPins({ ...state, tabs: state.tabs.filter((id) => !gone(id)), panes: state.panes.map((id) => (gone(id) ? null : id)) });
+  return settled(withoutEmptyPins({ ...state, tabs: state.tabs.filter((id) => !gone(id)), panes: state.panes.map((id) => (gone(id) ? null : id)) }));
 }
 
 /** A page (a project's, an app's home, All apps) leaves the tabs and every pane. */
 function forgetPage(state: PaneState, tab: string): PaneState {
   if (!state.tabs.includes(tab) && !state.panes.includes(tab)) return state;
-  return withoutEmptyPins({ ...state, tabs: state.tabs.filter((id) => id !== tab), panes: state.panes.map((id) => (id === tab ? null : id)) });
+  return settled(withoutEmptyPins({ ...state, tabs: state.tabs.filter((id) => id !== tab), panes: state.panes.map((id) => (id === tab ? null : id)) }));
 }
 
 /** A deleted project's page leaves the tabs and every pane. */
@@ -326,7 +523,12 @@ export function loadPaneState(key: string = PANE_STATE_STORAGE_KEY): PaneState {
     const pinnable = (i: unknown): i is number => typeof i === 'number' && count > 1 && panes[i] != null;
     const pinned = Array.isArray(parsed.pinned) ? [...new Set(parsed.pinned.filter(pinnable))] : [];
     const lastFree = typeof parsed.lastFree === 'number' && parsed.lastFree >= 0 && parsed.lastFree < count ? parsed.lastFree : 0;
-    return { tabs: [...new Set(ids(parsed.tabs))], layout, panes, focusedPane, sizes, maximised, pinned, lastFree };
+    const tabPanes: Record<string, number> = {};
+    if (parsed.tabPanes && typeof parsed.tabPanes === 'object' && !Array.isArray(parsed.tabPanes)) {
+      for (const [id, pane] of Object.entries(parsed.tabPanes)) if (typeof pane === 'number' && Number.isInteger(pane)) tabPanes[id] = pane;
+    }
+    // A tab saved before panes had tabs of their own (or past the layout) settles in the focused pane.
+    return settled({ tabs: [...new Set(ids(parsed.tabs))], tabPanes, layout, panes, focusedPane, sizes, maximised, pinned, lastFree });
   } catch {
     return DEFAULT_PANE_STATE;
   }
