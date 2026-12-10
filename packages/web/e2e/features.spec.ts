@@ -44,7 +44,7 @@ test('GitHub and Nextcloud can be turned off and on again in Settings', async ({
 
   const toggle = async (key: 'githubEnabled' | 'nextcloudEnabled' | 'nextcloudWiki', on: boolean): Promise<void> => {
     await page.getByRole('button', { name: 'Settings' }).click();
-    await page.getByRole('tab', { name: 'Features' }).click();
+    await page.getByTestId('settings-view').getByRole('tab', { name: 'Features' }).click();
     const box = page.getByTestId(`feature-${key}`);
     // It flips once the server has saved it.
     await box.click();
