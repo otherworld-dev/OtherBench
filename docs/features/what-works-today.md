@@ -84,6 +84,26 @@ of work landed after that plan closed out:
   layout and panes are stored per device (`state/panes.ts`); a narrow window
   shows only the focused pane. Threads are `<section>`s inside the grid's
   one `<main>`.
+- **Tabs per pane** (2026-12-10). With more than one pane, each pane has its
+  own strip of tabs above it in place of the old header (`TabBar` with a
+  `pane`; one pane, or a narrow window, keeps the single strip). Every tab
+  belongs to one pane (`PaneState.tabPanes`, read through `tabPane`; a
+  layout saved before this puts its tabs out of sight in the focused pane).
+  A tab's right-click menu has Move left / right / up / down for each side
+  with a pane (`neighbourPane` works it out from the layout's geometry);
+  from a lone pane, Move right or Move down splits the chat area. A moved
+  tab shows in its new pane, which takes focus; its old pane shows its next
+  tab, or empties. Dragging a tab onto another pane's strip or body moves it
+  too. Opening a tab from the sidebar shows it in its own pane unless that
+  pane is pinned, when it goes where any chat would and its tab with it.
+  Closing a tab brings up the next tab of the same pane. A layout with
+  fewer panes hands the removed panes' tabs to the last pane left. A chat on
+  show without a tab sits at the end of its pane's strip as a faded, italic
+  preview with no ✕; double-click it, Open in new tab, or move it, to keep
+  it. Close other tabs closes the others in the same pane, and Ctrl+Tab cycles
+  the focused pane's tabs. The layout picker sits in the top-right pane's
+  strip (`cornerPane`; the focused pane's while maximised); using it doesn't
+  focus that pane (`data-no-pane-focus`).
 - **Long chats and find in a chat.** A thread draws only its last
   `THREAD_WINDOW` (40) messages and draws more as the reader nears the top,
   with a "Show earlier messages" button; the outline draws back to a prompt

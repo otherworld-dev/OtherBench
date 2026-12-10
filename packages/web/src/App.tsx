@@ -150,6 +150,8 @@ function MainApp(): JSX.Element {
   // An add-on on this machine that didn't load gets a desktop notification, once per start (docs/features/addons.md).
   useAddonLoadNotice();
   const chats = useOtherBenchStore((s) => s.chats);
+  // With several panes each draws its own strip of tabs (spec 2026-12-10-pane-tabs-design); one pane, or a narrow window, has one strip over it.
+  const paneStrips = useOtherBenchStore((s) => s.paneState.panes.length > 1);
   const profiles = useOtherBenchStore((s) => s.profiles);
   const activeChatId = useOtherBenchStore((s) => s.activeChatId);
   const inspectorCollapsed = useOtherBenchStore((s) => s.inspectorCollapsed);
@@ -301,7 +303,7 @@ function MainApp(): JSX.Element {
             </ErrorBoundary>
           ) : (
             <>
-              <TabBar narrow={isNarrow} />
+              {(isNarrow || !paneStrips) && <TabBar narrow={isNarrow} />}
               <PaneGrid narrow={isNarrow} />
               {/* The terminal under the chat, while it lives there (spec 2026-12-08-terminal-placement-design). */}
               <ErrorBoundary what="the terminal">

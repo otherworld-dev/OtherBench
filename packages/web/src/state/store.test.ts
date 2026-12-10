@@ -1273,9 +1273,9 @@ describe('Code mode: apps and a pane state per mode (spec 2026-10-20-code-tab-de
     vi.resetModules();
     const fresh = (await import('./store.js')).useOtherBenchStore.getState();
     expect(fresh.mode).toBe('code');
-    expect(fresh.paneState).toEqual(code);
+    expect(fresh.paneState).toEqual({ ...code, tabPanes: { 'app-chat': 0 } });
     expect(fresh.activeChatId).toBe('app-chat');
-    expect(fresh.awayPanes.chat).toEqual(chatPanes);
+    expect(fresh.awayPanes.chat).toEqual({ ...chatPanes, tabPanes: { 'plain-1': 0, 'plain-2': 1 } });
   });
 });
 

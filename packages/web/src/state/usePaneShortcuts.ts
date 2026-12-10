@@ -1,11 +1,13 @@
 import { useEffect } from 'react';
+import { paneTabs } from './panes.js';
 import { useOtherBenchStore } from './store.js';
 
 /**
  * Keyboard for tabs and panes (#824):
  *  - Ctrl+1..4 (or Alt+1..4, which a browser leaves alone) focuses that pane.
- *  - Ctrl+Tab / Ctrl+Shift+Tab moves to the next / previous tab. A browser
- *    keeps Ctrl+Tab for its own tabs; the desktop app gets it.
+ *  - Ctrl+Tab / Ctrl+Shift+Tab moves to the next / previous tab: of the focused
+ *    pane's strip when each pane has its own. A browser keeps Ctrl+Tab for its
+ *    own tabs; the desktop app gets it.
  *  - Ctrl+Shift+Enter maximises the focused pane, or puts it back.
  *  - Ctrl+B folds the sidebar to its strip, or brings it back (not in a terminal, where it is the shell's).
  * Pane shortcuts do nothing in a narrow window, which shows one pane.
@@ -13,7 +15,7 @@ import { useOtherBenchStore } from './store.js';
 export function usePaneShortcuts(narrow: boolean): void {
   useEffect(() => {
     function onKeyDown(e: KeyboardEvent): void {
-      const { paneState, activeChatId, focusPane, setActiveChatId, toggleMaximised, sidebarCollapsed, setSidebarCollapsed } =
+      const { paneState, activeChatId, focusPane, setActiveChatId, placeChat, toggleMaximised, sidebarCollapsed, setSidebarCollapsed } =
         useOtherBenchStore.getState();
       const ctrl = e.ctrlKey || e.metaKey;
 
@@ -25,13 +27,16 @@ export function usePaneShortcuts(narrow: boolean): void {
       }
 
       if (ctrl && e.key === 'Tab') {
-        const tabs = paneState.tabs;
+        const strips = !narrow && paneState.panes.length > 1;
+        const tabs = strips ? paneTabs(paneState, paneState.focusedPane) : paneState.tabs;
         if (tabs.length === 0) return;
         e.preventDefault();
         const at = activeChatId ? tabs.indexOf(activeChatId) : -1;
         const step = e.shiftKey ? -1 : 1;
         const next = at === -1 ? (e.shiftKey ? tabs.length - 1 : 0) : (at + step + tabs.length) % tabs.length;
-        setActiveChatId(tabs[next]!);
+        // In its own strip a tab shows in the focused pane, pinned or not.
+        if (strips) placeChat(paneState.focusedPane, tabs[next]!);
+        else setActiveChatId(tabs[next]!);
         return;
       }
 

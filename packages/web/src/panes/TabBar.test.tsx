@@ -58,13 +58,16 @@ describe('TabBar (#824)', () => {
     expect(useOtherBenchStore.getState().activeChatId).toBe('b');
   });
 
-  it('a sidebar click shows a chat without making it a tab; clicking a tab shows that chat', async () => {
+  it('a sidebar click shows a chat without making it a tab, as a preview at the end; clicking a tab shows that chat', async () => {
     openTabs('a', 'b');
     useOtherBenchStore.getState().setActiveChatId('c');
     const user = userEvent.setup();
     render(<TabBar narrow={false} />);
-    expect(tabNames()).toEqual(['Chat a', 'Chat b']);
-    expect(screen.getAllByRole('tab').every((t) => t.getAttribute('aria-selected') === 'false')).toBe(true);
+    expect(tabNames()).toEqual(['Chat a', 'Chat b', expect.stringMatching(/^Chat c \(not kept as a tab/)]);
+    expect(useOtherBenchStore.getState().paneState.tabs).toEqual(['a', 'b']);
+    expect(screen.getByTestId('tab-c')).toHaveAttribute('data-preview', 'true');
+    expect(screen.queryByRole('button', { name: 'Close tab Chat c' })).toBeNull();
+    expect(screen.getAllByRole('tab').map((t) => t.getAttribute('aria-selected'))).toEqual(['false', 'false', 'true']);
     await user.click(screen.getByRole('tab', { name: 'Chat a' }));
     expect(useOtherBenchStore.getState().activeChatId).toBe('a');
     // The cursor goes on to the chat's message box.

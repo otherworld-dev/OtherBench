@@ -7,14 +7,14 @@ import { PinIcon } from '../components/icons.js';
 import { tabTintStyle } from '../components/tabStyles.js';
 import { isAllAppsTab } from '../state/allAppsTab.js';
 import { parseAppTab } from '../state/appTab.js';
-import { defaultSizes, LAYOUT_TREES, splitKey, type Layout, type SplitNode } from '../state/panes.js';
+import { cornerPane, defaultSizes, LAYOUT_TREES, splitKey, type Layout, type SplitNode } from '../state/panes.js';
 import { isChatTab, parseProjectTab } from '../state/projectTab.js';
 import { useOtherBenchStore } from '../state/store.js';
 import { tabTint } from '../state/tabTint.js';
 import { useChatSync } from '../state/useChatSync.js';
 import { CHAT_DRAG_MIME } from './sidebar/ChatRow.js';
 import { Splitter } from './Splitter.js';
-import { TAB_DRAG_MIME } from './TabBar.js';
+import { TabBar, TAB_DRAG_MIME } from './TabBar.js';
 import { Thread } from './Thread.js';
 import { isViewTab, itemName, parseViewTab } from '../viewer/items.js';
 import { ViewerTab } from '../viewer/ViewerTab.js';
@@ -28,10 +28,12 @@ interface PaneProps {
   multi: boolean;
   maximised: boolean;
   pinned: boolean;
+  /** This pane's strip holds the layout picker (the top-right pane). */
+  layoutPicker: boolean;
 }
 
 /** One pane: its own live connection to its chat, and a full thread with its own message box. */
-function Pane({ index, chatId, focused, multi, maximised, pinned }: PaneProps): JSX.Element {
+function Pane({ index, chatId, focused, multi, maximised, pinned, layoutPicker }: PaneProps): JSX.Element {
   // A viewer item popped out into its own tab (Deck #826), or a project's home page, holds the pane instead of a chat.
   const view = isViewTab(chatId) ? parseViewTab(chatId) : null;
   const projectId = parseProjectTab(chatId);
@@ -64,8 +66,12 @@ function Pane({ index, chatId, focused, multi, maximised, pinned }: PaneProps): 
       data-tint={tint ?? undefined}
       style={tabTintStyle(tint)}
       // Clicking or tabbing anywhere into a pane makes its chat the active one.
-      onMouseDownCapture={() => focusPane(index)}
-      onFocusCapture={() => focusPane(index)}
+      onMouseDownCapture={(e) => {
+        if (!inPaneFocusExempt(e.target)) focusPane(index);
+      }}
+      onFocusCapture={(e) => {
+        if (!inPaneFocusExempt(e.target)) focusPane(index);
+      }}
       onDragOver={(e) => {
         if (!multi || !carriesChat(e)) return;
         e.preventDefault();
@@ -88,12 +94,21 @@ function Pane({ index, chatId, focused, multi, maximised, pinned }: PaneProps): 
       } ${dropActive ? 'ring-2 ring-inset ring-[var(--accent)]' : ''} ${tint !== null ? 'pane-tinted' : ''}`}
     >
       {multi && (
+        // The pane's own strip of tabs (spec 2026-12-10-pane-tabs-design); a double-click on its empty part maximises.
         <div
-          onDoubleClick={toggleMaximised}
-          className={`flex items-center gap-1.5 border-b border-[var(--border)] px-3 py-1 text-xs ${focused ? 'text-[var(--text)]' : 'text-[var(--text-muted)]'}`}
+          aria-label={`Pane ${index + 1}: ${view ? itemName(view.item) : (projectName ?? appName ?? (allApps ? 'All apps' : null) ?? chat?.title ?? 'empty')}`}
+          role="group"
+          onDoubleClick={(e) => {
+            if (e.target instanceof Element && e.target.closest('[role="tab"], button, input, [data-preview]') !== null) return;
+            toggleMaximised();
+          }}
         >
-          <span className="tabular-nums text-[var(--text-faint)]">{index + 1}</span>
-          <span className="min-w-0 flex-1 truncate">{view ? itemName(view.item) : (projectName ?? appName ?? (allApps ? 'All apps' : null) ?? chat?.title ?? 'Empty -- pick a chat or drag one here')}</span>
+          <TabBar
+            narrow={false}
+            pane={index}
+            layoutPicker={layoutPicker}
+            trailing={
+              <>
           <button
             type="button"
             aria-label={pinned ? 'Unpin pane' : 'Pin pane'}
@@ -120,6 +135,9 @@ function Pane({ index, chatId, focused, multi, maximised, pinned }: PaneProps): 
           >
             <span aria-hidden="true">{maximised ? '⤡' : '⤢'}</span>
           </button>
+              </>
+            }
+          />
         </div>
       )}
       {/* A pane that can't be drawn leaves the others, and its own header, up; another chat in it is tried afresh. */}
@@ -136,6 +154,11 @@ function Pane({ index, chatId, focused, multi, maximised, pinned }: PaneProps): 
       </ErrorBoundary>
     </div>
   );
+}
+
+/** A control that belongs to the whole chat area (the layout picker in a pane's strip), so it leaves pane focus alone. */
+function inPaneFocusExempt(target: EventTarget): boolean {
+  return target instanceof Element && target.closest('[data-no-pane-focus]') !== null;
 }
 
 function containsPane(node: SplitNode, index: number): boolean {
@@ -214,6 +237,8 @@ export function PaneGrid({ narrow }: { narrow: boolean }): JSX.Element {
       multi={multi}
       maximised={multi && paneState.maximised}
       pinned={paneState.pinned.includes(i)}
+      // Maximised, only the focused pane is in sight, so it holds the picker.
+      layoutPicker={paneState.maximised ? i === paneState.focusedPane : i === cornerPane(paneState.layout)}
     />
   );
 

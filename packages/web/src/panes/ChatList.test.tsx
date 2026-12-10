@@ -2688,13 +2688,14 @@ describe("ChatList draws a tab's chat menu (state/tabMenu.ts)", () => {
 
   const labels = (): (string | null)[] => within(screen.getByRole('menu', { name: 'Chat actions' })).getAllByRole('menuitem').map((i) => i.textContent);
 
-  it("opens the chat's menu where asked, with Close tab and Close other tabs on top and no Go to tab or Move up", () => {
+  it("opens the chat's menu where asked, with Close tab, Close other tabs and the pane moves on top and no Go to tab or Move up", () => {
     setup();
     // The chat has no row on show in the apps-only list; its menu still opens.
     expect(screen.queryByTestId('chat-row-ca')).toBeNull();
     act(() => requestTabMenu('ca', { x: 30, y: 20 }));
     const items = labels();
-    expect(items.slice(0, 5)).toEqual(['Close tab', 'Close other tabs', 'Save these tabs as a set', expect.stringMatching(/^Add to set…/), 'Rename']);
+    // From a lone pane a tab can go right or down, which splits the chat area.
+    expect(items.slice(0, 7)).toEqual(['Close tab', 'Close other tabs', 'Move right', 'Move down', 'Save these tabs as a set', expect.stringMatching(/^Add to set…/), 'Rename']);
     expect(items).toEqual(expect.arrayContaining(['Pin', 'Archive', 'Delete…']));
     expect(items).not.toContain('Go to tab');
     expect(items).not.toContain('Move up');

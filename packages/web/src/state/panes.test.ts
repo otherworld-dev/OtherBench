@@ -149,14 +149,15 @@ describe('pane state (#824)', () => {
     it('round-trips, and repairs what it reads: unknown layouts, short pane lists, a focus out of range, junk ids', () => {
       const s = state({ tabs: ['a', 'b'], layout: 'columns-2', panes: ['a', 'b'], focusedPane: 1 });
       savePaneState(s);
-      expect(loadPaneState()).toEqual(s);
+      // Each tab comes back with its pane written down.
+      expect(loadPaneState()).toEqual({ ...s, tabPanes: { a: 0, b: 1 } });
 
       window.localStorage.setItem(
         PANE_STATE_STORAGE_KEY,
         JSON.stringify({ tabs: ['a', 7, 'a'], layout: 'columns-3', panes: ['a'], focusedPane: 9, sizes: { 'columns-3/root': [1, 0, 2], 'grid-4/top': [1, 3] }, maximised: true })
       );
       expect(loadPaneState()).toEqual({
-        tabs: ['a'], layout: 'columns-3', panes: ['a', null, null], focusedPane: 0, sizes: { 'grid-4/top': [1, 3] }, maximised: true, pinned: [], lastFree: 0,
+        tabs: ['a'], tabPanes: { a: 0 }, layout: 'columns-3', panes: ['a', null, null], focusedPane: 0, sizes: { 'grid-4/top': [1, 3] }, maximised: true, pinned: [], lastFree: 0,
       });
 
       window.localStorage.setItem(PANE_STATE_STORAGE_KEY, JSON.stringify({ layout: 'mosaic' }));
@@ -171,9 +172,9 @@ describe('pane state (#824)', () => {
       savePaneState(chat);
       savePaneState(code, CODE_PANE_STATE_STORAGE_KEY);
       expect(CODE_PANE_STATE_STORAGE_KEY).toBe(PANE_STATE_STORAGE_KEY + '.code');
-      expect(loadPaneState()).toEqual(chat);
-      expect(loadPaneState(PANE_STATE_STORAGE_KEY)).toEqual(chat);
-      expect(loadPaneState(CODE_PANE_STATE_STORAGE_KEY)).toEqual(code);
+      expect(loadPaneState()).toEqual({ ...chat, tabPanes: { a: 0, b: 1 } });
+      expect(loadPaneState(PANE_STATE_STORAGE_KEY)).toEqual({ ...chat, tabPanes: { a: 0, b: 1 } });
+      expect(loadPaneState(CODE_PANE_STATE_STORAGE_KEY)).toEqual({ ...code, tabPanes: { 'app:x': 0, c: 0 } });
       expect(loadPaneState('otherbench.panes.nothing')).toEqual(DEFAULT_PANE_STATE);
     });
   });
@@ -262,9 +263,9 @@ describe('pinned panes', () => {
     expect(openTab(full, 'new').panes).toEqual(['a', 'b', 'c', 'new']);
   });
 
-  it('placing a chat in a pane goes over a pin, which stays', () => {
+  it('placing a chat in a pane goes over a pin, which stays; one on show in another pane moves there', () => {
     expect(placeInPane(two({ focusedPane: 1 }), 0, 'dropped')).toMatchObject({ panes: ['dropped', 'side'], focusedPane: 0, pinned: [0] });
-    expect(placeInPane(two(), 0, 'side')).toMatchObject({ panes: ['main', 'side'], focusedPane: 1 });
+    expect(placeInPane(two(), 0, 'side')).toMatchObject({ panes: ['side', null], focusedPane: 0, pinned: [0] });
   });
 
   it('pins and unpins a pane holding something, in a layout with panes to pin', () => {

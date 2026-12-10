@@ -1,5 +1,5 @@
 import type { JSX } from 'react';
-import { closeTabs } from '../../state/closeTabs.js';
+import { tabStripItems } from '../tabStripMenu.js';
 import { projectParentOf, type ProjectLookup } from '@otherbench/core/domain/projects.js';
 import type { App, AppFolder, Chat, Project } from '@otherbench/core/ports/store.js';
 import { ConfirmDialog } from '../../components/ConfirmDialog.js';
@@ -114,13 +114,7 @@ export function SidebarMenus({
           items={[
             ...(fromTab
               ? [
-                  { id: 'close-tab', label: 'Close tab', onSelect: () => closeTabs([menuChat.id]) },
-                  {
-                    id: 'close-others',
-                    label: 'Close other tabs',
-                    disabled: paneTabs.every((id) => id === menuChat.id),
-                    onSelect: () => closeTabs(paneTabs.filter((id) => id !== menuChat.id)),
-                  },
+                  ...tabStripItems(menuChat.id),
                   ...(setsHere && isModePlace(mode) ? [{ id: 'save-set', label: 'Save these tabs as a set', onSelect: saveTabsAsSet }] : []),
                 ]
               : []),
@@ -150,8 +144,8 @@ export function SidebarMenus({
             apps,
             appFolders,
             setsHere ? tabSets.map((t) => ({ ...t, has: (setPlace(t.id) === mode ? paneTabs : (awayPanes[setPlace(t.id)]?.tabs ?? [])).includes(menuChat.id) })) : null
-            // On its own tab, "Go to tab" has nowhere to go.
-          ).filter((item) => !(fromTab && item.id === 'tab')),
+            // On its own tab, "Go to tab" has nowhere to go. A pane's preview (not a tab yet) keeps "Open in new tab", which makes it one where it is.
+          ).filter((item) => !(fromTab && item.id === 'tab' && paneTabs.includes(menuChat.id))),
           ]}
           onClose={(reason) => {
             setChatMenu(null);

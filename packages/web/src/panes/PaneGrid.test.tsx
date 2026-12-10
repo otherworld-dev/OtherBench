@@ -231,6 +231,50 @@ describe('PaneGrid (#824)', () => {
   });
 });
 
+describe('PaneGrid tab strips (spec 2026-12-10-pane-tabs-design)', () => {
+  const strip = (pane: number): string[] =>
+    within(screen.getByTestId(`tab-bar-${pane}`)).queryAllByRole('tab').map((t) => t.getAttribute('title') ?? '');
+
+  it("gives each pane its own strip of its own tabs, with the layout picker in the top-right pane's", () => {
+    useOtherBenchStore.setState({
+      paneState: { ...DEFAULT_PANE_STATE, layout: 'columns-2', tabs: ['a', 'b', 'c'], tabPanes: { a: 0, b: 0, c: 1 }, panes: ['a', 'c'] },
+      activeChatId: 'a',
+    });
+    render(<PaneGrid narrow={false} />);
+    expect(strip(0)).toEqual(['Chat a', 'Chat b']);
+    expect(strip(1)).toEqual(['Chat c']);
+    expect(within(screen.getByTestId('tab-bar-1')).getByRole('button', { name: /^Layout:/ })).toBeInTheDocument();
+    expect(within(screen.getByTestId('tab-bar-0')).queryByRole('button', { name: /^Layout:/ })).toBeNull();
+  });
+
+  it("clicking a tab shows it in that pane, even a pinned one", async () => {
+    useOtherBenchStore.setState({
+      paneState: { ...DEFAULT_PANE_STATE, layout: 'columns-2', tabs: ['a', 'b', 'c'], tabPanes: { a: 0, b: 0, c: 1 }, panes: ['a', 'c'], pinned: [0], focusedPane: 1, lastFree: 1 },
+      activeChatId: 'c',
+    });
+    render(<PaneGrid narrow={false} />);
+    await userEvent.click(within(screen.getByTestId('tab-bar-0')).getByRole('tab', { name: 'Chat b' }));
+    expect(useOtherBenchStore.getState().paneState).toMatchObject({ panes: ['b', 'c'], focusedPane: 0 });
+    expect(threads()).toEqual(['Chat b', 'Chat c']);
+  });
+
+  it('Move right sends a tab to the pane beside it, where it shows', async () => {
+    useOtherBenchStore.setState({
+      apps: [],
+      appsLoaded: true,
+      paneState: { ...DEFAULT_PANE_STATE, layout: 'columns-2', tabs: ['a', appTabId('gone'), 'c'], tabPanes: { a: 0, [appTabId('gone')]: 0, c: 1 }, panes: ['a', 'c'] },
+      activeChatId: 'a',
+    });
+    render(<PaneGrid narrow={false} />);
+    fireEvent.contextMenu(screen.getByTestId(`tab-${appTabId('gone')}`), { clientX: 5, clientY: 5 });
+    expect(screen.queryByRole('menuitem', { name: 'Move left' })).toBeNull();
+    await userEvent.click(screen.getByRole('menuitem', { name: 'Move right' }));
+    expect(useOtherBenchStore.getState().paneState).toMatchObject({ panes: ['a', appTabId('gone')], focusedPane: 1 });
+    expect(strip(0)).toEqual(['Chat a']);
+    expect(strip(1)).toHaveLength(2);
+  });
+});
+
 describe('PaneGrid tints (spec 2026-11-29-pane-tints-design)', () => {
   it("washes a pane in the tint of its chat's app or project, the same one its tab has, and leaves the rest plain", () => {
     const chats = [{ ...chat('a'), appId: 'app1', projectId: 'p1' }, { ...chat('b'), projectId: 'p1' }, chat('c')];

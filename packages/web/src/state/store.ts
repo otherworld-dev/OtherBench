@@ -20,6 +20,9 @@ import {
   moveTab as movePaneTab,
   openTab as openPaneTab,
   placeInPane,
+  moveTabToward as movePaneTabToward,
+  dropTabInPane as dropPaneTabInPane,
+  withTabIn,
   savePaneState,
   setLayout as setPaneLayout,
   showAsTab as showAsPaneTab,
@@ -175,7 +178,7 @@ function shownElsewhere(mode: Place, undocked: readonly DockView[]): boolean {
 /** In a tab set whatever shows is one of its tabs, so `chatId` is made one; a mode's pane may hold a chat that isn't a tab. */
 function asMember(place: Place, panes: PaneState, chatId: string | null): PaneState {
   if (isModePlace(place) || chatId === null || panes.tabs.includes(chatId) || !panes.panes.includes(chatId)) return panes;
-  return { ...panes, tabs: [...panes.tabs, chatId] };
+  return withTabIn(panes, chatId, panes.panes.indexOf(chatId));
 }
 
 const initialTabSets = loadTabSets();
@@ -331,6 +334,15 @@ export const useOtherBenchStore = create<OtherBenchState>()((set, get) => ({
   // A closed viewer tab can hand its pane back to its chat, so the active chat follows the pane.
   closeTab: (chatId) => set((state) => withPanes(closePaneTab(synced(state), chatId))),
   moveTab: (chatId, beforeId) => set((state) => ({ paneState: movePaneTab(synced(state), chatId, beforeId) })),
+  moveTabToward: (chatId, direction) => set((state) => withPanes(movePaneTabToward(synced(state), chatId, direction))),
+  dropTabInPane: (index, chatId, beforeId) => {
+    // A chat dragged in from the sidebar may live in the other mode; that mode's panes aren't the ones it was dropped on.
+    if (placeFor(get(), chatId, true) !== get().mode) {
+      get().openTab(chatId);
+      return;
+    }
+    set((state) => withPanes(dropPaneTabInPane(synced(state), index, chatId, beforeId)));
+  },
   setLayout: (layout) => set((state) => withPanes(setPaneLayout(synced(state), layout))),
   focusPane: (index) => set((state) => withPanes(focusPaneIn(synced(state), index))),
   togglePanePin: (index) => set((state) => ({ paneState: togglePanePinIn(synced(state), index) })),
@@ -626,7 +638,7 @@ export const useOtherBenchStore = create<OtherBenchState>()((set, get) => ({
     const place = setPlace(to.id);
     const add = (panes: PaneState): PaneState => {
       if (panes.tabs.includes(chatId)) return panes;
-      const next = { ...panes, tabs: [...panes.tabs, chatId] };
+      const next = withTabIn(panes, chatId, panes.focusedPane);
       // A set with nothing on show opens on it.
       return panes.panes.every((p) => p === null) ? showChat(next, chatId) : next;
     };
