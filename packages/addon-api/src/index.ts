@@ -95,8 +95,21 @@ export interface AddonJobGit {
   /**
    * Pushes a finished job's branch, create-only. `branchJobId`: for a continued job, the first job of its chain, whose
    * folder and branch it works in; the add-on must know the chain from its own records. Left out, the branch is `jobId`'s own.
+   * `earlier` (a continued job only): the commits earlier jobs of the chain were published at, from the add-on's own
+   * records; a remote branch at one of them is moved on as a fast-forward, pinned to it. An OtherBench from before it
+   * ignores it, and refuses as before.
    */
-  publish(o: { appRepo: string; folder: string; jobId: string; branchJobId?: string; branch: string; headCommit: string; remote: string }): Promise<{ ok: true; already: boolean } | { ok: false; note: string }>;
+  publish(o: { appRepo: string; folder: string; jobId: string; branchJobId?: string; branch: string; headCommit: string; remote: string; earlier?: readonly string[] }): Promise<{ ok: true; already: boolean } | { ok: false; note: string }>;
+  /**
+   * Brings `branch` to `headCommit` on both the remote `from` (an app's development repository) and `to` (its public
+   * copy): `headCommit` must be on one side's branch, and the other side is moved on to it as a fast-forward or not at
+   * all (usually the public copy; the development repository when the merge was made on the public copy). Never a job
+   * branch, a tag, another branch or a force; nothing is checked out. `diverged`: the side that lacks it has commits of
+   * its own, and nothing changed. `note` is safe to send on; `detail` (git's output) is for this machine's log only.
+   * `retryable`: a remote couldn't be reached or pushed to, and trying again later may work. Optional: an OtherBench
+   * from before it has none, so an add-on checks for it.
+   */
+  syncBranch?(o: { appRepo: string; from: string; to: string; branch: string; headCommit: string }): Promise<{ outcome: 'pushed' | 'diverged' | 'failed'; already: boolean; note: string; detail: string; retryable?: boolean }>;
 }
 
 /** One of an app's release commands, as saved at this machine (never its text: that is OtherBench's to show). */
