@@ -124,10 +124,10 @@ describe('syncing the working branch to the public copy', () => {
     expect(refOf(github, 'refs/heads/dev')).toBe(second);
   });
 
-  it('refuses a commit that is not on the branch in the development repository, and pushes nothing', async () => {
+  it('refuses a commit that is on the branch on neither side, and pushes nothing', async () => {
     const elsewhere = commitTo('origin', 'feature-x', 'not merged\n');
     const r = await jg.syncBranch(ask({}, elsewhere));
-    expect(r).toMatchObject({ outcome: 'failed', note: expect.stringMatching(/is not on dev in the development repository/) });
+    expect(r).toMatchObject({ outcome: 'failed', note: expect.stringMatching(/is on dev in neither the development repository nor github/) });
     expect(refOf(github, 'refs/heads/dev')).toBe(base);
     expect(refOf(github, 'refs/heads/feature-x')).toBeNull();
   });
@@ -137,7 +137,7 @@ describe('syncing the working branch to the public copy', () => {
     const merged = commitTo('origin', 'dev', 'two\n');
     const githubBefore = refsOf(github);
     const r = await jg.syncBranch(ask({}, merged));
-    expect(r).toMatchObject({ outcome: 'diverged', already: false, note: expect.stringMatching(/has commits the development repository's lacks/) });
+    expect(r).toMatchObject({ outcome: 'diverged', already: false, note: expect.stringMatching(/github's dev .* has commits the other side lacks/) });
     expect(refsOf(github)).toBe(githubBefore);
     expect(refOf(github, 'refs/heads/dev')).toBe(theirs);
   });
@@ -148,6 +148,42 @@ describe('syncing the working branch to the public copy', () => {
     const later = commitTo('github', 'dev', 'three\n');
     expect(await jg.syncBranch(ask({}, merged))).toMatchObject({ outcome: 'pushed', already: true });
     expect(refOf(github, 'refs/heads/dev')).toBe(later);
+  });
+
+  it('brings a merge made on the public copy into the development repository as a fast-forward, when only that side moved', async () => {
+    const theirs = commitTo('github', 'dev', 'translation merged on GitHub\n');
+    const before = appState();
+    const githubBefore = refsOf(github);
+    const r = await jg.syncBranch(ask({}, theirs));
+    expect(r).toMatchObject({ outcome: 'pushed', already: false, note: expect.stringMatching(/into the development repository/) });
+    expect(refOf(gitea, 'refs/heads/dev')).toBe(theirs);
+    // The public copy is untouched, and only dev moved on Gitea: main, the job branch and the tag stay.
+    expect(refsOf(github)).toBe(githubBefore);
+    expect(refOf(gitea, 'refs/heads/main')).toBe(base);
+    expect(refOf(gitea, 'refs/heads/addon/cmwjob0000000001')).toBe(base);
+    expect(appState().branches).toBe(before.branches);
+    expect(readdirSync(markers)).toEqual([]);
+    expect(await jg.syncBranch(ask({}, theirs))).toMatchObject({ outcome: 'pushed', already: true });
+  });
+
+  it('reports diverged, and brings nothing in, when both sides moved', async () => {
+    const theirs = commitTo('github', 'dev', 'translation merged on GitHub\n');
+    const ours = commitTo('origin', 'dev', 'merged on Gitea\n');
+    const giteaBefore = refsOf(gitea);
+    const githubBefore = refsOf(github);
+    expect(await jg.syncBranch(ask({}, theirs))).toMatchObject({ outcome: 'diverged', note: expect.stringMatching(/the development repository's dev .* has commits the other side lacks/) });
+    expect(refsOf(gitea)).toBe(giteaBefore);
+    expect(refsOf(github)).toBe(githubBefore);
+    expect(refOf(gitea, 'refs/heads/dev')).toBe(ours);
+  });
+
+  it('says a failure to reach a remote may be tried again, and a refusal may not', async () => {
+    const merged = commitTo('origin', 'dev', 'two\n');
+    git(app, 'remote', 'set-url', 'github', join(tmp, 'gone.git'));
+    expect(await jg.syncBranch(ask({}, merged))).toMatchObject({ outcome: 'failed', retryable: true });
+    git(app, 'remote', 'set-url', 'github', github);
+    const elsewhere = commitTo('origin', 'feature-y', 'not merged\n');
+    expect(await jg.syncBranch(ask({}, elsewhere))).toMatchObject({ outcome: 'failed', retryable: false });
   });
 
   it('never makes the branch on the public copy', async () => {

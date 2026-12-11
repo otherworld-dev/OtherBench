@@ -101,13 +101,15 @@ export interface AddonJobGit {
    */
   publish(o: { appRepo: string; folder: string; jobId: string; branchJobId?: string; branch: string; headCommit: string; remote: string; earlier?: readonly string[] }): Promise<{ ok: true; already: boolean } | { ok: false; note: string }>;
   /**
-   * Pushes `headCommit` to `branch` on the remote `to` (an app's public copy) as a fast-forward or not at all, after
-   * checking it is on `branch` of the remote `from` (its development repository). Never a job branch, a tag, another
-   * branch or a force; nothing is checked out. `diverged`: `to` has commits `from` lacks, and nothing changed. `note`
-   * is safe to send on; `detail` (git's output) is for this machine's log only. Optional: an OtherBench from before it
-   * has none, so an add-on checks for it.
+   * Brings `branch` to `headCommit` on both the remote `from` (an app's development repository) and `to` (its public
+   * copy): `headCommit` must be on one side's branch, and the other side is moved on to it as a fast-forward or not at
+   * all (usually the public copy; the development repository when the merge was made on the public copy). Never a job
+   * branch, a tag, another branch or a force; nothing is checked out. `diverged`: the side that lacks it has commits of
+   * its own, and nothing changed. `note` is safe to send on; `detail` (git's output) is for this machine's log only.
+   * `retryable`: a remote couldn't be reached or pushed to, and trying again later may work. Optional: an OtherBench
+   * from before it has none, so an add-on checks for it.
    */
-  syncBranch?(o: { appRepo: string; from: string; to: string; branch: string; headCommit: string }): Promise<{ outcome: 'pushed' | 'diverged' | 'failed'; already: boolean; note: string; detail: string }>;
+  syncBranch?(o: { appRepo: string; from: string; to: string; branch: string; headCommit: string }): Promise<{ outcome: 'pushed' | 'diverged' | 'failed'; already: boolean; note: string; detail: string; retryable?: boolean }>;
 }
 
 /** One of an app's release commands, as saved at this machine (never its text: that is OtherBench's to show). */

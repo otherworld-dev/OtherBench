@@ -89,6 +89,8 @@ export interface SyncOutcome {
   already: boolean;
   note: string;
   detail: string;
+  /** It failed reaching or pushing to a remote: trying again later may work. */
+  retryable: boolean;
 }
 
 const MAX_COMMITS = 200;
@@ -540,24 +542,24 @@ export class JobGit {
   }
 
   /**
-   * Pushes an app's working branch to its public copy (docs/features/jobs.md, "Syncing to the public copy"), the same
-   * fixed recipe every time, by commit id: nothing is checked out, merged or rebased, and the working tree, the index
-   * and local branches are never touched.
+   * Brings an app's working branch to one commit on both its development repository (`from`) and its public copy
+   * (`to`) (docs/features/jobs.md, "Syncing to the public copy"), the same fixed recipe every time, by commit id:
+   * nothing is checked out, merged or rebased, and the working tree, the index and local branches are never touched.
    *
-   *   1. `branch` is fetched from `from` (the development repository) into a private ref, and `headCommit` must be on
-   *      it (the tip or an ancestor of it).
-   *   2. `to` (the public copy) is read. No branch there: refused (a sync never makes a branch). Already at
-   *      `headCommit`: pushed, nothing to do.
-   *   3. Its branch is fetched into a private ref. If that commit is an ancestor of `headCommit`, `headCommit` is
-   *      pushed as a fast-forward with a lease pinned to it; if `headCommit` is already in it, there is nothing to do;
-   *      otherwise the two have diverged, and nothing is changed.
-   *   4. Read back: pushed only if `to` has the branch at exactly `headCommit`.
+   *   1. `branch` is fetched from both remotes into private refs. The public copy must already have the branch (a sync
+   *      never makes one), and `headCommit` must be on one of the two.
+   *   2. Each side that lacks `headCommit` must have a tip that `headCommit` builds on; otherwise the two have diverged
+   *      and nothing is changed at all.
+   *   3. The side that lacks it is moved on to `headCommit` as a fast-forward, with a lease pinned to the tip just read:
+   *      the public copy after a merge in the development repository (the usual case), or the development repository
+   *      after a merge made on the public copy (bringing it in). At most one push, then a read-back.
    *
-   * `note` is fixed words with short commit ids only, for sending on; `detail` is git's own output, credentials
-   * masked, for this machine's log only. Pushing the same commit again is harmless, so a repeat is safe.
+   * `note` is fixed words with short commit ids only, for sending on; `detail` is git's own output, credentials masked,
+   * for this machine's log only. `retryable`: it failed reaching or pushing to a remote, where trying again later may
+   * work. Pushing the same commit again is harmless, so a repeat is safe.
    */
   async syncBranch(o: { appRepo: string; from: string; to: string; branch: string; headCommit: string }): Promise<SyncOutcome> {
-    const failed = (note: string, detail = ''): SyncOutcome => ({ outcome: 'failed', already: false, note, detail: scrubCredentials(detail).slice(0, 2000) });
+    const failed = (note: string, detail = '', retryable = false): SyncOutcome => ({ outcome: 'failed', already: false, note, detail: scrubCredentials(detail).slice(0, 2000), retryable });
     const short = (sha: string): string => sha.slice(0, 10);
     if (!isSafeBranchName(o.branch)) return failed('The branch is not a name OtherBench accepts.');
     if (o.branch.startsWith(`${this.branchPrefix}/`) || o.branch.startsWith(`${OWN_JOB_BRANCH_PREFIX}/`)) return failed('A job branch is never pushed to the public copy.');
@@ -567,9 +569,11 @@ export class JobGit {
     const remotes = (await this.execApp(o.appRepo, ['remote'])).stdout.split(/\r?\n/).map((r) => r.trim());
     if (!remotes.includes(o.from) || !remotes.includes(o.to)) return failed("The app's repository is missing one of the two remotes.");
     const dest = `refs/heads/${o.branch}`;
-    const mine = (remote: string): string => `refs/otherbench-sync/${this.branchPrefix}/${remote}/${o.branch}`;
-    const fetch = async (remote: string): Promise<{ sha: string } | { error: string; detail: string }> => {
-      const ref = mine(remote);
+    const fetch = async (remote: string): Promise<{ sha: string | null } | { error: string; detail: string }> => {
+      const there = await this.remoteRef(o.appRepo, remote, dest);
+      if ('error' in there) return { error: `Reading ${o.branch} on ${remote} failed.`, detail: there.error };
+      if (there.sha === null) return { sha: null };
+      const ref = `refs/otherbench-sync/${this.branchPrefix}/${remote}/${o.branch}`;
       // --refmap= : the remote's own refspecs have no say in what is written; only the private ref is.
       const r = await this.execApp(o.appRepo, ['fetch', '--refmap=', '--no-tags', '--no-recurse-submodules', '--no-write-fetch-head', '--quiet', '--', remote, `+${dest}:${ref}`], FETCH_TIMEOUT_MS);
       if (r.code !== 0) return { error: `Fetching ${o.branch} from ${remote} failed${r.timedOut ? ' (timed out)' : ''}.`, detail: r.stderr || r.stdout };
@@ -577,34 +581,37 @@ export class JobGit {
       return /^[0-9a-f]{40}$/.test(sha) ? { sha } : { error: `${ref} couldn't be read after the fetch.`, detail: '' };
     };
 
-    // 1. The development repository has the commit on the branch.
+    // 1. Both sides as they are now.
     const dev = await fetch(o.from);
-    if ('error' in dev) return failed(dev.error, dev.detail);
-    if (!(await this.isAncestor(o.appRepo, o.headCommit, dev.sha))) return failed(`${short(o.headCommit)} is not on ${o.branch} in the development repository (${o.from}, at ${short(dev.sha)}), so nothing was pushed.`);
-
-    // 2. The public copy as it is now.
-    const before = await this.remoteRef(o.appRepo, o.to, dest);
-    if ('error' in before) return failed(`Reading ${o.branch} on ${o.to} failed.`, before.error);
-    if (before.sha === null) return failed(`${o.to} has no branch ${o.branch}. A sync only moves a branch that is already there, so nothing was pushed.`);
-    if (before.sha === o.headCommit) return { outcome: 'pushed', already: true, note: `${o.to} already had ${o.branch} at ${short(o.headCommit)}.`, detail: '' };
-
-    // 3. Fast-forward, already there further on, or diverged.
+    if ('error' in dev) return failed(dev.error, dev.detail, true);
+    if (dev.sha === null) return failed(`The development repository (${o.from}) has no branch ${o.branch}, so nothing was pushed.`);
     const pub = await fetch(o.to);
-    if ('error' in pub) return failed(pub.error, pub.detail);
-    if (await this.isAncestor(o.appRepo, o.headCommit, pub.sha)) {
-      return { outcome: 'pushed', already: true, note: `${o.to}'s ${o.branch} already holds ${short(o.headCommit)} and is further on, at ${short(pub.sha)}.`, detail: '' };
+    if ('error' in pub) return failed(pub.error, pub.detail, true);
+    if (pub.sha === null) return failed(`${o.to} has no branch ${o.branch}. A sync only moves a branch that is already there, so nothing was pushed.`);
+    const onDev = await this.isAncestor(o.appRepo, o.headCommit, dev.sha);
+    const onPub = await this.isAncestor(o.appRepo, o.headCommit, pub.sha);
+    if (onDev && onPub) {
+      const further = pub.sha === o.headCommit ? '' : ` and is further on, at ${short(pub.sha)}`;
+      return { outcome: 'pushed', already: true, note: `${o.to} already had ${short(o.headCommit)} on ${o.branch}${further}.`, detail: '', retryable: false };
     }
-    if (!(await this.isAncestor(o.appRepo, pub.sha, o.headCommit))) {
-      return { outcome: 'diverged', already: false, note: `${o.to}'s ${o.branch} (at ${short(pub.sha)}) has commits the development repository's lacks, so it can't be moved on to ${short(o.headCommit)} without a merge. Nothing was changed.`, detail: '' };
-    }
-    const pushed = await this.pushOne(o.appRepo, o.to, o.headCommit, dest, pub.sha);
-    if (pushed.code !== 0) return failed(`Pushing ${o.branch} to ${o.to} was refused or failed${pushed.timedOut ? ' (timed out)' : ''}; nothing was forced.`, pushed.stderr || pushed.stdout);
+    if (!onDev && !onPub) return failed(`${short(o.headCommit)} is on ${o.branch} in neither the development repository nor ${o.to}, so nothing was pushed.`);
 
-    // 4. Read back.
-    const after = await this.remoteRef(o.appRepo, o.to, dest);
-    if ('error' in after) return failed(`The push seemed to work, but ${o.to} couldn't be read back.`, after.error);
-    if (after.sha !== o.headCommit) return failed(`After the push ${o.to} has ${o.branch} at ${after.sha ? short(after.sha) : 'nothing'}, not ${short(o.headCommit)}.`);
-    return { outcome: 'pushed', already: false, note: `Pushed ${o.branch} to ${o.to} at ${short(o.headCommit)}, a fast-forward from ${short(pub.sha)}.`, detail: '' };
+    // 2. The side that lacks it must be behind it, not off on its own.
+    const [side, tip, label] = onDev ? [o.to, pub.sha, o.to] : [o.from, dev.sha, 'the development repository'];
+    if (!(await this.isAncestor(o.appRepo, tip, o.headCommit))) {
+      return { outcome: 'diverged', already: false, note: `${label}'s ${o.branch} (at ${short(tip)}) has commits the other side lacks, so it can't be moved on to ${short(o.headCommit)} without a merge. Nothing was changed.`, detail: '', retryable: false };
+    }
+
+    // 3. One fast-forward, pinned to the tip just read, then read back.
+    const pushed = await this.pushOne(o.appRepo, side, o.headCommit, dest, tip);
+    if (pushed.code !== 0) return failed(`Pushing ${o.branch} to ${side} was refused or failed${pushed.timedOut ? ' (timed out)' : ''}; nothing was forced.`, pushed.stderr || pushed.stdout, true);
+    const after = await this.remoteRef(o.appRepo, side, dest);
+    if ('error' in after) return failed(`The push seemed to work, but ${side} couldn't be read back.`, after.error, true);
+    if (after.sha !== o.headCommit) return failed(`After the push ${side} has ${o.branch} at ${after.sha ? short(after.sha) : 'nothing'}, not ${short(o.headCommit)}.`, '', true);
+    const note = onDev
+      ? `Pushed ${o.branch} to ${o.to} at ${short(o.headCommit)}, a fast-forward from ${short(tip)}.`
+      : `Brought ${o.to}'s ${o.branch} into the development repository: a fast-forward from ${short(tip)} to ${short(o.headCommit)}.`;
+    return { outcome: 'pushed', already: false, note, detail: '', retryable: false };
   }
 
   /** One ref on a remote, by `ls-remote` (the user's own credentials, hooks off). `sha` null when it isn't there. */
