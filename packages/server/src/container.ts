@@ -527,7 +527,13 @@ async function openContainer(options: ContainerOptions, onStoreClosed: () => voi
   // Job chats' git (docs/features/jobs.md): OtherBench's own folder beside the database, holding the empty hooks folder.
   const jobGitRoot = join(dataDir, 'job-git');
   mkdirSync(jobGitRoot, { recursive: true });
-  const jobGitFor = (branchPrefix: string): JobGit => new JobGit({ root: jobGitRoot, branchPrefix });
+  // A continued job's update merges in its own chat's sandbox (JobGit.updateBranch): a job chat for that folder only, no network.
+  const jobSandboxRun: NonNullable<ConstructorParameters<typeof JobGit>[0]['sandboxRun']> = async ({ chatId, folder, command, signal }) => {
+    if (store.jobChats.folderFor(chatId) !== folder) return null;
+    const r = await sandbox.run({ chatId, command, timeoutMs: 600_000, fs: 'readwrite', workspaceRoot: folder, folders: [], allowedHosts: [], signal: signal ?? new AbortController().signal, askHost: async () => false });
+    return { exitCode: r.exitCode, output: r.output, timedOut: r.timedOut };
+  };
+  const jobGitFor = (branchPrefix: string): JobGit => new JobGit({ root: jobGitRoot, branchPrefix, sandboxRun: jobSandboxRun });
   const jobGit = jobGitFor(OWN_JOB_BRANCH_PREFIX);
   // Lazy: no Chromium starts until the first browser call.
   const browser = new BrowserManager({ factory: new ChromiumSessions(process.env, { profile: new BrowserProfile(secrets) }), allowLoopbackPorts });
