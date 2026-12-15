@@ -230,6 +230,8 @@ describe('TabBar (#824)', () => {
     const { rerender } = render(<TabBar narrow={false} />);
     expect(screen.getByTestId('tab-app-a')).toHaveTextContent('OtherBench');
     expect(screen.getByTestId(`tab-app-${view}`)).toHaveTextContent('OtherBench');
+    // The tab is still named by its title alone.
+    expect(screen.getByRole('tab', { name: 'Chat a' })).toBeInTheDocument();
     // The project chat and the app's own page (already named for it) get the line, empty.
     expect(screen.getByTestId('tab-app-b').textContent?.trim()).toBe('');
     expect(screen.getByTestId(`tab-app-${appTabId('app1')}`).textContent?.trim()).toBe('');

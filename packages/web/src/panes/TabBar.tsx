@@ -336,7 +336,8 @@ export function TabBar({
                 )}
                 {appLine ? (
                   <span className="flex min-w-0 flex-col text-left leading-tight">
-                    <span data-testid={`tab-app-${t.id}`} className="truncate text-[0.625rem] text-[var(--text-faint)]">
+                    {/* Kept out of the tab's accessible name, which stays its title. */}
+                    <span data-testid={`tab-app-${t.id}`} aria-hidden="true" className="truncate text-[0.625rem] text-[var(--text-faint)]">
                       {t.app ?? ' '}
                     </span>
                     <span className="truncate">{t.title}</span>
