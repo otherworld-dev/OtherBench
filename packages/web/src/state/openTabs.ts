@@ -27,6 +27,17 @@ export function tabTitle(id: string, { chats, projects, projectsLoaded, apps, ap
   return chats.find((c) => c.id === id)?.title ?? null;
 }
 
+/**
+ * The name of the app a tab's chat is filed under (a file tab goes by the chat it came from), for the small line
+ * above the tab's title; null for a chat with no app, an app's own page (which already carries its name) or any
+ * other page. A chat whose app is missing here (a synced row naming one this machine lacks) gets null too.
+ */
+export function tabAppName(id: string, { chats, apps }: Pick<TabNames, 'chats' | 'apps'>): string | null {
+  const chat = chats.find((c) => c.id === (parseViewTab(id)?.chatId ?? id));
+  if (!chat || chat.appId === null) return null;
+  return apps.find((a) => a.id === chat.appId)?.name ?? null;
+}
+
 /** Where a tab's chat lives, for a list mixing them: its app or project, else Chat. Empty for a page, which names itself. */
 export function tabOwnerName(id: string, { chats, projects, apps }: TabNames): string {
   const chat = chats.find((c) => c.id === (parseViewTab(id)?.chatId ?? id));

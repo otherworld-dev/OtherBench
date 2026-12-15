@@ -13,7 +13,7 @@ import { useNow } from '../lib/useNow.js';
 import { openQuickFind } from '../code/quickFindOpen.js';
 import { closeTabs } from '../state/closeTabs.js';
 import { isModePlace } from '../state/mode.js';
-import { tabTitle } from '../state/openTabs.js';
+import { tabAppName, tabTitle } from '../state/openTabs.js';
 import { chatStatus, useChatActivity } from '../state/chatStatus.js';
 import { doneAt, useTabTidy } from '../state/tabTidy.js';
 import { isAllAppsTab } from '../state/allAppsTab.js';
@@ -76,7 +76,8 @@ const KIND_ICONS: Partial<Record<TabKind, typeof FileIcon>> = { file: FileIcon, 
  * In Code mode a Done chat's tab fades (state/tabTidy.ts); it never closes by itself.
  *
  * Tabs of one app or project share a tint, and a file, app or project tab has a small icon
- * (spec 2026-11-29-tab-tints-design); the open tab has a line of the accent along its top.
+ * (spec 2026-11-29-tab-tints-design); the open tab has a line of the accent along its top. A chat in an app (or a
+ * file from one) names the app in small text above its title.
  *
  * With several panes each has its own strip above it (spec 2026-12-10-pane-tabs-design): `pane` says whose, and it
  * holds only that pane's tabs. A tab clicked there shows in that pane, even a pinned one; one dropped there joins it.
@@ -146,14 +147,17 @@ export function TabBar({
       if (title === null) return [];
       // An archived chat stays in its set but waits out of sight, back if it is unarchived.
       if (inSet && !paneState.panes.includes(id) && (chats.find((c) => c.id === id)?.archivedAt ?? null) !== null) return [];
-      return [{ id, title, preview: false }];
+      return [{ id, title, app: tabAppName(id, { chats, apps }), preview: false }];
     });
     // The chat on show without a tab, as a preview at the end.
     if (shownHere === null || paneState.tabs.includes(shownHere)) return titled;
     const title = tabTitle(shownHere, { chats, projects, projectsLoaded, apps, appsLoaded });
-    return title === null ? titled : [...titled, { id: shownHere, title, preview: true }];
+    return title === null ? titled : [...titled, { id: shownHere, title, app: tabAppName(shownHere, { chats, apps }), preview: true }];
   }, [paneState, pane, shownHere, inSet, chats, projects, projectsLoaded, apps, appsLoaded]);
   const multi = !narrow && paneState.panes.length > 1;
+  // A tab whose chat is in an app names the app in small text over its title. While any tab here has one, every
+  // tab keeps that line (blank for the rest), so the strip's tabs stay one height.
+  const appLine = tabs.some((t) => t.app !== null);
   const paneOf = (chatId: string): number => (paneState.focusedPane >= 0 && chatId === activeChatId ? paneState.focusedPane : paneState.panes.indexOf(chatId));
 
   if (tabs.length === 0 && narrow && !inSet) return null;
@@ -330,7 +334,16 @@ export function TabBar({
                     <PinIcon filled className="h-3 w-3" />
                   </span>
                 )}
-                <span className="truncate">{t.title}</span>
+                {appLine ? (
+                  <span className="flex min-w-0 flex-col text-left leading-tight">
+                    <span data-testid={`tab-app-${t.id}`} className="truncate text-[0.625rem] text-[var(--text-faint)]">
+                      {t.app ?? ' '}
+                    </span>
+                    <span className="truncate">{t.title}</span>
+                  </span>
+                ) : (
+                  <span className="truncate">{t.title}</span>
+                )}
                 <ReadOnlyChip chat={chats.find((c) => c.id === t.id)} />
                 {multi && pane === undefined && inPane !== -1 && (
                   <span data-testid={`tab-pane-${t.id}`} className="shrink-0 rounded bg-[var(--bg-sunken)] px-1 text-[0.65rem] tabular-nums" aria-label={`in pane ${inPane + 1}`}>

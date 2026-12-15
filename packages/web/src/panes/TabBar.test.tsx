@@ -222,6 +222,23 @@ describe('TabBar (#824)', () => {
     expect(screen.getByRole('button', { name: 'Close tab OtherBench' })).toHaveAttribute('title', 'Close tab (the app stays in the sidebar)');
   });
 
+  it("names a chat's app in small text over its title, and a file from it; other tabs keep a blank line so all stay one height", () => {
+    const app = { id: 'app1', name: 'OtherBench', workspace: null, githubRepo: null, linkedProjectId: null, defaultProfileId: null, deckBoardId: null, wikiCollective: null, wikiPagePath: null, bookmarkTag: null, folderId: null, open: true, sortOrder: 0, createdAt: 1, updatedAt: 1 };
+    useOtherBenchStore.setState({ chats: [chat('a', { appId: 'app1' }), chat('b', { projectId: 'p1' })], apps: [app], appsLoaded: true });
+    const view = viewTabId('a', { kind: 'file', path: 'C:\\ws\\notes.md' });
+    openTabs('a', 'b', appTabId('app1'), view);
+    const { rerender } = render(<TabBar narrow={false} />);
+    expect(screen.getByTestId('tab-app-a')).toHaveTextContent('OtherBench');
+    expect(screen.getByTestId(`tab-app-${view}`)).toHaveTextContent('OtherBench');
+    // The project chat and the app's own page (already named for it) get the line, empty.
+    expect(screen.getByTestId('tab-app-b').textContent?.trim()).toBe('');
+    expect(screen.getByTestId(`tab-app-${appTabId('app1')}`).textContent?.trim()).toBe('');
+    // With no chat from an app open, no tab has the line.
+    openTabs('b');
+    rerender(<TabBar narrow={false} />);
+    expect(screen.queryByTestId('tab-app-b')).not.toBeInTheDocument();
+  });
+
   it('labels the All apps tab "All apps" (plan 2026-11-04-open-apps)', () => {
     useOtherBenchStore.setState({ mode: 'code', paneState: { ...DEFAULT_PANE_STATE, tabs: [ALL_APPS_TAB_ID], panes: [ALL_APPS_TAB_ID] }, activeChatId: ALL_APPS_TAB_ID });
     render(<TabBar narrow={false} />);
