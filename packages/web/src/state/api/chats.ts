@@ -32,6 +32,11 @@ export interface CreateChatBody {
    * when usable, its default profile. Never with `projectId` or a folder (both 400).
    */
   appId?: string;
+  /**
+   * An incognito chat (docs/features/incognito-chat.md): no memory, project, app or notes go in, and nothing of it goes
+   * into memory or another chat's recall. Never with `projectId`, `appId` or a folder (all 400).
+   */
+  incognito?: boolean;
 }
 
 export type ChatPatchBody = Partial<{

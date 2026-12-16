@@ -45,6 +45,18 @@ export function FolderPlusIcon({ className }: IconProps): JSX.Element {
   );
 }
 
+/** A face mask: an incognito chat (docs/features/incognito-chat.md). */
+export function IncognitoIcon({ className }: IconProps): JSX.Element {
+  return (
+    <Svg className={className}>
+      <path d="M1.5 6.5h13M3.5 6.5l1-4h7l1 4" />
+      <circle cx="5" cy="10.5" r="2" />
+      <circle cx="11" cy="10.5" r="2" />
+      <path d="M7 10.5h2" />
+    </Svg>
+  );
+}
+
 /** A folder: a project's tab. */
 export function FolderIcon({ className }: IconProps): JSX.Element {
   return (
