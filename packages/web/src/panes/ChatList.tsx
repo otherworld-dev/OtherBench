@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type JSX, type ReactNode } from 'react';
 import { compareProjects, projectLookup, projectParentOf } from '@otherbench/core/domain/projects.js';
 import type { Project } from '@otherbench/core/ports/store.js';
-import { FolderPlusIcon, IncognitoIcon } from '../components/icons.js';
+import { FolderPlusIcon } from '../components/icons.js';
 import { useNow } from '../lib/useNow.js';
 import { ALL_APPS_TAB_ID } from '../state/allAppsTab.js';
 import { closeAppPopout, toggleAppPopout, useAppPopout } from '../state/appPopout.js';
@@ -270,7 +270,15 @@ export function ChatList({ footer, wrapFooter = false }: { footer?: ReactNode; w
             className="w-full rounded-sm border border-[var(--border-strong)] bg-[var(--bg)] px-2 py-1.5 text-sm outline-none focus:border-[var(--accent)] focus-visible:ring-1 focus-visible:ring-[var(--accent)]"
           />
         )}
-        <ChatFilters statusOnly={statusOnly} setStatusOnly={setStatusOnly} machines={machines} machineFilter={machineFilter} setMachine={setMachine} />
+        <ChatFilters
+          statusOnly={statusOnly}
+          setStatusOnly={setStatusOnly}
+          machines={machines}
+          machineFilter={machineFilter}
+          setMachine={setMachine}
+          // In Chat mode only: the footer has no room left for it (docs/features/incognito-chat.md).
+          {...(!codeMode && !inSet ? { incognito: { onStart: () => void createChat({ incognito: true }), disabled: creating || profiles.length === 0 } } : {})}
+        />
       </div>
 
       {/* relative: the group headings' screen-reader text is absolutely positioned, and without a positioned
@@ -383,17 +391,6 @@ export function ChatList({ footer, wrapFooter = false }: { footer?: ReactNode; w
             </button>
             <button type="button" onClick={() => openProjectPage({ mode: 'create' })} aria-label="New project" title="New project" className="btn px-2 py-1.5">
               <FolderPlusIcon />
-            </button>
-            {/* A blank chat: none of your memory, projects or notes go in, and nothing of it is remembered. */}
-            <button
-              type="button"
-              onClick={() => void createChat({ incognito: true })}
-              aria-disabled={creating || profiles.length === 0 || undefined}
-              aria-label="New incognito chat"
-              title={profiles.length === 0 ? 'Create a profile before starting a chat.' : 'New incognito chat: no memory goes in or comes out'}
-              className="btn px-2 py-1.5"
-            >
-              <IncognitoIcon />
             </button>
           </>
         )}

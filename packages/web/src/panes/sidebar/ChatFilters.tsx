@@ -1,4 +1,5 @@
 import type { Dispatch, JSX, SetStateAction } from 'react';
+import { IncognitoIcon } from '../../components/icons.js';
 import type { PeersOverview } from '../../state/api.js';
 
 /** A filter chip under the search box, on or off. */
@@ -12,10 +13,12 @@ export interface ChatFiltersProps {
   machines: PeersOverview | null;
   machineFilter: string | null;
   setMachine: Dispatch<SetStateAction<string | null>>;
+  /** Chat mode's "Incognito" button, which starts a blank chat (docs/features/incognito-chat.md); left out when absent. */
+  incognito?: { onStart: () => void; disabled: boolean };
 }
 
 /** The chips under the sidebar's search box: only chats with a status, or that run on one machine (with peers paired). */
-export function ChatFilters({ statusOnly, setStatusOnly, machines, machineFilter, setMachine }: ChatFiltersProps): JSX.Element {
+export function ChatFilters({ statusOnly, setStatusOnly, machines, machineFilter, setMachine, incognito }: ChatFiltersProps): JSX.Element {
   return (
     <div className="mt-1.5 flex flex-wrap items-center gap-1" data-testid="chat-filters">
       <button type="button" aria-pressed={statusOnly} onClick={() => setStatusOnly((on) => !on)} className={chipClass(statusOnly)}>
@@ -36,6 +39,22 @@ export function ChatFilters({ statusOnly, setStatusOnly, machines, machineFilter
             </option>
           ))}
         </select>
+      )}
+      {incognito && (
+        // aria-disabled, not disabled: a disabled button drops keyboard focus while a chat is being created.
+        <button
+          type="button"
+          onClick={() => {
+            if (!incognito.disabled) incognito.onStart();
+          }}
+          aria-disabled={incognito.disabled || undefined}
+          aria-label="New incognito chat"
+          title="New incognito chat: none of your memory, projects or notes go in, and nothing from it is remembered"
+          className="btn ml-auto flex items-center gap-1 px-2 py-0.5 text-xs"
+        >
+          <IncognitoIcon />
+          Incognito
+        </button>
       )}
     </div>
   );

@@ -3,8 +3,9 @@
 A chat that starts blank and leaves nothing behind, for asking a question without what OtherBench already knows steering
 the answer. Chat mode only. Design: `docs/superpowers/specs/2026-12-16-incognito-chat-design.md` (local, not committed).
 
-- **Starting one.** The mask button beside "+ New chat" and the new project button at the foot of the Chat mode chat
-  list ("New incognito chat"). It uses the default profile and always lands in No project. `POST /api/chats` with
+- **Starting one.** The "Incognito" button at the right of the "Needs you / working" row under the Chat mode search
+  box (`ChatFilters`; the footer had no room left at the default sidebar width). It uses the default profile and
+  always lands in No project. `POST /api/chats` with
   `incognito: true`; asking for a project, an app or a folder with it is a 400.
 - **The marker.** A chat lock (`core/domain/chat-lock.ts`), `chat.locked = 'incognito'`, written once when the chat is
   made, synced with it, never changed (the store, a trigger and sync all keep it). The chat is also made with
@@ -26,7 +27,7 @@ the answer. Chat mode only. Design: `docs/superpowers/specs/2026-12-16-incognito
   mode.
 - **UI.** A mask mark on its row (in place of the not-added-to-memory mark), a banner at the top of the chat
   ("Incognito: no memory goes in or comes out."), no Move to project, Move to app or memory switch in its menu, and the
-  Inspector's folder section says it never has one.
+  Inspector's folder section says it never has one and its profile section shows global memory off.
 - **Gaps.** It is still kept in the chat list, the database, search and exports, and syncs to paired machines like any
   chat: incognito is about what the model sees, not about hiding the chat. An MCP server on the profile (Nextcloud,
   say) can still read whatever that server reaches, if the model calls it. There is no way to turn an ordinary chat

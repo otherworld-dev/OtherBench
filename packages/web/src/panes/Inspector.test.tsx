@@ -1037,6 +1037,10 @@ describe('Inspector project', () => {
     cleanup();
     render(<Inspector chat={makeChat({ projectId: null })} profile={makeProfile({ useGlobalMemory: false })} collapsed={false} onToggleCollapsed={vi.fn()} />);
     expect(screen.getByTestId('profile-global-memory')).toHaveTextContent('off');
+    cleanup();
+    // An incognito chat gets none, whatever its profile says.
+    render(<Inspector chat={makeChat({ projectId: null, locked: 'incognito' })} profile={makeProfile()} collapsed={false} onToggleCollapsed={vi.fn()} />);
+    expect(screen.getByTestId('profile-global-memory')).toHaveTextContent('off in this incognito chat');
   });
 
   it("shows the project's description and opens its settings", async () => {
