@@ -1,4 +1,5 @@
-import { appendFileSync, lstatSync, mkdirSync, readdirSync, rmSync } from 'node:fs';
+import { randomBytes } from 'node:crypto';
+import { appendFileSync, constants as fsConstants, copyFileSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import { withoutServerSecrets } from '@otherbench/core/domain/child-env.js';
 import { isCiConfigPath, jobGitProblem, plantedCommandInFolder, plantedCommandReason } from '@otherbench/core/domain/job.js';
@@ -121,7 +122,23 @@ export interface JobGitOptions {
   run?: typeof runProcess;
   /** Tests: the git to run. Defaults to the one on PATH. */
   gitPath?: string;
+  /**
+   * Runs a fixed command in a job chat's sandbox, in its folder, with no network (`updateBranch` merges there, never on
+   * this machine). Null when the chat isn't a job chat for that folder or there is no sandbox. Without it, `updateBranch`
+   * says it can't.
+   */
+  sandboxRun?: (o: { chatId: string; folder: string; command: string; signal?: AbortSignal }) => Promise<{ exitCode: number | null; output: string; timedOut: boolean } | null>;
 }
+
+/** What bringing a job's branch up to date came to (`JobGit.updateBranch`). `note` is fixed words and short commit ids. */
+export type UpdateOutcome =
+  | { ok: true; base: string; merged: boolean; conflicts: string[]; note: string }
+  | { ok: false; note: string };
+
+/** The most conflicted paths an update reports by name. */
+const MAX_CONFLICT_NAMES = 200;
+/** The longest the merge in the sandbox may run. */
+const UPDATE_MERGE_MS = 600_000;
 
 export class JobGit {
   readonly noHooksDir: string;
@@ -130,10 +147,12 @@ export class JobGit {
   private gitPath: string | null;
   // A true private field behind a getter: an add-on is handed this object, and must not be able to move its prefix.
   readonly #branchPrefix: string;
+  readonly #sandboxRun: JobGitOptions['sandboxRun'];
 
   constructor(o: JobGitOptions) {
     if (!/^[a-z][a-z0-9-]{0,31}$/.test(o.branchPrefix)) throw new JobGitError(`"${o.branchPrefix}" is not a job branch prefix OtherBench accepts.`);
     this.#branchPrefix = o.branchPrefix;
+    this.#sandboxRun = o.sandboxRun;
     this.root = o.root;
     this.noHooksDir = join(o.root, 'no-git-hooks');
     this.run = o.run ?? runProcess;
@@ -614,6 +633,139 @@ export class JobGit {
     return { outcome: 'pushed', already: false, note, detail: '', retryable: false };
   }
 
+  /**
+   * Brings a continued job's branch up to date (docs/features/jobs.md, "Bringing a job's branch up to date"), before
+   * its chat carries on: exactly `commit`, which must be on `sourceBranch` of the app's development remote `remote`, is
+   * merged into the job's branch. A merge, never a rebase; nothing is pushed or forced, and the chat never runs it.
+   *
+   *   1. On the app's repository (trusted; its working tree, index and local branches are never touched):
+   *      `sourceBranch` is fetched from `remote` into a private ref, and the job branch from the job folder (the safe
+   *      way round, as `publish` does). `commit` must be on the fetched branch. If the job branch has it already,
+   *      nothing more is done. The merge must not need to write a file the sandbox keeps a job off (CLAUDE.md,
+   *      .gitmodules, .vscode…): there it would fail half-way, so it is refused here first.
+   *   2. A bundle of what the job folder lacks (`commit`'s history less the job branch's) is made in OtherBench's own
+   *      folder and copied into the job folder's `.git` under a new random name.
+   *   3. In the job chat's sandbox, with no network (a merge reads and writes the working tree, so never on this
+   *      machine, where a filter could run): the branch must be checked out, with no uncommitted change to a tracked
+   *      file and nothing half-done; the bundle is fetched and `commit` merged with a fixed message, hooks off.
+   *      Conflicts are left in the working tree, for the chat to resolve.
+   *   4. Read back from the objects: a clean merge must be a new tip whose parents are exactly the old tip and `commit`;
+   *      a merge with conflicts must have left the branch where it was, with `commit` being merged.
+   *
+   * The bundle and the private refs are removed afterwards, whatever happened. `branchJobId` and the folder check are
+   * as in `publish`: a continued job works in its first job's folder, on that job's branch.
+   */
+  async updateBranch(o: { appRepo: string; remote: string; sourceBranch: string; commit: string; folder: string; jobId: string; branchJobId?: string; branch: string; chatId: string; signal?: AbortSignal }): Promise<UpdateOutcome> {
+    const fail = (note: string): UpdateOutcome => ({ ok: false, note: scrubCredentials(note).slice(0, 1000) });
+    const short = (sha: string): string => sha.slice(0, 10);
+    const sandboxRun = this.#sandboxRun;
+    if (!sandboxRun) return fail("This OtherBench can't merge in a job's sandbox, so the branch wasn't brought up to date.");
+    if (!/^[a-z0-9]{10,40}$/.test(o.jobId)) return fail('The job id is not one OtherBench accepts.');
+    const owner = o.branchJobId ?? o.jobId;
+    if (!/^[a-z0-9]{10,40}$/.test(owner)) return fail("The id of the branch's job is not one OtherBench accepts.");
+    if (basename(o.folder) !== owner) return fail(`The job folder isn't the one made for ${owner}, whose branch this is.`);
+    if (!isSafeBranchName(o.branch) || o.branch !== this.jobBranchFor(owner)) return fail(`"${o.branch}" is not a job branch.`);
+    if (!isSafeBranchName(o.sourceBranch) || o.sourceBranch.startsWith(`${this.branchPrefix}/`) || o.sourceBranch.startsWith(`${OWN_JOB_BRANCH_PREFIX}/`)) {
+      return fail('The branch to bring the job up to date with is not one OtherBench accepts.');
+    }
+    if (!/^[0-9a-f]{40}$/.test(o.commit)) return fail('The commit to merge is not a full commit id.');
+    if (!isSafeRemoteName(o.remote)) return fail(`"${o.remote}" is not a remote name OtherBench accepts.`);
+    const remotes = (await this.execApp(o.appRepo, ['remote'])).stdout.split(/\r?\n/).map((r) => r.trim());
+    if (!remotes.includes(o.remote)) return fail(`The app's repository has no remote called ${o.remote}.`);
+
+    const refs = `refs/otherbench-update/${this.branchPrefix}/${o.jobId}`;
+    const sourceRef = `${refs}/source`;
+    const jobRef = `${refs}/job`;
+    const baseRef = `${refs}/base`;
+    const name = `otherbench-update-${randomBytes(12).toString('hex')}.bundle`;
+    const made = join(this.root, 'update-bundles', name);
+    let copied: string | null = null;
+    try {
+      // 1. The job branch, read from its objects, then fetched into the app's repository under a private ref.
+      let tip: string | null;
+      let gitDir: string;
+      try {
+        tip = await this.headOf(o.folder, o.branch);
+        gitDir = this.gitDirOf(o.folder);
+      } catch (err) {
+        return fail(`The job folder couldn't be read: ${err instanceof Error ? err.message : String(err)}`);
+      }
+      if (tip === null || tip.length !== 40) return fail(`The job folder has no branch ${o.branch}.`);
+      const fromJob = await this.exec(['-C', o.appRepo, 'fetch', '--no-tags', '--no-write-fetch-head', '--no-recurse-submodules', '--quiet', '--', gitDir, `+refs/heads/${o.branch}:${jobRef}`], { timeoutMs: 5 * MINUTE });
+      if (fromJob.code !== 0) return fail(`Reading ${o.branch} from the job folder failed: ${(fromJob.stderr || fromJob.stdout).trim().slice(-300)}`);
+      const inApp = (await this.execApp(o.appRepo, ['rev-parse', '--verify', '--quiet', `${jobRef}^{commit}`])).stdout.trim();
+      if (inApp !== tip) return fail(`${o.branch} moved while it was being read, so it wasn't brought up to date.`);
+
+      // The development repository's branch, by its own fetch: `commit` must be on it.
+      const fetched = await this.execApp(o.appRepo, ['fetch', '--refmap=', '--no-tags', '--no-recurse-submodules', '--no-write-fetch-head', '--quiet', '--', o.remote, `+refs/heads/${o.sourceBranch}:${sourceRef}`], FETCH_TIMEOUT_MS);
+      if (fetched.code !== 0) {
+        const why = fetched.timedOut ? 'it timed out' : scrubCredentials((fetched.stderr || fetched.stdout).trim().split(/\r?\n/).slice(-1)[0] ?? '').slice(0, 300) || `exit ${String(fetched.code)}`;
+        return fail(`${o.sourceBranch} couldn't be fetched from the development repository (${o.remote}): ${why}. The branch wasn't brought up to date.`);
+      }
+      const known = await this.execApp(o.appRepo, ['cat-file', '-e', `${o.commit}^{commit}`]);
+      if (known.code !== 0 || !(await this.isAncestor(o.appRepo, o.commit, sourceRef))) {
+        return fail(`${short(o.commit)} is not on ${o.sourceBranch} in the development repository (${o.remote}), so the branch wasn't brought up to date.`);
+      }
+      if (await this.isAncestor(o.appRepo, o.commit, tip)) return { ok: true, base: o.commit, merged: false, conflicts: [], note: `${o.branch} already has ${short(o.commit)}, so nothing was merged.` };
+
+      // What the merge would write that the sandbox keeps a job off: refused before anything is changed.
+      const mergeBase = (await this.execApp(o.appRepo, ['merge-base', tip, o.commit])).stdout.trim();
+      if (!/^[0-9a-f]{40}$/.test(mergeBase)) return fail(`${o.branch} and ${short(o.commit)} have no history in common, so they can't be merged.`);
+      const changed = await this.execApp(o.appRepo, ['diff', '--no-ext-diff', '--no-textconv', '--no-renames', '--name-only', '-z', mergeBase, o.commit]);
+      if (changed.code !== 0) return fail(`What ${short(o.commit)} changes couldn't be listed: ${(changed.stderr || changed.stdout).trim().slice(-300)}`);
+      const kept = changed.stdout.split('\0').filter((p) => p !== '' && isSandboxProtected(p));
+      if (kept.length > 0) {
+        return fail(`Bringing the branch up to date would change ${kept.slice(0, 5).join(', ')}${kept.length > 5 ? ', …' : ''}, which a job's sandbox can't write, so it wasn't merged. Start a fresh job from ${o.sourceBranch} instead.`);
+      }
+
+      // 2. The bundle: only what the job folder lacks, into its .git under a name nothing there can have taken.
+      const marked = await this.execApp(o.appRepo, ['update-ref', '--no-deref', baseRef, o.commit]);
+      if (marked.code !== 0) return fail(`The commit to merge couldn't be marked: ${(marked.stderr || marked.stdout).trim().slice(-300)}`);
+      mkdirSync(dirname(made), { recursive: true });
+      const bundled = await this.execApp(o.appRepo, ['bundle', 'create', '--quiet', made, baseRef, `^${tip}`], 5 * MINUTE);
+      if (bundled.code !== 0) return fail(`The commits to merge couldn't be bundled: ${(bundled.stderr || bundled.stdout).trim().slice(-300)}`);
+      const dest = join(gitDir, name);
+      copyFileSync(made, dest, fsConstants.COPYFILE_EXCL);
+      copied = dest;
+      if (o.signal?.aborted) return fail('The job was stopped before the merge.');
+
+      // 3. The merge, in the job's sandbox.
+      const message = `Merge ${o.sourceBranch} at ${short(o.commit)} into ${o.branch}`;
+      const ran = await sandboxRun({ chatId: o.chatId, folder: o.folder, command: updateMergeCommand({ branch: o.branch, bundle: name, ref: baseRef, commit: o.commit, message }), ...(o.signal ? { signal: o.signal } : {}) });
+      if (ran === null) return fail("The job's sandbox couldn't be used, so the branch wasn't brought up to date.");
+      if (ran.timedOut) return fail('The merge in the sandbox timed out.');
+      const said = /^OTHERBENCH-UPDATE: ([a-z-]+)\s*$/m.exec(ran.output)?.[1] ?? null;
+      const tail = ran.output.replace(/^OTHERBENCH-[A-Z]+: .*$/gm, '').trim().split(/\r?\n/).slice(-6).map((l) => l.trim()).join(' ').slice(0, 500);
+      const refusal: Record<string, string> = {
+        'not-on-branch': `The job folder isn't on ${o.branch}, so it wasn't brought up to date.`,
+        busy: "The job folder has a merge, rebase or cherry-pick half done, so it wasn't brought up to date.",
+        dirty: "The job folder has uncommitted changes to tracked files, so it wasn't brought up to date.",
+        'fetch-failed': `The commits to merge couldn't be read into the job folder${tail ? `: ${tail}` : ''}.`,
+        'merge-failed': `git couldn't start the merge${tail ? `: ${tail}` : ''}. Nothing was merged.`,
+      };
+      if (said !== 'merged' && said !== 'conflicts') return fail(said !== null && refusal[said] ? refusal[said] : `The merge in the sandbox ended oddly (exit ${String(ran.exitCode)})${tail ? `: ${tail}` : ''}.`);
+
+      // 4. Read back from the objects.
+      const head = await this.headOf(o.folder, o.branch);
+      if (said === 'merged') {
+        const parents = head === null ? [] : (await this.readJob(o.folder, ['rev-list', '--parents', '--max-count=1', head])).trim().split(/\s+/);
+        if (head === null || parents.length !== 3 || parents[1] !== tip || parents[2] !== o.commit) return fail(`After the merge ${o.branch} isn't a merge of ${short(tip)} and ${short(o.commit)}, so the update can't be trusted.`);
+        return { ok: true, base: o.commit, merged: true, conflicts: [], note: `Merged ${o.sourceBranch} at ${short(o.commit)} into ${o.branch} cleanly (${short(head)}).` };
+      }
+      const merging = readMergeHead(gitDir);
+      if (head !== tip || merging !== o.commit) return fail(`The merge stopped on conflicts, but ${o.branch} isn't left as it should be, so the update can't be trusted.`);
+      const conflicts = [...new Set([...ran.output.matchAll(/^OTHERBENCH-CONFLICT: (.+?)\s*$/gm)].map((m) => m[1] ?? '').filter((p) => p !== ''))];
+      const shown = conflicts.slice(0, MAX_CONFLICT_NAMES);
+      return { ok: true, base: o.commit, merged: true, conflicts: shown, note: `Merging ${o.sourceBranch} at ${short(o.commit)} into ${o.branch} left ${conflicts.length} conflicted file${conflicts.length === 1 ? '' : 's'} to resolve.` };
+    } catch (err) {
+      return fail(`The branch couldn't be brought up to date: ${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      for (const ref of [sourceRef, jobRef, baseRef]) await this.execApp(o.appRepo, ['update-ref', '--no-deref', '-d', ref]).catch(() => undefined);
+      rmSync(made, { force: true });
+      if (copied !== null) rmSync(copied, { force: true });
+    }
+  }
+
   /** One ref on a remote, by `ls-remote` (the user's own credentials, hooks off). `sha` null when it isn't there. */
   private async remoteRef(appRepo: string, remote: string, ref: string): Promise<{ sha: string | null } | { error: string }> {
     const r = await this.execApp(appRepo, ['ls-remote', '--refs', '--', remote, ref], PUSH_TIMEOUT_MS);
@@ -690,6 +842,81 @@ export function resolveImport(from: string, imported: string): string | null {
 /** A URL's user and password, as git can print them in an error (`https://user:token@host/…`), masked. */
 export function scrubCredentials(text: string): string {
   return text.replace(/([a-z][a-z0-9+.-]*:\/\/)[^/\s@]+@/gi, '$1***@');
+}
+
+/**
+ * The paths below a job folder the sandbox keeps a command off, as the sandbox's agent lists them
+ * (sandbox/resources/agent-core.mjs PROTECTED_PATHS; a test checks the two agree). It compares them without case.
+ */
+export const SANDBOX_PROTECTED_PATHS: readonly string[] = [
+  '.git/hooks',
+  '.git/config',
+  '.gitmodules',
+  '.gitconfig',
+  '.bashrc',
+  '.bash_profile',
+  '.profile',
+  '.zshrc',
+  '.zprofile',
+  '.ripgreprc',
+  '.mcp.json',
+  'CLAUDE.md',
+  'CLAUDE.local.md',
+  '.vscode',
+  '.idea',
+  '.claude/settings.json',
+  '.claude/settings.local.json',
+  '.claude/hooks',
+  '.claude/commands',
+  '.claude/agents',
+  '.claude/skills',
+];
+
+/** Whether a repository path (`/`-separated, from the top) is one the sandbox keeps a job's commands off, or is inside one. */
+export function isSandboxProtected(path: string): boolean {
+  const p = path.toLowerCase();
+  return SANDBOX_PROTECTED_PATHS.some((q) => {
+    const l = q.toLowerCase();
+    return p === l || p.startsWith(`${l}/`);
+  });
+}
+
+/**
+ * The fixed shell recipe `updateBranch` runs in a job's sandbox (bash, in the job folder, no network). Every value is
+ * checked to be plain (branch, ref and message letters, digits and `. _ / -` and spaces; a bundle name and commit in
+ * hex) before it is put between single quotes. It prints `OTHERBENCH-UPDATE: <word>` once, and with conflicts one
+ * `OTHERBENCH-CONFLICT: <path>` a file.
+ */
+export function updateMergeCommand(o: { branch: string; bundle: string; ref: string; commit: string; message: string }): string {
+  if (!isSafeBranchName(o.branch) || !/^otherbench-update-[0-9a-f]{24}\.bundle$/.test(o.bundle) || !/^refs\/otherbench-update\/[a-z0-9/-]+\/base$/.test(o.ref) || !/^[0-9a-f]{40}$/.test(o.commit) || !/^[A-Za-z0-9._/ -]{1,300}$/.test(o.message)) {
+    throw new JobGitError('OtherBench refused to build that merge.');
+  }
+  return [
+    'export GIT_CONFIG_GLOBAL=/dev/null GIT_TERMINAL_PROMPT=0 GIT_EDITOR=true GIT_MERGE_AUTOEDIT=no GIT_OPTIONAL_LOCKS=0',
+    'say() { echo "OTHERBENCH-UPDATE: $1"; }',
+    `if [ "$(git symbolic-ref -q HEAD)" != 'refs/heads/${o.branch}' ]; then say not-on-branch; exit 3; fi`,
+    'if [ -e .git/MERGE_HEAD ] || [ -e .git/CHERRY_PICK_HEAD ] || [ -e .git/REVERT_HEAD ] || [ -e .git/rebase-merge ] || [ -e .git/rebase-apply ]; then say busy; exit 3; fi',
+    'if [ -n "$(git status --porcelain=v1 --untracked-files=no)" ]; then say dirty; exit 3; fi',
+    `if ! git fetch --quiet --no-tags --no-recurse-submodules '.git/${o.bundle}' '${o.ref}'; then say fetch-failed; exit 3; fi`,
+    // git's own words are kept back (a merge with many conflicts says a lot), and shown only when it couldn't merge.
+    `if out=$(git -c commit.gpgSign=false -c merge.autoStash=false -c core.quotepath=off merge --no-ff --no-verify --no-edit --no-stat -m '${o.message}' '${o.commit}' 2>&1); then say merged; exit 0; fi`,
+    "if [ -e .git/MERGE_HEAD ]; then say conflicts; git -c core.quotepath=off diff --name-only --diff-filter=U | sed 's/^/OTHERBENCH-CONFLICT: /'; exit 0; fi",
+    `printf '%s\\n' "$out" | tail -n 6`,
+    'say merge-failed',
+    'exit 3',
+  ].join('\n');
+}
+
+/** The commit `.git/MERGE_HEAD` names, read as a plain file (never a link), or null. */
+function readMergeHead(gitDir: string): string | null {
+  const path = join(gitDir, 'MERGE_HEAD');
+  try {
+    if (!lstatSync(path).isFile()) return null;
+    const first = readFileSync(path, 'utf8').split(/\r?\n/)[0]?.trim() ?? '';
+    return /^[0-9a-f]{40}$/.test(first) ? first : null;
+  } catch {
+    return null;
+  }
 }
 
 function assertCommit(sha: string): void {

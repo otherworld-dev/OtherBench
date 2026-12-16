@@ -110,6 +110,18 @@ export interface AddonJobGit {
    * from before it has none, so an add-on checks for it.
    */
   syncBranch?(o: { appRepo: string; from: string; to: string; branch: string; headCommit: string }): Promise<{ outcome: 'pushed' | 'diverged' | 'failed'; already: boolean; note: string; detail: string; retryable?: boolean }>;
+  /**
+   * Brings a continued job's branch up to date before its chat carries on: merges exactly `commit`, which must be on
+   * `sourceBranch` of the app's development remote `remote`, into `branch` in the job folder. OtherBench's fixed recipe:
+   * checked and bundled on the app's repository, merged in the job chat's sandbox (`chatId`, a job chat for `folder`)
+   * with no network; a merge, never a rebase, nothing pushed. Conflicts are left in the working tree and named in
+   * `conflicts`. `merged` false: the branch had the commit already, and nothing changed. `ok` false: nothing was merged,
+   * and `note` says why (fixed words, short commit ids). `branchJobId` as in `publish`. Optional: an OtherBench from
+   * before it has none, so an add-on checks for it.
+   */
+  updateBranch?(o: { appRepo: string; remote: string; sourceBranch: string; commit: string; folder: string; jobId: string; branchJobId?: string; branch: string; chatId: string; signal?: AbortSignal }): Promise<
+    { ok: true; base: string; merged: boolean; conflicts: string[]; note: string } | { ok: false; note: string }
+  >;
 }
 
 /** One of an app's release commands, as saved at this machine (never its text: that is OtherBench's to show). */
