@@ -2,6 +2,7 @@ package dev.otherworld.otherbench
 
 import android.Manifest
 import android.annotation.SuppressLint
+import android.app.AlertDialog
 import android.app.DownloadManager
 import android.content.ActivityNotFoundException
 import android.content.Intent
@@ -64,7 +65,14 @@ class MainActivity : ComponentActivity() {
     private var pendingMic: PermissionRequest? = null
 
     private val pickFiles = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
-        filePick?.onReceiveValue(WebChromeClient.FileChooserParams.parseResult(result.resultCode, result.data))
+        // Several files come back in ClipData, which parseResult doesn't read.
+        val clip = result.data?.clipData
+        val picked = if (result.resultCode == RESULT_OK && clip != null && clip.itemCount > 0) {
+            Array(clip.itemCount) { clip.getItemAt(it).uri }
+        } else {
+            WebChromeClient.FileChooserParams.parseResult(result.resultCode, result.data)
+        }
+        filePick?.onReceiveValue(picked)
         filePick = null
     }
 
@@ -94,7 +102,8 @@ class MainActivity : ComponentActivity() {
                 if (errorView.visibility == View.GONE && web.canGoBack()) web.goBack() else moveTaskToBack(true)
             }
         })
-        if (savedInstanceState != null) web.restoreState(savedInstanceState)
+        // A page saved for another server (the address changed, then recreate()) isn't brought back.
+        if (savedInstanceState != null && savedInstanceState.getString(STATE_ORIGIN) == origin) web.restoreState(savedInstanceState)
         if (web.url == null) web.loadUrl(startUrl(intent))
         watchForSignIn()
         if (Build.VERSION.SDK_INT >= 33 && prefs.notify &&
@@ -139,7 +148,10 @@ class MainActivity : ComponentActivity() {
 
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
-        if (::web.isInitialized) web.saveState(outState)
+        if (::web.isInitialized) {
+            web.saveState(outState)
+            outState.putString(STATE_ORIGIN, origin)
+        }
     }
 
     override fun onDestroy() {
@@ -260,8 +272,13 @@ class MainActivity : ComponentActivity() {
         web.webViewClient = object : WebViewClient() {
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
                 val url = request.url.toString()
+                val scheme = request.url.scheme?.lowercase()
+                // A frame inside the page (an artifact, the viewer) may load web pages in itself, but never
+                // starts another app: a sandboxed page could otherwise launch apps over and over.
+                if (!request.isForMainFrame) return scheme != "https" && scheme != "http"
                 if (ServerAddress.sameOrigin(url, origin)) return false
-                openOutside(request.url)
+                // Leaving OtherBench only on a tap, and only for the web, mail and phone links.
+                if (request.hasGesture() && scheme in OUTSIDE_SCHEMES) openOutside(request.url)
                 return true
             }
 
@@ -318,11 +335,29 @@ class MainActivity : ComponentActivity() {
         }
 
         web.setDownloadListener { url, userAgent, contentDisposition, mimeType, _ ->
-            if (!ServerAddress.sameOrigin(url, origin)) {
-                openOutside(Uri.parse(url))
+            val scheme = Uri.parse(url).scheme?.lowercase()
+            if (scheme == "blob" || scheme == "data") {
+                Toast.makeText(this, "The app can't save this yet. Open OtherBench in a browser to download it.", Toast.LENGTH_LONG).show()
                 return@setDownloadListener
             }
+            if (!ServerAddress.sameOrigin(url, origin)) {
+                Toast.makeText(this, "That download is from another site, so the app doesn't save it.", Toast.LENGTH_LONG).show()
+                return@setDownloadListener
+            }
+            // The listener can't tell which frame asked, and the download goes with this phone's sign-in,
+            // so a page shown in the viewer could otherwise save the server's data to Downloads unasked.
             val name = URLUtil.guessFileName(url, contentDisposition, mimeType)
+            AlertDialog.Builder(this)
+                .setTitle("Download $name?")
+                .setMessage("It is saved in this phone's Downloads folder.")
+                .setPositiveButton("Download") { _, _ -> download(url, userAgent, mimeType, name) }
+                .setNegativeButton("Cancel", null)
+                .show()
+        }
+    }
+
+    private fun download(url: String, userAgent: String, mimeType: String?, name: String) {
+        try {
             val req = DownloadManager.Request(Uri.parse(url))
                 .setMimeType(mimeType)
                 .addRequestHeader("User-Agent", userAgent)
@@ -332,6 +367,8 @@ class MainActivity : ComponentActivity() {
             CookieManager.getInstance().getCookie(url)?.let { req.addRequestHeader("Cookie", it) }
             getSystemService(DownloadManager::class.java).enqueue(req)
             Toast.makeText(this, "Downloading $name", Toast.LENGTH_SHORT).show()
+        } catch (e: Exception) {
+            Toast.makeText(this, "Couldn't start the download: ${e.message ?: e.javaClass.simpleName}", Toast.LENGTH_LONG).show()
         }
     }
 
@@ -346,5 +383,7 @@ class MainActivity : ComponentActivity() {
     companion object {
         const val ACTION_OPEN_CHAT = "dev.otherworld.otherbench.OPEN_CHAT"
         const val EXTRA_CHAT = "chat"
+        private const val STATE_ORIGIN = "origin"
+        private val OUTSIDE_SCHEMES = setOf("https", "http", "mailto", "tel")
     }
 }

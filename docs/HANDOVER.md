@@ -336,6 +336,24 @@ write to the database could add a session of their own. Settings lists the
 signed-in devices and signs any one out; its open event streams close at
 once.
 
+**The Android app sends the session cookie from native code** (`android/`,
+[Android app](features/android-app.md)). Its notification service reads the
+WebView's `__Host-otherbench_session` and sends it on `GET /api/push/stream`
+with no `Sec-Fetch-Site`, which the gate counts as same-origin, as for an old
+browser. That route only carries the push payloads (chat title and kind,
+never message text). Downloads also go out natively with the cookie and no
+`Sec-Fetch-Site`, and the download listener can't tell which frame started
+one, so the app asks "Download <name>?" before every download rather than
+letting a page in the viewer save the server's data unasked; `blob:` and
+`data:` downloads aren't saved, and the viewer offers a PDF as a download
+there instead of a frame. Frames inside the page never start another app,
+and the page itself leaves the app only on a tap, for https, http, mailto
+and tel. The app trusts user-installed CAs as well as the system's, because
+`--tls auto`'s CA has to be installed by hand; so does any other CA the
+phone's user or a work profile installed, such as an inspection proxy. The
+server's CA isn't pinned; the app never proceeds past a certificate the
+phone doesn't trust.
+
 **The host shell tool (`run_command` with `shellRuns` absent or `host`) is unsandboxed by design.** It executes
 whatever command string the model produces on the real OS with the real
 user's privileges; there is no seccomp, no container, no restricted PATH.

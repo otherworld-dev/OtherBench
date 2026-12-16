@@ -158,11 +158,6 @@ export class PushService {
     };
   }
 
-  /** Whether the app has a notification stream open for this session. */
-  hasStream(sessionId: string): boolean {
-    return this.streams.has(sessionId);
-  }
-
   /** The device is showing OtherBench (`visible`), or stopped: while it is, nothing is pushed to it. */
   setActive(sessionId: string, visible: boolean): void {
     if (visible) this.active.set(sessionId, this.now() + ACTIVE_MS);
@@ -239,8 +234,16 @@ export class PushService {
 
   private async sendToAll(payload: PushPayload): Promise<void> {
     const pref = prefOf(payload.kind);
-    for (const [sessionId, stream] of this.streams) {
-      if ((pref === null || stream.prefs[pref]) && !this.isActive(sessionId) && this.o.store.remoteSessions.get(sessionId) !== null) stream.deliver(payload);
+    for (const [sessionId, stream] of [...this.streams]) {
+      if ((pref === null || stream.prefs[pref]) && !this.isActive(sessionId) && this.o.store.remoteSessions.get(sessionId) !== null) {
+        try {
+          stream.deliver(payload);
+        } catch (err) {
+          // A stream that can't take a write is dropped; the others, and Web Push below, still get it.
+          if (this.streams.get(sessionId) === stream) this.streams.delete(sessionId);
+          this.log(`[otherbench-server] an app's notification stream failed and was dropped: ${err instanceof Error ? err.message : String(err)}`);
+        }
+      }
     }
     const targets = this.o.store.pushSubscriptions
       .list()

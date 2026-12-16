@@ -91,7 +91,7 @@ class SettingsActivity : ComponentActivity() {
 /** Asks the server's `/api/health`, the one route that needs no sign-in. Returns null when it answered as OtherBench. */
 private suspend fun checkServer(origin: String): String? = withContext(Dispatchers.IO) {
     try {
-        Http.client().newCall(Request.Builder().url("$origin/api/health").build()).execute().use { res ->
+        Http.client.newCall(Request.Builder().url("$origin/api/health").build()).execute().use { res ->
             val body = res.body?.string().orEmpty()
             when {
                 res.code in 300..399 -> "The server sent the app somewhere else (${res.code}). Use the address it ends up at."
@@ -204,14 +204,20 @@ private fun SettingsScreen(firstRun: Boolean, onSaved: () -> Unit) {
             CheckRow("Approvals, questions and plans", approvals) { approvals = it; notifyChanged() }
             CheckRow("Replies finished", replies) { replies = it; notifyChanged() }
             CheckRow("Scheduled runs", scheduled) { scheduled = it; notifyChanged() }
-            Text("Now: ${statusText(status)}", style = MaterialTheme.typography.bodySmall, modifier = Modifier.testTag("status"))
+            val blocked = Build.VERSION.SDK_INT >= 33 &&
+                ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+            Text(
+                if (blocked) "Now: Android is blocking notifications for OtherBench, so the app isn't listening. Allow them in the phone's app settings." else "Now: ${statusText(status)}",
+                style = MaterialTheme.typography.bodySmall,
+                modifier = Modifier.testTag("status"),
+            )
             val power = remember { context.getSystemService(PowerManager::class.java) }
             if (power != null && !power.isIgnoringBatteryOptimizations(context.packageName)) {
                 Text(
                     "Android may pause the connection to save battery, so notifications can come late. To stop that, set OtherBench to \"Unrestricted\" battery use.",
                     style = MaterialTheme.typography.bodySmall,
                 )
-                OutlinedButton(onClick = { context.startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)) }) {
+                OutlinedButton(onClick = { runCatching { context.startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)) } }) {
                     Text("Battery settings")
                 }
             }

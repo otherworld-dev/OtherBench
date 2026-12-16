@@ -30,9 +30,15 @@ object Http {
     fun findSessionCookie(cookies: String): String? =
         cookies.split(';').map { it.trim() }.firstOrNull { it.startsWith("$SESSION_COOKIE=") && it.length > SESSION_COOKIE.length + 1 }
 
-    fun client(readTimeoutSec: Long = 30): OkHttpClient = OkHttpClient.Builder()
-        .connectTimeout(15, TimeUnit.SECONDS)
-        .readTimeout(readTimeoutSec, TimeUnit.SECONDS)
-        .followRedirects(false)
-        .build()
+    /** One client for the address check, with its connection pool and threads shared. */
+    val client: OkHttpClient by lazy {
+        OkHttpClient.Builder()
+            .connectTimeout(15, TimeUnit.SECONDS)
+            .readTimeout(30, TimeUnit.SECONDS)
+            .followRedirects(false)
+            .build()
+    }
+
+    /** The same client for the notification stream, which may sit quiet for a while between keepalives. */
+    val streamClient: OkHttpClient by lazy { client.newBuilder().readTimeout(90, TimeUnit.SECONDS).build() }
 }

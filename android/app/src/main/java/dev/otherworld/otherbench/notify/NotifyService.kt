@@ -22,6 +22,7 @@ import dev.otherworld.otherbench.OtherBenchApp
 import dev.otherworld.otherbench.Prefs
 import dev.otherworld.otherbench.R
 import dev.otherworld.otherbench.SettingsActivity
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -63,6 +64,8 @@ class NotifyService : Service() {
     @Volatile private var call: Call? = null
     private lateinit var prefs: Prefs
     @Volatile private var rejectedCookie: String? = null
+    /** Set when the service is ending, so a connection opened in the meantime is closed rather than kept. */
+    @Volatile private var stopped = false
     private val netCallback = object : ConnectivityManager.NetworkCallback() {
         // A network came (WireGuard up, Wi-Fi back): try again now rather than at the end of the wait.
         override fun onAvailable(network: Network) {
@@ -74,6 +77,7 @@ class NotifyService : Service() {
 
     override fun onCreate() {
         super.onCreate()
+        running = true
         prefs = Prefs(this)
         ServiceCompat.startForeground(
             this,
@@ -85,7 +89,8 @@ class NotifyService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (!prefs.notify || prefs.server == null) {
+        // startForeground has run in onCreate, so stopping here is always allowed (see sync).
+        if (intent?.action == ACTION_STOP || !shouldRun(this)) {
             stopSelf()
             return START_NOT_STICKY
         }
@@ -98,6 +103,9 @@ class NotifyService : Service() {
     }
 
     override fun onDestroy() {
+        stopped = true
+        running = false
+        startRequested = false
         runCatching { getSystemService(ConnectivityManager::class.java)?.unregisterNetworkCallback(netCallback) }
         call?.cancel()
         scope.cancel()
@@ -107,27 +115,37 @@ class NotifyService : Service() {
 
     private suspend fun run() {
         val backoff = Backoff()
-        while (scope.isActive) {
-            val origin = prefs.server ?: return
-            val cookie = withContext(Dispatchers.Main) { Http.sessionCookie(origin) }
-            // A cookie the server already refused isn't tried again until the page signs in afresh.
-            if (cookie == null || cookie == rejectedCookie) {
-                setStatus(NotifyStatus.SignedOut)
-                pause(SIGNED_OUT_RECHECK_MS)
-                continue
-            }
-            setStatus(NotifyStatus.Connecting)
-            val outcome = try {
-                listen(origin, cookie, backoff)
-            } catch (e: IOException) {
-                e.message ?: "the connection dropped"
-            }
-            if (outcome == SIGNED_OUT) {
-                rejectedCookie = cookie
-                setStatus(NotifyStatus.SignedOut)
-                pause(SIGNED_OUT_RECHECK_MS)
-            } else {
-                setStatus(NotifyStatus.Retrying(outcome))
+        while (scope.isActive && !stopped) {
+            try {
+                val origin = prefs.server ?: return
+                val cookie = withContext(Dispatchers.Main) { Http.sessionCookie(origin) }
+                // A cookie the server already refused isn't tried again until the page signs in afresh.
+                if (cookie == null || cookie == rejectedCookie) {
+                    setStatus(NotifyStatus.SignedOut)
+                    pause(SIGNED_OUT_RECHECK_MS)
+                    continue
+                }
+                setStatus(NotifyStatus.Connecting)
+                val outcome = try {
+                    listen(origin, cookie, backoff)
+                } catch (e: IOException) {
+                    e.message ?: "the connection dropped"
+                }
+                if (stopped) return
+                if (outcome == SIGNED_OUT) {
+                    rejectedCookie = cookie
+                    setStatus(NotifyStatus.SignedOut)
+                    pause(SIGNED_OUT_RECHECK_MS)
+                } else {
+                    setStatus(NotifyStatus.Retrying(outcome))
+                    pause(backoff.nextDelay())
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                // Anything else (the WebView being updated, say) must not take the app down and,
+                // with START_STICKY, into a crash loop: wait and try again.
+                setStatus(NotifyStatus.Retrying(e.message ?: e.javaClass.simpleName))
                 pause(backoff.nextDelay())
             }
         }
@@ -148,14 +166,19 @@ class NotifyService : Service() {
             .header("User-Agent", "OtherBench app ${Http.userAgentSuffix} (Android ${Build.VERSION.RELEASE})")
             .build()
         // The server sends a keepalive every 25 s, so 90 s of silence means the connection is gone.
-        val c = Http.client(readTimeoutSec = 90).newCall(request)
+        val c = Http.streamClient.newCall(request)
         call = c
+        if (stopped) {
+            c.cancel()
+            return "stopped"
+        }
         c.execute().use { res ->
             if (res.code == 401 || res.code == 409) return SIGNED_OUT
             if (!res.isSuccessful) return "the server answered ${res.code}"
             val source = res.body?.source() ?: return "the server sent nothing"
             val parser = SseParser()
             while (true) {
+                if (stopped) return "stopped"
                 val line = source.readUtf8Line() ?: return "the server closed the connection"
                 val event = parser.feed(line) ?: continue
                 when (event.event) {
@@ -188,6 +211,16 @@ class NotifyService : Service() {
             .setContentText(p.body)
             .setContentIntent(tap)
             .setAutoCancel(true)
+            // The lock screen shows only that something is waiting; the chat title shows once unlocked.
+            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+            .setPublicVersion(
+                NotificationCompat.Builder(this, channel)
+                    .setSmallIcon(R.drawable.ic_notification)
+                    .setColor(ContextCompat.getColor(this, R.color.amber))
+                    .setContentTitle(getString(R.string.app_name))
+                    .setContentText(getString(R.string.public_text))
+                    .build(),
+            )
             .setCategory(if (p.kind == "reply" || p.kind == "scheduled") NotificationCompat.CATEGORY_STATUS else NotificationCompat.CATEGORY_REMINDER)
             .build()
         NotificationManagerCompat.from(this).notify(p.tag, TAG_ID, n)
@@ -223,6 +256,9 @@ class NotifyService : Service() {
 
     companion object {
         const val ACTION_RECONNECT = "dev.otherworld.otherbench.RECONNECT"
+        private const val ACTION_STOP = "dev.otherworld.otherbench.STOP"
+        @Volatile private var running = false
+        @Volatile private var startRequested = false
         private const val CONNECTION_ID = 1
         private const val TAG_ID = 2
         private const val SIGNED_OUT = "signed out"
@@ -233,15 +269,29 @@ class NotifyService : Service() {
 
         private fun bit(b: Boolean) = if (b) "1" else "0"
 
-        /** Starts (or nudges) the service when notifications are on and a server is set; stops it otherwise. */
-        fun sync(context: Context, reconnect: Boolean = false) {
+        /**
+         * Whether the connection should be held: notifications on, a server set, and Android letting
+         * the app post them (no point keeping a connection whose notifications can't be shown).
+         */
+        fun shouldRun(context: Context): Boolean {
             val prefs = Prefs(context)
+            if (!prefs.notify || prefs.server == null) return false
+            return Build.VERSION.SDK_INT < 33 ||
+                ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+        }
+
+        /** Starts (or nudges) the service when it should run; stops it otherwise. */
+        fun sync(context: Context, reconnect: Boolean = false) {
             val intent = Intent(context, NotifyService::class.java)
-            if (prefs.notify && prefs.server != null) {
+            if (shouldRun(context)) {
                 if (reconnect) intent.action = ACTION_RECONNECT
+                startRequested = true
                 ContextCompat.startForegroundService(context, intent)
-            } else {
-                context.stopService(intent)
+            } else if (running || startRequested) {
+                // Not stopService: a service asked for with startForegroundService has to reach
+                // startForeground first, or Android ends the app. It stops itself in onStartCommand.
+                intent.action = ACTION_STOP
+                ContextCompat.startForegroundService(context, intent)
             }
         }
     }
