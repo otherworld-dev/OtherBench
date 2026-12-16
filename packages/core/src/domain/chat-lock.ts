@@ -13,9 +13,15 @@
 import type { Chat } from '../ports/store/chats.js';
 
 export const JOB_LOCK = 'job';
+/**
+ * An incognito chat (docs/features/incognito-chat.md): it starts blank and leaves nothing behind. No memory, project,
+ * app or notes go into its turns, and nothing of it goes into a memory note or another chat's recall. Unlike a job or
+ * guided chat it has no local row, so any machine with a build that knows the marker may run it.
+ */
+export const INCOGNITO_LOCK = 'incognito';
 const GUIDED_PREFIX = 'guided:';
 
-export type ChatLock = { kind: 'job' } | { kind: 'guided'; addonId: string } | { kind: 'unknown'; raw: string };
+export type ChatLock = { kind: 'job' } | { kind: 'guided'; addonId: string } | { kind: 'incognito' } | { kind: 'unknown'; raw: string };
 
 /** The marker for an add-on's guided chat. */
 export function guidedLock(addonId: string): string {
@@ -26,6 +32,7 @@ export function guidedLock(addonId: string): string {
 export function chatLockOf(locked: string | null | undefined): ChatLock | null {
   if (locked === null || locked === undefined) return null;
   if (locked === JOB_LOCK) return { kind: 'job' };
+  if (locked === INCOGNITO_LOCK) return { kind: 'incognito' };
   if (locked.startsWith(GUIDED_PREFIX) && /^[a-z][a-z0-9-]{1,31}$/.test(locked.slice(GUIDED_PREFIX.length))) return { kind: 'guided', addonId: locked.slice(GUIDED_PREFIX.length) };
   return { kind: 'unknown', raw: locked };
 }
@@ -44,10 +51,19 @@ export function mergeChatLock(local: string | null | undefined, incoming: string
  */
 export function lockedChatFields(lock: ChatLock): ReadonlySet<string> {
   if (lock.kind === 'job') return JOB_FIELDS;
+  if (lock.kind === 'incognito') return INCOGNITO_FIELDS;
   return GUIDED_FIELDS;
 }
 const JOB_FIELDS: ReadonlySet<string> = new Set(['runsOn', 'workspace', 'folders']);
 const GUIDED_FIELDS: ReadonlySet<string> = new Set(['runsOn', 'workspace', 'folders', 'appId', 'projectId', 'autoMode', 'planMode']);
+// An incognito chat may move machine and use Auto or Plan mode, but never gets a folder, app or project (each would
+// lend it instructions, notes or memory), and never starts adding to memory.
+const INCOGNITO_FIELDS: ReadonlySet<string> = new Set(['workspace', 'folders', 'appId', 'projectId', 'memoryExcluded']);
+
+/** Whether a chat is an incognito chat (`INCOGNITO_LOCK`). */
+export function isIncognito(chat: Pick<Chat, 'locked'> | null | undefined): boolean {
+  return chat?.locked === INCOGNITO_LOCK;
+}
 
 /** Whether a change to a locked field only takes the chat out of the app it is listed under: always allowed, by any caller or a sync. */
 export function leavesApp(field: string, value: unknown): boolean {
@@ -75,13 +91,15 @@ const sameJson = (a: unknown, b: unknown): boolean => JSON.stringify(a ?? null) 
  * Why `patch` can't be applied to the locked chat `current`, or null when it can (or the chat isn't locked). A patch
  * that sets a locked field to the value it already has is no change and passes.
  */
-type LockedKey = 'runsOn' | 'workspace' | 'folders' | 'appId' | 'projectId' | 'autoMode' | 'planMode';
+type LockedKey = 'runsOn' | 'workspace' | 'folders' | 'appId' | 'projectId' | 'autoMode' | 'planMode' | 'memoryExcluded';
 
-export function lockedChangeProblem(current: Pick<Chat, 'locked' | LockedKey>, patch: Partial<Chat>): string | null {
+export function lockedChangeProblem(current: Pick<Chat, 'locked' | Exclude<LockedKey, 'memoryExcluded'>> & Partial<Pick<Chat, 'memoryExcluded'>>, patch: Partial<Chat>): string | null {
   const lock = chatLockOf(current.locked);
   if (lock === null) return null;
   const fields = lockedChatFields(lock);
-  const what = lock.kind === 'job' ? 'A job chat' : 'A guided chat';
+  const what = lock.kind === 'job' ? 'A job chat' : lock.kind === 'incognito' ? 'An incognito chat' : 'A guided chat';
+  // An incognito chat never adds to memory, whatever a caller or a paired machine asks.
+  if (fields.has('memoryExcluded') && patch.memoryExcluded === false && current.memoryExcluded !== false) return `${what} never adds to memory.`;
   const changes = (field: LockedKey, empty: (v: unknown) => boolean = (v) => v === null || v === undefined): boolean => {
     if (!fields.has(field) || patch[field] === undefined) return false;
     if (sameJson(patch[field], current[field])) return false;
@@ -105,5 +123,7 @@ export function lockedTurnProblem(lock: ChatLock | null, local: { jobFolder: str
   if (lock === null) return null;
   if (lock.kind === 'unknown') return 'This chat is locked in a way this version of OtherBench does not know, so it will not run it.';
   if (lock.kind === 'job') return local.jobFolder !== null ? null : 'This is a job chat from another machine (or its record here is gone), so it runs only where it was made.';
+  // It needs no local row: what keeps it blank is on the chat itself, so it runs wherever it is.
+  if (lock.kind === 'incognito') return null;
   return local.guidedAddonId === lock.addonId ? null : 'This is a guided chat from another machine (or its record here is gone), so it runs only where it was made.';
 }

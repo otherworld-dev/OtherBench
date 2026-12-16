@@ -526,6 +526,8 @@ export interface SubagentRunnerDeps {
   plan?: PlanGate;
   /** The parent reply is a scheduled run with nobody watching: so is every sub-agent, which can raise no card either. */
   unattended?: boolean;
+  /** The parent chat is incognito (docs/features/incognito-chat.md): no sub-agent gets recall either. */
+  noRecall?: boolean;
   /**
    * Keeps the images in a tool result the way the parent reply's own are kept
    * (spec 2026-10-12-computer-use-design section 6): stored in the blob store
@@ -784,7 +786,7 @@ export class SubagentRunner implements SubagentHost {
   private async toolsFor(chosen: ResolvedProfile, policy: ToolPolicy): Promise<ToolSpec[]> {
     const listed = await this.deps.toolProvider.listTools(policy);
     // Recall is on by default, so a model that says it can't use tools isn't sent it (as runVariant does).
-    return listed.filter((t) => !NEVER_FOR_SUBAGENTS.has(t.source) && !(chosen.model?.supportsTools === false && t.source === 'recall'));
+    return listed.filter((t) => !NEVER_FOR_SUBAGENTS.has(t.source) && !(t.source === 'recall' && (chosen.model?.supportsTools === false || this.deps.noRecall === true)));
   }
 
   private requestFor(

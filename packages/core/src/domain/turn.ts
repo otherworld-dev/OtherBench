@@ -3,7 +3,7 @@ import { existsSync } from 'node:fs';
 import { resolve as resolvePath } from 'node:path';
 import { jobProfile } from './job.js';
 import { guidedEndedReason, guidedProfile } from './guided.js';
-import { chatLockOf, lockedTurnProblem } from './chat-lock.js';
+import { chatLockOf, isIncognito, lockedTurnProblem } from './chat-lock.js';
 import type { ChatEngine, EngineEvent, EngineRequest, ToolImageLoader, ToolImageSizer } from '../ports/chat-engine.js';
 import type { Store } from '../ports/store.js';
 import type { ToolProvider } from '../ports/tool-provider.js';
@@ -596,7 +596,12 @@ export class TurnRunner {
     // A guided chat (docs/features/guided-chats.md) runs as the guided profile, whatever profile the turn was sent with.
     const guidedLookup = this.guidedOf(chatId);
     const guided = guidedLookup === 'failed' ? null : guidedLookup;
-    const profile = guided !== null ? guidedProfile(givenProfile, guided.chat) : jobFolder !== null ? jobProfile(givenProfile) : givenProfile;
+    // An incognito chat (docs/features/incognito-chat.md) can't reach other chats: no recall, and no chat-to-chat tool,
+    // which lists other chats by name. Switched off on the profile, so Claude Code's own server and the relay drop them
+    // too. Its lock is written once when the chat is made and never changes, so reading it here is as good as later.
+    const incognito = isIncognito(this.store.chats.get(chatId));
+    const roleProfile = guided !== null ? guidedProfile(givenProfile, guided.chat) : jobFolder !== null ? jobProfile(givenProfile) : givenProfile;
+    const profile = incognito ? { ...roleProfile, toolPolicy: { ...roleProfile.toolPolicy, recall: false, chatMessages: false } } : roleProfile;
     const controller = new AbortController();
     this.controllers.set(messageId, controller);
     this.running.set(messageId, { chatId, unattended });
@@ -670,6 +675,11 @@ export class TurnRunner {
         if (workspaceRoot !== null) throw new Error("A guided chat has no folder, and this one was given one, so it can't run.");
       }
       const isGuided = guided !== null;
+      // An incognito chat never has a folder: Claude Code would load the folder's CLAUDE.md and its own memory there.
+      if ((incognito || isIncognito(chat)) && workspaceRoot !== null) {
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        throw new Error("An incognito chat has no folder, and this one was given one, so it can't run.");
+      }
       // Which Claude login this turn runs on, resolved fresh per variant (a
       // chat moved off a limited main stays moved). Endpoint backends have none.
       // A self-started or follow-on reply streams from a process already running,
@@ -699,6 +709,7 @@ export class TurnRunner {
       const handover = userMessage !== null && isHandoverRequest(userMessage);
       // A handover would start an ordinary chat from this one's history (the handover service refuses it first).
       if (handover && isGuided) throw new Error("A guided chat can't be handed over.");
+      if (handover && incognito) throw new Error("An incognito chat can't be handed over.");
       // A self-started reply is held to the chat's plan mode like any other (a fresh, closed gate):
       // nothing changes before a plan is approved, however the turn began.
       const planMode = chat?.planMode === true && !handover && !job && !isGuided;
@@ -720,7 +731,9 @@ export class TurnRunner {
           ? listed.filter((t) => t.source !== 'artifact' && t.source !== 'recall' && t.source !== 'thread' && t.source !== 'subagent' && t.source !== 'chats' && t.source !== 'addon')
           : listed;
       // Claude Code runs its own sub-agents (Task/Agent); OtherBench's tool is for API profiles only.
-      const offered = profile.connection.kind === 'claude_code' ? usable.filter((t) => t.source !== 'subagent') : usable;
+      const ownAgents = profile.connection.kind === 'claude_code' ? usable.filter((t) => t.source !== 'subagent') : usable;
+      // And in case a tool provider lists them anyway (the profile above has both off).
+      const offered = incognito ? ownAgents.filter((t) => t.source !== 'recall' && t.source !== 'chats') : ownAgents;
       // propose_plan only while the chat's Plan mode is on (spec 2026-10-12-thread-cards-design §4).
       // set_chat_agenda (spec 2026-12-07-chat-agenda-design) only while Settings has it on, and never in a job, guided
       // or handover summary turn, or in a chat another chat's agent made (that chat's agenda is its sender's).
@@ -841,6 +854,7 @@ export class TurnRunner {
           // The reply's plan gate and unattended flag go with every sub-agent it starts.
           ...(plan ? { plan } : {}),
           ...(unattended ? { unattended: true } : {}),
+          ...(incognito ? { noRecall: true } : {}),
           // A sub-agent's tool images are kept like this reply's own, against it and under its one budget.
           keepImages: (result, toolName) => keepToolImages(result, this.saveToolImage, chatId, messageId, imageBudget, toolName),
           now: this.now,
