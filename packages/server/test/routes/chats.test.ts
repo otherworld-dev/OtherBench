@@ -1480,3 +1480,55 @@ describe('chats in apps (spec 2026-10-20-code-tab-design, "Data")', () => {
     });
   });
 });
+
+describe('incognito chats (docs/features/incognito-chat.md)', () => {
+  const ROOT = process.platform === 'win32' ? 'C:\\Users\\Test\\project' : '/home/test/project';
+
+  beforeEach(() => {
+    container.store.projects.create({ id: 'proj-1', name: 'Alpha', workspaceRoot: ROOT, defaultProfileId: null });
+    container.store.apps.create({ id: 'app-1', name: 'OtherBench', workspaceRoot: ROOT, defaultProfileId: null });
+  });
+
+  function post(body: Record<string, unknown>): Promise<Response> {
+    return Promise.resolve(app().request('/api/chats', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }));
+  }
+
+  function patchChat(id: string, body: Record<string, unknown>): Promise<Response> {
+    return Promise.resolve(app().request(`/api/chats/${id}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }));
+  }
+
+  it('makes a chat locked incognito, kept out of memory, with no folder, project or app', async () => {
+    const res = await post({ profileId: 'profile-1', incognito: true });
+    expect(res.status).toBe(201);
+    const chat = await json(res);
+    expect(chat).toMatchObject({ locked: 'incognito', memoryExcluded: true, projectId: null, appId: null, workspaceRoot: null });
+    // An ordinary chat is neither.
+    expect(await json(await post({ profileId: 'profile-1' }))).toMatchObject({ locked: null, memoryExcluded: false });
+  });
+
+  it('refuses one asked for in a project, in an app, or with a folder', async () => {
+    for (const body of [{ projectId: 'proj-1' }, { appId: 'app-1' }, { workspaceRoot: ROOT }]) {
+      const res = await post({ profileId: 'profile-1', incognito: true, ...body });
+      expect(res.status, JSON.stringify(body)).toBe(400);
+      expect((await json(res))['error']).toMatch(/incognito chat can't/);
+    }
+    expect((await post({ profileId: 'profile-1', incognito: 'yes' })).status).toBe(400);
+  });
+
+  it('refuses moving it into a project or app, giving it a folder, or adding it to memory', async () => {
+    const id = (await json(await post({ profileId: 'profile-1', incognito: true })))['id'] as string;
+    for (const body of [{ projectId: 'proj-1' }, { appId: 'app-1' }, { workspaceRoot: ROOT }, { memoryExcluded: false }]) {
+      const res = await patchChat(id, body);
+      expect(res.status, JSON.stringify(body)).toBe(409);
+      expect((await json(res))['error']).toMatch(/incognito chat/);
+    }
+    expect(container.store.chats.get(id)).toMatchObject({ projectId: null, appId: null, workspace: null, memoryExcluded: true, locked: 'incognito' });
+  });
+
+  it('lets it be renamed, pinned and put in Auto or Plan mode', async () => {
+    const id = (await json(await post({ profileId: 'profile-1', incognito: true })))['id'] as string;
+    for (const body of [{ title: 'Quiet question' }, { pinned: true }, { autoMode: false }, { planMode: true }]) {
+      expect((await patchChat(id, body)).status, JSON.stringify(body)).toBe(200);
+    }
+  });
+});

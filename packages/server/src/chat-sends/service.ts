@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { chatLockOf } from '@otherbench/core/domain/chat-lock.js';
+import { chatLockOf, isIncognito } from '@otherbench/core/domain/chat-lock.js';
 import { MAX_CHAIN_DEPTH, MAX_SENDS_PER_CHAIN, MAX_TARGETS_PER_TURN, cutReply, deliveredText, isSettled, repliesText, type ChatSendStatus } from '@otherbench/core/domain/chat-sends.js';
 import { isCompareSet } from '@otherbench/core/domain/tree.js';
 import type { TurnInput, TurnResult } from '@otherbench/core/domain/turn.js';
@@ -18,6 +18,7 @@ import { CANCELLED_BY_USER, notHereReason, sendsOffReason, unreachableReason, ty
 
 /** Why a guided chat (docs/features/guided-chats.md) can't be sent work: only its user and its add-on start its turns. */
 const GUIDED_NO_SENDS = (title: string): string => `The chat "${title}" is a guided chat, which takes no work from other chats.`;
+const INCOGNITO_NO_SENDS = (title: string): string => `The chat "${title}" is an incognito chat, which takes no work from other chats.`;
 
 export interface ChatSendDeps {
   store: Store;
@@ -552,7 +553,7 @@ export class ChatSendService implements ChatMessenger {
     }
     if (!chat) return { refused: `There is no chat ${h.toChatId} on ${here}.`, final: true };
     if (chat.archivedAt !== null) return { refused: `The chat "${chat.title}" is archived.`, final: true };
-    if (this.isGuided(chat)) return { refused: GUIDED_NO_SENDS(chat.title), final: true };
+    if (this.isGuided(chat)) return { refused: isIncognito(chat) ? INCOGNITO_NO_SENDS(chat.title) : GUIDED_NO_SENDS(chat.title), final: true };
     if (chat.runsOn !== this.selfId()) return { refused: `The chat "${chat.title}" runs on ${this.machineName(chat.runsOn)}, not ${here}.`, final: true };
     this.store.chatSends.create({
       id: h.id,
@@ -710,7 +711,10 @@ export class ChatSendService implements ChatMessenger {
     return this.sendsOf(chatId).map((r) => ({ ...r, machine: r.toNode === null ? null : this.machineName(r.toNode), canRunHere: r.status === 'queued' && this.canRunHere(r) }));
   }
 
-  /** Whether a chat is an add-on's guided chat: by its lock (synced, so known on every machine) or its row here. */
+  /**
+   * Whether a chat is an add-on's guided chat: by its lock (synced, so known on every machine) or its row here. An
+   * incognito chat's lock counts too: other chats can neither see it in the list nor send it work.
+   */
   private isGuided(chat: Chat): boolean {
     const lock = chatLockOf(chat.locked);
     return (lock !== null && lock.kind !== 'job') || this.store.guidedChats.get(chat.id) !== null;
@@ -722,7 +726,7 @@ export class ChatSendService implements ChatMessenger {
     if (!chat) return `There is no chat ${chatId}. Use list to see the chats you can send to.`;
     if (chat.archivedAt !== null) return `The chat "${chat.title}" is archived.`;
     // Its turns would carry another chat's words into a chat whose tools act for its add-on.
-    if (this.isGuided(chat)) return GUIDED_NO_SENDS(chat.title);
+    if (this.isGuided(chat)) return isIncognito(chat) ? INCOGNITO_NO_SENDS(chat.title) : GUIDED_NO_SENDS(chat.title);
     if (chat.runsOn !== this.selfId()) {
       if (!this.deps.remote) {
         const machine = this.store.peers.get(chat.runsOn)?.name ?? 'another machine';
