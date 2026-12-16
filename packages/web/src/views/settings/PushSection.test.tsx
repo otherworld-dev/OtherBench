@@ -103,6 +103,24 @@ describe('PushSection ("Notify this device")', () => {
     expect(await screen.findByText(/work only when OtherBench runs with remote access/)).toBeInTheDocument();
     expect(toggle()).toBeDisabled();
   });
+
+  it('in the Android app, sends you to the app settings instead of offering Web Push, and still sends a test', async () => {
+    const postMessage = vi.fn();
+    (window as unknown as { OtherBenchAndroid?: unknown }).OtherBenchAndroid = { postMessage };
+    try {
+      vi.mocked(api.push.test).mockResolvedValue({ result: 'sent' });
+      const user = userEvent.setup();
+      render(<PushSection />);
+      expect(screen.queryByRole('checkbox', { name: 'Notify this device' })).toBeNull();
+      await user.click(screen.getByRole('button', { name: 'Open app settings' }));
+      expect(postMessage).toHaveBeenCalledWith('open-settings');
+      await user.click(screen.getByRole('button', { name: 'Send a test' }));
+      expect(await screen.findByText(/Sent\. It should arrive/)).toBeInTheDocument();
+      expect(enablePush).not.toHaveBeenCalled();
+    } finally {
+      delete (window as unknown as { OtherBenchAndroid?: unknown }).OtherBenchAndroid;
+    }
+  });
 });
 
 describe('Settings → Notifications', () => {

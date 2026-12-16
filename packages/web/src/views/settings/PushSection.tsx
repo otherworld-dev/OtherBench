@@ -1,6 +1,7 @@
 import { useEffect, useState, type JSX } from 'react';
 import { api, type PushPrefs, type PushStatus } from '../../state/api.js';
 import { DEFAULT_PUSH_PREFS, disablePush, enablePush, PushDeniedError, pushSupport } from '../../lib/push.js';
+import { inAndroidApp, openAndroidAppSettings } from '../../lib/android-app.js';
 
 const PREF_LABELS: [keyof PushPrefs, string][] = [
   ['approvals', 'Approvals, questions and plans'],
@@ -95,6 +96,31 @@ export function PushSection(): JSX.Element {
     } catch (err) {
       setProblem(`Couldn't send a test: ${errorText(err)}`);
     }
+  }
+
+  if (inAndroidApp()) {
+    return (
+      <fieldset className="space-y-2" data-testid="push-section">
+        <legend className="mb-1 font-medium">This device</legend>
+        <p className="text-[var(--text-muted)]">
+          This is the OtherBench app. Its notifications are switched on and off in the app&apos;s own settings, where you can also change the server address.
+        </p>
+        <div className="flex flex-wrap gap-2">
+          <button type="button" className="btn min-h-11 px-3" onClick={openAndroidAppSettings}>
+            Open app settings
+          </button>
+          <button type="button" className="btn min-h-11 px-3" onClick={() => void test()}>
+            Send a test
+          </button>
+        </div>
+        {note && <p className="text-[var(--text-muted)]">{note}</p>}
+        {problem && (
+          <p role="alert" className="text-[var(--danger)]">
+            {problem}
+          </p>
+        )}
+      </fieldset>
+    );
   }
 
   let unavailable: string | null = null;

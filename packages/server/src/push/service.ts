@@ -71,6 +71,8 @@ export class PushService {
   private readonly sent = new Set<string>();
   private readonly scheduledMessages = new Set<string>();
   private readonly selfStartedMessages = new Set<string>();
+  /** The Android app's open notification streams, by session (one per session: a newer one replaces the older). */
+  private readonly streams = new Map<string, AppStream>();
   private readonly transport: PushTransport;
   private readonly now: () => number;
   private readonly log: (line: string) => void;
@@ -137,6 +139,28 @@ export class PushService {
   unsubscribe(sessionId: string): boolean {
     this.active.delete(sessionId);
     return this.o.store.pushSubscriptions.deleteBySession(sessionId);
+  }
+
+  /**
+   * The Android app's notification stream (`GET /api/push/stream`): while it
+   * is open, this session is told about the same things a Web Push
+   * subscription would be, filtered by the prefs the app sent. The app keeps
+   * its own prefs; nothing is stored here. One stream per session: opening
+   * another calls the older one's `onReplaced`. Returns the close.
+   */
+  openStream(sessionId: string, prefs: PushPrefs, deliver: (payload: PushPayload) => void, onReplaced: () => void = () => {}): () => void {
+    const stream: AppStream = { prefs: { ...prefs }, deliver, onReplaced };
+    const older = this.streams.get(sessionId);
+    this.streams.set(sessionId, stream);
+    older?.onReplaced();
+    return () => {
+      if (this.streams.get(sessionId) === stream) this.streams.delete(sessionId);
+    };
+  }
+
+  /** Whether the app has a notification stream open for this session. */
+  hasStream(sessionId: string): boolean {
+    return this.streams.has(sessionId);
   }
 
   /** The device is showing OtherBench (`visible`), or stopped: while it is, nothing is pushed to it. */
@@ -215,6 +239,9 @@ export class PushService {
 
   private async sendToAll(payload: PushPayload): Promise<void> {
     const pref = prefOf(payload.kind);
+    for (const [sessionId, stream] of this.streams) {
+      if ((pref === null || stream.prefs[pref]) && !this.isActive(sessionId) && this.o.store.remoteSessions.get(sessionId) !== null) stream.deliver(payload);
+    }
     const targets = this.o.store.pushSubscriptions
       .list()
       .filter((s) => (pref === null || s.prefs[pref]) && !this.isActive(s.sessionId) && this.o.store.remoteSessions.get(s.sessionId) !== null);
@@ -224,9 +251,15 @@ export class PushService {
 
   /** A test push to one device (Settings → "Send a test"). */
   async sendTest(sessionId: string): Promise<'sent' | 'gone' | 'none' | 'failed'> {
+    const payload: PushPayload = { title: 'OtherBench', body: 'Notifications are on for this device', chatId: null, kind: 'test', tag: 'test' };
+    const stream = this.streams.get(sessionId);
+    if (stream) {
+      stream.deliver(payload);
+      return 'sent';
+    }
     const sub = this.o.store.pushSubscriptions.bySession(sessionId);
     if (!sub) return 'none';
-    return this.send(sub, { title: 'OtherBench', body: 'Notifications are on for this device', chatId: null, kind: 'test', tag: 'test' });
+    return this.send(sub, payload);
   }
 
   private async send(sub: PushSubscriptionRecord, payload: PushPayload): Promise<'sent' | 'gone' | 'failed'> {
@@ -260,6 +293,12 @@ export class PushService {
       return 'failed';
     }
   }
+}
+
+interface AppStream {
+  prefs: PushPrefs;
+  deliver: (payload: PushPayload) => void;
+  onReplaced: () => void;
 }
 
 /** A subscription the server won't save (a 400). */
