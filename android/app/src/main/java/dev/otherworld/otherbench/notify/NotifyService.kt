@@ -62,6 +62,7 @@ class NotifyService : Service() {
     private val wake = Channel<Unit>(Channel.CONFLATED)
     @Volatile private var call: Call? = null
     private lateinit var prefs: Prefs
+    @Volatile private var rejectedCookie: String? = null
     private val netCallback = object : ConnectivityManager.NetworkCallback() {
         // A network came (WireGuard up, Wi-Fi back): try again now rather than at the end of the wait.
         override fun onAvailable(network: Network) {
@@ -109,7 +110,8 @@ class NotifyService : Service() {
         while (scope.isActive) {
             val origin = prefs.server ?: return
             val cookie = withContext(Dispatchers.Main) { Http.sessionCookie(origin) }
-            if (cookie == null) {
+            // A cookie the server already refused isn't tried again until the page signs in afresh.
+            if (cookie == null || cookie == rejectedCookie) {
                 setStatus(NotifyStatus.SignedOut)
                 pause(SIGNED_OUT_RECHECK_MS)
                 continue
@@ -121,6 +123,7 @@ class NotifyService : Service() {
                 e.message ?: "the connection dropped"
             }
             if (outcome == SIGNED_OUT) {
+                rejectedCookie = cookie
                 setStatus(NotifyStatus.SignedOut)
                 pause(SIGNED_OUT_RECHECK_MS)
             } else {
@@ -202,7 +205,7 @@ class NotifyService : Service() {
             NotifyStatus.Listening -> getString(R.string.connection_listening)
             NotifyStatus.SignedOut -> getString(R.string.connection_signed_out)
             is NotifyStatus.Retrying -> getString(R.string.connection_retrying)
-            else -> getString(R.string.connection_listening)
+            else -> getString(R.string.connection_connecting)
         }
         val openApp = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), PendingIntent.FLAG_IMMUTABLE)
         val settings = PendingIntent.getActivity(this, 1, Intent(this, SettingsActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), PendingIntent.FLAG_IMMUTABLE)

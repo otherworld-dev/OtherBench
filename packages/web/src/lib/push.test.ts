@@ -127,4 +127,17 @@ describe('Web Push in the browser', () => {
     reportPresence()();
     expect(api.push.active).not.toHaveBeenCalled();
   });
+
+  it('says so in the Android app too, where the browser has no push of its own', () => {
+    permission = 'default';
+    vi.mocked(api.push.active).mockResolvedValue(undefined);
+    (window as unknown as { OtherBenchAndroid?: unknown }).OtherBenchAndroid = { postMessage: vi.fn() };
+    try {
+      const stop = reportPresence();
+      expect(api.push.active).toHaveBeenCalledWith(true);
+      stop();
+    } finally {
+      delete (window as unknown as { OtherBenchAndroid?: unknown }).OtherBenchAndroid;
+    }
+  });
 });

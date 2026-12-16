@@ -9,6 +9,7 @@
     <string name="channel_connection">Connection</string>
     <string name="channel_connection_about">The always-there note that keeps notifications coming. You can hide it here.</string>
 
+    <string name="connection_connecting">Connecting to OtherBench</string>
     <string name="connection_listening">Listening for notifications</string>
     <string name="connection_signed_out">Sign in to OtherBench to get notifications</string>
     <string name="connection_retrying">Can\'t reach OtherBench. Trying again.</string>

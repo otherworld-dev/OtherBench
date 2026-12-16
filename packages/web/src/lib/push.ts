@@ -1,4 +1,5 @@
 import { api, type PushPrefs } from '../state/api.js';
+import { inAndroidApp } from './android-app.js';
 
 /**
  * Web Push for a phone or another browser signed in through remote access
@@ -112,10 +113,11 @@ export const ACTIVE_EVERY_MS = 30_000;
  * While this page is showing, tells the server every 30 s, and when it is
  * hidden says so, so a device looking at OtherBench isn't sent a push about
  * what it can already see. Only where notifications are allowed (nothing to
- * hold back otherwise). Returns the stop.
+ * hold back otherwise), and always in the Android app, whose notifications
+ * come from the app rather than the browser. Returns the stop.
  */
 export function reportPresence(): () => void {
-  if (pushSupport() !== 'supported' || Notification.permission !== 'granted') return () => {};
+  if (!inAndroidApp() && (pushSupport() !== 'supported' || Notification.permission !== 'granted')) return () => {};
   const say = (visible: boolean): void => {
     api.push.active(visible).catch(() => {
       // Push isn't on here, or the server is unreachable: nothing to hold back.

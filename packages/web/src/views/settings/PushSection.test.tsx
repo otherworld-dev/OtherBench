@@ -136,4 +136,18 @@ describe('Settings → Notifications', () => {
     await waitFor(() => expect(api.push.status).toHaveBeenCalled());
     useAuthStore.setState(useAuthStore.getInitialState(), true);
   });
+
+  it('leaves out browser notifications in the Android app, which has none', async () => {
+    (window as unknown as { OtherBenchAndroid?: unknown }).OtherBenchAndroid = { postMessage: vi.fn() };
+    try {
+      useAuthStore.setState({ mode: 'login' });
+      render(<BrowserNotificationsPanel />);
+      expect(screen.getByRole('button', { name: 'Open app settings' })).toBeInTheDocument();
+      expect(screen.queryByText('Browser notifications')).toBeNull();
+      await waitFor(() => expect(api.push.status).toHaveBeenCalled());
+    } finally {
+      delete (window as unknown as { OtherBenchAndroid?: unknown }).OtherBenchAndroid;
+      useAuthStore.setState(useAuthStore.getInitialState(), true);
+    }
+  });
 });

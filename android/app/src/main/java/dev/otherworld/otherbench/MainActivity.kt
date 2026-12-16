@@ -39,7 +39,13 @@ import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
 import dev.otherworld.otherbench.notify.NotifyService
+import dev.otherworld.otherbench.notify.NotifyStatus
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 /**
  * The app: OtherBench's own web UI, from the server set in the settings,
@@ -90,6 +96,7 @@ class MainActivity : ComponentActivity() {
         })
         if (savedInstanceState != null) web.restoreState(savedInstanceState)
         if (web.url == null) web.loadUrl(startUrl(intent))
+        watchForSignIn()
         if (Build.VERSION.SDK_INT >= 33 && prefs.notify &&
             ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
         ) {
@@ -121,7 +128,7 @@ class MainActivity : ComponentActivity() {
         }
         web.onResume()
         // Signing in happens in the page; once it has, the notification connection can use the cookie.
-        NotifyService.sync(this, reconnect = NotifyService.status.value is dev.otherworld.otherbench.notify.NotifyStatus.SignedOut)
+        NotifyService.sync(this, reconnect = NotifyService.status.value is NotifyStatus.SignedOut)
     }
 
     override fun onPause() {
@@ -138,6 +145,26 @@ class MainActivity : ComponentActivity() {
     override fun onDestroy() {
         if (::web.isInitialized) web.destroy()
         super.onDestroy()
+    }
+
+    /**
+     * Signing in happens inside the page, which doesn't tell the app. While the
+     * app is on screen and the notification connection is waiting for a
+     * sign-in, look for a new sign-in cookie every few seconds (a local read,
+     * no network) and start the connection as soon as there is one.
+     */
+    private fun watchForSignIn() {
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.RESUMED) {
+                var seen = Http.sessionCookie(origin)
+                while (true) {
+                    delay(3_000)
+                    val now = Http.sessionCookie(origin)
+                    if (now != null && now != seen && NotifyService.status.value is NotifyStatus.SignedOut) NotifyService.sync(this@MainActivity, reconnect = true)
+                    seen = now
+                }
+            }
+        }
     }
 
     /** The server's root, or the chat a notification named (the web app opens `?chat=` once its chats load). */
