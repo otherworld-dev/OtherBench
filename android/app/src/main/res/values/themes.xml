@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Dark slate like the web app, so there is no white flash before the page draws. -->
+    <style name="Theme.OtherBench" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/slate</item>
+        <item name="android:colorAccent">@color/amber</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="android:windowLightStatusBar">false</item>
+    </style>
+</resources>

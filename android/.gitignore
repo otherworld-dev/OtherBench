@@ -1,0 +1,22 @@
+# Gradle
+.gradle/
+.kotlin/
+build/
+!gradle/wrapper/gradle-wrapper.jar
+local.properties
+
+# Android
+*.apk
+*.aab
+*.ap_
+*.dex
+captures/
+
+# Signing: never commit keystores or their passwords
+*.jks
+*.keystore
+keystore.properties
+
+# IDE
+.idea/
+*.iml

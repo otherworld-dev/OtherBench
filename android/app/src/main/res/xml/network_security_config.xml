@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- OtherBench is reached over https only. Certificates added by the user
+     (Settings → Security → Install a certificate) are trusted as well as the
+     system's, because `otherbench serve` with tls auto makes its own CA
+     (served at /otherbench-ca.crt) and that CA has to be installed on the
+     phone by hand. -->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="false">
+        <trust-anchors>
+            <certificates src="system" />
+            <certificates src="user" />
+        </trust-anchors>
+    </base-config>
+</network-security-config>
