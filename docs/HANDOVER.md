@@ -59,6 +59,7 @@ setup have their own pages (see Where to look).
 - [Add-ons installed beside the database](features/addons.md)
 - [Guided chats: an add-on's attended chat with only its own tools](features/guided-chats.md)
 - [Release commands: releasing an app for an add-on, from commands approved here](features/release-commands.md)
+- [Android app](features/android-app.md)
 
 ## What is NOT built
 
