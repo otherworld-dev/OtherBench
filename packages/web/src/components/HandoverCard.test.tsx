@@ -75,6 +75,12 @@ describe('the fresh chat card', () => {
     expect(screen.queryByTestId('handover-card')).toBeNull();
   });
 
+  it('never shows in an incognito chat, which is never handed over', () => {
+    setup({ locked: 'incognito' });
+    render(<Message message={reply()} offerHandover />);
+    expect(screen.queryByTestId('handover-card')).toBeNull();
+  });
+
   it('is only offered where the thread asks for it, so one card at most is ever mounted', () => {
     render(<Message message={reply()} />);
     expect(screen.queryByTestId('handover-card')).toBeNull();

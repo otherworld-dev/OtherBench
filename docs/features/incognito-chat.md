@@ -23,12 +23,16 @@ the answer. Chat mode only. Design: `docs/superpowers/specs/2026-12-16-incognito
   send it work. The handover service refuses it (`incognito_chat`), since its fresh chat would be an ordinary one.
 - **What can't change.** `lockedChangeProblem` refuses a folder, extra folders, an app, a project, or
   `memoryExcluded: false` (409 from `PATCH /api/chats/:id`, `ChatLockedError` from the store, and sync drops those
-  fields from a paired machine). It can be renamed, pinned, archived, moved to another machine, and use Auto or Plan
+  fields from a paired machine). Sync also blanks them on the first copy that arrives (`applyChat`), whatever the
+  sending machine says. It can be renamed, pinned, archived, moved to another machine, and use Auto or Plan
   mode.
 - **UI.** A mask mark on its row (in place of the not-added-to-memory mark), a banner at the top of the chat
   ("Incognito: no memory goes in or comes out."), no Move to project, Move to app or memory switch in its menu, and the
-  Inspector's folder section says it never has one and its profile section shows global memory off.
+  Inspector's folder section says it never has one and its profile section shows global memory off. The fresh chat
+  card never shows in it.
 - **Gaps.** It is still kept in the chat list, the database, search and exports, and syncs to paired machines like any
   chat: incognito is about what the model sees, not about hiding the chat. An MCP server on the profile (Nextcloud,
   say) can still read whatever that server reaches, if the model calls it. There is no way to turn an ordinary chat
-  incognito, or back.
+  incognito, or back. Dragging one onto a project or app heading is refused by the server with an error, not stopped
+  at the drop. A Claude Code clean chat works in its own new scratch folder and has no file tools, so Claude Code's
+  per-folder memory there starts empty and can't be written to.
