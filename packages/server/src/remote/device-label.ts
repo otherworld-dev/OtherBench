@@ -6,6 +6,8 @@
  * name Chrome.
  */
 const BROWSERS: [RegExp, string][] = [
+  // The Android app's WebView adds this to its User-Agent (android/).
+  [/\bOtherBenchAndroid\//, 'OtherBench app'],
   [/\bEdg(?:e|A|iOS)?\//, 'Edge'],
   [/\b(?:OPR|Opera)\//, 'Opera'],
   [/\bSamsungBrowser\//, 'Samsung Internet'],

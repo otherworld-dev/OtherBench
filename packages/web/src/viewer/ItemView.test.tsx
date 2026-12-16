@@ -43,6 +43,19 @@ describe('ItemView', () => {
     expect(frame).not.toHaveAttribute('sandbox');
   });
 
+  it('offers a PDF as a download in the Android app, which has no PDF viewer', async () => {
+    (window as unknown as { OtherBenchAndroid?: unknown }).OtherBenchAndroid = { postMessage: vi.fn() };
+    try {
+      vi.mocked(api.view.open).mockResolvedValueOnce(opened({ kind: 'pdf', name: 'doc.pdf', url: '/view/z/doc.pdf' }));
+      render(<ItemView chatId="c1" item={item('doc.pdf')} />);
+      const link = await screen.findByRole('link', { name: 'Download PDF' });
+      expect(link).toHaveAttribute('href', '/view/z/doc.pdf');
+      expect(screen.queryByTitle('doc.pdf')).toBeNull();
+    } finally {
+      delete (window as unknown as { OtherBenchAndroid?: unknown }).OtherBenchAndroid;
+    }
+  });
+
   it('runs HTML only in the sandbox, with its source a click away', async () => {
     vi.mocked(api.view.open).mockResolvedValue(opened({ kind: 'html', name: 'page.html', url: '/view/h/page.html' }));
     vi.mocked(api.view.text).mockResolvedValue({ path: 'C:\\ws\\page.html', content: '<p>hi</p>', truncated: false, size: 9 });

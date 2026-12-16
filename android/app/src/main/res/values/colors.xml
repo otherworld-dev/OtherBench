@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- From the OtherBench icon (packages/web/public/icon.svg). -->
+    <color name="slate">#FF1E2124</color>
+    <color name="amber">#FFD89B3E</color>
+    <color name="chalk">#FFF4F0E8</color>
+</resources>

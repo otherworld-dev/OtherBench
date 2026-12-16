@@ -188,6 +188,74 @@ describe('/api/push in sign-in mode', () => {
   });
 });
 
+/** Reads SSE records from a stream until `want` of them have come (or the time runs out). */
+async function records(res: Response, want: number): Promise<{ event: string; data: unknown }[]> {
+  const reader = res.body!.getReader();
+  const decoder = new TextDecoder();
+  const out: { event: string; data: unknown }[] = [];
+  let buf = '';
+  const deadline = Date.now() + 2_000;
+  while (out.length < want && Date.now() < deadline) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    buf += decoder.decode(value, { stream: true });
+    let end: number;
+    while ((end = buf.indexOf('\n\n')) >= 0) {
+      const block = buf.slice(0, end);
+      buf = buf.slice(end + 2);
+      const event = /^event: (.*)$/m.exec(block)?.[1];
+      const data = /^data: (.*)$/m.exec(block)?.[1];
+      if (event && data) out.push({ event, data: JSON.parse(data) });
+    }
+  }
+  await reader.cancel();
+  return out;
+}
+
+describe('/api/push/stream (the Android app)', () => {
+  it('carries the same payloads Web Push would, filtered by the prefs the app sent', async () => {
+    const cookie = await signIn();
+    const res = await call('GET', '/api/push/stream?replies=0', cookie);
+    expect(res.status).toBe(200);
+    expect(res.headers.get('Content-Type')).toContain('text/event-stream');
+    await push.handle({ type: 'turn-finished', chatId: 'c', messageId: 'm1', status: 'complete' } as never);
+    await push.handle({ type: 'approval-requested', chatId: 'c', messageId: 'm', requestId: 'r1', toolName: 'shell' });
+    const got = await records(res, 2);
+    expect(got[0]).toEqual({ event: 'hello', data: { prefs: { approvals: true, replies: false, scheduled: true } } });
+    expect(got[1]).toEqual({ event: 'push', data: { title: 'OtherBench', body: 'Approval needed', chatId: 'c', kind: 'approval', tag: 'chat:c' } });
+    // Nothing went out over Web Push: this device has no subscription.
+    expect(sent).toHaveLength(0);
+  });
+
+  it('sends nothing while the app says it is showing, and a test goes to the stream', async () => {
+    const cookie = await signIn();
+    const res = await call('GET', '/api/push/stream', cookie);
+    expect((await call('POST', '/api/push/active', cookie, { visible: true })).status).toBe(204);
+    await push.handle({ type: 'approval-requested', chatId: 'c', messageId: 'm', requestId: 'r1', toolName: 't' });
+    expect(await (await call('POST', '/api/push/test', cookie)).json()).toEqual({ result: 'sent' });
+    const got = await records(res, 2);
+    expect(got.map((r) => r.event)).toEqual(['hello', 'push']);
+    expect(got[1]!.data).toMatchObject({ kind: 'test' });
+  });
+
+  it('ends when the device signs out, and a newer stream replaces an older one', async () => {
+    const cookie = await signIn();
+    const first = await call('GET', '/api/push/stream', cookie);
+    const second = await call('GET', '/api/push/stream', cookie);
+    // The first ended when the second opened: reading it runs to its end.
+    expect((await records(first, 5)).map((r) => r.event)).toEqual(['hello']);
+    expect((await call('POST', '/api/auth/logout', cookie)).status).toBe(204);
+    expect((await records(second, 5)).map((r) => r.event)).toEqual(['hello']);
+  });
+
+  it('refuses bad prefs, the bearer token and no sign-in', async () => {
+    const cookie = await signIn();
+    expect((await call('GET', '/api/push/stream?approvals=yes', cookie)).status).toBe(400);
+    expect((await call('GET', '/api/push/stream', undefined, undefined, { Authorization: 'Bearer tok' })).status).toBe(409);
+    expect((await call('GET', '/api/push/stream')).status).toBe(401);
+  });
+});
+
 describe('/api/push outside sign-in mode', () => {
   it('says push is not available and refuses writes', async () => {
     const open = createApp(makeContainer());

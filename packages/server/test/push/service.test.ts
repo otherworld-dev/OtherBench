@@ -158,4 +158,22 @@ describe('PushService', () => {
     await new Promise((r) => setTimeout(r, 20));
     expect(sent).toHaveLength(1);
   });
+
+  it("drops an app stream that can't take a write, and still pushes to the rest", async () => {
+    const { service, device, sent, store, logs } = setup();
+    await device('s1');
+    store.remoteSessions.insert(session('app'));
+    store.remoteSessions.insert(session('app2'));
+    const got: PushPayload[] = [];
+    service.openStream('app', ALL, () => {
+      throw new Error('closed');
+    });
+    service.openStream('app2', ALL, (p) => got.push(p));
+    await service.handle({ type: 'approval-requested', chatId: 'chat-1', messageId: 'm1', requestId: 'r1', toolName: 'x' });
+    expect(got).toHaveLength(1);
+    expect(sent).toHaveLength(1);
+    expect(logs.some((l) => l.includes('dropped'))).toBe(true);
+    await service.handle({ type: 'approval-requested', chatId: 'chat-1', messageId: 'm1', requestId: 'r2', toolName: 'x' });
+    expect(got).toHaveLength(2);
+  });
 });

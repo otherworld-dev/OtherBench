@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The OtherBench icon (packages/web/public/icon.svg) as an adaptive-icon
+     foreground: the amber portal ring and the chalk workbench, scaled into
+     the 66dp safe zone of the 108dp canvas. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="512"
+    android:viewportHeight="512">
+    <group android:pivotX="256" android:pivotY="256" android:scaleX="0.68" android:scaleY="0.68">
+        <path
+            android:pathData="M256,44 A212,212 0 1,1 255.99,44 Z"
+            android:strokeColor="#D89B3E"
+            android:strokeWidth="24"
+            android:fillColor="#00000000" />
+        <group android:pivotX="256" android:pivotY="256" android:scaleX="1.45" android:scaleY="1.45">
+            <path
+                android:pathData="M166,236 L346,236 M196,240 L184,324 M316,240 L328,324 M190,290 L322,290"
+                android:strokeColor="#F4F0E8"
+                android:strokeWidth="26"
+                android:strokeLineCap="round"
+                android:strokeLineJoin="round"
+                android:fillColor="#00000000" />
+            <path
+                android:pathData="M228,186 L272,186 Q278,186 278,192 L278,214 Q278,220 272,220 L228,220 Q222,220 222,214 L222,192 Q222,186 228,186 Z"
+                android:fillColor="#D89B3E" />
+        </group>
+    </group>
+</vector>

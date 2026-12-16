@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type JSX } from 'react';
 import { useChanged } from '../lib/useChanged.js';
 import { MarkdownBody } from '../components/MarkdownBody.js';
 import { isDesktop, revealPath } from '../desktop/bridge.js';
+import { inAndroidApp } from '../lib/android-app.js';
 import { ApiError, api, type ViewOpened, type ViewText } from '../state/api.js';
 import { serverUrl } from '../state/transport.js';
 import { ArtifactView } from './ArtifactView.js';
@@ -140,6 +141,16 @@ function FileView({ chatId, path }: { chatId: string; path: string }): JSX.Eleme
         onError={() => (Date.now() - openedAt.current > STALE_LINK_MS ? setAttempt((a) => a + 1) : setError("This video can't be played here."))}
         className="max-h-full max-w-full"
       />
+    );
+  } else if (opened.kind === 'pdf' && inAndroidApp()) {
+    // The Android app's WebView has no PDF viewer: a frame would only start a download by itself.
+    body = (
+      <div className="flex h-full flex-col items-center justify-center gap-3 p-3 text-sm">
+        <p className="text-[var(--text-muted)]">The app can't show PDFs here.</p>
+        <a href={src} download={opened.name} className="btn min-h-11 px-3">
+          Download PDF
+        </a>
+      </div>
     );
   } else if (opened.kind === 'pdf') {
     body = <iframe title={opened.name} src={src} className="h-full w-full border-0" />;

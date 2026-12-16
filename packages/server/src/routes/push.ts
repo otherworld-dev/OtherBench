@@ -4,6 +4,10 @@ import type { PushPrefs } from '@otherbench/core/ports/store.js';
 import { sessionFromCookie } from '../remote/auth.js';
 import type { RemoteAccess } from '../remote/index.js';
 import { DEFAULT_PUSH_PREFS, PushInputError, type PushService } from '../push/service.js';
+import { sseStream } from '../stream/sse.js';
+
+/** How often an idle app notification stream sends a comment, so the phone can tell the connection is alive. */
+export const PUSH_STREAM_KEEPALIVE_MS = 25_000;
 
 /** `GET /api/push`: whether this browser can turn on push, the key to subscribe with, and what it has now. */
 export interface PushStatusBody {
@@ -104,6 +108,31 @@ export function pushRoutes(push: PushService | null, remote: RemoteAccess | null
     const result = await push!.sendTest(id);
     if (result === 'none') return c.json({ error: 'Notifications are off on this device.' }, 404);
     return c.json({ result });
+  });
+
+  // The Android app's notifications: one long-lived stream per signed-in app,
+  // carrying the same payloads Web Push would. The prefs come from the app
+  // (?approvals=0&replies=1&scheduled=1, each defaulting to on). Signing the
+  // session out ends the stream (the gate's endWithSession).
+  app.get('/stream', (c) => {
+    const id = sessionOf(c);
+    if (id instanceof Response) return id;
+    const prefs = { ...DEFAULT_PUSH_PREFS };
+    for (const key of ['approvals', 'replies', 'scheduled'] as const) {
+      const v = c.req.query(key);
+      if (v === undefined) continue;
+      if (v !== '0' && v !== '1') return c.json({ error: `"${key}" must be 0 or 1.` }, 400);
+      prefs[key] = v === '1';
+    }
+    return sseStream((sink) => {
+      sink.send('hello', { prefs });
+      const close = push!.openStream(id, prefs, (payload) => sink.send('push', payload), () => sink.close());
+      const keepalive = setInterval(() => sink.comment('keepalive'), PUSH_STREAM_KEEPALIVE_MS);
+      return () => {
+        clearInterval(keepalive);
+        close();
+      };
+    });
   });
 
   // The page says whether it is showing, so a device looking at OtherBench isn't also sent a push.
