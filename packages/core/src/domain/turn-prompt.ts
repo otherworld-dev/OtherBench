@@ -1,5 +1,5 @@
 import { cutAtContextLine } from './context-lines.js';
-import { listedOnly } from './chat-lock.js';
+import { isIncognito, listedOnly } from './chat-lock.js';
 import type { Chat, Project, Store } from '../ports/store.js';
 import type { ToolSpec } from '../ports/tool-provider.js';
 import type { CanonMessage } from '../types/messages.js';
@@ -97,6 +97,8 @@ export class TurnPromptBuilder {
    */
   withGlobalMemory(profile: ResolvedProfile, chat: Chat | null, canRecall: boolean): ResolvedProfile {
     if (profile.useGlobalMemory === false) return profile;
+    // An incognito chat starts blank (docs/features/incognito-chat.md): none of About you, the note or the project list.
+    if (isIncognito(chat)) return profile;
     const block = this.globalMemoryBlock(chat, canRecall);
     if (!block) return profile;
     return { ...profile, systemPrompt: profile.systemPrompt ? `${profile.systemPrompt}\n\n${block}` : block };

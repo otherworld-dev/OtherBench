@@ -36,6 +36,14 @@ describe('ChatRow', () => {
     expect(screen.queryByTestId('memory-excluded-marker')).toBeNull();
   });
 
+  it('marks an incognito chat as such, in place of the not-added-to-memory mark', () => {
+    renderRow({ chat: { ...chat, memoryExcluded: true, locked: 'incognito' } });
+    const mark = screen.getByRole('img', { name: 'Incognito: no memory in or out' });
+    expect(mark.closest('button')).toBeNull();
+    expect(screen.queryByTestId('memory-excluded-marker')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Notes' })).toBeTruthy();
+  });
+
   it("shows the chat's age beside the button, with the date on hover, only when given the time", () => {
     const now = 1 + 3 * 3_600_000;
     renderRow({ now });

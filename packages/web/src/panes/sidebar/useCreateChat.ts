@@ -7,6 +7,9 @@ import { showNewChat } from '../../state/showNewChat.js';
 import { useOtherBenchStore } from '../../state/store.js';
 import { errorText } from './errorText.js';
 
+/** Where a new chat goes: a project, an app, or (nothing) No project; or an incognito chat, which is always in No project. */
+export type CreateInto = { projectId: string } | { appId: string } | { incognito: true };
+
 /**
  * The sidebar's "+ New chat": the bottom button, a project heading's +, an app's "+ New chat" row and the tray menu
  * all start a chat through `createChat`. `creating` is true while one is on its way, so a second click waits.
@@ -19,15 +22,16 @@ export function useCreateChat({
   profiles: Profile[];
   lookup: ProjectLookup;
   setError: Dispatch<SetStateAction<string | null>>;
-}): { creating: boolean; createChat: (into?: { projectId: string } | { appId: string }) => Promise<void> } {
+}): { creating: boolean; createChat: (into?: CreateInto) => Promise<void> } {
   const upsertChat = useOtherBenchStore((s) => s.upsertChat);
   const [creating, setCreating] = useState(false);
 
   /**
    * A new chat in a project, an app (Code mode), or neither. `into` names the
-   * group the "+" belongs to; nothing means No project.
+   * group the "+" belongs to; nothing means No project. `{ incognito: true }`
+   * starts an incognito chat, always under No project.
    */
-  async function createChat(into?: { projectId: string } | { appId: string }): Promise<void> {
+  async function createChat(into?: CreateInto): Promise<void> {
     if (creating) return;
     const projectId = into && 'projectId' in into ? into.projectId : undefined;
     let body: CreateChatBody;
@@ -42,7 +46,7 @@ export function useCreateChat({
     } else {
       const defaultProfile = profiles.find((p) => p.isDefault && p.archivedAt === null) ?? profiles.find((p) => p.archivedAt === null);
       if (!defaultProfile) return;
-      body = { profileId: defaultProfile.id };
+      body = into && 'incognito' in into ? { profileId: defaultProfile.id, incognito: true } : { profileId: defaultProfile.id };
     }
     // A chat created into a collapsed group (or one inside a collapsed parent) would be invisible.
     setGroupCollapsed(into && 'appId' in into ? into.appId : (projectId ?? NO_PROJECT_KEY), false);

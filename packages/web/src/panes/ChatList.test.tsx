@@ -198,6 +198,15 @@ describe('ChatList desktop integration', () => {
     await waitFor(() => expect(mockedCreate).toHaveBeenCalledWith({ profileId: 'live' }));
   });
 
+  it('starts an incognito chat with the default profile from its own button, and opens it', async () => {
+    const user = userEvent.setup();
+    mockedCreate.mockResolvedValue({ ...chat, locked: 'incognito', memoryExcluded: true });
+    render(<ChatList />);
+    await user.click(screen.getByRole('button', { name: 'New incognito chat' }));
+    await waitFor(() => expect(useOtherBenchStore.getState().activeChatId).toBe('chat-new'));
+    expect(mockedCreate).toHaveBeenCalledWith({ profileId: 'profile-1', incognito: true });
+  });
+
   it('unsubscribes on unmount', async () => {
     const { unmount } = render(<ChatList />);
     await waitFor(() => expect(desktopListeners.has('tray-new-chat')).toBe(true));

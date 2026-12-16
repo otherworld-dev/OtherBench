@@ -1,4 +1,5 @@
 import { useState, type JSX } from 'react';
+import { isIncognito } from '@otherbench/core/domain/chat-lock.js';
 import { nextAskAt, suggestsHandover } from '@otherbench/core/domain/handover.js';
 import type { CanonMessage } from '@otherbench/core/types/messages.js';
 import { toast } from '../lib/toasts.js';
@@ -22,6 +23,9 @@ export function HandoverCard({ message }: { message: CanonMessage }): JSX.Elemen
   const handoverSuggest = useOtherBenchStore((s) => s.chats.find((c) => c.id === message.chatId)?.handoverSuggest !== false);
   const handoverEnabled = useFeatures((f) => f.handoverEnabled);
   const handoverThresholdTokens = useFeatures((f) => f.handoverThresholdTokens);
+  // An incognito chat is never handed over (docs/features/incognito-chat.md): its fresh chat would be an ordinary one.
+  const incognito = useOtherBenchStore((s) => isIncognito(s.chats.find((c) => c.id === message.chatId)));
+  if (incognito) return null;
   if (message.role !== 'assistant' || message.status === 'streaming' || contextTokens === null) return null;
   if (!suggestsHandover({ contextTokens, handoverAskAt, handoverSuggest }, { handoverEnabled, handoverThresholdTokens })) return null;
   return <HandoverCardBody message={message} contextTokens={contextTokens} />;

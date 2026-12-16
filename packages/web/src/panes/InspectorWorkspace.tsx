@@ -1,5 +1,6 @@
 import { useState, type JSX } from 'react';
 import type { Chat } from '@otherbench/core/ports/store.js';
+import { isIncognito } from '@otherbench/core/domain/chat-lock.js';
 import type { Profile } from '@otherbench/core/types/config.js';
 import { isDesktop, pickFolder } from '../desktop/bridge.js';
 import { useChanged } from '../lib/useChanged.js';
@@ -186,6 +187,13 @@ export function WorkspaceSection({ chat, profile }: { chat: Chat; profile: Profi
     return (
       <p data-testid="workspace-section" className="text-sm text-[var(--text-muted)]">
         No folder. A guided chat never has one{chat.appId ? ', and the app is only where it is listed' : ''}.
+      </p>
+    );
+  }
+  if (isIncognito(chat)) {
+    return (
+      <p data-testid="workspace-section" className="text-sm text-[var(--text-muted)]">
+        No folder. An incognito chat never has one, so no folder&apos;s notes or memory reach it.
       </p>
     );
   }

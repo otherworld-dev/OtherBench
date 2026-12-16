@@ -64,7 +64,7 @@ export interface Chat {
   guided?: { addonId: string; addonName: string; endedReason: string | null; here: boolean } | null;
   /**
    * The chat's lock (migration 060, core domain/chat-lock.ts): `job` for a job chat, `guided:<add-on id>` for a guided
-   * chat, null for any other. Stored and synced, written once when the chat is made, never changed: the store keeps
+   * chat, `incognito` for an incognito chat (docs/features/incognito-chat.md), null for any other. Stored and synced, written once when the chat is made, never changed: the store keeps
    * the stored value whatever a patch says, and sync keeps the first one either machine has.
    */
   locked?: string | null;

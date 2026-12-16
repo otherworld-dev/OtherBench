@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { DatabaseSync } from 'node:sqlite';
-import { ChatLockedError, guidedLock, JOB_LOCK } from '@otherbench/core/domain/chat-lock.js';
+import { ChatLockedError, guidedLock, INCOGNITO_LOCK, JOB_LOCK } from '@otherbench/core/domain/chat-lock.js';
 import { encodeHlc } from '@otherbench/core/domain/hlc.js';
 import type { ChangeRow } from '@otherbench/core/domain/sync.js';
 import { InMemoryStore } from '@otherbench/core/testing/fakes.js';
@@ -349,6 +349,51 @@ describe('a locked chat across machines', () => {
     expect(() => b.db.prepare('UPDATE chat SET locked = NULL WHERE id = ?').run('g')).toThrow(/lock never changes/);
     expect(() => b.db.prepare("UPDATE chat SET locked = 'job' WHERE id = ?").run('g')).toThrow(/lock never changes/);
     expect(b.store.chats.get('g')!.locked).toBe('guided:helper');
+  });
+});
+
+describe('an incognito chat across machines (docs/features/incognito-chat.md)', () => {
+  function made(): { a: Node; b: Node } {
+    const a = node('pc');
+    const b = node('laptop');
+    seedProfile(a.store);
+    a.store.projects.create({ id: 'proj', name: 'Shop', workspaceRoot: null, defaultProfileId: null });
+    chat(a.store, 'i', { locked: INCOGNITO_LOCK, memoryExcluded: true });
+    pull(a, b);
+    return { a, b };
+  }
+
+  it('travels with its lock and stays out of memory', () => {
+    const { b } = made();
+    expect(b.store.chats.get('i')).toMatchObject({ locked: 'incognito', memoryExcluded: true, projectId: null, appId: null, workspace: null });
+  });
+
+  it('takes no project, app, folder or memory from another machine, however new its stamps; other changes still come', () => {
+    const { a, b } = made();
+    const change = chatChange(a, 'i');
+    b.store.sync.apply([forged(change, { project_id: 'proj', memory_excluded: 0, workspace_root: 'E:\\x', workspace_node: 'laptop', folders: '[{"path":"E:\\\\y","access":"read"}]', title: 'Renamed', auto_mode: 1 })]);
+    expect(b.store.chats.get('i')).toMatchObject({ projectId: null, memoryExcluded: true, workspace: null, title: 'Renamed', autoMode: true });
+    expect(b.store.chats.get('i')!.folders ?? []).toEqual([]);
+    // And it may still move machine.
+    b.store.sync.apply([forged(change, { runs_on: 'laptop' }, 'rogue2')]);
+    expect(b.store.chats.get('i')!.runsOn).toBe('laptop');
+  });
+
+  it('arrives blank even when the first copy a machine gets says otherwise', () => {
+    const { a, b } = made();
+    const change = chatChange(a, 'i');
+    b.store.sync.apply([{ ...change, id: 'new-i', row: { ...change.row, id: 'new-i', project_id: 'proj', memory_excluded: 0, workspace_root: 'E:\\x', workspace_node: 'laptop' } }]);
+    expect(b.store.chats.get('new-i')).toMatchObject({ locked: 'incognito', projectId: null, memoryExcluded: true, workspace: null });
+  });
+
+  it("can't be planted on an ordinary chat here by another machine", () => {
+    const a = node('pc');
+    const b = node('laptop');
+    seedProfile(a.store);
+    chat(a.store, 'plain');
+    pull(a, b);
+    b.store.sync.apply([forged(chatChange(a, 'plain'), { locked: INCOGNITO_LOCK })]);
+    expect(b.store.chats.get('plain')!.locked).toBeNull();
   });
 });
 

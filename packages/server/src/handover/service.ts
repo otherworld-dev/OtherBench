@@ -17,7 +17,7 @@ export class HandoverError extends Error {
   constructor(
     readonly status: 400 | 404 | 409,
     message: string,
-    readonly kind: 'not_found' | 'not_here' | 'busy' | 'handover_running' | 'not_latest' | 'not_a_reply' | 'job_chat' | 'guided_chat'
+    readonly kind: 'not_found' | 'not_here' | 'busy' | 'handover_running' | 'not_latest' | 'not_a_reply' | 'job_chat' | 'guided_chat' | 'incognito_chat'
   ) {
     super(message);
   }
@@ -58,6 +58,8 @@ export class HandoverService {
     if (store.guidedChats.get(chatId) !== null || chatLockOf(chat.locked)?.kind === 'guided' || chatLockOf(chat.locked)?.kind === 'unknown') throw new HandoverError(409, "A guided chat can't be handed over.", 'guided_chat');
     // A job chat from another machine (its lock synced here, its row didn't) is refused the same as one made here.
     if (chatLockOf(chat.locked)?.kind === 'job') throw new HandoverError(409, "A job chat can't be handed over.", 'job_chat');
+    // An incognito chat's fresh chat would be an ordinary one, with memory going in and out.
+    if (chatLockOf(chat.locked)?.kind === 'incognito') throw new HandoverError(409, "An incognito chat can't be handed over.", 'incognito_chat');
     const message = store.messages.get(messageId);
     if (!message || message.chatId !== chatId) throw new HandoverError(404, `Message "${messageId}" not found in this chat.`, 'not_found');
     if (!isWholeClaudeCodeReply(message)) throw new HandoverError(400, 'Only a finished Claude Code reply can be handed over.', 'not_a_reply');

@@ -197,6 +197,13 @@ describe('quiet timer', () => {
     expect(clock.pending()).toEqual([]);
   });
 
+  it('starts no timer for an incognito chat, even one somehow in a project and not marked as excluded', () => {
+    store.chats.create({ id: 'incog', title: 'Incognito', profileId: 'p-app', headMessageId: null, workspaceRoot: null, pinned: false, archivedAt: null, projectId: 'proj', memoryExcluded: false, locked: 'incognito' });
+    exchange('incog', 'secret question', 'answer');
+    service.noteTurnCompleted('incog');
+    expect(clock.pending()).toEqual([]);
+  });
+
   it('starts no timer for a job chat moved into a project, even one not marked as excluded', () => {
     store.jobChats.add('chat', '/jobs/j1');
     service.noteTurnCompleted('chat');

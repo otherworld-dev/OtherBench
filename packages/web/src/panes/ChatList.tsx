@@ -270,7 +270,15 @@ export function ChatList({ footer, wrapFooter = false }: { footer?: ReactNode; w
             className="w-full rounded-sm border border-[var(--border-strong)] bg-[var(--bg)] px-2 py-1.5 text-sm outline-none focus:border-[var(--accent)] focus-visible:ring-1 focus-visible:ring-[var(--accent)]"
           />
         )}
-        <ChatFilters statusOnly={statusOnly} setStatusOnly={setStatusOnly} machines={machines} machineFilter={machineFilter} setMachine={setMachine} />
+        <ChatFilters
+          statusOnly={statusOnly}
+          setStatusOnly={setStatusOnly}
+          machines={machines}
+          machineFilter={machineFilter}
+          setMachine={setMachine}
+          // In Chat mode only: the footer has no room left for it (docs/features/incognito-chat.md).
+          {...(!codeMode && !inSet ? { incognito: { onStart: () => void createChat({ incognito: true }), disabled: creating || profiles.length === 0 } } : {})}
+        />
       </div>
 
       {/* relative: the group headings' screen-reader text is absolutely positioned, and without a positioned

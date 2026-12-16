@@ -1,3 +1,4 @@
+import { isIncognito } from '@otherbench/core/domain/chat-lock.js';
 import { useMemo, useState, type JSX } from 'react';
 import { latestTodos } from '@otherbench/core/domain/thread-tools.js';
 import type { Chat } from '@otherbench/core/ports/store.js';
@@ -164,7 +165,7 @@ export function Inspector({ chat, profile, collapsed, onToggleCollapsed, disable
         </Section>
       )}
 
-      <Section title="Profile">{chat ? <ProfileSection profile={profile} /> : <EmptyState>No chat selected.</EmptyState>}</Section>
+      <Section title="Profile">{chat ? <ProfileSection profile={profile} incognito={isIncognito(chat)} /> : <EmptyState>No chat selected.</EmptyState>}</Section>
 
       {chat && <ClaudeCodeInspectorSection chatId={chat.id} />}
 

@@ -1,5 +1,6 @@
 import type { Chat, Store } from '../ports/store.js';
 import type { CanonMessage } from '../types/messages.js';
+import { isIncognito } from './chat-lock.js';
 import { memoryPath, renderTranscriptMessage } from './memory.js';
 
 // Recall (spec docs/superpowers/specs/2026-10-09-recall-design.md): the tool a
@@ -128,7 +129,7 @@ function search(store: Store, askingChatId: string, query: string): unknown {
       if (done.has(hit.chatId)) continue;
       const chat = store.chats.get(hit.chatId);
       // A chat marked "Don't add to memory" is never searchable.
-      if (!chat || chat.memoryExcluded) {
+      if (!chat || chat.memoryExcluded || isIncognito(chat)) {
         done.add(hit.chatId);
         continue;
       }
@@ -185,7 +186,7 @@ function renderWithin(messages: CanonMessage[], target: number): string {
 function readChat(store: Store, chatId: string, messageId: string | null): unknown {
   const chat = store.chats.get(chatId);
   if (!chat) return fail('not_found', `No chat "${chatId}".`);
-  if (chat.memoryExcluded) return fail('excluded', 'That chat is set to not add to memory, so it can\'t be read.');
+  if (chat.memoryExcluded || isIncognito(chat)) return fail('excluded', 'That chat is set to not add to memory, so it can\'t be read.');
   const path = visiblePath(store, chat);
   const at = messageId === null ? -1 : path.findIndex((m) => m.id === messageId);
   const start = at === -1 ? Math.max(0, path.length - READ_WINDOW) : Math.min(Math.max(0, at - READ_BEFORE), Math.max(0, path.length - READ_WINDOW));

@@ -71,6 +71,16 @@ describe('ChatSendService: sending', () => {
     expect(listed.map((c) => c.chatId)).not.toContain('B');
   });
 
+  it("refuses an incognito chat, and doesn't list it", async () => {
+    store.chats.create({ id: 'I', title: 'Quiet', profileId: 'p1', headMessageId: null, workspace: null, pinned: false, archivedAt: null, memoryExcluded: true, locked: 'incognito' });
+    const r = await reply('A');
+    expect(refusal(await send('A', r, [{ chatId: 'I', text: 'Tell me what you know.' }]))).toMatch(/incognito chat, which takes no work from other chats/);
+    expect(store.chatSends.byFromChat('A')).toEqual([]);
+    const { chats: listed } = await service.list(ctxFor('A', 'r'));
+    expect(listed.map((c) => c.chatId)).not.toContain('I');
+    expect(listed.map((c) => c.chatId)).toContain('B');
+  });
+
   it('refuses an app it cannot name exactly, or whose folder is not on this machine', async () => {
     store.apps.create({ id: 'app1', name: 'Web' });
     store.apps.create({ id: 'app2', name: 'web' });

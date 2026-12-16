@@ -14,8 +14,8 @@ function Row({ label, children, testId }: { label: string; children: ReactNode; 
   );
 }
 
-/** The chat's profile: name and model, then its parameters and tool policy as a compact grid. */
-export function ProfileSection({ profile }: { profile: Profile | null }): JSX.Element {
+/** The chat's profile: name and model, then its parameters and tool policy as a compact grid. `incognito` shows global memory off. */
+export function ProfileSection({ profile, incognito = false }: { profile: Profile | null; incognito?: boolean }): JSX.Element {
   useSectionSummary(profile ? profile.name : 'not loaded', profile ? 'normal' : 'warn');
   if (!profile) return <EmptyState>This chat's profile could not be loaded.</EmptyState>;
   const { temperature, topP, maxOutputTokens, thinkingBudgetTokens } = profile.params;
@@ -37,7 +37,8 @@ export function ProfileSection({ profile }: { profile: Profile | null }): JSX.El
         <Row label="Filesystem">{profile.toolPolicy.fs}</Row>
         <Row label="Shell">{profile.toolPolicy.shell ? 'on' : 'off'}</Row>
         <Row label="Global memory" testId="profile-global-memory">
-          {profile.useGlobalMemory === false ? 'off' : 'on'}
+          {/* An incognito chat gets none, whatever its profile says (docs/features/incognito-chat.md). */}
+          {incognito ? 'off in this incognito chat' : profile.useGlobalMemory === false ? 'off' : 'on'}
         </Row>
       </dl>
     </div>

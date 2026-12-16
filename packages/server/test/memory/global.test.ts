@@ -159,6 +159,14 @@ describe('global memory: quiet timer', () => {
     expect(clock.pending()).toEqual([]);
   });
 
+  it('starts no timer for an incognito chat, even one not marked as excluded', () => {
+    const service = makeService();
+    store.chats.create({ id: 'incog', title: 'Incognito', profileId: 'p-app', headMessageId: null, workspaceRoot: null, pinned: false, archivedAt: null, memoryExcluded: false, locked: 'incognito' });
+    exchange('incog', 'secret question', 'answer');
+    service.noteTurnCompleted('incog');
+    expect(clock.pending()).toEqual([]);
+  });
+
   it('starts no timer for a job chat, even one not marked as excluded', () => {
     const service = makeService();
     addChat('job');

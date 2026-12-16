@@ -1,6 +1,7 @@
 import type { DragEvent, JSX } from 'react';
 import type { Chat } from '@otherbench/core/ports/store.js';
-import { PinIcon } from '../../components/icons.js';
+import { isIncognito } from '@otherbench/core/domain/chat-lock.js';
+import { IncognitoIcon, PinIcon } from '../../components/icons.js';
 import { ReadOnlyChip } from '../../components/ReadOnlyChip.js';
 import { InlineNameInput } from '../../components/InlineNameInput.js';
 import { StatusWord } from '../../components/StatusWord.js';
@@ -207,7 +208,17 @@ export function ChatRow(props: ChatRowProps): JSX.Element {
           <span className="sr-only">Last active {formatRelativeTime(chat.updatedAt, now)}</span>
         </span>
       )}
-      {chat.memoryExcluded && (
+      {isIncognito(chat) ? (
+        <span
+          data-testid="incognito-marker"
+          role="img"
+          aria-label="Incognito: no memory in or out"
+          title="Incognito: no memory in or out"
+          className="shrink-0 px-1 text-[var(--text-faint)]"
+        >
+          <IncognitoIcon />
+        </span>
+      ) : chat.memoryExcluded && (
         <span
           data-testid="memory-excluded-marker"
           role="img"

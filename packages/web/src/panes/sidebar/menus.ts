@@ -1,3 +1,4 @@
+import { isIncognito } from '@otherbench/core/domain/chat-lock.js';
 import { projectLookup, projectParentOf } from '@otherbench/core/domain/projects.js';
 import type { App, AppFolder, Chat, Project } from '@otherbench/core/ports/store.js';
 import type { MenuItem } from '../../components/Menu.js';
@@ -65,9 +66,11 @@ export function chatMenuItems(
   const inListedProject = chat.projectId !== null && orderedProjects.some((p) => p.id === chat.projectId);
   const lookup = projectLookup(orderedProjects);
   const archived = chat.archivedAt !== null;
+  // An incognito chat (docs/features/incognito-chat.md) never goes into a project or app, and never adds to memory.
+  const incognito = isIncognito(chat);
   // Memory: every chat feeds the global note, and a chat in a project its project's note too
   // (spec 2026-10-08-global-memory-design); one switch covers both.
-  const memory: MenuItem[] = [
+  const memory: MenuItem[] = incognito ? [] : [
     {
       id: 'memory',
       label: chat.memoryExcluded ? 'Add to memory' : "Don't add to memory",
@@ -100,7 +103,7 @@ export function chatMenuItems(
         ]
       : []),
     // A guided chat stays where its add-on put it, or can be taken out of that app (below).
-    ...(chat.guided ? [] : [{
+    ...(chat.guided || incognito ? [] : [{
       id: 'move',
       label: 'Move to project…',
       submenu: [
@@ -117,7 +120,7 @@ export function chatMenuItems(
         { id: 'new-project', label: 'New project…', onSelect: h.moveToNewProject },
       ],
     }]),
-    ...(apps.length === 0 || chat.guided
+    ...(apps.length === 0 || chat.guided || incognito
       ? []
       : [
           {
