@@ -176,6 +176,18 @@ function MainApp(): JSX.Element {
   // A phone held upright: the sidebar is a drawer over the chat, opened from the bar at the top (PhoneBar).
   const isPhone = useMediaQuery(PHONE_BREAKPOINT);
   const [drawerOpen, setDrawerOpen] = useState(false);
+  // On a phone the Back button (Android's, in the app too) closes the open drawer rather than leaving the page: the
+  // drawer adds a history entry while it is open, and takes it away again when it is closed some other way.
+  useEffect(() => {
+    if (!isPhone || !drawerOpen) return;
+    window.history.pushState({ otherbenchDrawer: true }, '');
+    const onPop = (): void => setDrawerOpen(false);
+    window.addEventListener('popstate', onPop);
+    return () => {
+      window.removeEventListener('popstate', onPop);
+      if ((window.history.state as { otherbenchDrawer?: boolean } | null)?.otherbenchDrawer) window.history.back();
+    };
+  }, [isPhone, drawerOpen]);
   // Separate from `inspectorCollapsed` (the docked-mode show/hide
   // preference): whether the narrow-mode overlay is currently open. In the
   // store so each pane's header can open it; ephemeral, and starts closed
@@ -220,16 +232,20 @@ function MainApp(): JSX.Element {
     <>
       <button type="button" onClick={() => setSettingsViewOpen(true)} aria-label="Settings" title="Settings" className="btn px-2 py-1.5">
         <GearIcon />
+        <span className="phone-label hidden">Settings</span>
       </button>
       <button type="button" onClick={() => setUsageViewOpen(true)} aria-label="Usage" title="Usage" className="btn px-2 py-1.5">
         <ChartIcon />
+        <span className="phone-label hidden">Usage</span>
       </button>
       <button type="button" onClick={() => openSchedules()} aria-label="Scheduled tasks" title="Scheduled tasks" className="btn px-2 py-1.5">
         <ClockIcon />
+        <span className="phone-label hidden">Schedules</span>
       </button>
       {signedInRemotely && (
         <button type="button" onClick={() => void signOut()} aria-label="Sign out" title="Sign out" className="btn px-2 py-1.5">
           <SignOutIcon />
+          <span className="phone-label hidden">Sign out</span>
         </button>
       )}
     </>
@@ -274,7 +290,7 @@ function MainApp(): JSX.Element {
       <div
         className={
           isPhone
-            ? `fixed inset-y-0 left-0 z-20 w-[min(20rem,85vw)] bg-[var(--bg-raised)] pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] shadow-xl ${drawerOpen ? '' : 'hidden'}`
+            ? `fixed inset-0 z-20 flex flex-col bg-[var(--bg-raised)] pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] ${drawerOpen ? '' : 'hidden'}`
             : 'relative row-start-2 h-full min-h-0 min-w-0'
         }
         data-testid={isPhone ? 'sidebar-drawer' : undefined}
@@ -283,11 +299,20 @@ function MainApp(): JSX.Element {
         // Tapping a chat closes the drawer, the open one included (its id doesn't change then).
         onClick={isPhone ? (e) => (e.target as Element).closest('[data-row-main]') && setDrawerOpen(false) : undefined}
       >
+        {/* A phone's drawer is the whole screen, with a bar of its own: what it is, and the way back to the chat. */}
+        {isPhone && (
+          <div data-testid="drawer-bar" className="flex shrink-0 items-center gap-2 border-b border-[var(--border)] px-3 py-1">
+            <span className="min-w-0 flex-1 truncate text-base font-medium">Chats</span>
+            <button type="button" onClick={() => setDrawerOpen(false)} aria-label="Close" className="btn flex size-11 shrink-0 items-center justify-center text-xl leading-none">
+              <span aria-hidden="true">×</span>
+            </button>
+          </div>
+        )}
         <ErrorBoundary what="the sidebar">
           {stripOnly && <SidebarStrip footer={sidebarFooter} />}
           {/* Folded, the list stays mounted but unseen: it also draws a tab's right-click menu and answers the tray's
               New chat. Its menus and dialogs are fixed and marked visible, so they still show. */}
-          <div className={stripOnly ? 'invisible absolute h-0 w-0 overflow-hidden' : 'h-full'} data-testid={stripOnly ? 'sidebar-list-folded' : undefined}>
+          <div className={stripOnly ? 'invisible absolute h-0 w-0 overflow-hidden' : isPhone ? 'min-h-0 flex-1' : 'h-full'} data-testid={stripOnly ? 'sidebar-list-folded' : undefined}>
             <ChatList wrapFooter={signedInRemotely} footer={stripOnly ? undefined : sidebarFooter} />
           </div>
         </ErrorBoundary>

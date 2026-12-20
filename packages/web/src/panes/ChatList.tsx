@@ -115,6 +115,8 @@ export function ChatList({ footer, wrapFooter = false }: { footer?: ReactNode; w
   /** Groups opened past their cap with "Show N more", this session only. */
   const [expandedGroups, setExpandedGroups] = useState<ReadonlySet<string>>(() => new Set());
   const [dropTarget, setDropTarget] = useState<string | null>(null);
+  /** A phone only: whether the filters under the search box are showing (they fold away there, behind the Filter button). */
+  const [filtersOpen, setFiltersOpen] = useState(false);
   const [rowDrop, setRowDrop] = useState<{ chatId: string; position: DropPosition } | null>(null);
   // The chat being dragged, while it is: with nothing pinned yet, a "Drop here to pin" target takes the search
   // box's place. Not a new section in the list, which would push every row down under the pointer mid-drag.
@@ -261,15 +263,28 @@ export function ChatList({ footer, wrapFooter = false }: { footer?: ReactNode; w
             onPin={(chatId) => void placeChat(chatId, { chats: [], pinned: true, projectPinned: false, projectId: null, recent: false }, null)}
           />
         ) : (
-          <input
-            type="search"
-            value={query}
-            onChange={(e) => void runSearch(e.target.value)}
-            placeholder={inSet ? 'Search chats to add...' : 'Search chats...'}
-            aria-label="Search chats"
-            className="w-full rounded-sm border border-[var(--border-strong)] bg-[var(--bg)] px-2 py-1.5 text-sm outline-none focus:border-[var(--accent)] focus-visible:ring-1 focus-visible:ring-[var(--accent)]"
-          />
+          <div className="flex items-stretch gap-1">
+            <input
+              type="search"
+              value={query}
+              onChange={(e) => void runSearch(e.target.value)}
+              placeholder={inSet ? 'Search chats to add...' : 'Search chats...'}
+              aria-label="Search chats"
+              className="w-full min-w-0 rounded-sm border border-[var(--border-strong)] bg-[var(--bg)] px-2 py-1.5 text-sm outline-none focus:border-[var(--accent)] focus-visible:ring-1 focus-visible:ring-[var(--accent)]"
+            />
+            {/* A phone only (index.css shows it there): the filters below fold away behind this, so the list starts higher. */}
+            <button
+              type="button"
+              data-testid="filters-toggle"
+              aria-expanded={filtersOpen}
+              onClick={() => setFiltersOpen((open) => !open)}
+              className={`phone-only btn hidden shrink-0 px-3 text-sm ${statusOnly || machineFilter !== null ? 'chip-on' : ''}`}
+            >
+              Filter{statusOnly || machineFilter !== null ? ' ·' : ''}
+            </button>
+          </div>
         )}
+        <div data-filters="" data-open={filtersOpen || undefined}>
         <ChatFilters
           statusOnly={statusOnly}
           setStatusOnly={setStatusOnly}
@@ -279,6 +294,7 @@ export function ChatList({ footer, wrapFooter = false }: { footer?: ReactNode; w
           // In Chat mode only: the footer has no room left for it (docs/features/incognito-chat.md).
           {...(!codeMode && !inSet ? { incognito: { onStart: () => void createChat({ incognito: true }), disabled: creating || profiles.length === 0 } } : {})}
         />
+        </div>
       </div>
 
       {/* relative: the group headings' screen-reader text is absolutely positioned, and without a positioned
@@ -366,7 +382,7 @@ export function ChatList({ footer, wrapFooter = false }: { footer?: ReactNode; w
 
       {/* An @container so the main button's words give way to a bare "+" in a narrow sidebar rather than wrap
           onto a second line; they stay in its accessible name. */}
-      <div className={`@container flex items-stretch gap-1 border-t border-[var(--border)] p-2${wrapFooter ? ' flex-wrap' : ''}`}>
+      <div data-testid="sidebar-footer" className={`@container flex items-stretch gap-1 border-t border-[var(--border)] p-2${wrapFooter ? ' flex-wrap' : ''}`}>
         {inSet ? (
           <button type="button" onClick={() => setRenamingTabSet(createTabSet())} title="New set" className="btn btn-primary flex-1 whitespace-nowrap px-2 py-1.5">
             + <span className="@max-[14.125rem]:sr-only">New set</span>
@@ -391,6 +407,7 @@ export function ChatList({ footer, wrapFooter = false }: { footer?: ReactNode; w
             </button>
             <button type="button" onClick={() => openProjectPage({ mode: 'create' })} aria-label="New project" title="New project" className="btn px-2 py-1.5">
               <FolderPlusIcon />
+              <span className="phone-label hidden">Project</span>
             </button>
           </>
         )}

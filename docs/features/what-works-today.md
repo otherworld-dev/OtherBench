@@ -588,6 +588,14 @@ of work landed after that plan closed out:
     "Your turn" in the drawer, open Settings, checking at each step that the page can't
     scroll sideways, that no element runs past the edge outside a sideways
     scroller, and that a full-page screenshot is 390 px wide.
+  - **The phone's Chats screen** (2026-12-20). The drawer is now the whole screen rather than a strip over the chat,
+    with a bar of its own ("Chats" and a Close button), and Back (Android's, in the app too) closes it: it adds a
+    history entry while open. The mode switch shows only Chat and Overview (`data-desktop-only` hides Code and Sets,
+    which are desktop layouts). The filters fold away behind a Filter button beside the search box (`data-filters`,
+    marked when one is on), so the list starts higher. The footer is New chat across the top and then each button
+    with its name under its icon (`.phone-label`). Still CSS keyed on `[data-phone]` over the same markup, plus those
+    few marks, so the desktop sidebar is unchanged. Checked on a real phone (Galaxy S24 Ultra) through the Android app.
+
 
 - **`/clear` and `/compact` in Claude Code chats.** A command is a user message
   with a `context` part. Typed `/clear` (or `/reset`, `/new`) in a chat whose
