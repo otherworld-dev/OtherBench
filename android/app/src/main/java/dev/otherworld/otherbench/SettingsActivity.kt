@@ -106,7 +106,7 @@ private suspend fun checkServer(origin: String, pin: String?): String? = withCon
         if (pin != null) {
             "${Pinning.WRONG_KEY} If that computer's OtherBench was set up again, scan its QR code again. If this is a different OtherBench, press Forget scanned key first."
         } else {
-            "This phone doesn't trust that server's certificate. With the OtherBench desktop app, press Scan QR code and scan the one in its Settings → Remote access. With otherbench serve --tls auto, open $origin/otherbench-ca.crt in the phone's browser and install it as a CA certificate in the phone's security settings."
+            "This phone doesn't trust that server's certificate. With the OtherBench desktop app, press Scan QR code and scan the one in its Settings → Remote access. The app doesn't use certificates installed on the phone."
         }
     } catch (e: Exception) {
         "Couldn't reach it: ${e.message ?: e.javaClass.simpleName}. Is WireGuard on, and is OtherBench running with remote access?"

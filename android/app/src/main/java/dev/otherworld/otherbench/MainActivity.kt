@@ -302,11 +302,12 @@ class MainActivity : ComponentActivity() {
             }
 
             /**
-             * With a pin, the page that loaded must have come from the pinned key. A certificate with no CA behind it
-             * is stopped in onReceivedSslError; one a CA on this phone vouches for (a CA the user or a work profile
-             * installed, in the hands of someone on the network) raises no error at all, so it is caught here, after
-             * the fact: the page is thrown away and the sign-in cookie for this address with it, since the first
-             * request may have carried it.
+             * A second look, not the gate. The gate is before any request leaves: a certificate no CA signed is
+             * stopped in onReceivedSslError unless its key has the pin, and the app trusts only the system's CAs
+             * (network_security_config.xml), never one installed on the phone, so nobody on the network can stand in
+             * with a certificate of their own making. What is left is a certificate a public CA really issued for
+             * this address to someone else, which raises no error; a public CA issues none for a private address.
+             * Should one load all the same, the page is thrown away here and the sign-in cookie with it.
              */
             override fun onPageFinished(view: WebView, url: String?) {
                 val expected = pin ?: return
@@ -342,8 +343,7 @@ class MainActivity : ComponentActivity() {
                     } else {
                         "The server's certificate isn't trusted.\n\n$origin\n\n" +
                             "With the OtherBench desktop app, scan the QR code in its Settings → Remote access from this app's settings. " +
-                            "With otherbench serve --tls auto, open $origin/otherbench-ca.crt in the phone's browser, " +
-                            "then install it in Settings → Security → Encryption & credentials → Install a certificate → CA certificate."
+                            "The app doesn't use certificates installed on the phone."
                     },
                 )
             }

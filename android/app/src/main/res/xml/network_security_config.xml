@@ -1,14 +1,14 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- OtherBench is reached over https only. Certificates added by the user
-     (Settings → Security → Install a certificate) are trusted as well as the
-     system's, because `otherbench serve` with tls auto makes its own CA
-     (served at /otherbench-ca.crt) and that CA has to be installed on the
-     phone by hand. -->
+<!-- OtherBench is reached over https only, and only the system's CAs are
+     trusted. Certificates added to the phone by its user or a work profile
+     are not: one of those, in the hands of someone on the network, could
+     otherwise stand in for the server without any warning. A server whose
+     certificate no public CA signed (the desktop app's remote access) is
+     trusted by its key instead, from the QR code the app scans (Pinning.kt). -->
 <network-security-config>
     <base-config cleartextTrafficPermitted="false">
         <trust-anchors>
             <certificates src="system" />
-            <certificates src="user" />
         </trust-anchors>
     </base-config>
 </network-security-config>

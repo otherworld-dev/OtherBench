@@ -350,11 +350,13 @@ letting a page in the viewer save the server's data unasked; `blob:` and
 `data:` downloads aren't saved, and the viewer offers a PDF as a download
 there instead of a frame. Frames inside the page never start another app,
 and the page itself leaves the app only on a tap, for https, http, mailto
-and tel. The app trusts user-installed CAs as well as the system's, because
-`--tls auto`'s CA has to be installed by hand; so does any other CA the
-phone's user or a work profile installed, such as an inspection proxy. The
-server's CA isn't pinned; the app never proceeds past a certificate the
-phone doesn't trust, unless a QR code was scanned (below).
+and tel. The app trusts the system's CAs only (since 2026-12-20): not a CA
+the phone's user or a work profile installed, such as an inspection proxy,
+which could otherwise stand in for the server with no warning. So a
+`--tls auto` server (its own CA) can't be used from the app, only from a
+browser; the app is for a publicly trusted certificate, or for the desktop
+app's remote access, whose key it trusts from a scanned QR code (below). It
+never proceeds past a certificate error except for that key.
 
 **The desktop app can open sign-in mode itself** (Settings → Remote access,
 [Remote access from the desktop app](features/remote-access-desktop.md)), off
@@ -372,11 +374,13 @@ self-signed over a kept key, and the Android app trusts that key by a pin
 from a QR code, accepting no other key for that server: the WebView proceeds
 past the certificate error only for that key, its native connections use a
 trust manager that takes only that key, and names and dates aren't checked
-(the address may change). One gap: if a CA installed on the phone vouches
-for a different certificate at that address, the WebView raises no error, so
-the app only finds out once the page has loaded; it then throws the page
-away and the sign-in cookie with it, but the first request may already have
-carried the cookie. The pin and the address in the QR code aren't secrets.
+(the address may change). In the WebView the pin is enforced where a
+certificate raises an error, which every certificate not signed by a system
+CA does; a certificate a public CA really issued to someone else for that
+address would raise none, and is only caught once the page has loaded (the
+page and the sign-in cookie are then thrown away). A public CA issues no
+certificate for a private address, which is what the door listens on. The
+pin and the address in the QR code aren't secrets.
 
 **The host shell tool (`run_command` with `shellRuns` absent or `host`) is unsandboxed by design.** It executes
 whatever command string the model produces on the real OS with the real
