@@ -154,6 +154,7 @@ function MainApp(): JSX.Element {
   const paneStrips = useOtherBenchStore((s) => s.paneState.panes.length > 1);
   const profiles = useOtherBenchStore((s) => s.profiles);
   const activeChatId = useOtherBenchStore((s) => s.activeChatId);
+  const mode = useOtherBenchStore((s) => s.mode);
   const inspectorCollapsed = useOtherBenchStore((s) => s.inspectorCollapsed);
   const setInspectorCollapsed = useOtherBenchStore((s) => s.setInspectorCollapsed);
   const sidebarCollapsed = useOtherBenchStore((s) => s.sidebarCollapsed);
@@ -220,7 +221,11 @@ function MainApp(): JSX.Element {
   usePush(loaded, signedInRemotely);
 
   // The drawer gets out of the way once something is chosen in it: a chat, the Overview, or a page of its own.
-  if (useChanged([activeChatId, overviewOpen, projectPage, appPage, schedulesPage, settingsViewOpen, usageViewOpen, isPhone])) setDrawerOpen(false);
+  // Not when it was Chat, Code or Sets that was chosen on the switch: that changes what the drawer lists (and may
+  // change the chat showing behind it), and the list is what was asked for.
+  const placeChanged = useChanged([mode]);
+  const chosen = useChanged([activeChatId, overviewOpen, projectPage, appPage, schedulesPage, settingsViewOpen, usageViewOpen, isPhone]);
+  if (chosen && !placeChanged) setDrawerOpen(false);
 
   const activeChat = chats.find((c) => c.id === activeChatId) ?? null;
   const activeProfile = activeChat ? (profiles.find((p) => p.id === activeChat.profileId) ?? null) : null;

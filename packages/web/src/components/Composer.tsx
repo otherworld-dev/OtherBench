@@ -368,8 +368,8 @@ export function Composer({ chat, parentId, continuesFrom = null, onPrimaryProfil
           drop to a line of their own. Left alone on theirs, the controls cut the profile name short, and past
           that wrap rather than run out of the box: how wide they need to be depends on which ones show.
         */}
-        <div className="flex flex-wrap items-center gap-x-1 gap-y-1 px-2 pb-1">
-          <div className="flex flex-auto flex-wrap items-center gap-x-1 gap-y-1">
+        <div data-composer-bar="" className="flex flex-wrap items-center gap-x-1 gap-y-1 px-2 pb-1">
+          <div data-composer-controls="" className="flex flex-auto flex-wrap items-center gap-x-1 gap-y-1">
           <button
             type="button"
             aria-label="Attach files"

@@ -205,7 +205,11 @@ export function SetsList({ activity, now, needsYouIds }: {
                       </li>
                     );
                   })}
-                  {members.length === 0 && <li className="px-5 py-1 text-xs text-[var(--text-faint)]">Empty. Press + above the chat area, or Ctrl+K, to add a chat.</li>}
+                  {members.length === 0 && <li className="px-5 py-1 text-xs text-[var(--text-faint)]">
+                      <span className="phone-hide">Empty. Press + above the chat area, or Ctrl+K, to add a chat.</span>
+                      {/* A phone has no Ctrl+K: the search box above adds a chat to the set. */}
+                      <span className="phone-show hidden">Empty. Search above to add a chat.</span>
+                    </li>}
                 </ul>
               )}
             </li>

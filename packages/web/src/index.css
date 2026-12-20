@@ -609,13 +609,6 @@ body {
  * A phone's sidebar drawer (the Chats screen): the whole screen, with the things a thumb reaches for made bigger
  * and the desktop-only ones left out. Still CSS over the same markup, so the desktop sidebar is unchanged.
  */
-/* Code mode and Sets are desktop layouts: the switch shows Chat and Overview. */
-[data-phone] [data-testid="mode-switch"] [data-desktop-only] {
-  display: none;
-}
-[data-phone] [data-testid="mode-switch"] {
-  grid-template-columns: 1fr 1fr;
-}
 [data-phone] [data-testid="mode-switch"] button {
   font-size: 0.95rem;
 }
@@ -669,4 +662,68 @@ body {
   letter-spacing: 0;
   text-transform: none;
   white-space: nowrap;
+}
+
+/*
+ * Code mode on a phone. An app's chats pop out beside the desktop sidebar; a phone has no beside, so the pop-out
+ * is the whole screen, over the Chats screen it came from (its inline left/top/bottom place it for the desktop).
+ */
+[data-phone] [data-testid="app-popout"] {
+  left: 0 !important;
+  top: 0 !important;
+  bottom: 0 !important;
+  right: 0;
+  width: 100%;
+  max-width: none;
+  border-right: 0;
+  box-shadow: none;
+  padding-top: env(safe-area-inset-top);
+  padding-bottom: env(safe-area-inset-bottom);
+  font-size: 1rem;
+}
+[data-phone] [data-testid="app-popout"] button {
+  min-height: 2.75rem;
+  min-width: 2.75rem;
+}
+[data-phone] [data-testid="app-popout"] h2 {
+  font-size: 1rem;
+}
+[data-phone] [data-testid="app-popout"] [data-row-main] {
+  min-height: 3rem;
+  font-size: 1rem;
+  padding-top: 0.5rem;
+  padding-bottom: 0.5rem;
+}
+/* A chat's header: the title gets the room; its app is named on the tab above and in the git bar below. */
+[data-phone] [data-testid="chat-breadcrumb"] > button:first-child,
+[data-phone] [data-testid="chat-breadcrumb"] > button:first-child + span {
+  display: none;
+}
+/* The composer's controls stay on one line and scroll sideways, rather than wrapping into three rows. */
+[data-phone] [data-composer-bar] {
+  flex-wrap: nowrap;
+}
+[data-phone] [data-composer-controls] {
+  flex-wrap: nowrap;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+[data-phone] [data-composer-controls] > * {
+  flex-shrink: 0;
+}
+[data-phone] [data-composer-controls] select {
+  font-size: 0.85rem;
+}
+[data-phone] .phone-hide {
+  display: none;
+}
+[data-phone] [data-composer-controls] > * {
+  white-space: nowrap;
+}
+[data-phone] [data-testid="chat-breadcrumb"] {
+  flex: 1 1 auto;
+}
+[data-phone] .phone-show {
+  display: inline;
 }
