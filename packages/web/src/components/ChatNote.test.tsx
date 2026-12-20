@@ -1,7 +1,7 @@
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Chat } from '@otherbench/core/ports/store.js';
-import { InspectorNotes, NOTES_SAVE_DELAY_MS } from './InspectorNotes.js';
+import { ChatNote, NOTES_SAVE_DELAY_MS } from './ChatNote.js';
 import { ApiError, api } from '../state/api.js';
 import { useOtherBenchStore } from '../state/store.js';
 import { useToasts } from '../lib/toasts.js';
@@ -36,7 +36,7 @@ function makeChat(notes: string | null = null, id = 'chat-1'): Chat {
   } as Chat;
 }
 
-const box = (): HTMLTextAreaElement => screen.getByRole('textbox', { name: 'My notes' });
+const box = (): HTMLTextAreaElement => screen.getByRole('textbox', { name: 'My note' });
 const flush = async (): Promise<void> => {
   await act(async () => {});
 };
@@ -57,15 +57,15 @@ function syncIn(chat: Chat): void {
   useOtherBenchStore.setState({ chats: [chat] });
 }
 
-describe('InspectorNotes', () => {
+describe('ChatNote', () => {
   it('shows the stored note', () => {
-    render(<InspectorNotes chat={makeChat('left off at step 3')} />);
+    render(<ChatNote chat={makeChat('left off at step 3')} />);
     expect(box()).toHaveValue('left off at step 3');
   });
 
   it(`saves ${NOTES_SAVE_DELAY_MS} ms after typing stops, as null when emptied`, async () => {
     expect(NOTES_SAVE_DELAY_MS).toBe(800);
-    render(<InspectorNotes chat={makeChat()} />);
+    render(<ChatNote chat={makeChat()} />);
     fireEvent.change(box(), { target: { value: 'abc' } });
     await act(async () => void (await vi.advanceTimersByTimeAsync(799)));
     expect(mockedPatch).not.toHaveBeenCalled();
@@ -80,7 +80,7 @@ describe('InspectorNotes', () => {
   });
 
   it("doesn't save text that is already stored", async () => {
-    render(<InspectorNotes chat={makeChat('same')} />);
+    render(<ChatNote chat={makeChat('same')} />);
     fireEvent.change(box(), { target: { value: 'same!' } });
     fireEvent.change(box(), { target: { value: 'same' } });
     await act(async () => void (await vi.advanceTimersByTimeAsync(800)));
@@ -89,7 +89,7 @@ describe('InspectorNotes', () => {
   });
 
   it('saves at once on blur and when the chat changes, to the chat it was typed in', async () => {
-    const { unmount } = render(<InspectorNotes key="chat-1" chat={makeChat(null, 'chat-1')} />);
+    const { unmount } = render(<ChatNote key="chat-1" chat={makeChat(null, 'chat-1')} />);
     fireEvent.focus(box());
     fireEvent.change(box(), { target: { value: 'first' } });
     fireEvent.blur(box());
@@ -104,22 +104,22 @@ describe('InspectorNotes', () => {
   });
 
   it('keeps what is being typed when a synced change arrives', async () => {
-    const { rerender } = render(<InspectorNotes chat={makeChat()} />);
+    const { rerender } = render(<ChatNote chat={makeChat()} />);
     fireEvent.focus(box());
     fireEvent.change(box(), { target: { value: 'mine' } });
-    rerender(<InspectorNotes chat={makeChat('theirs')} />);
+    rerender(<ChatNote chat={makeChat('theirs')} />);
     expect(box()).toHaveValue('mine');
 
     fireEvent.blur(box());
     await flush();
-    rerender(<InspectorNotes chat={makeChat('later')} />);
+    rerender(<ChatNote chat={makeChat('later')} />);
     expect(box()).toHaveValue('later');
   });
 
   it('shows an error and keeps the text when the save fails', async () => {
     vi.spyOn(console, 'error').mockImplementation(() => {});
     mockedPatch.mockRejectedValue(new ApiError(400, '"notes" can be at most 10,000 characters.'));
-    render(<InspectorNotes chat={makeChat()} />);
+    render(<ChatNote chat={makeChat()} />);
     fireEvent.change(box(), { target: { value: 'too long' } });
     await act(async () => void (await vi.advanceTimersByTimeAsync(800)));
     await flush();
@@ -129,9 +129,9 @@ describe('InspectorNotes', () => {
 
   it('clears a note that arrived from elsewhere', async () => {
     syncIn(makeChat());
-    const { rerender } = render(<InspectorNotes chat={makeChat()} />);
+    const { rerender } = render(<ChatNote chat={makeChat()} />);
     syncIn(makeChat('B'));
-    rerender(<InspectorNotes chat={makeChat('B')} />);
+    rerender(<ChatNote chat={makeChat('B')} />);
     expect(box()).toHaveValue('B');
     fireEvent.change(box(), { target: { value: '' } });
     await act(async () => void (await vi.advanceTimersByTimeAsync(800)));
@@ -140,13 +140,13 @@ describe('InspectorNotes', () => {
 
   it('saves what was typed on blur when a change from elsewhere came in after the last save', async () => {
     syncIn(makeChat());
-    const { rerender } = render(<InspectorNotes chat={makeChat()} />);
+    const { rerender } = render(<ChatNote chat={makeChat()} />);
     fireEvent.focus(box());
     fireEvent.change(box(), { target: { value: 'X' } });
     await act(async () => void (await vi.advanceTimersByTimeAsync(800)));
     expect(mockedPatch).toHaveBeenCalledWith('chat-1', { notes: 'X' });
     syncIn(makeChat('B'));
-    rerender(<InspectorNotes chat={makeChat('B')} />);
+    rerender(<ChatNote chat={makeChat('B')} />);
     expect(box()).toHaveValue('X');
     fireEvent.blur(box());
     expect(mockedPatch).toHaveBeenLastCalledWith('chat-1', { notes: 'X' });
@@ -155,14 +155,14 @@ describe('InspectorNotes', () => {
 
   it("doesn't save on focus and blur alone", () => {
     syncIn(makeChat('kept'));
-    render(<InspectorNotes chat={makeChat('kept')} />);
+    render(<ChatNote chat={makeChat('kept')} />);
     fireEvent.focus(box());
     fireEvent.blur(box());
     expect(mockedPatch).not.toHaveBeenCalled();
   });
 
   it('stops typing at 10,000 characters, the most the server takes', () => {
-    render(<InspectorNotes chat={makeChat()} />);
+    render(<ChatNote chat={makeChat()} />);
     expect(box()).toHaveAttribute('maxlength', '10000');
   });
 
@@ -170,7 +170,7 @@ describe('InspectorNotes', () => {
     vi.spyOn(console, 'error').mockImplementation(() => {});
     mockedPatch.mockRejectedValue(new Error('offline'));
     syncIn(makeChat());
-    const { unmount } = render(<InspectorNotes chat={makeChat()} />);
+    const { unmount } = render(<ChatNote chat={makeChat()} />);
     fireEvent.change(box(), { target: { value: 'unsaved' } });
     unmount();
     await flush();
