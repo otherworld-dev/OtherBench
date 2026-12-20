@@ -80,7 +80,8 @@ beforeEach(async () => {
   port = await freePort();
   present = ['127.0.0.1'];
   logs = [];
-  container.store.settings.update({ remoteAccessPort: port });
+  // The address is settled when it is turned on (the route does that); here it is set as that would leave it.
+  container.store.settings.update({ remoteAccessPort: port, remoteAccessAddress: '127.0.0.1' });
   // The desktop app's own app, token mode, made first as cli.ts does.
   desktopApp = createApp(container, { token: 'desk' });
   door = new DesktopDoor({
@@ -197,7 +198,7 @@ describe('DesktopDoor', () => {
     container.store.settings.update({ remoteAccess: true });
     await door.apply();
     expect(door.status()).toMatchObject({ state: 'waiting', url: null });
-    expect(door.status().problem).toContain("isn't on a network");
+    expect(door.status().problem).toContain("doesn't have the address 127.0.0.1");
     present = ['127.0.0.1'];
     await expect.poll(() => door.status().state, { timeout: 3_000 }).toBe('on');
     const pin = door.status().pin;
@@ -208,9 +209,29 @@ describe('DesktopDoor', () => {
     expect(door.status()).toMatchObject({ state: 'waiting', chosenAddress: '192.168.77.77' });
     expect(door.status().problem).toContain('192.168.77.77');
     expect(await refused()).toBe(true);
-    container.store.settings.update({ remoteAccessAddress: null });
+    container.store.settings.update({ remoteAccessAddress: '127.0.0.1' });
     await door.apply();
     expect(door.status()).toMatchObject({ state: 'on', pin });
+  });
+
+  it('with no address settled it waits to be given one, and settling picks the likeliest', async () => {
+    await setPassword();
+    container.store.settings.update({ remoteAccess: true, remoteAccessAddress: null });
+    await door.apply();
+    expect(door.status()).toMatchObject({ state: 'waiting', problem: "Choose this computer's address." });
+    expect(door.settle()).toBe('127.0.0.1');
+    expect(container.store.settings.get().remoteAccessAddress).toBe('127.0.0.1');
+    await door.apply();
+    expect(door.status().state).toBe('on');
+  });
+
+  it('closed while it is starting, nothing is left listening', async () => {
+    await setPassword();
+    container.store.settings.update({ remoteAccess: true });
+    const starting = door.apply();
+    door.close();
+    await starting;
+    expect(await refused()).toBe(true);
   });
 
   it('says so when the port is taken, and starts on another', async () => {
@@ -221,6 +242,14 @@ describe('DesktopDoor', () => {
       container.store.settings.update({ remoteAccess: true });
       await door.apply();
       expect(door.status()).toMatchObject({ state: 'error', problem: `Port ${port} is already in use on this computer. Pick another port.` });
+      // The 15 s look doesn't try the same start again, or log it again; a change in Settings would.
+      const tries = () => logs.filter((l) => l.includes("didn't start")).length;
+      expect(tries()).toBe(1);
+      await door.apply(true);
+      await door.apply(true);
+      expect(tries()).toBe(1);
+      await door.apply();
+      expect(tries()).toBe(2);
     } finally {
       await new Promise<void>((resolve) => blocker.close(() => resolve()));
     }

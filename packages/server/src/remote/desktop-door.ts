@@ -74,6 +74,11 @@ export function privateAddresses(): string[] {
   return [...new Set(found)].sort((a, b) => rank(a) - rank(b) || a.localeCompare(b, undefined, { numeric: true }));
 }
 
+/** Whether two IPv4 addresses are on the same /24, which is what a home router's network is. */
+export function sameNetwork(a: string, b: string): boolean {
+  return a.split('.').slice(0, 3).join('.') === b.split('.').slice(0, 3).join('.');
+}
+
 /** What the QR code holds: the address and the key's pin. Neither is a secret; the password still signs a device in. */
 export function pairingLink(url: string, pin: string): string {
   return `otherbench://connect?url=${encodeURIComponent(url)}&pin=${encodeURIComponent(pin)}`;
@@ -87,9 +92,10 @@ export function pairingLink(url: string, pin: string): string {
  * server runs: nothing else restarts. Off by default (`AppSettings.remoteAccess`); the route that turns it on asks at
  * this machine first.
  *
- * It listens on one private address, never on every interface. The address is the one chosen in Settings, or the
- * machine's likeliest home-network address. While that address isn't there (a laptop off its network) it waits and
- * looks again every 15 s, and it moves when an unchosen address changes (DHCP).
+ * It listens on one private address, never on every interface: the one chosen in Settings, "pick for me" being
+ * settled into the likeliest home-network address when it is turned on (`settle`). While that address isn't there
+ * (a laptop off its network) it waits and looks again every 15 s; it follows a new address on the same /24 (the
+ * router handing out another), and never one on a different network.
  */
 export class DesktopDoor {
   private readonly loginPath: string;
@@ -101,6 +107,8 @@ export class DesktopDoor {
   private problem: string | null = null;
   private running: { server: ReturnType<typeof nodeServe>; door: DoorRunning; address: string; port: number; pin: string; notAfter: number } | null = null;
   private timer: ReturnType<typeof setInterval> | null = null;
+  /** What last failed to start (`address:port`), so the 15 s look doesn't try the same thing, and log it, for ever. */
+  private failed: string | null = null;
   /** One change at a time: a second `apply` waits for the first. */
   private chain: Promise<void> = Promise.resolve();
   private closed = false;
@@ -154,9 +162,23 @@ export class DesktopDoor {
     };
   }
 
+  /**
+   * Settles "pick for me" into an address, at the moment the person at this computer turns remote access on or
+   * chooses it: the likeliest home-network address there is now. From then on that address (or another on the same
+   * network, should the router hand out a new one) is the only place it listens, so a laptop carried to another
+   * network doesn't open there. Returns the address, or null when this computer has none.
+   */
+  settle(): string | null {
+    const s = this.o.settings.get();
+    if (s.remoteAccessAddress !== null) return s.remoteAccessAddress;
+    const picked = this.addresses()[0] ?? null;
+    if (picked !== null) this.o.settings.update({ remoteAccessAddress: picked });
+    return picked;
+  }
+
   /** Brings the listener in line with the settings: opens, closes or moves it. Never throws; a failure is in `status()`. */
-  apply(): Promise<void> {
-    this.chain = this.chain.then(() => this.reconcile()).catch((err: unknown) => this.log(`[otherbench-server] remote access: ${err instanceof Error ? err.message : String(err)}`));
+  apply(fromTimer = false): Promise<void> {
+    this.chain = this.chain.then(() => this.reconcile(fromTimer)).catch((err: unknown) => this.log(`[otherbench-server] remote access: ${err instanceof Error ? err.message : String(err)}`));
     return this.chain;
   }
 
@@ -181,7 +203,7 @@ export class DesktopDoor {
 
   private watch(on: boolean): void {
     if (on && !this.timer && !this.closed) {
-      this.timer = setInterval(() => void this.apply(), this.o.recheckMs ?? DOOR_RECHECK_MS);
+      this.timer = setInterval(() => void this.apply(true), this.o.recheckMs ?? DOOR_RECHECK_MS);
       this.timer.unref?.();
     } else if (!on && this.timer) {
       clearInterval(this.timer);
@@ -202,26 +224,37 @@ export class DesktopDoor {
     this.log(`[otherbench-server] remote access stopped listening on ${r.address}:${r.port}`);
   }
 
-  private async reconcile(): Promise<void> {
+  private async reconcile(fromTimer: boolean): Promise<void> {
     if (this.closed) return;
     const s = this.o.settings.get();
     if (!s.remoteAccess) {
       this.stop();
       this.state = 'off';
       this.problem = null;
+      this.failed = null;
       this.watch(false);
       return;
     }
     this.watch(true);
     const found = this.addresses();
-    const address = s.remoteAccessAddress ?? found[0] ?? null;
+    let address = s.remoteAccessAddress;
+    if (address !== null && !found.includes(address)) {
+      // The router handed this computer another address on the same network: follow it. Never onto another network.
+      const chosen = address;
+      const moved = found.find((a) => sameNetwork(a, chosen)) ?? null;
+      if (moved !== null) {
+        address = moved;
+        this.o.settings.update({ remoteAccessAddress: moved });
+        this.log(`[otherbench-server] remote access: this computer's address changed from ${chosen} to ${moved}`);
+      }
+    }
     if (address === null || !found.includes(address)) {
       this.stop();
       this.state = 'waiting';
       this.problem =
         address === null
-          ? "This computer isn't on a network now. Remote access starts when it is."
-          : `This computer doesn't have the address ${address} now. Remote access starts when it does, or pick another address.`;
+          ? "Choose this computer's address."
+          : `This computer doesn't have the address ${address} now, or another on that network. Remote access starts when it does, or pick another address.`;
       return;
     }
     const port = s.remoteAccessPort;
@@ -232,6 +265,8 @@ export class DesktopDoor {
       this.problem = 'Set a password first.';
       return;
     }
+    // The same start that just failed isn't tried again every 15 s; a change in Settings tries it at once.
+    if (fromTimer && this.failed === `${address}:${port}`) return;
     try {
       const tls = loadOrCreatePinnedTls({ dir: this.httpsDir, names: [address], nodeName: this.o.nodeName() });
       const url = `https://${address}:${port}`;
@@ -266,10 +301,15 @@ export class DesktopDoor {
         (server as { close?: () => void } | undefined)?.close?.();
         throw err;
       }
+      // An error after it is listening is logged, never left unhandled.
+      (server as { on?: (event: string, fn: (err: Error) => void) => void }).on?.('error', (err) => this.log(`[otherbench-server] remote access listener: ${err.message}`));
+      this.failed = null;
       this.running = { server: server!, door: { remote, detach: built.detach }, address, port, pin: tls.pin, notAfter: tls.notAfter };
       this.state = 'on';
       this.problem = null;
       this.log(`[otherbench-server] remote access listening on ${url}${tls.createdKey ? ' with a new key: every device has to be set up again' : ''}`);
+      // Closed while it was starting (the server shutting down): nothing is left listening.
+      if (this.closed) this.stop();
     } catch (err) {
       const code = (err as NodeJS.ErrnoException).code;
       this.state = 'error';
@@ -279,6 +319,7 @@ export class DesktopDoor {
           : code === 'EACCES'
             ? `Windows wouldn't let OtherBench listen on port ${port}. Pick another port.`
             : `Couldn't start: ${err instanceof Error ? err.message : String(err)}`;
+      this.failed = `${address}:${port}`;
       this.log(`[otherbench-server] remote access didn't start: ${this.problem}`);
     }
   }

@@ -1,5 +1,5 @@
 import { createHash, createPrivateKey, createPublicKey, generateKeyPairSync, X509Certificate, type KeyObject } from 'node:crypto';
-import { chmodSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { isIP } from 'node:net';
 import { join } from 'node:path';
 import { basicConstraints, certificate, certificatePem, extKeyUsageServerAuth, ipBytes, keyIdOf, keyUsage, subjectAltName, subjectKeyId } from '../peer/x509.js';
@@ -74,12 +74,15 @@ export function loadOrCreatePinnedTls(opts: { dir: string; names: string[]; node
     privateKey = generateKeyPairSync('ec', { namedCurve: 'secp384r1' }).privateKey;
     createdKey = true;
     mkdirSync(opts.dir, { recursive: true });
-    writeFileSync(keyPath, privateKey.export({ type: 'pkcs8', format: 'pem' }).toString(), { mode: 0o600 });
+    // Written whole or not at all (temp file, then rename): a half-written key would be refused on every start.
+    const tmp = `${keyPath}.${process.pid}.tmp`;
+    writeFileSync(tmp, privateKey.export({ type: 'pkcs8', format: 'pem' }).toString(), { mode: 0o600 });
     try {
-      chmodSync(keyPath, 0o600);
+      chmodSync(tmp, 0o600);
     } catch {
       // A no-op on Windows, as for the secrets key.
     }
+    renameSync(tmp, keyPath);
   }
   const publicKey = createPublicKey(privateKey);
   const keyPem = privateKey.export({ type: 'pkcs8', format: 'pem' }).toString();

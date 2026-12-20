@@ -169,6 +169,17 @@ export function createApp(container: Container, options: AppOptions = {}): Hono 
   const authed = new Hono();
   // Open mode (no token, no sign-in) mounts no gate, as before.
   if (token || remote) authed.use('*', authGate({ token, remote }));
+  // Through the remote access listener the model's browser can be watched and closed, not driven: on the desktop it is
+  // a real Chrome with the person's saved sign-ins, and typing into it, showing it or wiping its profile is for the
+  // computer it runs on.
+  if (viaDoor) {
+    authed.use('*', async (c, next) => {
+      if (c.req.method !== 'GET' && /^\/api\/(chats\/[^/]+\/browser\/(input|show)|browser\/profile)$/.test(c.req.path)) {
+        return c.json({ error: "The model's browser can only be driven at the computer it runs on.", kind: 'desktop_app_only' }, 403);
+      }
+      await next();
+    });
+  }
   // While computer use may be in control of this machine, changes come only from the desktop app's own window
   // (its --cors-origin), never from a browser tab of OtherBench that a model with a browser grant could be using.
   authed.use('*', changesOnlyFromTheDesktopApp(container.computer, options.corsOrigins ?? []));
@@ -206,7 +217,7 @@ export function createApp(container: Container, options: AppOptions = {}): Hono 
   // settings change only at this machine (the desktop app's token, or a server that takes no sign-ins).
   if (!viaDoor) container.atThisMachine = (c) => !cameThroughTheDoor(c) && (remote === null || (token !== null && tokenMatches(c.req.header('Authorization'), token)));
   // The desktop app's switch for remote access; a device that came in through it can only read it and turn it off.
-  authed.route('/remote-access', remoteAccessRoutes(container, viaDoor));
+  authed.route('/remote-access', remoteAccessRoutes(container, viaDoor, options.corsOrigins ?? []));
   const addons = (): NonNullable<Container['addons']> => container.addons ?? [];
   authed.route('/addons', addonsRoutes(addons));
   // Forwarded by fetch, not mounted: an add-on brings its own copy of Hono, built against whatever version it likes.

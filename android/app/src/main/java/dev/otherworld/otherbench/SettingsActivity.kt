@@ -166,7 +166,10 @@ private fun SettingsScreen(firstRun: Boolean, onSaved: () -> Unit) {
         if (pairing == null) {
             problem = "That isn't an OtherBench QR code. Scan the one in the OtherBench desktop app's Settings → Remote access."
         } else {
+            // Kept on screen even if the check fails (the computer not reachable just now), so Check and save tries
+            // again with the scanned key. Nothing is saved until OtherBench answers with it.
             address = pairing.origin
+            pin = pairing.pin
             save(pairing.origin, pairing.pin)
         }
     }
@@ -234,7 +237,7 @@ private fun SettingsScreen(firstRun: Boolean, onSaved: () -> Unit) {
                 style = MaterialTheme.typography.bodySmall,
                 modifier = Modifier.testTag("pinned"),
             )
-            OutlinedButton(onClick = { prefs.pin = null; pin = null }, enabled = !checking) { Text("Forget scanned key") }
+            OutlinedButton(onClick = { prefs.pin = null; pin = null; NotifyService.sync(context, reconnect = true) }, enabled = !checking) { Text("Forget scanned key") }
         }
 
         HorizontalDivider()

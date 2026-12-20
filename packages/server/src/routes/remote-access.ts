@@ -2,6 +2,7 @@ import { Hono } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import { REMOTE_ACCESS_CONFIRM_TEXT, REMOTE_ACCESS_HOST_ONLY_REASON, remoteAccessNotConfirmedReason } from '@otherbench/core/domain/settings.js';
 import type { AppSettings } from '@otherbench/core/ports/store.js';
+import { fromTheDesktopApp } from '../computer/desktop-only.js';
 import type { Container } from '../container.js';
 import type { SignedInDevice } from '../remote/auth.js';
 import type { DoorStatus } from '../remote/desktop-door.js';
@@ -27,7 +28,7 @@ const isPrivateV4 = (a: string): boolean => /^(10|192\.168|172\.(1[6-9]|2\d|3[01
  * (`viaDoor`) it can only be read and turned off: a signed-in phone can close the door behind it, never open it,
  * move it or set its password.
  */
-export function remoteAccessRoutes(container: Container, viaDoor: boolean): Hono {
+export function remoteAccessRoutes(container: Container, viaDoor: boolean, desktopOrigins: readonly string[] = []): Hono {
   const app = new Hono();
   const limit = bodyLimit({ maxSize: 4 * 1024, onError: (c) => c.json({ error: 'Request too large.' }, 413) });
   let asking = false;
@@ -80,6 +81,8 @@ export function remoteAccessRoutes(container: Container, viaDoor: boolean): Hono
       return c.json({ error: REMOTE_ACCESS_HOST_ONLY_REASON, kind: 'desktop_app_only' }, 403);
     }
     if (turningOn) {
+      // The early refusal (forgeable, so not the boundary): it doesn't even claim to be the desktop app's window.
+      if (!fromTheDesktopApp(c.req.header('Origin'), desktopOrigins)) return c.json({ error: REMOTE_ACCESS_HOST_ONLY_REASON, kind: 'desktop_app_only' }, 403);
       if (!door.hasPassword()) return c.json({ error: 'Set a password first.', kind: 'no_password' }, 400);
       const confirmer = container.hostConfirm;
       if (!confirmer) return c.json({ error: NO_DESKTOP, kind: 'desktop_app_only' }, 403);
@@ -100,6 +103,8 @@ export function remoteAccessRoutes(container: Container, viaDoor: boolean): Hono
       if (answer.ok !== true) return c.json({ error: remoteAccessNotConfirmedReason(answer.reason), kind: 'not_confirmed' }, 403);
     }
     container.store.settings.update(patch);
+    // "Pick for me" becomes an address now, while the person is at this computer, and stays that one.
+    if (turningOn || patch.remoteAccessAddress === null) door.settle();
     if (turningOff && viaDoor) {
       // The answer goes out through the listener this closes, so it closes a moment later.
       setTimeout(() => void door.turnOff().then(() => container.events?.emit({ type: 'settings-changed' })), 200).unref?.();
@@ -115,7 +120,7 @@ export function remoteAccessRoutes(container: Container, viaDoor: boolean): Hono
   // and manages devices through `/api/auth/sessions`.
   app.post('/password', limit, async (c) => {
     const door = container.remoteDoor;
-    if (!door || viaDoor) return c.json({ error: REMOTE_ACCESS_HOST_ONLY_REASON, kind: 'desktop_app_only' }, 403);
+    if (!door || viaDoor || !fromTheDesktopApp(c.req.header('Origin'), desktopOrigins)) return c.json({ error: REMOTE_ACCESS_HOST_ONLY_REASON, kind: 'desktop_app_only' }, 403);
     const input = (await c.req.json().catch(() => null)) as { next?: unknown } | null;
     if (typeof input?.next !== 'string') return c.json({ error: 'Enter the new password.' }, 400);
     const problem = await door.setPassword(input.next);

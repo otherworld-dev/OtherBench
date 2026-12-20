@@ -1,5 +1,5 @@
 import qrcode from 'qrcode-generator';
-import { useCallback, useEffect, useMemo, useState, type JSX } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type JSX } from 'react';
 import { ApiError, api, type RemoteAccessStatus } from '../../state/api.js';
 
 /** How often the panel reads the state again while it is open: the address can come and go, and devices sign in. */
@@ -45,14 +45,21 @@ export function DesktopRemoteAccess(): JSX.Element {
   const [copied, setCopied] = useState(false);
   const [showQr, setShowQr] = useState(false);
 
-  const load = useCallback(
-    (): Promise<void> =>
-      api.remoteAccess.status().then(
-        (s) => setStatus(s),
-        (err: unknown) => setError(`Couldn't read remote access: ${errorText(err)}`)
-      ),
-    []
-  );
+  /** Why the last read failed; cleared by the next one that works. */
+  const [loadError, setLoadError] = useState<string | null>(null);
+  /** Counts changes made here, so a read that was sent before one can't put the older state back. */
+  const changes = useRef(0);
+
+  const load = useCallback((): Promise<void> => {
+    const sentAt = changes.current;
+    return api.remoteAccess.status().then(
+      (s) => {
+        setLoadError(null);
+        if (sentAt === changes.current) setStatus(s);
+      },
+      (err: unknown) => setLoadError(`Couldn't read remote access: ${errorText(err)}`)
+    );
+  }, []);
 
   useEffect(() => {
     void load();
@@ -63,8 +70,10 @@ export function DesktopRemoteAccess(): JSX.Element {
   async function run(work: () => Promise<RemoteAccessStatus | void>, failed: string): Promise<boolean> {
     setBusy(true);
     setError(null);
+    changes.current += 1;
     try {
       const next = await work();
+      changes.current += 1;
       if (next) setStatus(next);
       else await load();
       return true;
@@ -107,7 +116,7 @@ export function DesktopRemoteAccess(): JSX.Element {
     }
   }
 
-  if (status === null) return <p className="text-sm text-[var(--text-muted)]">{error ?? 'Loading…'}</p>;
+  if (status === null) return <p className="text-sm text-[var(--text-muted)]">{loadError ?? 'Loading…'}</p>;
   if (!status.available) return <p className="text-sm text-[var(--text-muted)]">This OtherBench is already a sign-in server, so there is nothing to switch here.</p>;
 
   const picked = status.chosenAddress ?? status.addresses[0] ?? null;
@@ -150,9 +159,9 @@ export function DesktopRemoteAccess(): JSX.Element {
             {status.problem}
           </p>
         )}
-        {error && (
+        {(error ?? loadError) && (
           <p role="alert" className="text-[var(--danger)]">
-            {error}
+            {error ?? loadError}
           </p>
         )}
       </section>

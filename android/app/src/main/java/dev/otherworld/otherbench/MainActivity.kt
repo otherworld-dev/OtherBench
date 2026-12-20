@@ -309,7 +309,11 @@ class MainActivity : ComponentActivity() {
              * this address to someone else, which raises no error; a public CA issues none for a private address.
              * Should one load all the same, the page is thrown away here and the sign-in cookie with it.
              */
-            override fun onPageFinished(view: WebView, url: String?) {
+            override fun onPageCommitVisible(view: WebView, url: String?) = secondLook(view, url)
+
+            override fun onPageFinished(view: WebView, url: String?) = secondLook(view, url)
+
+            private fun secondLook(view: WebView, url: String?) {
                 val expected = pin ?: return
                 if (url == null || !ServerAddress.sameOrigin(url, origin)) return
                 // No certificate means no page came (the address didn't answer): that is onReceivedError's to say.

@@ -365,11 +365,14 @@ one private network address, so everything said above about sign-in mode
 then holds for the desktop app's own database, and a signed-in device
 reaches a process that also holds the computer-use driver and the model's
 real browser. What keeps the two apart is which listener a request came in
-on: the door's app takes only the cookie, has no terminals, has no CORS
+on: the door's app takes only the cookie, has no terminals, can't drive
+the model's browser (input, show and wiping its profile are refused), has no CORS
 origin (so it is never the desktop window, and its writes are refused while
 computer use is in control), and is never "at this machine". It is switched
 on only with an OK in the desktop app's native dialog, with a password
-already set; through the door it can only be turned off. Its certificate is
+already set; through the door it can only be turned off. It listens on
+the one private address settled at that moment, follows only a new address
+on the same /24, and stays shut on any other network. Its certificate is
 self-signed over a kept key, and the Android app trusts that key by a pin
 from a QR code, accepting no other key for that server: the WebView proceeds
 past the certificate error only for that key, its native connections use a

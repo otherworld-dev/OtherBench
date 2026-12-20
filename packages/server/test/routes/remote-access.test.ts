@@ -24,12 +24,14 @@ let phone: Hono | null;
 let asked: string[];
 let answer: { ok: true } | { ok: false; reason: string };
 let listening: { hostname?: string; port?: number }[];
+let present: string[];
 
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), 'otherbench-remote-routes-'));
   asked = [];
   answer = { ok: true };
   listening = [];
+  present = ['192.168.1.20', '172.20.0.1'];
   phone = null;
   container = { ...makeContainer(), hostConfirm: { confirm: async (text: string) => (asked.push(text), answer) } };
   // A listener that binds nothing: the route tests drive both apps in process.
@@ -50,7 +52,7 @@ beforeEach(() => {
       return { app: phone, detach: () => {} };
     },
     startServer,
-    addresses: () => ['192.168.1.20', '172.20.0.1'],
+    addresses: () => present,
     log: () => {},
   });
 });
@@ -59,8 +61,9 @@ afterEach(() => {
   rmSync(dir, { recursive: true, force: true });
 });
 
+/** The desktop app's own window: its token and its origin. */
 const desk = (method: string, path: string, body?: unknown) =>
-  desktop.request(path, { method, headers: { Authorization: 'Bearer desk', ...(body !== undefined ? json : {}) }, ...(body !== undefined ? { body: JSON.stringify(body) } : {}) });
+  desktop.request(path, { method, headers: { Authorization: 'Bearer desk', Origin: 'http://tauri.localhost', ...(body !== undefined ? json : {}) }, ...(body !== undefined ? { body: JSON.stringify(body) } : {}) });
 const status = async (): Promise<RemoteAccessBody> => (await (await desk('GET', '/api/remote-access')).json()) as RemoteAccessBody;
 const setPassword = () => new PasswordFile(join(dir, 'login.json'), Date.now, FAST).write(PASSWORD);
 
@@ -109,7 +112,8 @@ describe('/api/remote-access at this machine', () => {
     const yes = await desk('PUT', '/api/remote-access', { enabled: true });
     expect(yes.status).toBe(200);
     const body = (await yes.json()) as RemoteAccessBody;
-    expect(body).toMatchObject({ enabled: true, state: 'on', url: 'https://192.168.1.20:4747' });
+    // "Pick for me" was settled into the home address at that moment.
+    expect(body).toMatchObject({ enabled: true, state: 'on', url: 'https://192.168.1.20:4747', chosenAddress: '192.168.1.20' });
     expect(body.pairing).toBe(`otherbench://connect?url=${encodeURIComponent('https://192.168.1.20:4747')}&pin=${body.pin}`);
     // One private address, never every interface.
     expect(listening).toEqual([{ hostname: '192.168.1.20', port: 4747 }]);
@@ -145,8 +149,38 @@ describe('/api/remote-access at this machine', () => {
     for (const port of [80, 70000, 4747.5, '4747']) {
       expect((await desk('PUT', '/api/remote-access', { port })).status, String(port)).toBe(400);
     }
-    // Back to "pick for me".
-    expect((await (await desk('PUT', '/api/remote-access', { address: null })).json()) as RemoteAccessBody).toMatchObject({ url: 'https://192.168.1.20:5000', chosenAddress: null });
+    // "Pick for me" settles into the likeliest address there and then.
+    expect((await (await desk('PUT', '/api/remote-access', { address: null })).json()) as RemoteAccessBody).toMatchObject({ url: 'https://192.168.1.20:5000', chosenAddress: '192.168.1.20' });
+  });
+
+  it('follows a new address on the same network, and never opens on another network', async () => {
+    await setPassword();
+    await desk('PUT', '/api/remote-access', { enabled: true });
+    // The router hands out another address on the home network.
+    present = ['192.168.1.57', '172.20.0.1'];
+    await container.remoteDoor!.apply(true);
+    expect(await status()).toMatchObject({ state: 'on', url: 'https://192.168.1.57:4747', chosenAddress: '192.168.1.57' });
+    // The laptop is carried to a cafe: private addresses there too, but not that network.
+    present = ['192.168.43.12', '10.0.0.5'];
+    await container.remoteDoor!.apply(true);
+    const away = await status();
+    expect(away).toMatchObject({ state: 'waiting', url: null, chosenAddress: '192.168.1.57' });
+    expect(listening).toEqual([]);
+    // Home again.
+    present = ['192.168.1.57'];
+    await container.remoteDoor!.apply(true);
+    expect(await status()).toMatchObject({ state: 'on', url: 'https://192.168.1.57:4747' });
+  });
+
+  it("isn't turned on or given a password by something that holds the token but isn't the desktop window", async () => {
+    await setPassword();
+    const other = (method: string, path: string, body: unknown) => desktop.request(path, { method, headers: { Authorization: 'Bearer desk', ...json }, body: JSON.stringify(body) });
+    const on = await other('PUT', '/api/remote-access', { enabled: true });
+    expect(on.status).toBe(403);
+    expect(await on.json()).toMatchObject({ kind: 'desktop_app_only' });
+    expect((await other('POST', '/api/remote-access/password', { next: 'a whole new password' })).status).toBe(403);
+    expect(asked).toEqual([]);
+    expect(container.store.settings.get().remoteAccess).toBe(false);
   });
 
   it('lists the devices signed in through it and signs one out', async () => {
@@ -199,8 +233,16 @@ describe('/api/remote-access through the door', () => {
     // The desktop app's token and origin are nothing on this listener.
     const res = await phone!.request('/api/remote-access/password', { method: 'POST', headers: { Host: '192.168.1.20:4747', ...forged, ...json }, body: JSON.stringify({ next: 'a whole new password' }) }, from('192.168.1.99'));
     expect([401, 403]).toContain(res.status);
-    expect(container.store.settings.get()).toMatchObject({ remoteAccessPort: 4747, remoteAccessAddress: null });
+    expect(container.store.settings.get()).toMatchObject({ remoteAccessPort: 4747, remoteAccessAddress: '192.168.1.20' });
     expect(asked).toEqual([]);
+  });
+
+  it("can watch the model's browser but not drive it, show it or wipe its profile", async () => {
+    for (const [method, path] of [['POST', '/api/chats/c1/browser/input'], ['POST', '/api/chats/c1/browser/show'], ['DELETE', '/api/browser/profile']] as const) {
+      const res = await viaPhone(method, path, cookie, method === 'POST' ? {} : undefined);
+      expect(res.status, path).toBe(403);
+      expect(await res.json()).toMatchObject({ kind: 'desktop_app_only' });
+    }
   });
 
   it("can't turn it on once it is off: only this machine can", async () => {
