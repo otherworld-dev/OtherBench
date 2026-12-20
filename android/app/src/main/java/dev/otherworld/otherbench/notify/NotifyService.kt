@@ -166,7 +166,7 @@ class NotifyService : Service() {
             .header("User-Agent", "OtherBench app ${Http.userAgentSuffix} (Android ${Build.VERSION.RELEASE})")
             .build()
         // The server sends a keepalive every 25 s, so 90 s of silence means the connection is gone.
-        val c = Http.streamClient.newCall(request)
+        val c = Http.streamClient(prefs.pin).newCall(request)
         call = c
         if (stopped) {
             c.cancel()

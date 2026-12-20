@@ -11,6 +11,11 @@ class Prefs(context: Context) {
         get() = sp.getString(KEY_SERVER, null)
         set(value) = sp.edit().putString(KEY_SERVER, value).apply()
 
+    /** The pin of the computer's key, from its QR code (`Pinning`); null trusts the phone's certificates instead. */
+    var pin: String?
+        get() = sp.getString(KEY_PIN, null)
+        set(value) = sp.edit().putString(KEY_PIN, value).apply()
+
     /** "Notify this phone": the background connection for notifications. */
     var notify: Boolean
         get() = sp.getBoolean(KEY_NOTIFY, true)
@@ -30,6 +35,7 @@ class Prefs(context: Context) {
 
     private companion object {
         const val KEY_SERVER = "server"
+        const val KEY_PIN = "pin"
         const val KEY_NOTIFY = "notify"
         const val KEY_APPROVALS = "approvals"
         const val KEY_REPLIES = "replies"

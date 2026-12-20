@@ -4,15 +4,18 @@ import android.Manifest
 import android.annotation.SuppressLint
 import android.app.AlertDialog
 import android.app.DownloadManager
+import android.content.ContentValues
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.net.Uri
+import android.net.http.SslCertificate
 import android.net.http.SslError
 import android.os.Build
 import android.os.Bundle
 import android.os.Environment
+import android.provider.MediaStore
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
@@ -45,8 +48,15 @@ import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import dev.otherworld.otherbench.notify.NotifyService
 import dev.otherworld.otherbench.notify.NotifyStatus
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import okhttp3.Request
+import java.io.IOException
+import java.security.cert.CertificateFactory
+import java.security.cert.X509Certificate
+import java.util.concurrent.TimeUnit
 
 /**
  * The app: OtherBench's own web UI, from the server set in the settings,
@@ -61,6 +71,8 @@ class MainActivity : ComponentActivity() {
     private lateinit var errorView: View
     private lateinit var errorText: TextView
     private var origin: String = ""
+    /** The pin of the computer's key when its QR code was scanned (`Pinning`); null uses the phone's own trust. */
+    private var pin: String? = null
     private var filePick: ValueCallback<Array<Uri>>? = null
     private var pendingMic: PermissionRequest? = null
 
@@ -95,6 +107,7 @@ class MainActivity : ComponentActivity() {
             return
         }
         origin = server
+        pin = prefs.pin
         buildViews()
         setUpWebView()
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
@@ -120,7 +133,7 @@ class MainActivity : ComponentActivity() {
         setIntent(intent)
         if (!::web.isInitialized) return
         val server = prefs.server
-        if (server != null && server != origin) {
+        if (server != null && (server != origin || prefs.pin != pin)) {
             // The address changed in the settings: start again on the new server.
             recreate()
             return
@@ -131,7 +144,7 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         if (!::web.isInitialized) return
-        if (prefs.server != origin) {
+        if (prefs.server != origin || prefs.pin != pin) {
             recreate()
             return
         }
@@ -292,12 +305,24 @@ class MainActivity : ComponentActivity() {
             }
 
             override fun onReceivedSslError(view: WebView, handler: SslErrorHandler, error: SslError) {
-                // Never proceed past a bad certificate.
+                // With a scanned pin, the one certificate that may pass is this server's, with exactly that key.
+                // Its own certificate is signed by no CA, which is why it arrives here at all.
+                val expected = pin
+                if (expected != null && ServerAddress.sameOrigin(error.url, origin) && x509Of(error.certificate)?.let { Pinning.pinOf(it) } == expected) {
+                    handler.proceed()
+                    return
+                }
+                // Anything else never proceeds.
                 handler.cancel()
                 showError(
-                    "The server's certificate isn't trusted.\n\n$origin\n\n" +
-                        "If OtherBench makes its own certificate (--tls auto), open $origin/otherbench-ca.crt in the phone's browser, " +
-                        "then install it in Settings → Security → Encryption & credentials → Install a certificate → CA certificate.",
+                    if (expected != null) {
+                        "${Pinning.WRONG_KEY}\n\n$origin\n\nIf that computer's OtherBench was set up again, scan its QR code again in the app's settings."
+                    } else {
+                        "The server's certificate isn't trusted.\n\n$origin\n\n" +
+                            "With the OtherBench desktop app, scan the QR code in its Settings → Remote access from this app's settings. " +
+                            "With otherbench serve --tls auto, open $origin/otherbench-ca.crt in the phone's browser, " +
+                            "then install it in Settings → Security → Encryption & credentials → Install a certificate → CA certificate."
+                    },
                 )
             }
         }
@@ -356,7 +381,62 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    /** The X.509 certificate inside what the WebView hands over; null if it can't be read. */
+    private fun x509Of(cert: SslCertificate): X509Certificate? = try {
+        if (Build.VERSION.SDK_INT >= 29) {
+            cert.x509Certificate
+        } else {
+            SslCertificate.saveState(cert)?.getByteArray("x509-certificate")?.let { CertificateFactory.getInstance("X.509").generateCertificate(it.inputStream()) as X509Certificate }
+        }
+    } catch (_: Exception) {
+        null
+    }
+
+    /**
+     * A download from a server trusted by its pin: Android's download manager knows nothing of the pin and would
+     * refuse the certificate, so the app fetches it itself, with the same pinned trust, into Downloads.
+     */
+    private fun downloadPinned(url: String, userAgent: String, mimeType: String?, name: String) {
+        if (Build.VERSION.SDK_INT < 29) {
+            Toast.makeText(this, "The app can't save files from this computer on this version of Android. Open OtherBench in a browser to download it.", Toast.LENGTH_LONG).show()
+            return
+        }
+        val cookie = CookieManager.getInstance().getCookie(url)
+        val expected = pin
+        Toast.makeText(this, "Downloading $name", Toast.LENGTH_SHORT).show()
+        lifecycleScope.launch {
+            val failure = withContext(Dispatchers.IO) {
+                runCatching {
+                    val request = Request.Builder().url(url).header("User-Agent", userAgent).apply { if (cookie != null) header("Cookie", cookie) }.build()
+                    Http.client(expected).newBuilder().readTimeout(5, TimeUnit.MINUTES).build().newCall(request).execute().use { res ->
+                        if (!res.isSuccessful) throw IOException("the server answered ${res.code}")
+                        val body = res.body ?: throw IOException("the server sent nothing")
+                        val values = ContentValues().apply {
+                            put(MediaStore.Downloads.DISPLAY_NAME, name)
+                            if (!mimeType.isNullOrEmpty()) put(MediaStore.Downloads.MIME_TYPE, mimeType)
+                            put(MediaStore.Downloads.IS_PENDING, 1)
+                        }
+                        val target = contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values) ?: throw IOException("couldn't make the file")
+                        try {
+                            (contentResolver.openOutputStream(target) ?: throw IOException("couldn't open the file")).use { out -> body.byteStream().copyTo(out) }
+                            contentResolver.update(target, ContentValues().apply { put(MediaStore.Downloads.IS_PENDING, 0) }, null, null)
+                        } catch (e: Exception) {
+                            contentResolver.delete(target, null, null)
+                            throw e
+                        }
+                    }
+                }.exceptionOrNull()
+            }
+            val text = if (failure == null) "Saved $name in Downloads" else "Couldn't download $name: ${failure.message ?: failure.javaClass.simpleName}"
+            Toast.makeText(this@MainActivity, text, Toast.LENGTH_LONG).show()
+        }
+    }
+
     private fun download(url: String, userAgent: String, mimeType: String?, name: String) {
+        if (pin != null) {
+            downloadPinned(url, userAgent, mimeType, name)
+            return
+        }
         try {
             val req = DownloadManager.Request(Uri.parse(url))
                 .setMimeType(mimeType)
