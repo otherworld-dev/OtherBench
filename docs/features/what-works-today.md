@@ -600,6 +600,10 @@ of work landed after that plan closed out:
     the message box on a phone (`focusComposer`), so the keyboard doesn't cover what was opened to be read. A chat's
     header drops the app crumb, and the composer's controls stay on one line and scroll sideways. Sets lists in the
     drawer, with a phone's own wording for an empty set. The Code panel was already a full-screen overlay there.
+  - **A phone's top line** (2026-12-20). The menu button and the count of things waiting sit on the tab strip's own
+    line (`TabBar`'s `leading` and `trailing`), not on a bar above it; with them the strip shows even with no tab
+    open. Only the Overview, which has no tabs, keeps a bar of its own (`PhoneBar`). A chat's header leaves out the
+    count of prompts so the title has the room.
 
 
 - **`/clear` and `/compact` in Claude Code chats.** A command is a user message

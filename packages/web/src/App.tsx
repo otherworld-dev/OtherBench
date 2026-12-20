@@ -326,14 +326,20 @@ function MainApp(): JSX.Element {
 
       <div className="relative row-start-2 grid h-full min-h-0 min-w-0 grid-cols-[minmax(0,1fr)_auto] grid-rows-[minmax(0,1fr)]">
         <div className="flex h-full min-h-0 min-w-0 flex-col">
-          {isPhone && <PhoneBar onOpenDrawer={() => setDrawerOpen(true)} />}
+          {/* The Overview has no tabs, so there the bar is a line of its own; with tabs, the button sits on their line. */}
+          {isPhone && overviewOpen && <PhoneBar onOpenDrawer={() => setDrawerOpen(true)} />}
           {overviewOpen ? (
             <ErrorBoundary what="the Overview">
               <OverviewView />
             </ErrorBoundary>
           ) : (
             <>
-              {(isNarrow || !paneStrips) && <TabBar narrow={isNarrow} />}
+              {(isNarrow || !paneStrips) && (
+                <TabBar
+                  narrow={isNarrow}
+                  {...(isPhone ? { leading: <PhoneMenuButton onOpenDrawer={() => setDrawerOpen(true)} />, trailing: <PhoneNeedsYou onOpenDrawer={() => setDrawerOpen(true)} /> } : {})}
+                />
+              )}
               <PaneGrid narrow={isNarrow} />
               {/* The terminal under the chat, while it lives there (spec 2026-12-08-terminal-placement-design). */}
               <ErrorBoundary what="the terminal">
@@ -433,34 +439,36 @@ function MainApp(): JSX.Element {
 }
 
 /**
- * The top of the screen on a phone: the button that opens the sidebar drawer, what is showing, and how many things
+ * The top of the Overview on a phone (elsewhere the tab strip is the top line and carries these): the button that opens the sidebar drawer, what is showing, and how many things
  * need the user (the Overview's count, as on the mode switch), which opens the drawer too, where those chats carry
  * their status words.
  */
 function PhoneBar({ onOpenDrawer }: { onOpenDrawer: () => void }): JSX.Element {
-  const chats = useOtherBenchStore((s) => s.chats);
-  const activeChatId = useOtherBenchStore((s) => s.activeChatId);
-  const overviewOpen = useOtherBenchStore((s) => s.overviewOpen);
-  const needsYou = useOtherBenchStore(selectOverviewTotal);
-  // A chat shows its own title in its header just below, so the bar names only what has none.
-  const title = overviewOpen ? 'Overview' : chats.some((c) => c.id === activeChatId) ? '' : 'OtherBench';
   return (
     <div data-testid="phone-bar" className="flex shrink-0 items-center gap-2 border-b border-[var(--border)] bg-[var(--bg-raised)] px-2 py-1 pt-[max(0.25rem,env(safe-area-inset-top))]">
-      <button type="button" onClick={onOpenDrawer} aria-label="Open the sidebar" title="Chats" className="btn flex size-11 shrink-0 items-center justify-center">
-        <MenuIcon className="size-5" />
-      </button>
-      <span className="min-w-0 flex-1 truncate text-sm font-medium">{title}</span>
-      {needsYou > 0 && (
-        <button
-          type="button"
-          onClick={onOpenDrawer}
-          data-testid="phone-needs-you"
-          aria-label={`${needsYou} waiting for you`}
-          className="flex h-11 shrink-0 items-center rounded-full px-2"
-        >
-          <span className="rounded-full bg-[var(--accent)] px-2 text-xs tabular-nums text-[var(--bg)]">{needsYou}</span>
-        </button>
-      )}
+      <PhoneMenuButton onOpenDrawer={onOpenDrawer} />
+      <span className="min-w-0 flex-1 truncate text-sm font-medium">Overview</span>
+      <PhoneNeedsYou onOpenDrawer={onOpenDrawer} />
     </div>
+  );
+}
+
+/** A phone's menu button: opens the Chats screen. On the tabs' own line (TabBar's `leading`), or in the Overview's bar. */
+function PhoneMenuButton({ onOpenDrawer }: { onOpenDrawer: () => void }): JSX.Element {
+  return (
+    <button type="button" onClick={onOpenDrawer} aria-label="Open the sidebar" title="Chats" data-testid="phone-menu" className="btn flex size-11 shrink-0 items-center justify-center">
+      <MenuIcon className="size-5" />
+    </button>
+  );
+}
+
+/** How many things wait for the user, at the end of that line; it opens the Chats screen too. Nothing when none do. */
+function PhoneNeedsYou({ onOpenDrawer }: { onOpenDrawer: () => void }): JSX.Element | null {
+  const needsYou = useOtherBenchStore(selectOverviewTotal);
+  if (needsYou === 0) return null;
+  return (
+    <button type="button" onClick={onOpenDrawer} data-testid="phone-needs-you" aria-label={`${needsYou} waiting for you`} className="flex h-11 shrink-0 items-center rounded-full px-2">
+      <span className="rounded-full bg-[var(--accent)] px-2 text-xs tabular-nums text-[var(--bg)]">{needsYou}</span>
+    </button>
   );
 }

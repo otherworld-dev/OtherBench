@@ -83,7 +83,7 @@ test('a phone: open a chat from the drawer, answer its approval card, see it mar
   await seed(request, chatTitle);
 
   await page.goto('/');
-  await expect(page.getByTestId('phone-bar')).toBeVisible();
+  await expect(page.getByTestId('phone-menu')).toBeVisible();
   const drawer = page.getByTestId('sidebar-drawer');
   await expect(drawer).toBeHidden();
   await expectNoSidewaysOverflow(page, 'start');

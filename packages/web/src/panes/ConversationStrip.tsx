@@ -174,7 +174,7 @@ export function ConversationStrip({ chat, viewer, onGoTo }: ConversationStripPro
         )}
         {latest ? (
           <>
-            <span className="shrink-0 text-xs text-[var(--text-muted)]">
+            <span data-prompt-count="" className="shrink-0 text-xs text-[var(--text-muted)]">
               · {turns.length} prompt{turns.length === 1 ? '' : 's'}
             </span>
             {open ? (
