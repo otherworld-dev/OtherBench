@@ -22,6 +22,9 @@ run(['run', 'bundle:smoke', '-w', '@otherbench/server']);
 
 await rm(staged, { recursive: true, force: true });
 await cp(join(repoRoot, 'packages', 'server', 'dist-bundle', 'server'), join(staged, 'server'), { recursive: true });
+// The web app too, beside the server's cli.js: remote access serves it to phones and other devices (the desktop
+// window itself uses the copy built into the shell).
+await cp(join(repoRoot, 'packages', 'web', 'dist'), join(staged, 'server', 'web'), { recursive: true });
 await mkdir(join(staged, 'node'), { recursive: true });
 await cp(process.execPath, join(staged, 'node', process.platform === 'win32' ? 'node.exe' : 'node'));
 console.log(`[stage] server bundle and node ${process.version} staged in ${staged}`);

@@ -1,5 +1,5 @@
 import { useState, type JSX } from 'react';
-import type { AuthStatus } from '../../state/api.js';
+import { api, type AuthStatus } from '../../state/api.js';
 import { useAuthStore } from '../../state/auth.js';
 import { serverUrl } from '../../state/transport.js';
 import { ChangePassword } from './ChangePassword.js';
@@ -30,6 +30,12 @@ function HttpsDetails({ remote }: { remote: Remote }): JSX.Element {
         </>
       )}
       {tls.mode === 'files' && <p>Your own certificate, valid until {tls.notAfter !== undefined ? date(tls.notAfter) : 'unknown'}.</p>}
+      {tls.mode === 'pinned' && (
+        <p>
+          The OtherBench desktop app's own key, with a certificate valid until {tls.notAfter !== undefined ? date(tls.notAfter) : 'unknown'}. The Android app trusts this key from the QR
+          code in the desktop app's Settings; a browser will warn that it doesn't know the certificate.
+        </p>
+      )}
       {tls.mode === 'proxy' && <p>An HTTPS proxy in front of OtherBench.</p>}
       {trustProxies.length > 0 && (
         <p>
@@ -43,6 +49,50 @@ function HttpsDetails({ remote }: { remote: Remote }): JSX.Element {
         </p>
       )}
     </div>
+  );
+}
+
+/**
+ * Through the desktop app's remote access (docs/features/remote-access-desktop.md): a signed-in device can turn it
+ * off, which closes the door behind it and signs every device out. Only the desktop app on that computer turns it on.
+ */
+function TurnOff(): JSX.Element {
+  const [busy, setBusy] = useState(false);
+  const [done, setDone] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  async function off(): Promise<void> {
+    setBusy(true);
+    setError(null);
+    try {
+      await api.remoteAccess.change({ enabled: false });
+      setDone(true);
+    } catch (err) {
+      setError(`Couldn't turn it off: ${err instanceof Error ? err.message : String(err)}`);
+      setBusy(false);
+    }
+  }
+
+  return (
+    <section className="space-y-2">
+      <h3 className="label-caps">Turn remote access off</h3>
+      <p className="text-[var(--text-muted)]">
+        Stops OtherBench on that computer answering phones and other devices, this one included, and signs every device out. It can only be turned on again in the OtherBench desktop app
+        on that computer.
+      </p>
+      {done ? (
+        <p>Remote access is off. This device can't reach OtherBench until it is turned on again.</p>
+      ) : (
+        <button type="button" disabled={busy} onClick={() => void off()} className="btn btn-danger min-h-11 px-3 py-1.5">
+          Turn remote access off
+        </button>
+      )}
+      {error && (
+        <p role="alert" className="text-[var(--danger)]">
+          {error}
+        </p>
+      )}
+    </section>
   );
 }
 
@@ -116,6 +166,7 @@ export function RemoteAccessPanel(): JSX.Element {
           </p>
         )}
       </section>
+      {remote?.tls.mode === 'pinned' && <TurnOff />}
     </div>
   );
 }

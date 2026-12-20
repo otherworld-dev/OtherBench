@@ -10,13 +10,15 @@ import { SessionStore } from './sessions.js';
 
 /** How HTTPS reaches the browser, for the status route and Settings → Remote access. */
 export interface RemoteTls {
-  mode: 'auto' | 'files' | 'proxy';
+  mode: 'auto' | 'files' | 'proxy' | 'pinned';
   /** When the certificate OtherBench serves expires (auto and files). */
   notAfter?: number;
   /** `--tls auto`: the CA's SHA-256, as `otherbench serve` prints it. */
   caFingerprint?: string;
   /** `--tls auto`: the names the certificate covers. */
   names?: string[];
+  /** The desktop app's remote access (`pinned`): the pin of its key, which a device is given in the QR code. */
+  pin?: string;
   /** `--tls auto`: the CA certificate, DER, for `GET /otherbench-ca.crt`. Never in the status route. */
   caDer?: Buffer;
 }

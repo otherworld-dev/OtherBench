@@ -49,6 +49,8 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import com.journeyapps.barcodescanner.ScanContract
+import com.journeyapps.barcodescanner.ScanOptions
 import dev.otherworld.otherbench.notify.NotifyService
 import dev.otherworld.otherbench.notify.NotifyStatus
 import kotlinx.coroutines.Dispatchers
@@ -89,9 +91,9 @@ class SettingsActivity : ComponentActivity() {
 }
 
 /** Asks the server's `/api/health`, the one route that needs no sign-in. Returns null when it answered as OtherBench. */
-private suspend fun checkServer(origin: String): String? = withContext(Dispatchers.IO) {
+private suspend fun checkServer(origin: String, pin: String?): String? = withContext(Dispatchers.IO) {
     try {
-        Http.client.newCall(Request.Builder().url("$origin/api/health").build()).execute().use { res ->
+        Http.client(pin).newCall(Request.Builder().url("$origin/api/health").build()).execute().use { res ->
             val body = res.body?.string().orEmpty()
             when {
                 res.code in 300..399 -> "The server sent the app somewhere else (${res.code}). Use the address it ends up at."
@@ -100,8 +102,12 @@ private suspend fun checkServer(origin: String): String? = withContext(Dispatche
                 else -> null
             }
         }
-    } catch (e: SSLException) {
-        "The server's certificate isn't trusted (${e.message}). If OtherBench makes its own (--tls auto), open $origin/otherbench-ca.crt in the phone's browser and install it as a CA certificate in the phone's security settings."
+    } catch (_: SSLException) {
+        if (pin != null) {
+            "${Pinning.WRONG_KEY} If that computer's OtherBench was set up again, scan its QR code again. If this is a different OtherBench, press Forget scanned key first."
+        } else {
+            "This phone doesn't trust that server's certificate. With the OtherBench desktop app, press Scan QR code and scan the one in its Settings → Remote access. The app doesn't use certificates installed on the phone."
+        }
     } catch (e: Exception) {
         "Couldn't reach it: ${e.message ?: e.javaClass.simpleName}. Is WireGuard on, and is OtherBench running with remote access?"
     }
@@ -115,6 +121,8 @@ private fun SettingsScreen(firstRun: Boolean, onSaved: () -> Unit) {
     var address by remember { mutableStateOf(prefs.server.orEmpty()) }
     var problem by remember { mutableStateOf<String?>(null) }
     var checking by remember { mutableStateOf(false) }
+    /** The key this app trusts for the server, from a scanned QR code; null trusts the phone's certificates. */
+    var pin by remember { mutableStateOf(prefs.pin) }
     var notify by remember { mutableStateOf(prefs.notify) }
     var approvals by remember { mutableStateOf(prefs.approvals) }
     var replies by remember { mutableStateOf(prefs.replies) }
@@ -126,25 +134,43 @@ private fun SettingsScreen(firstRun: Boolean, onSaved: () -> Unit) {
         NotifyService.sync(context, reconnect = true)
     }
 
-    fun save() {
+    /** Checks the address (with [usePin], the key to trust there) and saves both only when OtherBench answers. */
+    fun save(text: String = address, usePin: String? = pin) {
         problem = null
-        when (val parsed = ServerAddress.parse(address)) {
+        when (val parsed = ServerAddress.parse(text)) {
             is ServerAddress.Result.Bad -> problem = parsed.reason
             is ServerAddress.Result.Ok -> {
                 checking = true
                 scope.launch {
-                    val trouble = checkServer(parsed.origin)
+                    val trouble = checkServer(parsed.origin, usePin)
                     checking = false
                     if (trouble != null) {
                         problem = trouble
                     } else {
                         prefs.server = parsed.origin
+                        prefs.pin = usePin
                         address = parsed.origin
+                        pin = usePin
                         NotifyService.sync(context, reconnect = true)
                         onSaved()
                     }
                 }
             }
+        }
+    }
+
+    // The QR code in the desktop app's Settings → Remote access: this computer's address and its key's pin.
+    val scan = rememberLauncherForActivityResult(ScanContract()) { result ->
+        val text = result.contents ?: return@rememberLauncherForActivityResult
+        val pairing = Pinning.parsePairing(text)
+        if (pairing == null) {
+            problem = "That isn't an OtherBench QR code. Scan the one in the OtherBench desktop app's Settings → Remote access."
+        } else {
+            // Kept on screen even if the check fails (the computer not reachable just now), so Check and save tries
+            // again with the scanned key. Nothing is saved until OtherBench answers with it.
+            address = pairing.origin
+            pin = pairing.pin
+            save(pairing.origin, pairing.pin)
         }
     }
 
@@ -172,9 +198,25 @@ private fun SettingsScreen(firstRun: Boolean, onSaved: () -> Unit) {
     ) {
         Text(if (firstRun) "Welcome to OtherBench" else "OtherBench settings", style = MaterialTheme.typography.headlineSmall)
         Text(
-            "Type the address you use for OtherBench in the browser. It must be https, and OtherBench must be running with remote access (otherbench serve --public-url). Away from home, WireGuard has to be on.",
+            "In the OtherBench desktop app, open Settings → Remote access, turn it on and press Show QR code. Then scan it here. Away from home, WireGuard has to be on.",
             style = MaterialTheme.typography.bodyMedium,
         )
+        Button(
+            onClick = {
+                scan.launch(
+                    ScanOptions()
+                        .setDesiredBarcodeFormats(ScanOptions.QR_CODE)
+                        .setPrompt("Scan the QR code in OtherBench's Settings → Remote access")
+                        .setBeepEnabled(false)
+                        .setOrientationLocked(false),
+                )
+            },
+            enabled = !checking,
+            modifier = Modifier.fillMaxWidth().testTag("scan"),
+        ) {
+            Text("Scan QR code")
+        }
+        Text("Or type the address. It must be https.", style = MaterialTheme.typography.bodyMedium)
         OutlinedTextField(
             value = address,
             onValueChange = { address = it; problem = null },
@@ -189,6 +231,14 @@ private fun SettingsScreen(firstRun: Boolean, onSaved: () -> Unit) {
             Text(if (checking) "Checking…" else if (firstRun) "Connect" else "Check and save")
         }
         problem?.let { Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.testTag("problem")) }
+        if (pin != null) {
+            Text(
+                "This app trusts the computer whose QR code was scanned, by its key. If that computer's address changes, type the new address or scan again.",
+                style = MaterialTheme.typography.bodySmall,
+                modifier = Modifier.testTag("pinned"),
+            )
+            OutlinedButton(onClick = { prefs.pin = null; pin = null; NotifyService.sync(context, reconnect = true) }, enabled = !checking) { Text("Forget scanned key") }
+        }
 
         HorizontalDivider()
 
@@ -206,7 +256,7 @@ private fun SettingsScreen(firstRun: Boolean, onSaved: () -> Unit) {
             CheckRow("Scheduled runs", scheduled) { scheduled = it; notifyChanged() }
             val blocked = Build.VERSION.SDK_INT >= 33 &&
                 ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
-            Text(
+            if (!(blocked && firstRun)) Text(
                 if (blocked) "Now: Android is blocking notifications for OtherBench, so the app isn't listening. Allow them in the phone's app settings." else "Now: ${statusText(status)}",
                 style = MaterialTheme.typography.bodySmall,
                 modifier = Modifier.testTag("status"),

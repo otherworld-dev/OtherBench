@@ -61,6 +61,7 @@ setup have their own pages (see Where to look).
 - [Guided chats: an add-on's attended chat with only its own tools](features/guided-chats.md)
 - [Release commands: releasing an app for an add-on, from commands approved here](features/release-commands.md)
 - [Android app](features/android-app.md)
+- [Remote access from the desktop app](features/remote-access-desktop.md)
 
 ## What is NOT built
 
@@ -349,11 +350,40 @@ letting a page in the viewer save the server's data unasked; `blob:` and
 `data:` downloads aren't saved, and the viewer offers a PDF as a download
 there instead of a frame. Frames inside the page never start another app,
 and the page itself leaves the app only on a tap, for https, http, mailto
-and tel. The app trusts user-installed CAs as well as the system's, because
-`--tls auto`'s CA has to be installed by hand; so does any other CA the
-phone's user or a work profile installed, such as an inspection proxy. The
-server's CA isn't pinned; the app never proceeds past a certificate the
-phone doesn't trust.
+and tel. The app trusts the system's CAs only (since 2026-12-20): not a CA
+the phone's user or a work profile installed, such as an inspection proxy,
+which could otherwise stand in for the server with no warning. So a
+`--tls auto` server (its own CA) can't be used from the app, only from a
+browser; the app is for a publicly trusted certificate, or for the desktop
+app's remote access, whose key it trusts from a scanned QR code (below). It
+never proceeds past a certificate error except for that key.
+
+**The desktop app can open sign-in mode itself** (Settings → Remote access,
+[Remote access from the desktop app](features/remote-access-desktop.md)), off
+by default. On, the desktop app's own server has a second https listener on
+one private network address, so everything said above about sign-in mode
+then holds for the desktop app's own database, and a signed-in device
+reaches a process that also holds the computer-use driver and the model's
+real browser. What keeps the two apart is which listener a request came in
+on: the door's app takes only the cookie, has no terminals, can't drive
+the model's browser (input, show and wiping its profile are refused), has no CORS
+origin (so it is never the desktop window, and its writes are refused while
+computer use is in control), and is never "at this machine". It is switched
+on only with an OK in the desktop app's native dialog, with a password
+already set; through the door it can only be turned off. It listens on
+the one private address settled at that moment, follows only a new address
+on the same /24, and stays shut on any other network. Its certificate is
+self-signed over a kept key, and the Android app trusts that key by a pin
+from a QR code, accepting no other key for that server: the WebView proceeds
+past the certificate error only for that key, its native connections use a
+trust manager that takes only that key, and names and dates aren't checked
+(the address may change). In the WebView the pin is enforced where a
+certificate raises an error, which every certificate not signed by a system
+CA does; a certificate a public CA really issued to someone else for that
+address would raise none, and is only caught once the page has loaded (the
+page and the sign-in cookie are then thrown away). A public CA issues no
+certificate for a private address, which is what the door listens on. The
+pin and the address in the QR code aren't secrets.
 
 **The host shell tool (`run_command` with `shellRuns` absent or `host`) is unsandboxed by design.** It executes
 whatever command string the model produces on the real OS with the real

@@ -32,6 +32,17 @@ export interface AppSettings {
    * peer listener has no settings route, so only this machine can turn it on.
    */
   peerChatSends: boolean;
+  /**
+   * Remote access from the desktop app (Settings, Remote access; docs/features/remote-access-desktop.md), off by
+   * default. On: the desktop app's server also listens on this machine's network address over https, behind the
+   * sign-in password, for the Android app and other devices. Only switched on with an OK in this machine's desktop
+   * app's native dialog (`HostConfirm`); off from anywhere. Machine-local and never synced, like every setting.
+   */
+  remoteAccess: boolean;
+  /** The port remote access listens on. */
+  remoteAccessPort: number;
+  /** The address of this machine remote access listens on; null picks the machine's private network address. */
+  remoteAccessAddress: string | null;
   /** Offer a fresh chat when a Claude Code chat's calls read more than `handoverThresholdTokens` (spec 2026-11-06-fresh-chat-handover-design). */
   handoverEnabled: boolean;
   /** The context size per call, in tokens, from which the fresh chat card shows. */

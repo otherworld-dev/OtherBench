@@ -42,6 +42,12 @@
             android:label="@string/settings_title"
             android:windowSoftInputMode="adjustResize" />
 
+        <!-- The QR scanner (zxing-android-embedded), allowed to follow the phone's orientation rather than forced sideways. -->
+        <activity
+            android:name="com.journeyapps.barcodescanner.CaptureActivity"
+            android:screenOrientation="fullSensor"
+            tools:replace="android:screenOrientation" />
+
         <service
             android:name=".notify.NotifyService"
             android:exported="false"

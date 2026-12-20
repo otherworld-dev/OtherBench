@@ -42,6 +42,7 @@ import { projectsRoutes } from './routes/projects.js';
 import { sandboxRoutes } from './routes/sandbox.js';
 import { schedulesRoutes } from './routes/schedules.js';
 import { releaseCommandsRoutes } from './routes/release-commands.js';
+import { remoteAccessRoutes } from './routes/remote-access.js';
 import { settingsRoutes } from './routes/settings.js';
 import { mcpSignInRoutes, oauthRedirectUri } from './routes/mcp-sign-in.js';
 import { oauthCallbackRoutes } from './routes/oauth-callback.js';
@@ -115,13 +116,37 @@ export interface AppOptions {
    * says push isn't available here and its writes are refused.
    */
   push?: PushService | null;
+  /**
+   * This app is the one behind the desktop app's remote access listener (`DesktopDoor`,
+   * docs/features/remote-access-desktop.md), a second app over the same container as the desktop app's own. Its
+   * requests are never "at this machine", and it leaves the container's own check as the first app set it.
+   */
+  viaDoor?: boolean;
 }
+
+/**
+ * Requests that came in through the remote access listener: which listener is the one thing a request can't forge.
+ * Marked twice, since either mark alone can be lost: on the Hono context (a route may replace `c.req.raw`, as the
+ * attachment upload does), and by the `Request` itself (a copy forwarded to an add-on has a context of its own, so
+ * the copy is marked too).
+ */
+const doorRequests = new WeakSet<Request>();
+const DOOR_MARK = 'otherbench.viaDoor';
+const cameThroughTheDoor = (c: Context): boolean => doorRequests.has(c.req.raw) || (c.get as (key: string) => unknown)(DOOR_MARK) === true;
 
 export function createApp(container: Container, options: AppOptions = {}): Hono {
   const app = new Hono();
 
   const remote = options.remote ?? null;
   const token = options.token ?? null;
+  const viaDoor = options.viaDoor === true;
+  if (viaDoor) {
+    app.use('*', async (c, next) => {
+      doorRequests.add(c.req.raw);
+      (c.set as (key: string, value: unknown) => void)(DOOR_MARK, true);
+      await next();
+    });
+  }
 
   if (options.hostCheckPort) {
     app.use('*', hostCheck(options.hostCheckPort, remote?.publicHosts ?? [], (options.corsOrigins?.length ?? 0) > 0));
@@ -144,6 +169,17 @@ export function createApp(container: Container, options: AppOptions = {}): Hono 
   const authed = new Hono();
   // Open mode (no token, no sign-in) mounts no gate, as before.
   if (token || remote) authed.use('*', authGate({ token, remote }));
+  // Through the remote access listener the model's browser can be watched and closed, not driven: on the desktop it is
+  // a real Chrome with the person's saved sign-ins, and typing into it, showing it or wiping its profile is for the
+  // computer it runs on.
+  if (viaDoor) {
+    authed.use('*', async (c, next) => {
+      if (c.req.method !== 'GET' && /^\/api\/(chats\/[^/]+\/browser\/(input|show)|browser\/profile)$/.test(c.req.path)) {
+        return c.json({ error: "The model's browser can only be driven at the computer it runs on.", kind: 'desktop_app_only' }, 403);
+      }
+      await next();
+    });
+  }
   // While computer use may be in control of this machine, changes come only from the desktop app's own window
   // (its --cors-origin), never from a browser tab of OtherBench that a model with a browser grant could be using.
   authed.use('*', changesOnlyFromTheDesktopApp(container.computer, options.corsOrigins ?? []));
@@ -179,7 +215,9 @@ export function createApp(container: Container, options: AppOptions = {}): Hono 
   authed.route('/release-commands', releaseCommandsRoutes(container));
   // Add-ons installed on this machine (docs/features/addons.md): the list, and each loaded one's own routes. An add-on's
   // settings change only at this machine (the desktop app's token, or a server that takes no sign-ins).
-  container.atThisMachine = (c) => remote === null || (token !== null && tokenMatches(c.req.header('Authorization'), token));
+  if (!viaDoor) container.atThisMachine = (c) => !cameThroughTheDoor(c) && (remote === null || (token !== null && tokenMatches(c.req.header('Authorization'), token)));
+  // The desktop app's switch for remote access; a device that came in through it can only read it and turn it off.
+  authed.route('/remote-access', remoteAccessRoutes(container, viaDoor, options.corsOrigins ?? []));
   const addons = (): NonNullable<Container['addons']> => container.addons ?? [];
   authed.route('/addons', addonsRoutes(addons));
   // Forwarded by fetch, not mounted: an add-on brings its own copy of Hono, built against whatever version it likes.
@@ -190,7 +228,10 @@ export function createApp(container: Container, options: AppOptions = {}): Hono 
     const forward = (c: Context): Response | Promise<Response> => {
       const url = new URL(c.req.url);
       url.pathname = url.pathname.slice(prefix.length) || '/';
-      return routes.fetch(new Request(url, c.req.raw));
+      const forwarded = new Request(url, c.req.raw);
+      // The add-on asks "at this machine?" about this copy, so the copy carries the door's mark.
+      if (viaDoor || cameThroughTheDoor(c)) doorRequests.add(forwarded);
+      return routes.fetch(forwarded);
     };
     authed.all(`/addons/${addon.id}`, forward);
     authed.all(`/addons/${addon.id}/*`, forward);
