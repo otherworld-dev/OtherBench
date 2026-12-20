@@ -124,8 +124,15 @@ export interface AppOptions {
   viaDoor?: boolean;
 }
 
-/** Requests that came in through the remote access listener: which listener is the one thing a request can't forge. */
+/**
+ * Requests that came in through the remote access listener: which listener is the one thing a request can't forge.
+ * Marked twice, since either mark alone can be lost: on the Hono context (a route may replace `c.req.raw`, as the
+ * attachment upload does), and by the `Request` itself (a copy forwarded to an add-on has a context of its own, so
+ * the copy is marked too).
+ */
 const doorRequests = new WeakSet<Request>();
+const DOOR_MARK = 'otherbench.viaDoor';
+const cameThroughTheDoor = (c: Context): boolean => doorRequests.has(c.req.raw) || (c.get as (key: string) => unknown)(DOOR_MARK) === true;
 
 export function createApp(container: Container, options: AppOptions = {}): Hono {
   const app = new Hono();
@@ -136,6 +143,7 @@ export function createApp(container: Container, options: AppOptions = {}): Hono 
   if (viaDoor) {
     app.use('*', async (c, next) => {
       doorRequests.add(c.req.raw);
+      (c.set as (key: string, value: unknown) => void)(DOOR_MARK, true);
       await next();
     });
   }
@@ -196,7 +204,7 @@ export function createApp(container: Container, options: AppOptions = {}): Hono 
   authed.route('/release-commands', releaseCommandsRoutes(container));
   // Add-ons installed on this machine (docs/features/addons.md): the list, and each loaded one's own routes. An add-on's
   // settings change only at this machine (the desktop app's token, or a server that takes no sign-ins).
-  if (!viaDoor) container.atThisMachine = (c) => !doorRequests.has(c.req.raw) && (remote === null || (token !== null && tokenMatches(c.req.header('Authorization'), token)));
+  if (!viaDoor) container.atThisMachine = (c) => !cameThroughTheDoor(c) && (remote === null || (token !== null && tokenMatches(c.req.header('Authorization'), token)));
   // The desktop app's switch for remote access; a device that came in through it can only read it and turn it off.
   authed.route('/remote-access', remoteAccessRoutes(container, viaDoor));
   const addons = (): NonNullable<Container['addons']> => container.addons ?? [];
@@ -209,7 +217,10 @@ export function createApp(container: Container, options: AppOptions = {}): Hono 
     const forward = (c: Context): Response | Promise<Response> => {
       const url = new URL(c.req.url);
       url.pathname = url.pathname.slice(prefix.length) || '/';
-      return routes.fetch(new Request(url, c.req.raw));
+      const forwarded = new Request(url, c.req.raw);
+      // The add-on asks "at this machine?" about this copy, so the copy carries the door's mark.
+      if (viaDoor || cameThroughTheDoor(c)) doorRequests.add(forwarded);
+      return routes.fetch(forwarded);
     };
     authed.all(`/addons/${addon.id}`, forward);
     authed.all(`/addons/${addon.id}/*`, forward);

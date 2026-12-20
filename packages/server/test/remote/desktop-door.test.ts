@@ -4,14 +4,14 @@ import { request as httpsRequest } from 'node:https';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { Hono } from 'hono';
+import { Hono } from 'hono';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { createApp } from '../../src/app.js';
 import type { Container } from '../../src/container.js';
 import { DesktopDoor, pairingLink } from '../../src/remote/desktop-door.js';
 import { PasswordFile } from '../../src/remote/password.js';
 import { pinOf } from '../../src/remote/pinned-tls.js';
-import { FAST, makeContainer, PASSWORD } from './helpers.js';
+import { FAST, from, makeContainer, PASSWORD, remoteFixture } from './helpers.js';
 
 // Remote access from the desktop app: a second, https listener in the same process, with its own app in sign-in
 // mode over the same container, opened and closed while the server runs.
@@ -155,6 +155,23 @@ describe('DesktopDoor', () => {
     // Release commands are told only at this machine.
     expect((await call(port, 'GET', '/api/release-commands', { cookie: login.cookie! })).status).toBe(403);
     expect((await desktopApp.request('/api/release-commands', { headers: { Authorization: 'Bearer desk' } })).status).not.toBe(403);
+  });
+
+  it('an add-on asked through the door is told the request is not at this machine, though it gets a copy of it', async () => {
+    // An add-on brings its own Hono and is handed a copy of the request, with a context of its own.
+    const addon = new Hono();
+    addon.get('/who', (c) => c.json({ here: container.atThisMachine?.(c) ?? null }));
+    const withAddon: Container = { ...container, addons: [{ id: 'demo', status: 'loaded', routes: addon }] as never };
+    const desk = createApp(withAddon, { token: 'desk' });
+    const fx = await remoteFixture();
+    const phone = createApp(withAddon, { remote: fx.remote, terminals: false, corsOrigins: [], viaDoor: true });
+    expect(await (await desk.request('/api/addons/demo/who', { headers: { Authorization: 'Bearer desk' } })).json()).toEqual({ here: true });
+    const login = await phone.request('/api/auth/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ password: PASSWORD }) }, from('192.168.1.99'));
+    const cookie = login.headers.getSetCookie().find((c) => c.startsWith('__Host-otherbench_session='))!.split(';')[0]!;
+    expect(await (await phone.request('/api/addons/demo/who', { headers: { Cookie: cookie } }, from('192.168.1.99'))).json()).toEqual({ here: false });
+    // The desktop app's own requests are unchanged by the second app having been made.
+    expect(await (await desk.request('/api/addons/demo/who', { headers: { Authorization: 'Bearer desk' } })).json()).toEqual({ here: true });
+    fx.cleanup();
   });
 
   it('turning it off closes the listener and signs every device out', async () => {

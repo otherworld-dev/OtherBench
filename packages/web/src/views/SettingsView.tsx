@@ -21,6 +21,7 @@ import { MemoryPanel } from './settings/MemoryPanel.js';
 import { ImportPanel } from './settings/ImportPanel.js';
 import { SandboxPanel } from './settings/SandboxPanel.js';
 import { AddonsPanel } from './settings/AddonsPanel.js';
+import { DesktopRemoteAccess } from './settings/DesktopRemoteAccess.js';
 import { RemoteAccessPanel } from './settings/RemoteAccessPanel.js';
 
 type Tab = 'connections' | 'claudeAccounts' | 'models' | 'profiles' | 'memory' | 'locations' | 'machines' | 'mcpServers' | 'features' | 'nextcloud' | 'sandbox' | 'addons' | 'import' | 'appearance' | 'remote' | 'desktop' | 'notifications';
@@ -70,10 +71,10 @@ export function SettingsView({ onClose }: SettingsViewProps): JSX.Element {
     onClose();
   };
   // The Desktop tab only exists inside the desktop app, and Notifications (the browser's) only outside it; Remote access
-  // only in sign-in mode; Nextcloud only while it's on; Add-ons only on a machine with one installed.
+  // in sign-in mode (this device's sign-in) and in the desktop app (the switch that lets devices in); Nextcloud only while it's on; Add-ons only on a machine with one installed.
   const desktop = isDesktop();
   const tabs = (Object.keys(TAB_LABEL) as Tab[]).filter(
-    (t) => (t !== 'desktop' || desktop) && (t !== 'notifications' || !desktop) && (t !== 'remote' || signInMode) && (t !== 'nextcloud' || nextcloud) && (t !== 'addons' || addons.length > 0)
+    (t) => (t !== 'desktop' || desktop) && (t !== 'notifications' || !desktop) && (t !== 'remote' || signInMode || desktop) && (t !== 'nextcloud' || nextcloud) && (t !== 'addons' || addons.length > 0)
   );
 
   const ids = useId();
@@ -135,7 +136,7 @@ export function SettingsView({ onClose }: SettingsViewProps): JSX.Element {
         {tab === 'addons' && <AddonsPanel addons={addons} onOpenChat={openChat} />}
         {tab === 'import' && <ImportPanel />}
         {tab === 'appearance' && <AppearancePanel />}
-        {tab === 'remote' && <RemoteAccessPanel />}
+        {tab === 'remote' && (signInMode ? <RemoteAccessPanel /> : <DesktopRemoteAccess />)}
         {tab === 'desktop' && <DesktopPanel />}
         {tab === 'notifications' && <BrowserNotificationsPanel />}
       </div>

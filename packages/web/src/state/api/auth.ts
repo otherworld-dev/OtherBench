@@ -10,7 +10,7 @@ export interface AuthStatus {
   session?: { expiresAt: number; remember: boolean };
   remote?: {
     publicUrls: string[];
-    tls: { mode: 'auto' | 'files' | 'proxy'; notAfter?: number; caFingerprint?: string; names?: string[] };
+    tls: { mode: 'auto' | 'files' | 'proxy' | 'pinned'; notAfter?: number; caFingerprint?: string; names?: string[]; pin?: string };
     trustProxies: string[];
   };
 }
@@ -56,6 +56,35 @@ export const authApi = {
   /** Signs one device out; 404 when it already was. */
   endSession: (id: string) => del(`/auth/sessions/${encodeURIComponent(id)}`),
   changePassword: (current: string, next: string) => post<{ expiresAt: number }>('/auth/password', { current, next }),
+};
+
+/** `GET /api/remote-access` (server: `RemoteAccessBody` in routes/remote-access.ts): the desktop app's remote access. */
+export interface RemoteAccessStatus {
+  /** False on a server that is itself a sign-in server: there is nothing to switch. */
+  available: boolean;
+  enabled: boolean;
+  state: 'off' | 'on' | 'waiting' | 'error';
+  problem: string | null;
+  hasPassword: boolean;
+  /** The address chosen in Settings; null lets OtherBench pick. */
+  chosenAddress: string | null;
+  /** This computer's private network addresses now, the likeliest first. */
+  addresses: string[];
+  port: number;
+  url: string | null;
+  pin: string | null;
+  /** What the QR code holds. */
+  pairing: string | null;
+  certificateEnds: number | null;
+  devices: SignedInDevice[];
+}
+
+/** The desktop app's remote access (server: routes/remote-access.ts). Turning it on asks in a window on that computer. */
+export const remoteAccessApi = {
+  status: () => request<RemoteAccessStatus>('/remote-access'),
+  change: (change: { enabled?: boolean; port?: number; address?: string | null }) => put<RemoteAccessStatus>('/remote-access', change),
+  setPassword: (next: string) => post<RemoteAccessStatus>('/remote-access/password', { next }),
+  signOutDevice: (id: string) => del(`/remote-access/devices/${encodeURIComponent(id)}`),
 };
 
 /** Web Push for this signed-in device (server: routes/push.ts). Only in sign-in mode; elsewhere `status` says it isn't available. */

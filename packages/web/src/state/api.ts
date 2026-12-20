@@ -5,7 +5,7 @@
  */
 import { streamApiUrl } from './transport.js';
 import { request } from './api/http.js';
-import { authApi, pushApi } from './api/auth.js';
+import { authApi, pushApi, remoteAccessApi } from './api/auth.js';
 import { connectionsApi, mediaWorkflowsApi, modelsApi } from './api/connections.js';
 import { profilesApi } from './api/profiles.js';
 import { chatsApi, chatSendsApi, computerApi, notesApi, search, searchChats, turnsApi } from './api/chats.js';
@@ -25,7 +25,7 @@ import { approvalsApi, asksApi, auditApi, grantsApi, mcpServersApi } from './api
 import { attachmentsApi } from './api/attachments.js';
 
 export { ApiError } from './api/http.js';
-export type { AuthStatus, PushPrefs, PushStatus, SignedInDevice } from './api/auth.js';
+export type { AuthStatus, PushPrefs, PushStatus, RemoteAccessStatus, SignedInDevice } from './api/auth.js';
 export type { CreateConnectionBody, MediaModelsResult } from './api/connections.js';
 export type { CreateProfileBody, ProfilePatchBody, ToolPolicyBody } from './api/profiles.js';
 export type { ChatMessagesResult, ChatPatchBody, CreateChatBody, CreateTurnBody, RegenerateResult, SearchResult, SendNoteBody, TurnResult } from './api/chats.js';
@@ -50,6 +50,7 @@ export const api = {
   health: () => request<{ status: string; time: string; platform: string }>('/health'),
   auth: authApi,
   push: pushApi,
+  remoteAccess: remoteAccessApi,
 
   connections: connectionsApi,
 
