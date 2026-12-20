@@ -61,6 +61,7 @@ setup have their own pages (see Where to look).
 - [Guided chats: an add-on's attended chat with only its own tools](features/guided-chats.md)
 - [Release commands: releasing an app for an add-on, from commands approved here](features/release-commands.md)
 - [Android app](features/android-app.md)
+- [Remote access from the desktop app](features/remote-access-desktop.md)
 
 ## What is NOT built
 
@@ -353,7 +354,29 @@ and tel. The app trusts user-installed CAs as well as the system's, because
 `--tls auto`'s CA has to be installed by hand; so does any other CA the
 phone's user or a work profile installed, such as an inspection proxy. The
 server's CA isn't pinned; the app never proceeds past a certificate the
-phone doesn't trust.
+phone doesn't trust, unless a QR code was scanned (below).
+
+**The desktop app can open sign-in mode itself** (Settings → Remote access,
+[Remote access from the desktop app](features/remote-access-desktop.md)), off
+by default. On, the desktop app's own server has a second https listener on
+one private network address, so everything said above about sign-in mode
+then holds for the desktop app's own database, and a signed-in device
+reaches a process that also holds the computer-use driver and the model's
+real browser. What keeps the two apart is which listener a request came in
+on: the door's app takes only the cookie, has no terminals, has no CORS
+origin (so it is never the desktop window, and its writes are refused while
+computer use is in control), and is never "at this machine". It is switched
+on only with an OK in the desktop app's native dialog, with a password
+already set; through the door it can only be turned off. Its certificate is
+self-signed over a kept key, and the Android app trusts that key by a pin
+from a QR code, accepting no other key for that server: the WebView proceeds
+past the certificate error only for that key, its native connections use a
+trust manager that takes only that key, and names and dates aren't checked
+(the address may change). One gap: if a CA installed on the phone vouches
+for a different certificate at that address, the WebView raises no error, so
+the app only finds out once the page has loaded; it then throws the page
+away and the sign-in cookie with it, but the first request may already have
+carried the cookie. The pin and the address in the QR code aren't secrets.
 
 **The host shell tool (`run_command` with `shellRuns` absent or `host`) is unsandboxed by design.** It executes
 whatever command string the model produces on the real OS with the real

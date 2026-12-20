@@ -102,11 +102,11 @@ private suspend fun checkServer(origin: String, pin: String?): String? = withCon
                 else -> null
             }
         }
-    } catch (e: SSLException) {
+    } catch (_: SSLException) {
         if (pin != null) {
             "${Pinning.WRONG_KEY} If that computer's OtherBench was set up again, scan its QR code again. If this is a different OtherBench, press Forget scanned key first."
         } else {
-            "The server's certificate isn't trusted (${e.message}). With the OtherBench desktop app, press Scan QR code and scan the one in its Settings → Remote access. With otherbench serve --tls auto, open $origin/otherbench-ca.crt in the phone's browser and install it as a CA certificate in the phone's security settings."
+            "This phone doesn't trust that server's certificate. With the OtherBench desktop app, press Scan QR code and scan the one in its Settings → Remote access. With otherbench serve --tls auto, open $origin/otherbench-ca.crt in the phone's browser and install it as a CA certificate in the phone's security settings."
         }
     } catch (e: Exception) {
         "Couldn't reach it: ${e.message ?: e.javaClass.simpleName}. Is WireGuard on, and is OtherBench running with remote access?"
@@ -253,7 +253,7 @@ private fun SettingsScreen(firstRun: Boolean, onSaved: () -> Unit) {
             CheckRow("Scheduled runs", scheduled) { scheduled = it; notifyChanged() }
             val blocked = Build.VERSION.SDK_INT >= 33 &&
                 ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
-            Text(
+            if (!(blocked && firstRun)) Text(
                 if (blocked) "Now: Android is blocking notifications for OtherBench, so the app isn't listening. Allow them in the phone's app settings." else "Now: ${statusText(status)}",
                 style = MaterialTheme.typography.bodySmall,
                 modifier = Modifier.testTag("status"),

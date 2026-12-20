@@ -115,6 +115,8 @@ class MainActivity : ComponentActivity() {
                 if (errorView.visibility == View.GONE && web.canGoBack()) web.goBack() else moveTaskToBack(true)
             }
         })
+        // Nothing the WebView was once told to accept carries over: each start decides again, against the pin there is now.
+        web.clearSslPreferences()
         // A page saved for another server (the address changed, then recreate()) isn't brought back.
         if (savedInstanceState != null && savedInstanceState.getString(STATE_ORIGIN) == origin) web.restoreState(savedInstanceState)
         if (web.url == null) web.loadUrl(startUrl(intent))
@@ -297,6 +299,26 @@ class MainActivity : ComponentActivity() {
 
             override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
                 if (url != null && ServerAddress.sameOrigin(url, origin)) showError(null)
+            }
+
+            /**
+             * With a pin, the page that loaded must have come from the pinned key. A certificate with no CA behind it
+             * is stopped in onReceivedSslError; one a CA on this phone vouches for (a CA the user or a work profile
+             * installed, in the hands of someone on the network) raises no error at all, so it is caught here, after
+             * the fact: the page is thrown away and the sign-in cookie for this address with it, since the first
+             * request may have carried it.
+             */
+            override fun onPageFinished(view: WebView, url: String?) {
+                val expected = pin ?: return
+                if (url == null || !ServerAddress.sameOrigin(url, origin)) return
+                // No certificate means no page came (the address didn't answer): that is onReceivedError's to say.
+                val shown = view.certificate ?: return
+                if (x509Of(shown)?.let { Pinning.pinOf(it) } == expected) return
+                view.stopLoading()
+                view.loadUrl("about:blank")
+                CookieManager.getInstance().setCookie(origin, "${Http.SESSION_COOKIE}=; Max-Age=0; Path=/; Secure")
+                CookieManager.getInstance().flush()
+                showError("${Pinning.WRONG_KEY}\n\n$origin\n\nYou have been signed out on this phone. If that computer's OtherBench was set up again, scan its QR code again in the app's settings.")
             }
 
             override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
