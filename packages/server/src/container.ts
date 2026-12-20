@@ -96,6 +96,7 @@ import { toolImageSaver } from './tool-images.js';
 import { killTree } from './terminal/kill-tree.js';
 import { killTerminalsOfGoneApps, TerminalManager } from './terminal/manager.js';
 import { loadNodePty } from './terminal/node-pty.js';
+import type { DesktopDoor } from './remote/desktop-door.js';
 import { detectShells, realShellProbe, type ShellOption } from './terminal/shells.js';
 
 /** The wired-up dependency set every route handler is given. */
@@ -153,6 +154,8 @@ export interface Container {
   addons?: LoadedAddon[];
   /** Whether a request came from this machine; set by `createApp`, which knows the mode and token. */
   atThisMachine?: (c: Context) => boolean;
+  /** Remote access from the desktop app (`cli.ts` makes it for a loopback server that isn't itself a sign-in server). */
+  remoteDoor?: DesktopDoor;
   /**
    * Messages sent while a reply runs (spec 2026-10-18-send-while-replying-design):
    * which path each takes, the waiting set, and what becomes of them. Always

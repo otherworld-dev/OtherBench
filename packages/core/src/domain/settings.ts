@@ -13,6 +13,9 @@ export const DEFAULT_APP_SETTINGS: Readonly<AppSettings> = {
   peerComputerControl: false,
   peerScheduleControl: false,
   peerChatSends: false,
+  remoteAccess: false,
+  remoteAccessPort: 4747,
+  remoteAccessAddress: null,
   handoverEnabled: true,
   handoverThresholdTokens: 300_000,
   chatAgenda: false,
@@ -24,6 +27,22 @@ export const DEFAULT_APP_SETTINGS: Readonly<AppSettings> = {
   deckStartCommand: '',
   issueStartCommand: '',
 };
+
+/** The port the desktop app's remote access listens on unless Settings names another. */
+export const REMOTE_ACCESS_DEFAULT_PORT = 4747;
+
+/** What a request that may not turn remote access on is told. */
+export const REMOTE_ACCESS_HOST_ONLY_REASON =
+  'Remote access can only be turned on in the OtherBench desktop app on this computer, which asks you to confirm it there. It can be turned off from anywhere.';
+
+/** What the desktop app's own dialog asks before remote access is turned on. */
+export const REMOTE_ACCESS_CONFIRM_TEXT =
+  "Turn on remote access on this computer?\n\nPhones and other devices on your network will be able to sign in to OtherBench here with the password, and then do what you can do in it: read and send chats, approve commands, and browse this computer's folders.";
+
+/** What a switch-on the person here didn't confirm is told; `why` is the desktop app's reason. */
+export function remoteAccessNotConfirmedReason(why: string): string {
+  return `It wasn't turned on: it needs an OK in the question OtherBench shows on this computer. ${why}`.trim();
+}
 
 /** The longest start command the server takes: a slash command and a line of direction, not a prompt. */
 export const START_COMMAND_MAX = 500;

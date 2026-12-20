@@ -27,6 +27,7 @@ import {
 } from './remote/errors.js';
 import { PasswordCommandError, runPasswordCommand } from './remote/password-command.js';
 import { parsePublicUrl } from './remote/public-url.js';
+import { DesktopDoor } from './remote/desktop-door.js';
 import { checkSignIn, loginPathFor, startSignIn, type SignIn } from './remote/startup.js';
 import { PushService } from './push/service.js';
 import { expiryWarning, TlsFileWatcher } from './remote/tls.js';
@@ -469,16 +470,46 @@ export async function runServe(
   // Web Push for signed-in devices: only where remote access is on. Its VAPID key is made on first use and kept in the
   // encrypted secret store.
   const events = container.events;
-  const push =
-    remote && remote.publicOrigins[0]
-      ? new PushService({
-          store: container.store,
-          secrets: container.secrets,
-          subject: remote.publicOrigins[0],
-          isBusy: (chatId) => !!events && (events.runningTurns().some((t) => t.chatId === chatId) || events.backgroundChats().some((b) => b.chatId === chatId)),
+  const makePush = (subject: string): PushService =>
+    new PushService({
+      store: container.store,
+      secrets: container.secrets,
+      subject,
+      isBusy: (chatId) => !!events && (events.runningTurns().some((t) => t.chatId === chatId) || events.backgroundChats().some((b) => b.chatId === chatId)),
+    });
+  const push = remote && remote.publicOrigins[0] ? makePush(remote.publicOrigins[0]) : null;
+  const detachPush = push && events ? push.attach((fn) => events.subscribe(fn)) : null;
+
+  // Remote access from the desktop app (docs/features/remote-access-desktop.md): a server on loopback that isn't
+  // itself a sign-in server can open a second, phone-facing listener while it runs, with an app of its own in
+  // sign-in mode over the same container. Off until Settings turns it on, which asks at this machine first.
+  const door =
+    remote === null && isLoopbackHost(options.host)
+      ? new DesktopDoor({
+          settings: container.store.settings,
+          sessionRepo: container.store.remoteSessions,
+          secretsPath,
+          nodeName: () => container.store.nodes.self().name,
+          buildApp: (doorRemote, doorPort) => {
+            const doorPush = doorRemote.publicOrigins[0] ? makePush(doorRemote.publicOrigins[0]) : null;
+            const detach = doorPush && events ? doorPush.attach((fn) => events.subscribe(fn)) : () => {};
+            const doorApp = buildApp(container, {
+              token: null,
+              webDistDir: defaultWebDistDir(),
+              corsOrigins: [],
+              hostCheckPort: () => doorPort,
+              oauthCallbackPort: () => doorPort,
+              remote: doorRemote,
+              push: doorPush,
+              terminals: false,
+              viaDoor: true,
+            });
+            return { app: doorApp, detach };
+          },
+          startServer,
         })
       : null;
-  const detachPush = push && events ? push.attach((fn) => events.subscribe(fn)) : null;
+  if (door) container.remoteDoor = door;
 
   const app = buildApp(container, {
     token: options.token,
@@ -550,10 +581,14 @@ export async function runServe(
     if (expiryTimer) clearInterval(expiryTimer);
     tlsWatcher?.stop();
     detachPush?.();
+    door?.close();
     remote?.close();
     server.close();
     container.close();
   };
+
+  // Opens the phone-facing listener if Settings has it on; a failure is shown there, never a failed start.
+  if (door) void door.apply();
 
   if (options.announce) {
     stdout.write(announceLine(boundPort, rpcWord));

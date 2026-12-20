@@ -42,6 +42,7 @@ import { projectsRoutes } from './routes/projects.js';
 import { sandboxRoutes } from './routes/sandbox.js';
 import { schedulesRoutes } from './routes/schedules.js';
 import { releaseCommandsRoutes } from './routes/release-commands.js';
+import { remoteAccessRoutes } from './routes/remote-access.js';
 import { settingsRoutes } from './routes/settings.js';
 import { mcpSignInRoutes, oauthRedirectUri } from './routes/mcp-sign-in.js';
 import { oauthCallbackRoutes } from './routes/oauth-callback.js';
@@ -115,13 +116,29 @@ export interface AppOptions {
    * says push isn't available here and its writes are refused.
    */
   push?: PushService | null;
+  /**
+   * This app is the one behind the desktop app's remote access listener (`DesktopDoor`,
+   * docs/features/remote-access-desktop.md), a second app over the same container as the desktop app's own. Its
+   * requests are never "at this machine", and it leaves the container's own check as the first app set it.
+   */
+  viaDoor?: boolean;
 }
+
+/** Requests that came in through the remote access listener: which listener is the one thing a request can't forge. */
+const doorRequests = new WeakSet<Request>();
 
 export function createApp(container: Container, options: AppOptions = {}): Hono {
   const app = new Hono();
 
   const remote = options.remote ?? null;
   const token = options.token ?? null;
+  const viaDoor = options.viaDoor === true;
+  if (viaDoor) {
+    app.use('*', async (c, next) => {
+      doorRequests.add(c.req.raw);
+      await next();
+    });
+  }
 
   if (options.hostCheckPort) {
     app.use('*', hostCheck(options.hostCheckPort, remote?.publicHosts ?? [], (options.corsOrigins?.length ?? 0) > 0));
@@ -179,7 +196,9 @@ export function createApp(container: Container, options: AppOptions = {}): Hono 
   authed.route('/release-commands', releaseCommandsRoutes(container));
   // Add-ons installed on this machine (docs/features/addons.md): the list, and each loaded one's own routes. An add-on's
   // settings change only at this machine (the desktop app's token, or a server that takes no sign-ins).
-  container.atThisMachine = (c) => remote === null || (token !== null && tokenMatches(c.req.header('Authorization'), token));
+  if (!viaDoor) container.atThisMachine = (c) => !doorRequests.has(c.req.raw) && (remote === null || (token !== null && tokenMatches(c.req.header('Authorization'), token)));
+  // The desktop app's switch for remote access; a device that came in through it can only read it and turn it off.
+  authed.route('/remote-access', remoteAccessRoutes(container, viaDoor));
   const addons = (): NonNullable<Container['addons']> => container.addons ?? [];
   authed.route('/addons', addonsRoutes(addons));
   // Forwarded by fetch, not mounted: an add-on brings its own copy of Hono, built against whatever version it likes.
