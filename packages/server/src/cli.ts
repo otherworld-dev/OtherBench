@@ -1,5 +1,6 @@
 import { Console } from 'node:console';
 import { randomBytes } from 'node:crypto';
+import { existsSync } from 'node:fs';
 import { createServer as createHttpsServer } from 'node:https';
 import { isIP } from 'node:net';
 import { parseArgs } from 'node:util';
@@ -86,6 +87,10 @@ export function defaultLoginPath(dbPath: string): string {
  */
 function defaultWebDistDir(): string {
   const serverDistDir = dirname(fileURLToPath(import.meta.url));
+  // The installed desktop app: its server bundle carries a copy of the web app beside `cli.js` (desktop/scripts/stage.mjs),
+  // which remote access serves to phones. The app's own window uses the copy inside the shell, not this one.
+  const bundled = join(serverDistDir, 'web');
+  if (existsSync(join(bundled, 'index.html'))) return bundled;
   return join(serverDistDir, '..', '..', 'web', 'dist');
 }
 
