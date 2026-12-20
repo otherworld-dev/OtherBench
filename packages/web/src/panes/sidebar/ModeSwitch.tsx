@@ -47,6 +47,8 @@ export function ModeSwitch(): JSX.Element {
           <button
             key={m}
             type="button"
+            // Code mode is a desktop layout: a phone's switch leaves it out (index.css, [data-phone]).
+            data-desktop-only={m === 'code' || undefined}
             aria-pressed={mode === m && !overviewOpen && !modeElsewhere(m)}
             onClick={() => setMode(m)}
             title={modeElsewhere(m) ? `${m === 'chat' ? 'Chat' : 'Code'} is in its own window` : undefined}
@@ -60,6 +62,7 @@ export function ModeSwitch(): JSX.Element {
         ))}
         <button
           type="button"
+          data-desktop-only=""
           aria-pressed={setsShowing}
           onClick={openTabSets}
           title={setsElsewhere ? 'Sets are in the main window' : undefined}

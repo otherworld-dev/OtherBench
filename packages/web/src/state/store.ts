@@ -3,6 +3,7 @@ import { chatsWorkingElsewhere } from './peerActivity.js';
 import type { Project } from '@otherbench/core/ports/store.js';
 import type { ReplyNote } from '@otherbench/core/types/notes.js';
 import { CLIENT_ID, makeClientId } from '../lib/clientId.js';
+import { PHONE_BREAKPOINT } from '../lib/useMediaQuery.js';
 import { ALL_APPS_TAB_ID } from './allAppsTab.js';
 import { appTabId } from './appTab.js';
 import { isModePlace, loadMode, saveMode, type Place } from './mode.js';
@@ -841,7 +842,11 @@ export const useOtherBenchStore = create<OtherBenchState>()((set, get) => ({
     return text;
   },
   composerFocus: null,
-  focusComposer: (chatId) => set({ composerFocus: chatId }),
+  focusComposer: (chatId) => {
+    // Not on a phone: focus brings the keyboard up over half the chat that was just opened to be read.
+    if (typeof window !== 'undefined' && typeof window.matchMedia === 'function' && window.matchMedia(PHONE_BREAKPOINT).matches) return;
+    set({ composerFocus: chatId });
+  },
   takeComposerFocus: (chatId) => {
     if (get().composerFocus !== chatId) return false;
     set({ composerFocus: null });

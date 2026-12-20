@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type JSX, type ReactNode, type RefObject } from 'react';
 import type { App, Chat } from '@otherbench/core/ports/store.js';
+import { PHONE_BREAKPOINT } from '../../lib/useMediaQuery.js';
 import { titleMatches } from './model.js';
 
 /** Where the pop-out sits: against the sidebar's right edge, its full height. */
@@ -64,7 +65,9 @@ export function AppChatsPopout({ app, chats, needsYouIds, renderRow, anchor, onC
   });
 
   // The cursor starts in the filter. The caller keys the pop-out by app, so another app starts afresh.
+  // Not on a phone: focus there brings the keyboard up over half the list before anything was asked for.
   useEffect(() => {
+    if (typeof window.matchMedia === 'function' && window.matchMedia(PHONE_BREAKPOINT).matches) return;
     filterRef.current?.focus();
   }, []);
 

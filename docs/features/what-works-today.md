@@ -588,6 +588,23 @@ of work landed after that plan closed out:
     "Your turn" in the drawer, open Settings, checking at each step that the page can't
     scroll sideways, that no element runs past the edge outside a sideways
     scroller, and that a full-page screenshot is 390 px wide.
+  - **The phone's Chats screen** (2026-12-20). The drawer is now the whole screen rather than a strip over the chat,
+    with a bar of its own ("Chats" and a Close button), and Back (Android's, in the app too) closes it: it adds a
+    history entry while open. The mode switch keeps all four (Chat, Code, Sets, Overview), and choosing one on it keeps the drawer open on
+    that list. The filters fold away behind a Filter button beside the search box (`data-filters`,
+    marked when one is on), so the list starts higher. The footer is New chat across the top and then each button
+    with its name under its icon (`.phone-label`). Still CSS keyed on `[data-phone]` over the same markup, plus those
+    few marks, so the desktop sidebar is unchanged. Checked on a real phone (Galaxy S24 Ultra) through the Android app.
+  - **Code and Sets on a phone** (2026-12-20). An app's chats, which pop out beside the desktop sidebar, are the whole
+    screen there (`[data-testid="app-popout"]`), without the cursor going to its filter. Opening a chat never focuses
+    the message box on a phone (`focusComposer`), so the keyboard doesn't cover what was opened to be read. A chat's
+    header drops the app crumb, and the composer's controls stay on one line and scroll sideways. Sets lists in the
+    drawer, with a phone's own wording for an empty set. The Code panel was already a full-screen overlay there.
+  - **A phone's top line** (2026-12-20). The menu button and the count of things waiting sit on the tab strip's own
+    line (`TabBar`'s `leading` and `trailing`), not on a bar above it; with them the strip shows even with no tab
+    open. Only the Overview, which has no tabs, keeps a bar of its own (`PhoneBar`). A chat's header leaves out the
+    count of prompts so the title has the room.
+
 
 - **`/clear` and `/compact` in Claude Code chats.** A command is a user message
   with a `context` part. Typed `/clear` (or `/reset`, `/new`) in a chat whose

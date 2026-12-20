@@ -88,12 +88,18 @@ const KIND_ICONS: Partial<Record<TabKind, typeof FileIcon>> = { file: FileIcon, 
 export function TabBar({
   narrow,
   pane,
+  leading,
   trailing,
   layoutPicker = pane === undefined,
 }: {
   narrow: boolean;
   /** The pane whose strip this is; none for the one strip over a lone pane or a narrow window, which holds every tab. */
   pane?: number;
+  /**
+   * What starts the strip's line: on a phone, the button that opens the Chats screen, so it and the tabs share one
+   * line instead of taking two. With it the strip shows even with no tab open, since it is then the top of the screen.
+   */
+  leading?: ReactNode;
   /** Controls at the strip's right end: a pane's pin and maximise. */
   trailing?: ReactNode;
   layoutPicker?: boolean;
@@ -160,7 +166,7 @@ export function TabBar({
   const appLine = tabs.some((t) => t.app !== null);
   const paneOf = (chatId: string): number => (paneState.focusedPane >= 0 && chatId === activeChatId ? paneState.focusedPane : paneState.panes.indexOf(chatId));
 
-  if (tabs.length === 0 && narrow && !inSet) return null;
+  if (tabs.length === 0 && narrow && !inSet && !leading) return null;
 
   /** Shows `id`: in this strip's pane, or for the lone strip where the sidebar would. */
   function show(id: string): void {
@@ -243,6 +249,7 @@ export function TabBar({
       }}
       onDrop={(e) => onDrop(e, null)}
     >
+      {leading && <div className="mb-1 flex shrink-0 items-center">{leading}</div>}
       <div role="tablist" aria-label={pane === undefined ? 'Open tabs' : `Pane ${pane + 1} tabs`} className="flex min-w-0 flex-1 items-end gap-0.5 overflow-x-auto">
         {tabs.map((t, index) => {
           const inPane = paneOf(t.id);
@@ -393,7 +400,13 @@ export function TabBar({
         )}
         {tabs.length === 0 && (
           <span className="truncate px-2 pb-1 text-xs text-[var(--text-faint)]">
-            {pane !== undefined ? 'Empty: pick a chat, or drag a tab here' : inSet ? 'Press + to add a chat to this set.' : 'Right-click a chat and choose Open in new tab, or drag one here.'}
+            {pane !== undefined
+              ? 'Empty: pick a chat, or drag a tab here'
+              : inSet
+                ? 'Press + to add a chat to this set.'
+                : leading
+                  ? 'OtherBench'
+                  : 'Right-click a chat and choose Open in new tab, or drag one here.'}
           </span>
         )}
         {inSet && (
