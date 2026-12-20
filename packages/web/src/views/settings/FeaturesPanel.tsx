@@ -27,7 +27,7 @@ const FEATURES: { key: FeatureKey; label: string; detail: string }[] = [
   {
     key: 'chatNotes',
     label: 'Chat notes',
-    detail: "Off by default. A My notes box in the Inspector for your own reminders about each chat. Only you see them: they're never sent to a model.",
+    detail: "Off by default. A My note button on the message bar opens a box above it for your own reminder about each chat. Only you see it: it's never sent to a model.",
   },
 ];
 

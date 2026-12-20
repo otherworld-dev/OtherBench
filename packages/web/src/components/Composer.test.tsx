@@ -12,6 +12,7 @@ import { useClaudeAccounts } from '../state/claudeAccounts.js';
 import { useOtherBenchStore } from '../state/store.js';
 import { hasUnsentText } from '../state/unsent.js';
 import { Composer } from './Composer.js';
+import { useFeatures } from '../state/features.js';
 
 vi.mock('../state/api.js', () => ({
   api: {
@@ -1736,5 +1737,78 @@ describe('Composer: # in an app chat', () => {
     render(<Composer chat={makeChat({ appId: 'app-1' })} />);
     fireEvent.change(screen.getByRole('textbox', { name: /message/i }), { target: { value: '## Heading' } });
     expect(screen.queryByTestId('composer-note-hint')).toBeNull();
+  });
+});
+
+describe('Composer My note', () => {
+  beforeEach(() => {
+    reset();
+    useOtherBenchStore.getState().setProfiles([makeProfile()]);
+    useFeatures.setState({ chatNotes: true });
+  });
+  afterEach(() => {
+    cleanup();
+    useFeatures.setState({ chatNotes: false });
+  });
+  const noteButton = (): HTMLElement | null => screen.queryByRole('button', { name: 'My note' });
+  const noteBox = (): HTMLElement | null => screen.queryByRole('textbox', { name: 'My note' });
+
+  it('shows the button only while Chat notes is on', () => {
+    useFeatures.setState({ chatNotes: false });
+    const { rerender } = render(<Composer chat={makeChat({ notes: 'a note' })} />);
+    expect(noteButton()).toBeNull();
+    expect(noteBox()).toBeNull();
+    act(() => useFeatures.setState({ chatNotes: true }));
+    rerender(<Composer chat={makeChat({ notes: 'a note' })} />);
+    expect(noteButton()).toBeInTheDocument();
+  });
+
+  it('starts closed on a chat with no note; the button opens the box above the message field, with the cursor in it', async () => {
+    render(<Composer chat={makeChat()} />);
+    expect(noteBox()).toBeNull();
+    expect(noteButton()).toHaveAttribute('aria-pressed', 'false');
+    await userEvent.setup().click(noteButton()!);
+    const box = noteBox()!;
+    expect(box).toHaveFocus();
+    expect(noteButton()).toHaveAttribute('aria-pressed', 'true');
+    // Above the message field, inside the same box.
+    const message = screen.getByRole('textbox', { name: /message/i });
+    expect(box.compareDocumentPosition(message) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(box.closest('[data-composer-box]')).toBe(message.closest('[data-composer-box]'));
+  });
+
+  it('starts open on a chat with a note, without taking the cursor', () => {
+    render(<Composer chat={makeChat({ notes: 'check the RSI timing' })} />);
+    expect(noteBox()).toHaveValue('check the RSI timing');
+    expect(noteBox()).not.toHaveFocus();
+    expect(noteButton()).toHaveAttribute('aria-pressed', 'true');
+  });
+
+  it('closes on the button, and on Escape in the box (back to the message field, without stopping a reply)', async () => {
+    const user = userEvent.setup();
+    render(<Composer chat={makeChat({ notes: 'a note' })} />);
+    await user.click(noteButton()!);
+    expect(noteBox()).toBeNull();
+    await user.click(noteButton()!);
+    fireEvent.keyDown(noteBox()!, { key: 'Escape' });
+    expect(noteBox()).toBeNull();
+    expect(screen.getByRole('textbox', { name: /message/i })).toHaveFocus();
+    expect(api.chats.stop).not.toHaveBeenCalled();
+  });
+
+  it('settles open or closed per chat when the chat changes', () => {
+    const { rerender } = render(<Composer chat={makeChat({ id: 'chat-1', notes: 'one' })} />);
+    expect(noteBox()).toHaveValue('one');
+    rerender(<Composer chat={makeChat({ id: 'chat-2', notes: null })} />);
+    expect(noteBox()).toBeNull();
+    rerender(<Composer chat={makeChat({ id: 'chat-3', notes: 'three' })} />);
+    expect(noteBox()).toHaveValue('three');
+  });
+
+  it("doesn't send the note: typing in it never sends a turn", () => {
+    render(<Composer chat={makeChat({ notes: 'a note' })} />);
+    fireEvent.keyDown(noteBox()!, { key: 'Enter' });
+    expect(mockedCreate).not.toHaveBeenCalled();
+    expect(mockedNoteSend).not.toHaveBeenCalled();
   });
 });

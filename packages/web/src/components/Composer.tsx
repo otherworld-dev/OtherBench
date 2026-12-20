@@ -21,6 +21,8 @@ import { useComposerAttachments } from './useComposerAttachments.js';
 import { useComposerFocus } from './useComposerFocus.js';
 import { useComposerHistory } from './useComposerHistory.js';
 import { useComposerSend } from './useComposerSend.js';
+import { ChatNote } from './ChatNote.js';
+import { useFeatures } from '../state/features.js';
 
 export { isClaudeCodeProfile };
 
@@ -95,6 +97,22 @@ export function Composer({ chat, parentId, continuesFrom = null, onPrimaryProfil
     if (el.scrollHeight > 0) el.style.height = `${el.scrollHeight}px`;
   }, [text]);
   const fileInputRef = useRef<HTMLInputElement>(null);
+
+  // My note (docs/features/chat-notes.md): the user's own reminder on the chat, in a box above the message field. It
+  // starts open on a chat that has a note; that is settled once per chat, so deleting the note to rewrite it doesn't
+  // fold the box away mid-edit. `focus` is set when the user opened it, so the cursor goes there; never on its own.
+  const chatNotes = useFeatures((f) => f.chatNotes);
+  const hasNote = !!(storedChat ?? chat).notes;
+  const [note, setNote] = useState(() => ({ chatId: chat.id, open: hasNote, focus: false }));
+  if (note.chatId !== chat.id) setNote({ chatId: chat.id, open: hasNote, focus: false });
+  const noteOpen = chatNotes && note.chatId === chat.id && note.open;
+  function toggleNote(): void {
+    setNote({ chatId: chat.id, open: !noteOpen, focus: !noteOpen });
+  }
+  function closeNote(): void {
+    setNote({ chatId: chat.id, open: false, focus: false });
+    textareaRef.current?.focus();
+  }
 
   const primaryId = selectedProfileIds[0] ?? null;
   useEffect(() => {
@@ -322,6 +340,12 @@ export function Composer({ chat, parentId, continuesFrom = null, onPrimaryProfil
           textareaRef.current?.focus();
         }}
       >
+        {noteOpen && (
+          <div data-testid="composer-note" className="border-b border-[var(--border)] px-2 pt-2 pb-1.5">
+            <ChatNote key={chat.id} chat={storedChat ?? chat} autoFocus={note.focus} onEscape={closeNote} />
+          </div>
+        )}
+
         {attachments.length > 0 && (
           <div className="flex flex-wrap items-center gap-1.5 px-2 pt-2">
             {attachments.map((a) => (
@@ -379,6 +403,21 @@ export function Composer({ chat, parentId, continuesFrom = null, onPrimaryProfil
           >
             <span aria-hidden="true">📎</span>
           </button>
+
+          {chatNotes && (
+            <button
+              type="button"
+              aria-label="My note"
+              aria-pressed={noteOpen}
+              title={hasNote ? 'My note on this chat (only you see it)' : 'Add a note to yourself on this chat (only you see it)'}
+              onClick={toggleNote}
+              className={`shrink-0 rounded px-1 py-0.5 text-sm hover:bg-[var(--bg-sunken)] hover:text-[var(--text)] ${
+                hasNote ? 'bg-[var(--bg-sunken)] text-[var(--accent)]' : 'text-[var(--text-muted)]'
+              }`}
+            >
+              <span aria-hidden="true">📝</span>
+            </button>
+          )}
 
           <ProfilePicker
             profiles={profiles}

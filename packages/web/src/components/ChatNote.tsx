@@ -3,7 +3,6 @@ import type { Chat } from '@otherbench/core/ports/store.js';
 import { api } from '../state/api.js';
 import { useOtherBenchStore } from '../state/store.js';
 import { toast } from '../lib/toasts.js';
-import { useSectionSummary } from './InspectorSection.js';
 
 /** How long after the last keystroke the note is saved. */
 export const NOTES_SAVE_DELAY_MS = 800;
@@ -42,12 +41,20 @@ function failureText(err: unknown): string {
 }
 
 /**
- * The Inspector's My notes section (spec 2026-12-09-chat-notes-design): the user's own note on the chat, never sent to
- * a model. Keyed by chat id in the Inspector, so a save always goes to the chat it was typed in. It saves a moment after
+ * The user's own note on the chat, shown above the message box (docs/features/chat-notes.md): never sent to a model.
+ * Keyed by chat id in the Composer, so a save always goes to the chat it was typed in. It saves a moment after
  * typing stops, and at once on blur or when the chat changes. While the box has focus or a save is pending, a change
  * arriving from elsewhere (another window, a paired machine) doesn't replace what is being typed.
  */
-export function InspectorNotes({ chat }: { chat: Chat }): JSX.Element {
+export interface ChatNoteProps {
+  chat: Chat;
+  /** Put the cursor in the box when it appears: when the user opened it, not when it opens by itself on a chat with a note. */
+  autoFocus?: boolean;
+  /** Escape in the box: the Composer closes it and goes back to the message field. */
+  onEscape?: () => void;
+}
+
+export function ChatNote({ chat, autoFocus = false, onEscape }: ChatNoteProps): JSX.Element {
   const chatId = chat.id;
   const stored = chat.notes ?? '';
   const [text, setText] = useState(stored);
@@ -68,8 +75,6 @@ export function InspectorNotes({ chat }: { chat: Chat }): JSX.Element {
     setSeen(stored);
     if (!focused && !pending) setText(stored);
   }
-
-  useSectionSummary(summaryOf(text));
 
   function cancelTimer(): void {
     if (timer.current !== null) {
@@ -123,9 +128,11 @@ export function InspectorNotes({ chat }: { chat: Chat }): JSX.Element {
   return (
     <div className="space-y-1">
       <textarea
-        aria-label="My notes"
+        aria-label="My note"
         value={text}
-        rows={4}
+        rows={3}
+        // Only when the user opened the box with the My note button.
+        autoFocus={autoFocus}
         maxLength={NOTES_MAX_LENGTH}
         placeholder="Only you see this. What was this chat doing?"
         onChange={(e) => {
@@ -136,6 +143,13 @@ export function InspectorNotes({ chat }: { chat: Chat }): JSX.Element {
           setPending(true);
           cancelTimer();
           timer.current = setTimeout(() => void save(latest.current), NOTES_SAVE_DELAY_MS);
+        }}
+        onKeyDown={(e) => {
+          if (e.key !== 'Escape' || !onEscape) return;
+          // The box's own Escape: closes it rather than stopping a running reply.
+          e.preventDefault();
+          e.stopPropagation();
+          onEscape();
         }}
         onFocus={() => setFocused(true)}
         onBlur={() => {

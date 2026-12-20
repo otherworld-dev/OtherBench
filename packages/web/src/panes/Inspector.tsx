@@ -1,5 +1,5 @@
 import { isIncognito } from '@otherbench/core/domain/chat-lock.js';
-import { useMemo, useState, type JSX } from 'react';
+import { useMemo, type JSX } from 'react';
 import { latestTodos } from '@otherbench/core/domain/thread-tools.js';
 import type { Chat } from '@otherbench/core/ports/store.js';
 import type { Profile } from '@otherbench/core/types/config.js';
@@ -9,7 +9,6 @@ import { ClaudeCodeSection } from './ClaudeCodeSection.js';
 import { isClaudeLoginChat } from '../state/claudeAccounts.js';
 import { InspectorMemory } from './InspectorMemory.js';
 import { InspectorProject } from './InspectorProject.js';
-import { InspectorNotes } from './InspectorNotes.js';
 import { Section } from './InspectorSection.js';
 import { TodoChecklist } from '../components/TodoChecklist.js';
 import { AgendaView } from '../components/AgendaView.js';
@@ -60,19 +59,6 @@ function ProgressSection({ chatId }: { chatId: string }): JSX.Element | null {
   );
 }
 
-/**
- * My notes (spec 2026-12-09-chat-notes-design). Keyed by chat id: whether it starts open is settled once per chat, so
- * deleting the note to rewrite it doesn't fold the box away mid-edit, and a save goes to the chat it was typed in.
- */
-function NotesSection({ chat }: { chat: Chat }): JSX.Element {
-  const [startsOpen] = useState(() => !!chat.notes);
-  return (
-    <Section title="My notes" defaultOpen={startsOpen}>
-      <InspectorNotes chat={chat} />
-    </Section>
-  );
-}
-
 function ClaudeCodeInspectorSection({ chatId }: { chatId: string }): JSX.Element | null {
   const hasSession = useOtherBenchStore((s) => chatMessagesOf(s.messages, chatId).some((m) => !!m.engineMeta));
   const login = useOtherBenchStore((s) => isClaudeLoginChat(s.chats.find((c) => c.id === chatId), s.profiles, s.connections));
@@ -96,7 +82,6 @@ export function Inspector({ chat, profile, collapsed, onToggleCollapsed, disable
   // The chat's project, when it's loaded: the memory section needs both.
   const memoryProject = useOtherBenchStore((s) => (chat?.projectId ? (s.projects.find((p) => p.id === chat.projectId) ?? null) : null));
   const agenda = useFeatures((f) => f.chatAgenda);
-  const chatNotes = useFeatures((f) => f.chatNotes);
   // Code mode shows the agenda in its own tab; the Inspector inside the Code panel's Chat tab doesn't repeat it.
   const codeMode = useOtherBenchStore(showsCodePanel);
   if (collapsed) {
@@ -136,9 +121,6 @@ export function Inspector({ chat, profile, collapsed, onToggleCollapsed, disable
       <Section title="Project" collapsible={false}>
         {chat ? <InspectorProject chat={chat} /> : <EmptyState>No chat selected.</EmptyState>}
       </Section>
-
-      {/* The user's own note: in both modes. */}
-      {chat && chatNotes && <NotesSection key={chat.id} chat={chat} />}
 
       {chat && agenda && !codeMode && (
         <Section title="Agenda" collapsible={false}>
