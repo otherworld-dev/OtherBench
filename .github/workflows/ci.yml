@@ -103,6 +103,21 @@ jobs:
       contents: write
       pull-requests: write
     steps:
+      # An SDK bump changes the lockfile and the two package.json files that
+      # pin it, nothing else. Anything more is left for a person to look at.
+      - name: Refuse a PR that changes other files
+        run: |
+          files=$(gh pr view "$PR" --repo "$REPO" --json files --jq '.files[].path' | sort -u)
+          allowed=$(printf '%s\n' package-lock.json packages/engine-claude-code/package.json packages/server/package.json | sort -u)
+          unexpected=$(comm -23 <(printf '%s\n' "$files") <(printf '%s\n' "$allowed"))
+          if [ -n "$unexpected" ]; then
+            echo "::error::not merging: this PR also changes $(echo $unexpected)"
+            exit 1
+          fi
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+          REPO: ${{ github.repository }}
       - run: gh pr merge "$PR" --repo "$REPO" --merge --match-head-commit "$SHA"
         env:
           GH_TOKEN: ${{ github.token }}

@@ -31,7 +31,9 @@ How the test setup behaves and why, moved out of `HANDOVER.md` on 2026-11-09. Co
     pull requests into `dev` once `test` and `rust` pass on them. Before it,
     every bump (#5-#14) sat unmerged until a newer release superseded it, so
     the SDK stayed on 0.3.325 and Opus 5.6 never showed in the model list.
-    Like `release` it doesn't wait for `e2e`. The merge is made with
+    Like `release` it doesn't wait for `e2e`. It refuses a pull request
+    that changes anything besides `package-lock.json` and the two
+    `package.json` files that pin the SDK. The merge is made with
     `GITHUB_TOKEN`, which starts no workflow run, so no beta comes of it
     until the next push of `dev`; pull `github/dev` before that push.
 - **Test files are typechecked.** `tsc -b` builds `src` only, so tests were
