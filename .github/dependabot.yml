@@ -1,7 +1,8 @@
 # Keeps the Claude Agent SDK current. Its bundled Claude Code runtime is what
 # lists the models a claude_code connection can use, so an old pin hides new
 # models (Fable 5.2 was missing on 0.3.287). Dependabot opens one PR per new
-# release against dev; CI runs the full check set on it before it's merged.
+# release against dev; CI runs the full check set on it, and its
+# dependabot-merge job merges it once `test` and `rust` pass.
 version: 2
 updates:
   - package-ecosystem: npm
