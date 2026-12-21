@@ -83,6 +83,33 @@ jobs:
           if-no-files-found: ignore
           retention-days: 14
 
+  # Merges Dependabot's Agent SDK bumps into dev once the checks `release`
+  # needs have passed. Its bundled runtime lists the Claude models, and the
+  # bumps used to sit unmerged until a newer one superseded them (PRs #5-#14),
+  # so new models never showed up. dependabot.yml allows only the SDK; the
+  # branch check here keeps it that way. --match-head-commit refuses the merge
+  # if anything was pushed to the PR after these checks ran. A merge made with
+  # GITHUB_TOKEN starts no workflow run, so this publishes no beta by itself:
+  # the next push of dev does, after dev is pulled from github first.
+  dependabot-merge:
+    needs: [test, rust]
+    if: >-
+      github.event_name == 'pull_request'
+      && github.event.pull_request.user.login == 'dependabot[bot]'
+      && github.event.pull_request.base.ref == 'dev'
+      && startsWith(github.event.pull_request.head.ref, 'dependabot/npm_and_yarn/dev/anthropic-ai/claude-agent-sdk-')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - run: gh pr merge "$PR" --repo "$REPO" --merge --match-head-commit "$SHA"
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.event.pull_request.head.sha }}
+
   # Betas on every green push of dev, full releases on vX.Y.Z tags: the
   # installer, its updater signature and latest.json, published as a GitHub
   # release (desktop/scripts/release/publish.mjs). Installed apps update from

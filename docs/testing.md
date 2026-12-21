@@ -27,6 +27,13 @@ How the test setup behaves and why, moved out of `HANDOVER.md` on 2026-11-09. Co
     signed-in account, and `code-tab.spec.ts` skips itself without git or a
     terminal. One that turns out not to suit a runner should be left out in
     the workflow with `--grep-invert` and a comment, not deleted.
+  - `dependabot-merge` (added 2026-12-21) merges Dependabot's Agent SDK
+    pull requests into `dev` once `test` and `rust` pass on them. Before it,
+    every bump (#5-#14) sat unmerged until a newer release superseded it, so
+    the SDK stayed on 0.3.325 and Opus 5.6 never showed in the model list.
+    Like `release` it doesn't wait for `e2e`. The merge is made with
+    `GITHUB_TOKEN`, which starts no workflow run, so no beta comes of it
+    until the next push of `dev`; pull `github/dev` before that push.
 - **Test files are typechecked.** `tsc -b` builds `src` only, so tests were
   never typechecked. `npm run typecheck:tests` (each package's
   `tsconfig.test.json`, after `tsc -b`) checks them. It found 146 errors at
