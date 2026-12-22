@@ -41,9 +41,16 @@ const FULL_STATUS_DESCRIPTION =
   'The user cannot see your thinking, so a question you only worked out there has not been asked. ' +
   'Call it again every turn: a new reply starts with no status.';
 
+/**
+ * Says the mark lapses and must be set again (2026-12-22): it used to say "call it once" and not in a turn that was
+ * only talk, so 44 of 65 replies after a Done one dropped the mark, "Yes, all done" among them.
+ */
 const DONE_ONLY_DESCRIPTION =
-  'Mark this chat Done. Call it once, before your final message, in a turn after which everything you and the user agreed to do in this chat is finished. ' +
-  "If anything agreed is still left, or the turn was only talk, don't call it. " +
+  'Mark this chat Done, so the user sees in the chat list that nothing is left here and need not ask. ' +
+  'The mark lasts only until your next reply, so call it again in every turn that ends with everything you and the user agreed to do in this chat finished, before your final message. ' +
+  'That includes a small follow-up after the chat was already Done (a push, a tidy-up, a quick question), and a turn that is only talk: the user asks whether it is all done and it is, turns down your suggestions, or just says thanks. ' +
+  "Optional extras you mention, and things the user will do themselves or has put off, don't count as left. " +
+  "Don't call it while agreed work is left or still running, while you are waiting for the user's answer, or in a chat where no work was agreed. " +
   'The user sees everything you write in the turn, before and after the call, so never write your reply out again after it.';
 
 export const STATUS_TOOL_DESCRIPTION = CHAT_STATUS_DONE_ONLY ? DONE_ONLY_DESCRIPTION : FULL_STATUS_DESCRIPTION;
