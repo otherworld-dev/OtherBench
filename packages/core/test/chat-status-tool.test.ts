@@ -140,6 +140,14 @@ describe('runStatusCommand', () => {
     expect(STATUS_TOOL_DESCRIPTION).not.toMatch(/as the last step/i);
   });
 
+  // 2026-12-22: "call it once" and "not if the turn was only talk" left a finished chat on Your turn after a small
+  // follow-up, or after the reply "Yes, all done".
+  it('says the mark lapses with the next reply and must be set again, in a turn of talk too', () => {
+    expect(STATUS_TOOL_DESCRIPTION).toMatch(/only until your next reply/i);
+    expect(STATUS_TOOL_DESCRIPTION).toMatch(/call it again/i);
+    expect(STATUS_TOOL_DESCRIPTION).not.toMatch(/call it once|the turn was only talk/i);
+  });
+
   it('answers bad input with an input error', () => {
     expect(runStatusCommand({ done: false })).toMatchObject({ error: true, code: 'invalid_input' });
   });
