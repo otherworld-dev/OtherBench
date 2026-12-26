@@ -37,6 +37,8 @@ import { useStopReply } from '../state/useStopReply.js';
 import { DEFAULT_VIEWER, useViewerStore, viewerFor } from '../viewer/state.js';
 import { ViewerContext, viewerActionsFor } from '../viewer/ViewerContext.js';
 import { ViewerPanel } from '../viewer/ViewerPanel.js';
+import { useBackCloses } from '../lib/useBackCloses.js';
+import { PHONE_BREAKPOINT, useMediaQuery } from '../lib/useMediaQuery.js';
 import { useBrowserAutoOpen } from '../viewer/useBrowserAutoOpen.js';
 import { useClaudeAccounts } from '../state/claudeAccounts.js';
 import { ConversationStrip } from './ConversationStrip.js';
@@ -277,6 +279,12 @@ export function Thread({ chat }: { chat: Chat | null }): JSX.Element {
 
   const messageById = useMemo(() => new Map(chatMessages.map((m) => [m.id, m])), [chatMessages]);
   useBrowserAutoOpen(chatId, chatMessages, viewer.open);
+  // A phone has no room beside the chat: there the viewer goes over it, and Back closes it. Only the chat in sight
+  // listens for Back, as the other panes stay mounted but hidden.
+  const isPhone = useMediaQuery(PHONE_BREAKPOINT);
+  const inSight = useOtherBenchStore((s) => s.activeChatId === chatId);
+  const viewerOver = isPhone && viewer.open;
+  useBackCloses(chatId !== null && viewer.open && inSight, () => chatId !== null && setViewerOpen(chatId, false));
   // The viewer bar's Browser button: shown once the model has used the browser in this chat.
   const browserUsed = useMemo(() => chatMessages.some((m) => m.parts.some((p) => p.type === 'tool-call' && p.name === 'browser')), [chatMessages]);
   // The head last drawn for this chat. The head can move to a message the store hasn't loaded yet (a message sent
@@ -735,13 +743,15 @@ export function Thread({ chat }: { chat: Chat | null }): JSX.Element {
   const share = draftShare ?? viewer.share;
   return (
     <ViewerContext.Provider value={viewerActions}>
-      <div className="flex h-full min-h-0 w-full min-w-0 flex-1">
+      <div className={`flex h-full min-h-0 w-full min-w-0 flex-1 ${viewerOver ? 'relative isolate' : ''}`}>
         {/* A section, not <main>: the pane grid around it is the page's one main region, and may hold several threads. */}
         <section
           ref={sectionRef}
           aria-label={chat.title}
           {...(tint ? { 'data-account': pinned } : {})}
-          style={{ flex: viewer.open ? `${1 - share} 1 0` : '1 1 0', ...(tint ? { '--account-colour': tint } : {}) }}
+          // Under the viewer on a phone: kept as it was (its place, its draft), but out of reach.
+          inert={viewerOver}
+          style={{ flex: viewer.open && !isPhone ? `${1 - share} 1 0` : '1 1 0', ...(tint ? { '--account-colour': tint } : {}) }}
           // Focusable (not by Tab), so a click on the thread's text keeps Ctrl+F in this chat.
           tabIndex={-1}
           className="flex h-full min-h-0 min-w-0 flex-col overflow-hidden outline-none"
@@ -921,7 +931,12 @@ export function Thread({ chat }: { chat: Chat | null }): JSX.Element {
             onPrimaryProfileChange={setComposerProfileId}
           />
         </section>
-        {viewer.open && (
+        {viewerOver && (
+          <div data-testid="viewer-over" className="absolute inset-0 z-30">
+            <ViewerPanel chat={chat} browserUsed={browserUsed} />
+          </div>
+        )}
+        {viewer.open && !isPhone && (
           <>
             <Splitter
               direction="row"

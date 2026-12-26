@@ -9,6 +9,7 @@ import { dock, isIndicatorView, isQuickView } from './desktop/bridge.js';
 import { toast } from './lib/toasts.js';
 import { useDocks } from './desktop/useDocks.js';
 import { useChanged } from './lib/useChanged.js';
+import { useBackCloses } from './lib/useBackCloses.js';
 import { NARROW_BREAKPOINT, PHONE_BREAKPOINT, useMediaQuery } from './lib/useMediaQuery.js';
 import { ChatList } from './panes/ChatList.js';
 import { Inspector } from './panes/Inspector.js';
@@ -177,18 +178,8 @@ function MainApp(): JSX.Element {
   // A phone held upright: the sidebar is a drawer over the chat, opened from the bar at the top (PhoneBar).
   const isPhone = useMediaQuery(PHONE_BREAKPOINT);
   const [drawerOpen, setDrawerOpen] = useState(false);
-  // On a phone the Back button (Android's, in the app too) closes the open drawer rather than leaving the page: the
-  // drawer adds a history entry while it is open, and takes it away again when it is closed some other way.
-  useEffect(() => {
-    if (!isPhone || !drawerOpen) return;
-    window.history.pushState({ otherbenchDrawer: true }, '');
-    const onPop = (): void => setDrawerOpen(false);
-    window.addEventListener('popstate', onPop);
-    return () => {
-      window.removeEventListener('popstate', onPop);
-      if ((window.history.state as { otherbenchDrawer?: boolean } | null)?.otherbenchDrawer) window.history.back();
-    };
-  }, [isPhone, drawerOpen]);
+  // On a phone the Back button (Android's, in the app too) closes the open drawer rather than leaving the page.
+  useBackCloses(drawerOpen, () => setDrawerOpen(false));
   // Separate from `inspectorCollapsed` (the docked-mode show/hide
   // preference): whether the narrow-mode overlay is currently open. In the
   // store so each pane's header can open it; ephemeral, and starts closed
@@ -196,6 +187,7 @@ function MainApp(): JSX.Element {
   // thread the instant the window narrows.
   const narrowOverlayOpen = useOtherBenchStore((s) => s.inspectorOverlayOpen);
   const setNarrowOverlayOpen = useOtherBenchStore((s) => s.setInspectorOverlayOpen);
+  useBackCloses(narrowOverlayOpen && !overviewOpen, () => setNarrowOverlayOpen(false));
   // Task 28: the global usage/pricing settings view -- a full-screen
   // overlay, ephemeral like the narrow inspector overlay above (there is no
   // "docked" mode for it, and no reason to remember it across reloads).
@@ -391,7 +383,11 @@ function MainApp(): JSX.Element {
               onClick={() => setNarrowOverlayOpen(false)}
               className="absolute inset-0 z-10 bg-[#1e2124]/40"
             />
-            <div className={`absolute inset-y-0 right-0 z-20 shadow-lg ${codePanel ? 'w-96 max-w-full' : 'w-80'}`}>
+            {/* On a phone it is the whole screen: a strip of chat beside it would be too thin to use. */}
+            <div
+              data-testid="side-overlay"
+              className={`absolute inset-y-0 right-0 z-20 shadow-lg ${isPhone ? 'w-full bg-[var(--bg-raised)] pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)]' : codePanel ? 'w-96 max-w-full' : 'w-80'}`}
+            >
               <ErrorBoundary what={codePanel ? 'the Code panel' : 'the inspector'} resetKey={activeChatId} onClose={() => setNarrowOverlayOpen(false)}>
                 {codePanel ? (
                   <CodePanel collapsed={false} onToggleCollapsed={() => setNarrowOverlayOpen(false)} />

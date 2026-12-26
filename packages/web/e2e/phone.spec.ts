@@ -141,3 +141,122 @@ test('a phone: open a chat from the drawer, answer its approval card, see it mar
   await settings.getByRole('button', { name: 'Close settings' }).tap();
   await expect(settings).toHaveCount(0);
 });
+
+/** Back, as a person presses it: once the history holds an entry for each open layer (lib/useBackCloses.ts). */
+async function pressBack(page: Page, layers: number): Promise<void> {
+  await expect.poll(() => page.evaluate(() => (history.state as { otherbenchLayers?: number } | null)?.otherbenchLayers ?? 0)).toBe(layers);
+  await page.goBack();
+}
+
+test('a phone: the viewer and the Inspector each take the whole width over the chat, and Back closes them', async ({ page, request }) => {
+  const chatTitle = `Phone panels ${randomUUID().slice(0, 8)}`;
+  await seed(request, chatTitle);
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Open the sidebar' }).tap();
+  await page.getByTestId('sidebar-drawer').getByRole('button', { name: chatTitle }).first().tap();
+  const composer = page.getByRole('textbox', { name: /message/i });
+  await composer.fill('a draft');
+  const chatWidth = (await composer.boundingBox())!.width;
+
+  await page.getByRole('button', { name: 'Viewer', exact: true }).tap();
+  const viewer = page.getByRole('complementary', { name: 'Viewer' });
+  await expect(viewer).toBeVisible();
+  await page.screenshot({ path: test.info().outputPath('viewer.png') });
+  expect((await viewer.boundingBox())!.width).toBe(390);
+  // Over the chat, which keeps its width underneath, with the tabs and the menu button still in reach.
+  expect((await composer.boundingBox())!.width).toBe(chatWidth);
+  await expect(page.getByTestId('phone-menu')).toBeVisible();
+  await expectNoSidewaysOverflow(page, 'viewer');
+  const close = viewer.getByRole('button', { name: 'Close viewer' });
+  expect((await close.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+  await close.tap();
+  await expect(viewer).toHaveCount(0);
+  await expect(composer).toHaveValue('a draft');
+
+  // The phone's Back closes it and stays on the page.
+  await page.getByRole('button', { name: 'Viewer', exact: true }).tap();
+  await expect(viewer).toBeVisible();
+  await pressBack(page, 1);
+  await expect(viewer).toHaveCount(0);
+  await expect(composer).toHaveValue('a draft');
+
+  // With the viewer up, opening the Chats screen and going Back closes only that.
+  await page.getByRole('button', { name: 'Viewer', exact: true }).tap();
+  await page.getByRole('button', { name: 'Open the sidebar' }).tap();
+  await expect(page.getByTestId('sidebar-drawer')).toBeVisible();
+  await pressBack(page, 2);
+  await expect(page.getByTestId('sidebar-drawer')).toBeHidden();
+  await expect(viewer).toBeVisible();
+  await pressBack(page, 1);
+  await expect(viewer).toHaveCount(0);
+
+  await page.getByRole('button', { name: 'Inspector', exact: true }).tap();
+  const inspector = page.getByRole('complementary', { name: 'Inspector' });
+  await expect(inspector).toBeVisible();
+  await page.screenshot({ path: test.info().outputPath('inspector.png') });
+  expect((await inspector.boundingBox())!.width).toBe(390);
+  await expectNoSidewaysOverflow(page, 'inspector');
+  await pressBack(page, 1);
+  await expect(inspector).toHaveCount(0);
+  await expect(composer).toHaveValue('a draft');
+});
+
+test('a phone: Code mode\'s panel takes the whole width, and Back closes it, then Settings', async ({ page, request }) => {
+  const suffix = randomUUID().slice(0, 8);
+  const appName = `Phone app ${suffix}`;
+  await seed(request, `Phone seed ${suffix}`);
+  const app = await request.post(`${BASE_URL}/api/apps`, { data: { name: appName, workspacePath: workspaceRoot, githubRepo: null } });
+  expect(app.ok(), await app.text()).toBeTruthy();
+  const chat = await request.post(`${BASE_URL}/api/chats`, { data: { title: `Phone code ${suffix}`, appId: (await app.json()).id } });
+  expect(chat.ok(), await chat.text()).toBeTruthy();
+
+  await page.goto(`/?chat=${(await chat.json()).id}`);
+  await page.getByRole('button', { name: 'Panel', exact: true }).tap();
+  const panel = page.getByTestId('code-panel');
+  await expect(panel).toBeVisible();
+  await page.screenshot({ path: test.info().outputPath('code-panel.png') });
+  expect((await panel.boundingBox())!.width).toBe(390);
+  await expectNoSidewaysOverflow(page, 'code panel');
+  await pressBack(page, 1);
+  await expect(panel).toHaveCount(0);
+
+  await page.getByRole('button', { name: 'Open the sidebar' }).tap();
+  await page.getByTestId('sidebar-drawer').getByRole('button', { name: 'Settings' }).tap();
+  await expect(page.getByTestId('settings-view')).toBeVisible();
+  await pressBack(page, 1);
+  await expect(page.getByTestId('settings-view')).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Panel', exact: true })).toBeVisible();
+});
+
+test('a phone: the profile list opens above the message box and picks another profile, and so does the compare list', async ({ page, request }) => {
+  const title = `Phone profiles ${randomUUID().slice(0, 8)}`;
+  await seed(request, title);
+  const other = `Local ${randomUUID().slice(0, 8)}`;
+  const connections = (await (await request.get(`${BASE_URL}/api/connections`)).json()) as { id: string; kind: string }[];
+  const made = await request.post(`${BASE_URL}/api/profiles`, { data: { name: other, connectionId: connections.find((c) => c.kind === 'mock')!.id, modelId: 'mock-standard' } });
+  expect(made.ok(), await made.text()).toBeTruthy();
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Open the sidebar' }).tap();
+  await page.getByTestId('sidebar-drawer').getByRole('button', { name: title }).first().tap();
+
+  const controls = page.locator('[data-composer-controls]');
+  await controls.locator('[aria-haspopup="listbox"]').first().tap();
+  const list = page.getByRole('listbox', { name: 'Profile', exact: true });
+  await page.screenshot({ path: test.info().outputPath('profiles.png') });
+  // In sight and on top, not merely in the page: a list cut off by the row it opens from still counts as visible.
+  const inSight = (el: Element): boolean => {
+    const r = el.getBoundingClientRect();
+    return el.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)) && r.top >= 0 && r.left >= 0 && r.right <= innerWidth;
+  };
+  expect(await list.evaluate(inSight)).toBe(true);
+  const option = list.getByRole('option', { name: other });
+  await option.scrollIntoViewIfNeeded();
+  expect((await option.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+  await option.tap();
+  await expect(controls.locator('[aria-haspopup="listbox"]').first()).toContainText(other);
+  await expect(list).toHaveCount(0);
+
+  await controls.getByRole('button', { name: 'Compare', exact: true }).tap();
+  expect(await page.getByRole('listbox', { name: 'Compare profiles' }).evaluate(inSight)).toBe(true);
+  await expectNoSidewaysOverflow(page, 'compare list');
+});

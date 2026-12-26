@@ -27,6 +27,18 @@ describe('useBrowserAutoOpen', () => {
     expect(viewer()).toMatchObject({ open: true, mode: 'item', history: [{ kind: 'browser' }] });
   });
 
+  it('leaves the viewer closed on a phone, where it would cover the chat', () => {
+    const original = window.matchMedia;
+    window.matchMedia = ((media: string) => ({ matches: true, media })) as unknown as typeof window.matchMedia;
+    try {
+      const { rerender } = renderHook(({ messages }) => useBrowserAutoOpen('c1', messages, false), { initialProps: { messages: [] as CanonMessage[] } });
+      act(() => rerender({ messages: [msg('b', 'streaming', [call('t1')])] }));
+      expect(viewer().open).toBe(false);
+    } finally {
+      window.matchMedia = original;
+    }
+  });
+
   it('opens it once per reply: a later call in the same reply leaves the viewer on whatever the user turned to', () => {
     const { rerender } = renderHook(({ messages, open }) => useBrowserAutoOpen('c1', messages, open), { initialProps: { messages: [] as CanonMessage[], open: false } });
     act(() => rerender({ messages: [msg('b', 'streaming', [call('t1')])], open: false }));
