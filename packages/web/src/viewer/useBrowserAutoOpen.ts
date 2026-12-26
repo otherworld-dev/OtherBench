@@ -1,5 +1,6 @@
 import { useEffect, useRef } from 'react';
 import type { CanonMessage } from '@otherbench/core/types/messages.js';
+import { matchesNow, PHONE_BREAKPOINT } from '../lib/useMediaQuery.js';
 import { useViewerStore } from './state.js';
 
 /** The `browser` tool calls in `messages`, with whether their reply is still running. */
@@ -18,7 +19,8 @@ export function browserCalls(messages: readonly CanonMessage[]): { messageId: st
  * (spec 2026-10-12-model-browser-design §6): once per reply, so its later
  * calls don't pull the viewer back from whatever the user turned to, and not
  * at all if the user closed the viewer while that reply was running. Calls
- * already in the chat when it's shown are history, never news.
+ * already in the chat when it's shown are history, never news. Never on a
+ * phone, where the viewer covers the chat.
  */
 export function useBrowserAutoOpen(chatId: string | null, messages: readonly CanonMessage[], viewerOpen: boolean): void {
   const seen = useRef<{ chatId: string | null; ids: Set<string> }>({ chatId: null, ids: new Set() });
@@ -47,6 +49,7 @@ export function useBrowserAutoOpen(chatId: string | null, messages: readonly Can
       if (seen.current.ids.has(c.callId)) continue;
       seen.current.ids.add(c.callId);
       if (!c.live || closedDuring.current.has(c.messageId) || openedFor.current.has(c.messageId)) continue;
+      if (matchesNow(PHONE_BREAKPOINT)) continue;
       openedFor.current.add(c.messageId);
       useViewerStore.getState().openItem(chatId, { kind: 'browser' });
     }

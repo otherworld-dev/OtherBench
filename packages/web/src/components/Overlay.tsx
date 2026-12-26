@@ -1,4 +1,5 @@
 import { useEffect, useEffectEvent, useRef, type JSX, type ReactNode } from 'react';
+import { useBackCloses } from '../lib/useBackCloses.js';
 
 export interface OverlayProps {
   /** The dialog's accessible name: what the view's heading says. */
@@ -64,6 +65,9 @@ export function Overlay({ label, testId, onEscape, restoreFocus = true, children
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, []);
+
+  // A phone has no Escape: Back does the same there.
+  useBackCloses(true, onEscape);
 
   return (
     <div ref={shellRef} role="dialog" aria-modal="true" aria-label={label} tabIndex={-1} data-testid={testId} className="fixed inset-0 z-30 flex flex-col bg-[var(--bg)] outline-none">

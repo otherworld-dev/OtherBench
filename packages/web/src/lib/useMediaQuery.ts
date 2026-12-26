@@ -6,6 +6,11 @@ export const NARROW_BREAKPOINT = '(max-width: 1099.98px)';
 /** Below this width (a phone held upright, ~390px) the sidebar is a drawer over the chat, opened from a bar at the top. */
 export const PHONE_BREAKPOINT = '(max-width: 639.98px)';
 
+/** Whether `query` matches right now, for code outside a component. An engine without matchMedia never matches. */
+export function matchesNow(query: string): boolean {
+  return typeof window !== 'undefined' && typeof window.matchMedia === 'function' && window.matchMedia(query).matches;
+}
+
 /**
  * Reactive `window.matchMedia` subscription. Used to drive the "inspector
  * collapses below ~1100px" layout rule (App.tsx, and each pane's header)
@@ -20,7 +25,7 @@ export function useMediaQuery(query: string): boolean {
       mql.addEventListener('change', onChange);
       return () => mql.removeEventListener('change', onChange);
     },
-    () => typeof window.matchMedia === 'function' && window.matchMedia(query).matches,
+    () => matchesNow(query),
     () => false
   );
 }

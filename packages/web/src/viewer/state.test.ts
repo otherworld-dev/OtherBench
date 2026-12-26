@@ -16,6 +16,17 @@ describe('viewer state', () => {
     expect([loaded['c1']!.share, loaded['c2']!.share, loaded['c3']!.share]).toEqual([0.2, 0.8, 0.5]);
   });
 
+  it('starts closed on a phone, where an open viewer covers its chat, keeping what it held', () => {
+    const original = window.matchMedia;
+    window.matchMedia = ((media: string) => ({ matches: true, media })) as unknown as typeof window.matchMedia;
+    try {
+      window.localStorage.setItem(VIEWER_STORAGE_KEY, JSON.stringify({ c1: { ...DEFAULT_VIEWER, open: true, mode: 'item', history: [file('a.md')], index: 0 } }));
+      expect(loadViewers()['c1']).toMatchObject({ open: false, history: [file('a.md')], index: 0 });
+    } finally {
+      window.matchMedia = original;
+    }
+  });
+
   it('keeps artifact items in history, telling versions apart', () => {
     const s = useViewerStore.getState();
     s.openItem('c1', { kind: 'artifact', artifactId: 'art', title: 'Calc' });

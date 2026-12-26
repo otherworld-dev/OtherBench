@@ -35,7 +35,7 @@ export function ViewerPanel({ chat, browserUsed = false }: { chat: Chat; browser
 
   return (
     <aside aria-label="Viewer" className="flex h-full min-w-0 flex-col border-l border-[var(--border)] bg-[var(--bg)]">
-      <div className="flex items-center gap-1 border-b border-[var(--border)] px-2 py-1">
+      <div data-viewer-bar="" className="flex items-center gap-1 border-b border-[var(--border)] px-2 py-1">
         <button type="button" aria-label="Back" disabled={viewer.index <= 0} onClick={() => step(chat.id, -1)} className={BAR_BUTTON}>
           ←
         </button>

@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import { matchesNow, PHONE_BREAKPOINT } from '../lib/useMediaQuery.js';
 import { itemKey, parseViewTab, viewTabId, type ViewItem } from './items.js';
 
 /** One chat's viewer panel (spec 2026-10-07-viewer), remembered on this device. */
@@ -43,14 +44,18 @@ function valid(v: unknown): v is ChatViewer {
 /** The panel's share of the pane, kept between 20% and 80% (a NaN one is the default). */
 const clampShare = (share: number): number => (Number.isFinite(share) ? Math.min(0.8, Math.max(0.2, share)) : DEFAULT_VIEWER.share);
 
-/** The viewers saved on this device: malformed ones dropped, a width out of range brought back into it. */
+/**
+ * The viewers saved on this device: malformed ones dropped, a width out of range brought back into it. On a phone
+ * they start closed, as an open one covers its chat.
+ */
 export function loadViewers(): Record<string, ChatViewer> {
+  const phone = matchesNow(PHONE_BREAKPOINT);
   try {
     const parsed = JSON.parse(window.localStorage.getItem(VIEWER_STORAGE_KEY) ?? '{}') as Record<string, unknown>;
     return Object.fromEntries(
       Object.entries(parsed)
         .filter((e): e is [string, ChatViewer] => valid(e[1]))
-        .map(([id, v]) => [id, { ...v, share: clampShare(v.share) }])
+        .map(([id, v]) => [id, { ...v, open: v.open && !phone, share: clampShare(v.share) }])
     );
   } catch {
     return {};

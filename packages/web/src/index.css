@@ -748,3 +748,14 @@ body {
   min-width: 2.75rem;
   font-size: 1.1rem;
 }
+
+/* The panels that cover the chat on a phone (the viewer, and the Inspector or Code panel): thumb-sized bars and closes. */
+[data-phone] [data-viewer-bar] button,
+[data-phone] [data-testid="side-overlay"] :is([aria-label="Collapse inspector"], [aria-label="Collapse code panel"]) {
+  min-width: 2.75rem;
+  min-height: 2.75rem;
+}
+[data-phone] [data-testid="viewer-over"] :is([role="tree"], [aria-label="Artifacts"]) button {
+  min-height: 2.75rem;
+  font-size: 0.95rem;
+}
