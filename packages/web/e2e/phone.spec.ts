@@ -227,3 +227,36 @@ test('a phone: Code mode\'s panel takes the whole width, and Back closes it, the
   await expect(page.getByTestId('settings-view')).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Panel', exact: true })).toBeVisible();
 });
+
+test('a phone: the profile list opens above the message box and picks another profile, and so does the compare list', async ({ page, request }) => {
+  const title = `Phone profiles ${randomUUID().slice(0, 8)}`;
+  await seed(request, title);
+  const other = `Local ${randomUUID().slice(0, 8)}`;
+  const connections = (await (await request.get(`${BASE_URL}/api/connections`)).json()) as { id: string; kind: string }[];
+  const made = await request.post(`${BASE_URL}/api/profiles`, { data: { name: other, connectionId: connections.find((c) => c.kind === 'mock')!.id, modelId: 'mock-standard' } });
+  expect(made.ok(), await made.text()).toBeTruthy();
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Open the sidebar' }).tap();
+  await page.getByTestId('sidebar-drawer').getByRole('button', { name: title }).first().tap();
+
+  const controls = page.locator('[data-composer-controls]');
+  await controls.locator('[aria-haspopup="listbox"]').first().tap();
+  const list = page.getByRole('listbox', { name: 'Profile', exact: true });
+  await page.screenshot({ path: test.info().outputPath('profiles.png') });
+  // In sight and on top, not merely in the page: a list cut off by the row it opens from still counts as visible.
+  const inSight = (el: Element): boolean => {
+    const r = el.getBoundingClientRect();
+    return el.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)) && r.top >= 0 && r.left >= 0 && r.right <= innerWidth;
+  };
+  expect(await list.evaluate(inSight)).toBe(true);
+  const option = list.getByRole('option', { name: other });
+  await option.scrollIntoViewIfNeeded();
+  expect((await option.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+  await option.tap();
+  await expect(controls.locator('[aria-haspopup="listbox"]').first()).toContainText(other);
+  await expect(list).toHaveCount(0);
+
+  await controls.getByRole('button', { name: 'Compare', exact: true }).tap();
+  expect(await page.getByRole('listbox', { name: 'Compare profiles' }).evaluate(inSight)).toBe(true);
+  await expectNoSidewaysOverflow(page, 'compare list');
+});

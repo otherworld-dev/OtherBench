@@ -759,3 +759,25 @@ body {
   min-height: 2.75rem;
   font-size: 0.95rem;
 }
+/*
+ * The profile and compare lists open from the composer's controls, a row that scrolls sideways on a phone and so
+ * cuts off whatever is placed inside it. They are placed by the whole composer instead, across its width.
+ */
+[data-phone] [data-testid="composer-dropzone"] {
+  position: relative;
+}
+[data-phone] [data-composer-controls] > :has(> [role="listbox"]) {
+  position: static;
+}
+[data-phone] [data-composer-controls] [role="listbox"] {
+  left: 0.5rem;
+  right: 0.5rem;
+  width: auto;
+  max-height: 50dvh;
+  overflow-y: auto;
+  white-space: normal;
+}
+[data-phone] [data-composer-controls] [role="listbox"] :is([role="option"], label) {
+  min-height: 2.75rem;
+  font-size: 1rem;
+}
