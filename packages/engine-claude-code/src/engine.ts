@@ -70,6 +70,12 @@ export class ClaudeCodeChatEngine implements ChatEngine {
     this.commandLists.clear();
   }
 
+  /** How many Claude Code processes are up, how many of them wait for a message, and the background tasks they run (the server's memory log). */
+  counts(): { processes: number; idle: number; tasks: number } {
+    const up = [...this.processes].filter((p) => !p.isClosed);
+    return { processes: up.length, idle: this.pool.size, tasks: up.reduce((n, p) => n + (p.background?.list().length ?? 0), 0) };
+  }
+
   /**
    * The Claude Code commands a chat's slash menu offers. Only a live process is
    * asked: starting one just to list would run the folder's SessionStart hook.
