@@ -1,5 +1,6 @@
 import type { CanonMessage, EngineMeta, NoteAttachment, SerializedError } from '../types/messages.js';
 import type { CommandRow } from '../domain/context-lines.js';
+import type { EngineId } from '../domain/engine-traits.js';
 import type { SubagentEvent } from '../domain/parts.js';
 import type { BackgroundHelper } from '../types/background.js';
 export type { BackgroundHelper } from '../types/background.js';
@@ -85,6 +86,13 @@ export interface EngineRequest {
    * the message it continues from is still that session's tip.
    */
   latestMessageForSession?: (sessionId: string) => string | null;
+  /** The engine a reply ran on (`engineOfMessage`), so a history block can tell another engine's work from the reader's. Set by `TurnRunner`. */
+  engineOf?: (m: CanonMessage) => EngineId | null;
+  /**
+   * The id of every message from the root to the new user message, not cut at
+   * a /clear or /compact line as `messages` is. Set by `TurnRunner`.
+   */
+  branchIds?: () => ReadonlySet<string>;
   /**
    * The chat's Auto toggle (`Chat.autoMode`), read fresh for every turn, so a
    * change applies from the next turn and never mid-turn. Only the Claude Code

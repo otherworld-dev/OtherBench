@@ -1,0 +1,24 @@
+import { describe, expect, it } from 'vitest';
+import { OTHERS_WORKED_HERE } from '@otherbench/core/domain/history-block.js';
+import type { EngineRequest } from '@otherbench/core/ports/chat-engine.js';
+import type { CanonMessage, Part } from '@otherbench/core/types/messages.js';
+import { userContent } from '../src/user-content.js';
+
+const m = (id: string, role: CanonMessage['role'], parts: Part[]): CanonMessage => ({ id, chatId: 'c', parentId: null, role, parts, status: 'complete', error: null, producedBy: null, createdAt: 0 });
+
+const messages = [m('u1', 'user', [{ type: 'text', text: 'go' }]), m('a1', 'assistant', [{ type: 'text', text: 'done' }]), m('u2', 'user', [{ type: 'text', text: 'next' }])];
+
+const seeded = (extra: Partial<EngineRequest>): string => {
+  const [block] = userContent({ messages, ...extra } as EngineRequest, true, []);
+  return block?.type === 'text' ? block.text : '';
+};
+
+describe('the history a fresh Claude Code session is given', () => {
+  it("says when another engine worked in the chat, from the request's engineOf", () => {
+    expect(seeded({ engineOf: (x) => (x.role === 'assistant' ? 'api' : null) })).toContain(OTHERS_WORKED_HERE);
+  });
+
+  it('says nothing of it for a chat Claude Code alone worked in', () => {
+    expect(seeded({ engineOf: (x) => (x.role === 'assistant' ? 'claude_code' : null) })).not.toContain(OTHERS_WORKED_HERE);
+  });
+});

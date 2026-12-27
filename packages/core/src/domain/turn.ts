@@ -32,7 +32,7 @@ import { TurnPromptBuilder } from './turn-prompt.js';
 import { openHistoryView, retryOnOverflow } from './turn-history.js';
 import type { HistorySummaryPart } from './history-summary.js';
 import type { GuidedTurn, TurnEvent, TurnInput, TurnResult, TurnRunnerOptions } from './turn-types.js';
-import { engineTraits, usesClaudeLogin } from './engine-traits.js';
+import { engineOfMessage, engineTraits, usesClaudeLogin } from './engine-traits.js';
 
 // `appendDelta` lives in parts.ts now (the web folds with it too); kept exported here for peer/forward.ts.
 export { appendDelta } from './parts.js';
@@ -924,6 +924,8 @@ export class TurnRunner {
         ...(handover ? { handover: true } : {}),
         ...(agenda ? { agenda: true } : {}),
         latestMessageForSession: (sessionId: string) => this.store.messages.latestBySession(chatId, sessionId)?.id ?? null,
+        engineOf: (m) => engineOfMessage(m, (id) => this.store.connections.get(id)?.kind ?? null),
+        branchIds: () => new Set(this.store.messages.pathToRoot(userMessageId).map((m) => m.id)),
       });
       const request = buildRequest();
       const firstStream = variant.stream ? variant.stream(request) : this.engine.stream(request);
