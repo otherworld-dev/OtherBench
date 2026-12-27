@@ -1658,6 +1658,26 @@ describe('TurnRunner.retry', () => {
     expect(usageRows[0]).toMatchObject({ tokensIn: 2, tokensOut: 2 });
   });
 
+  it('marks the session unsafe before a retry clears the reply', async () => {
+    const store = new InMemoryStore();
+    store.chats.create({ id: 'chat-1', title: 'Test', profileId: 'profile-a', headMessageId: null, workspaceRoot: null, pinned: false, archivedAt: null });
+    store.messages.create({ id: 'u1', chatId: 'chat-1', parentId: null, role: 'user', status: 'complete', error: null, producedBy: null, parts: [{ type: 'text', text: 'Hi' }] });
+    store.messages.create({ id: 'a1', chatId: 'chat-1', parentId: 'u1', role: 'assistant', status: 'error', error: { kind: 'unknown', message: 'x', retryable: true }, producedBy: null, parts: [{ type: 'text', text: 'half' }] });
+    store.engineSessions.hold({ chatId: 'chat-1', engine: 'claude_code', sessionId: 'S', messageId: 'a1' });
+    const unsafeAtClear: (boolean | undefined)[] = [];
+    const updateParts = store.messages.updateParts.bind(store.messages);
+    vi.spyOn(store.messages, 'updateParts').mockImplementation((id, parts) => {
+      if (parts.length === 0) unsafeAtClear.push(store.engineSessions.get('claude_code', 'S')?.unsafe);
+      updateParts(id, parts);
+    });
+    const engine = new FakeChatEngine([{ type: 'finish', usage: { tokensIn: 0, tokensOut: 0, tokensCached: 0, tokensReasoning: 0 }, finishReason: 'stop' }]);
+
+    await new TurnRunner(store, engine).retry('chat-1', 'a1', makeResolvedProfile());
+
+    expect(unsafeAtClear[0]).toBe(true);
+    expect(store.engineSessions.get('claude_code', 'S')?.unsafe).toBe(true);
+  });
+
   it('rejects retrying an unknown message id', async () => {
     const store = new InMemoryStore();
     const { engine } = manualEngine();

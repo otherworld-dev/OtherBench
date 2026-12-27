@@ -423,6 +423,8 @@ export class TurnRunner {
     for (const stranded of this.store.attachments.list(chatId)) {
       if (stranded.messageId === messageId) this.store.attachments.delete(stranded.id);
     }
+    // The retry reuses this row, maybe under a new session: any session holding the old reply no longer matches it.
+    this.store.engineSessions.markUnsafeHolding(messageId);
     this.store.messages.updateParts(messageId, []);
     this.store.messages.updateStatus(messageId, 'streaming'); // omitting `error` clears it -- see MessageRepo.updateStatus's doc.
     this.emit({ messageId, type: 'status', status: 'streaming' });

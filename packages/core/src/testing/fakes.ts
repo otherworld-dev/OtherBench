@@ -8,6 +8,7 @@ import type {
   EngineRequest,
 } from '../ports/chat-engine.js';
 import type { Connection } from '../types/config.js';
+import type { EngineId } from '../domain/engine-traits.js';
 import type { SecretStore } from '../ports/secret-store.js';
 import type {
   ApprovalChoice,
@@ -76,6 +77,8 @@ import type {
   ChatSendRepo,
   JobChatStore,
   GuidedChatStore,
+  EngineSession,
+  EngineSessionStore,
   ReleaseCommandStore,
   NewChatSend,
   RemoteSession,
@@ -1037,6 +1040,40 @@ class InMemoryJobChatStore implements JobChatStore {
   }
   remove(chatId: string): void {
     this.rows.delete(chatId);
+  }
+}
+
+class InMemoryEngineSessionStore implements EngineSessionStore {
+  private readonly rows = new Map<string, EngineSession>();
+  constructor(private readonly chatExists: (chatId: string) => boolean) {}
+  private key(engine: EngineId, sessionId: string): string {
+    return JSON.stringify([engine, sessionId]);
+  }
+  get(engine: EngineId, sessionId: string): EngineSession | null {
+    const row = this.rows.get(this.key(engine, sessionId));
+    return row ? structuredClone(row) : null;
+  }
+  hold({ chatId, engine, sessionId, messageId }: { chatId: string; engine: EngineId; sessionId: string; messageId: string }): void {
+    const key = this.key(engine, sessionId);
+    let row = this.rows.get(key);
+    if (!row) {
+      // Like the table's foreign key: a session needs its chat.
+      if (!this.chatExists(chatId)) throw new Error('FOREIGN KEY constraint failed');
+      row = { chatId, engine, sessionId, messageIds: [], unsafe: false };
+      this.rows.set(key, row);
+    }
+    if (row.messageIds.at(-1) !== messageId) row.messageIds.push(messageId);
+  }
+  markUnsafe(engine: EngineId, sessionId: string): void {
+    const row = this.rows.get(this.key(engine, sessionId));
+    if (row) row.unsafe = true;
+  }
+  markUnsafeHolding(messageId: string): void {
+    for (const row of this.rows.values()) if (row.messageIds.includes(messageId)) row.unsafe = true;
+  }
+  /** Mirrors engine_session.chat_id's ON DELETE CASCADE. */
+  chatDeleted(chatId: string): void {
+    for (const [key, row] of this.rows) if (row.chatId === chatId) this.rows.delete(key);
   }
 }
 
@@ -2045,6 +2082,7 @@ export class InMemoryStore implements Store {
   readonly jobChats: JobChatStore = new InMemoryJobChatStore();
   readonly guidedChats: GuidedChatStore = new InMemoryGuidedChatStore();
   readonly releaseCommands: ReleaseCommandStore = new InMemoryReleaseCommandStore();
+  readonly engineSessions: EngineSessionStore;
 
   /** `selfNodeId` is this store's machine; two stores with different ids stand in for two machines. */
   constructor(selfNodeId = 'node-self') {
@@ -2058,7 +2096,10 @@ export class InMemoryStore implements Store {
     this.schedules = schedules;
     const artifacts = new InMemoryArtifactRepo((id) => this.chats.get(id) !== null);
     this.artifacts = artifacts;
+    const engineSessions = new InMemoryEngineSessionStore((id) => this.chats.get(id) !== null);
+    this.engineSessions = engineSessions;
     const chats = new InMemoryChatRepo(selfNodeId, (id) => {
+      engineSessions.chatDeleted(id);
       schedules.chatDeleted(id);
       artifacts.chatDeleted(id);
     });
