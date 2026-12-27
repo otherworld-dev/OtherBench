@@ -50,6 +50,16 @@ export function coveredHash(messages: readonly CanonMessage[]): string {
   return hash.digest('hex');
 }
 
+/**
+ * The summary in force on the stored `path` (cut at its context line) that can
+ * be trusted: `currentHistorySummary`'s, while the messages it covers are still
+ * the ones it was made from. Null otherwise.
+ */
+export function trustedHistorySummary(path: readonly CanonMessage[], profileId?: string): ReturnType<typeof currentHistorySummary> {
+  const found = currentHistorySummary(path, profileId);
+  return found && found.part.covered === coveredHash(path.slice(0, found.uptoIndex + 1)) ? found : null;
+}
+
 export interface HistoryViewInput {
   chatId: string;
   /** The reply being written: the summarising call's usage hangs off it. */
@@ -89,8 +99,8 @@ export class HistoryView {
     this.system = input.messages[0]?.role === 'system' ? input.messages[0] : null;
     this.convo = this.system ? input.messages.slice(1) : input.messages;
     // Only the profile's own summary: each profile cuts for its own model's window (a compare turn's variants too).
-    const found = currentHistorySummary(stored, input.profile.id);
-    if (found && found.part.covered === coveredHash(stored.slice(0, found.uptoIndex + 1))) {
+    const found = trustedHistorySummary(stored, input.profile.id);
+    if (found) {
       this.summary = { text: found.part.text, uptoIndex: found.uptoIndex };
     }
   }

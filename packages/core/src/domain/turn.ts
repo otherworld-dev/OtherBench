@@ -29,7 +29,8 @@ import { seedLongAttachments } from './attachment-artifacts.js';
 import { branchOf } from './artifacts.js';
 import { ClaudeAccountUnavailableError, InvalidAttachmentReferenceError, RegenerateError, WorkspaceUnresolvedError } from './turn-errors.js';
 import { TurnPromptBuilder } from './turn-prompt.js';
-import { openHistoryView, retryOnOverflow } from './turn-history.js';
+import { cutAtContextLine } from './context-lines.js';
+import { openHistoryView, retryOnOverflow, trustedHistorySummary } from './turn-history.js';
 import type { HistorySummaryPart } from './history-summary.js';
 import type { GuidedTurn, TurnEvent, TurnInput, TurnResult, TurnRunnerOptions } from './turn-types.js';
 import { engineOfMessage, engineTraits, usesClaudeLogin } from './engine-traits.js';
@@ -896,6 +897,11 @@ export class TurnRunner {
       };
       if (view) keepSummary(await view.fitWindow());
 
+      // An engine with its own session may be seeded from the history, where a stored summary stands in for what doesn't fit.
+      const trusted = engineTraits(profile.connection).keepsSessions
+        ? trustedHistorySummary(cutAtContextLine(this.store.messages.pathToRoot(userMessageId)))
+        : null;
+
       const buildRequest = (): EngineRequest => ({
         ...(view ? view.request() : { profile: requestProfile, messages: requestMessages }),
         tools,
@@ -926,6 +932,7 @@ export class TurnRunner {
         latestMessageForSession: (sessionId: string) => this.store.messages.latestBySession(chatId, sessionId)?.id ?? null,
         engineOf: (m) => engineOfMessage(m, (id) => this.store.connections.get(id)?.kind ?? null),
         branchIds: () => new Set(this.store.messages.pathToRoot(userMessageId).map((m) => m.id)),
+        ...(trusted ? { historySummary: { uptoMessageId: trusted.part.uptoMessageId, text: trusted.part.text } } : {}),
       });
       const request = buildRequest();
       const firstStream = variant.stream ? variant.stream(request) : this.engine.stream(request);

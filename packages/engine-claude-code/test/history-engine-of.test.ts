@@ -18,6 +18,12 @@ describe('the history a fresh Claude Code session is given', () => {
     expect(seeded({ engineOf: (x) => (x.role === 'assistant' ? 'api' : null) })).toContain(OTHERS_WORKED_HERE);
   });
 
+  it("puts the request's summary back in a history that was trimmed", () => {
+    const long = [m('u0', 'user', [{ type: 'text', text: 'x'.repeat(70_000) }]), ...messages];
+    const [block] = userContent({ messages: long, historySummary: { uptoMessageId: 'u0', text: 'SUMMARY TEXT' } } as EngineRequest, true, []);
+    expect(block?.type === 'text' ? block.text : '').toContain('SUMMARY TEXT');
+  });
+
   it('says nothing of it for a chat Claude Code alone worked in', () => {
     expect(seeded({ engineOf: (x) => (x.role === 'assistant' ? 'claude_code' : null) })).not.toContain(OTHERS_WORKED_HERE);
   });

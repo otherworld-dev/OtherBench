@@ -94,6 +94,13 @@ export interface EngineRequest {
    */
   branchIds?: () => ReadonlySet<string>;
   /**
+   * The newest stored summary of this path's start that still matches the
+   * stored messages it covers, never one from above a /clear or /compact line;
+   * for a history block. Set by `TurnRunner`, only for an engine that keeps
+   * sessions.
+   */
+  historySummary?: { uptoMessageId: string; text: string };
+  /**
    * The chat's Auto toggle (`Chat.autoMode`), read fresh for every turn, so a
    * change applies from the next turn and never mid-turn. Only the Claude Code
    * engine reads it (Claude login only, never for utility calls); every other

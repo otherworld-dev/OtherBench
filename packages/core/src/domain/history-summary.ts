@@ -1,5 +1,6 @@
 import type { ToolSpec } from '../ports/tool-provider.js';
 import type { CanonMessage, Part } from '../types/messages.js';
+import { defuse } from './global-memory.js';
 
 /**
  * Summarising the oldest part of a long chat for a model API
@@ -109,7 +110,8 @@ const TEXT_MAX_CHARS = 12_000;
 const TOOL_ARGS_MAX_CHARS = 400;
 const TOOL_RESULT_MAX_CHARS = 1_500;
 
-function clip(text: string, max: number): string {
+/** `text` cut at `max` characters, saying so. */
+export function clip(text: string, max: number): string {
   if (text.length <= max) return text;
   const code = text.charCodeAt(max - 1);
   // Never end inside a surrogate pair.
@@ -156,11 +158,6 @@ export function summaryChunks(messages: readonly CanonMessage[], chunkTokens: nu
   }
   if (current.length > 0) chunks.push(current);
   return chunks;
-}
-
-/** A closing tag of `tag` inside model-read text, in any case or spacing, made harmless so it can't end the fence early. */
-function defuse(text: string, tag: string): string {
-  return text.replace(new RegExp(`<\\s*/\\s*${tag}\\b[^>]*>`, 'gi'), `</${tag}_>`);
 }
 
 /**

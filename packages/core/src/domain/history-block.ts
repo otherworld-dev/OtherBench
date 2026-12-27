@@ -1,5 +1,7 @@
 import type { CanonMessage, Part } from '../types/messages.js';
 import type { EngineId } from './engine-traits.js';
+import { defuse } from './global-memory.js';
+import { clip, historySummaryBlock } from './history-summary.js';
 import { isAskTool, isPlanTool } from './thread-tools.js';
 
 /**
@@ -30,6 +32,12 @@ export interface HistoryBlockInput {
   /** Who will read it. */
   reader: EngineId;
   engineOf: (m: CanonMessage) => EngineId | null;
+  /**
+   * The stored summary of the chat's start (docs/features/history-summary.md),
+   * already checked against the messages it covers (`trustedHistorySummary`).
+   * Shown only when a message it covers is left out.
+   */
+  summary?: { uptoMessageId: string; text: string };
 }
 
 export interface ToolOutcome {
@@ -57,23 +65,40 @@ function askedQuestions(args: unknown): string {
   return list.map((q) => (typeof field(q, 'question') === 'string' ? (field(q, 'question') as string) : '?')).join(' / ');
 }
 
-/** The end of a failed command's output, each line marked so that none reads as someone speaking. */
+/** Every character that starts a new line somewhere. */
+const LINE_END = /\r\n|[\n\r\v\f\u0085\u2028\u2029]/;
+/** Terminal escape sequences: OSC (title and link), CSI (colour and cursor), then any other. */
+// eslint-disable-next-line no-control-regex -- matching control characters is the point
+const ANSI = /(?:\x1b\]|\x9d)[^\x07\x1b\x9c\n\r]*(?:\x07|\x1b\\|\x9c)?|(?:\x1b\[|\x9b)[0-?]*[ -/]*[@-~]|\x1b[ -/]*[0-~]/g;
+/** Control characters but tab, once the line ends are split off. */
+// eslint-disable-next-line no-control-regex -- matching control characters is the point
+const CONTROL = /[\x00-\x08\x0a-\x1f\x7f-\x9f]/g;
+
+/** The end of a failed command's output, as plain text, each line marked so that none reads as someone speaking. */
 function outputTail(result: unknown): string {
   const output = field(result, 'output');
-  let tail = (typeof output === 'string' ? output : resultText(result)).slice(-FAILED_OUTPUT_CHARS);
+  let tail = (typeof output === 'string' ? output : resultText(result)).replace(ANSI, '').slice(-FAILED_OUTPUT_CHARS);
   // Never start inside a surrogate pair.
   const code = tail.charCodeAt(0);
   if (code >= 0xdc00 && code <= 0xdfff) tail = tail.slice(1);
   return tail
     .trimEnd()
-    .split(/\r?\n/)
-    .map((line) => `\n  | ${line}`)
+    .split(LINE_END)
+    .map((line) => `\n  | ${line.replace(CONTROL, '')}`)
     .join('');
+}
+
+/** How a command ended, as far as its result says; undefined when it says nothing. */
+function commandEnd(result: unknown): { status: string; failed: boolean } | undefined {
+  if (field(result, 'timedOut') === true) return { status: 'timed out', failed: true };
+  const exit = field(result, 'exitCode');
+  if (typeof field(result, 'signal') === 'string' || exit === null) return { status: 'killed', failed: true };
+  return typeof exit === 'number' ? { status: `exit ${exit}`, failed: exit !== 0 } : undefined;
 }
 
 /**
  * One tool call with its result as a history shows it. `detail` adds what
- * another engine's work needs: a command's exit status, and the end of a failed
+ * another engine's work needs: how a command ended, and the end of a failed
  * command's output. Nothing else a tool returned is shown, but for the answers
  * to questions and plans.
  */
@@ -81,12 +106,12 @@ export function toolLine(call: { name: string; args: unknown }, seen: ToolOutcom
   // Questions and plans keep what was decided (spec 2026-10-12-thread-cards-design §6).
   if (isAskTool(call.name)) return `[asked: ${askedQuestions(call.args)} -> ${(seen ? resultText(seen.result) : 'no answer').slice(0, 500)}]`;
   if (isPlanTool(call.name)) return `[plan -> ${(seen ? resultText(seen.result) : 'no answer').split('\n')[0]}]`;
-  const exit = detail ? field(seen?.result, 'exitCode') : undefined;
-  const status = typeof exit === 'number' ? `exit ${exit}` : seen?.isError ? 'error' : 'ok';
-  const line = `[tool ${call.name}${pathOrCommand(call.args)} -> ${status}]`;
-  const failed = seen !== undefined && (seen.isError || (typeof exit === 'number' && exit !== 0));
-  const isCommand = typeof exit === 'number' || typeof field(call.args, 'command') === 'string';
-  return detail && failed && isCommand ? `${line}${outputTail(seen.result)}` : line;
+  // A command by its arguments or its result: no other tool's `signal` or output is read.
+  const isCommand = typeof field(call.args, 'command') === 'string' || field(seen?.result, 'exitCode') !== undefined;
+  const ended = detail && isCommand ? commandEnd(seen?.result) : undefined;
+  const line = `[tool ${call.name}${pathOrCommand(call.args)} -> ${ended?.status ?? (seen?.isError ? 'error' : 'ok')}]`;
+  const failed = seen?.isError === true || ended?.failed === true;
+  return detail && isCommand && failed ? `${line}${outputTail(seen?.result)}` : line;
 }
 
 function renderParts(parts: Part[], results: Map<string, ToolOutcome>, detail: boolean): string {
@@ -99,9 +124,9 @@ function renderParts(parts: Part[], results: Map<string, ToolOutcome>, detail: b
   return lines.join('\n');
 }
 
-/** Stored text must not end the block early. Only the exact closing tag can, so anything else is left as it was. */
+/** Stored text must not end the block early: a closing tag in it, however it is written, is defused. */
 function fenced(text: string): string {
-  return text.replaceAll('</otherbench-history>', '</otherbench-history_>');
+  return defuse(text, 'otherbench-history');
 }
 
 function renderMessage(m: CanonMessage, detail: boolean): string {
@@ -144,20 +169,6 @@ function newestThatFit(blocks: string[], limit: number): string {
   return kept.join('\n\n');
 }
 
-/** The newest stored summary (docs/features/history-summary.md) that covers messages of these, as a block of its own. */
-function storedSummary(messages: CanonMessage[]): string | null {
-  const ids = new Set(messages.map((m) => m.id));
-  for (let i = messages.length - 1; i >= 0; i--) {
-    const parts = messages[i]!.parts;
-    for (let j = parts.length - 1; j >= 0; j--) {
-      const p = parts[j]!;
-      if (p.type !== 'history-summary' || !ids.has(p.uptoMessageId)) continue;
-      return fenced(`[summary of earlier messages, written by a model and possibly incomplete]\n${p.text.slice(0, SUMMARY_MAX_CHARS)}`);
-    }
-  }
-  return null;
-}
-
 /** The messages as blocks of text, and the note about other engines when one of them worked here. */
 function read(i: HistoryBlockInput): { messages: CanonMessage[]; blocks: string[]; note: string } {
   const messages = i.messages.filter((m) => m.role !== 'system');
@@ -183,8 +194,9 @@ export function historyBlock(i: HistoryBlockInput): string {
   if (blocks.length === 0) return '';
   let body = blocks.join('\n\n');
   if (body.length > HISTORY_CHAR_LIMIT) {
-    const summary = storedSummary(messages);
-    const before = summary === null ? '' : `${summary}\n\n`;
+    // It covers the chat's start, which is what was left out.
+    const summary = i.summary && messages.some((m) => m.id === i.summary!.uptoMessageId) ? i.summary.text : null;
+    const before = summary === null ? '' : `${fenced(historySummaryBlock(clip(summary, SUMMARY_MAX_CHARS)))}\n\n`;
     body = `[earlier messages omitted]\n${before}${newestThatFit(blocks, HISTORY_CHAR_LIMIT - before.length)}`;
   }
   return wrap('The conversation so far in OtherBench, before you joined it:', `${note}${body}`);

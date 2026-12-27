@@ -135,7 +135,7 @@ export function userContent(req: EngineRequest, fresh: boolean, images: ContentB
   if (focus !== null) return [{ type: 'text', text: focus ? `/compact ${focus}` : '/compact' }];
   if (req.handover === true) return [{ type: 'text', text: HANDOVER_PROMPT }];
   const last = req.messages[req.messages.length - 1];
-  const history = fresh ? renderHistory(req.messages, req.engineOf) : '';
+  const history = fresh ? renderHistory(req.messages, req.engineOf, req.historySummary) : '';
   const first = last?.parts.find((p) => p.type === 'text');
   if (first?.type === 'text' && COMMAND.test(first.text)) return [{ type: 'text', text: history ? `${first.text}\n\n${history}` : first.text }, ...images];
   const skipped = skippedFiles(last);
