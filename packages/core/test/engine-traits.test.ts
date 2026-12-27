@@ -22,7 +22,7 @@ const GENERATION = ['comfyui', 'a1111', 'openai_images'] as const;
 describe('engineTraits', () => {
   it('gives every kind a row', () => {
     expect(engineTraits({ kind: 'claude_code' })).toMatchObject({ engine: 'claude_code', runsOwnTools: true, keepsSessions: true, compactsItself: true, readsProjectFiles: true });
-    for (const kind of API_KINDS) expect(engineTraits({ kind })).toMatchObject({ engine: 'api', runsOwnTools: false, keepsSessions: false });
+    for (const kind of API_KINDS) expect(engineTraits({ kind })).toMatchObject({ engine: 'api', runsOwnTools: false, keepsSessions: false, offersAuto: false, compactsItself: false });
   });
 
   it('switches nothing on for a generation connection', () => {
@@ -30,6 +30,18 @@ describe('engineTraits', () => {
       const { engine, ...flags } = engineTraits({ kind });
       expect(engine).toBe('api');
       expect(Object.values(flags).every((v) => v === false)).toBe(true);
+    }
+  });
+
+  // A connection synced from a paired machine running a newer version.
+  it('switches nothing on for a kind it does not know', () => {
+    for (const kind of ['something_new', 'toString']) {
+      const { engine, ...flags } = engineTraits({ kind: kind as ConnectionKind });
+      expect(engine).toBe('api');
+      expect(Object.keys(flags)).toHaveLength(9);
+      expect(Object.values(flags).every((v) => v === false)).toBe(true);
+      expect(engineGroup({ kind: kind as ConnectionKind, baseUrl: null })).toBe('other');
+      expect(engineGroup({ kind: kind as ConnectionKind, baseUrl: 'http://127.0.0.1:1234' })).toBe('other');
     }
   });
 });

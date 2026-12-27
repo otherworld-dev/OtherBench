@@ -73,8 +73,13 @@ const TRAITS: Record<ConnectionKind, EngineTraits> = {
   openai_images: GENERATION,
 };
 
+/** A kind this build doesn't know (synced from a newer paired machine) supports nothing. */
+function isKnownKind(kind: ConnectionKind): boolean {
+  return Object.hasOwn(TRAITS, kind);
+}
+
 export function engineTraits(c: Pick<Connection, 'kind'>): EngineTraits {
-  return TRAITS[c.kind];
+  return isKnownKind(c.kind) ? TRAITS[c.kind] : GENERATION;
 }
 
 /** True for Claude Code on the Claude login: a `claude_code` connection with no endpoint. */
@@ -97,7 +102,7 @@ function isLocalUrl(baseUrl: string): boolean {
 }
 
 export function engineGroup(c: Pick<Connection, 'kind' | 'baseUrl'>): EngineGroup {
-  if (isGenerationKind(c.kind)) return 'other';
+  if (!isKnownKind(c.kind) || isGenerationKind(c.kind)) return 'other';
   if (c.kind === 'ollama' || c.kind === 'lmstudio' || (c.baseUrl && isLocalUrl(c.baseUrl))) return 'local';
   switch (c.kind) {
     case 'claude_code':
