@@ -259,6 +259,8 @@ export interface Container {
    * routes exist is app.ts's `terminals` option. Optional so route tests can leave it out or pass one with a fake PTY.
    */
   terminals?: TerminalManager;
+  /** The Claude Code processes up now, for the memory log (memory-log.ts). Always set by `createContainer`. */
+  claudeCounts?(): { processes: number; idle: number; tasks: number };
   /**
    * The Overview (spec 2026-10-26-overview-design): checks GitHub and Deck
    * every 15 minutes and builds the Overview on request. Always set by
@@ -615,31 +617,32 @@ async function openContainer(options: ContainerOptions, onStoreClosed: () => voi
     options.dbPath === ':memory:' ? mkdtempSync(join(tmpdir(), 'otherbench-claude-scratch-')) : join(dirname(options.dbPath), 'claude-scratch');
   // Built after the engine, which reads it only once a request is made.
   let claudeAccounts: ClaudeAccountService | null = null;
+  const claudeEngine = new ClaudeCodeChatEngine({
+    query: query,
+    approvals: toolProvider,
+    listEndpointModels: endpointModelLister(aisdkEngine),
+    // Artifacts (Deck #896) and recall: the same executors as the API engines' tools.
+    // A live declaration may name only the profile's read-only MCP tools (relayed names are normalised).
+    artifactTool: async (ctx, args) =>
+      runArtifactCommand(store, { chatId: ctx.chatId, messageId: ctx.messageId, liveTools: () => liveToolRisks(toolProvider.relayMcpTools(ctx.mcpServerIds)) }, args),
+    recallTool: async (ctx, args) => runRecallCommand(store, ctx, args),
+    // set_chat_status (spec 2026-11-15-chat-done-status-design), as the API engines get it from the thread tools: off with them.
+    chatStatusTool: CHAT_STATUS_OFFERED,
+    // Clean chats; the profile's MCP servers, its sandboxed run_command and the browser (when it is on), relayed through OtherBench's own server.
+    scratchRoot: claudeScratchRoot,
+    relayTools: (policy) => toolProvider.relayTools(policy),
+    // A job's Claude Code runs git here with its hooks taken from this empty folder (core hardened-git.ts).
+    jobNoHooksDir: () => jobGit.ensureNoHooksDir(),
+    // A background helper's call between replies is gated with the chat's settings as they are now.
+    chatSettings: (chatId, profileId) => {
+      const chat = store.chats.get(chatId);
+      const profile = store.profiles.get(profileId);
+      return chat && profile ? { autoMode: chat.autoMode, planMode: chat.planMode === true, policy: profile.toolPolicy } : null;
+    },
+  });
   const engine = new RoutingChatEngine(
     aisdkEngine,
-    new ClaudeCodeChatEngine({
-      query: query,
-      approvals: toolProvider,
-      listEndpointModels: endpointModelLister(aisdkEngine),
-      // Artifacts (Deck #896) and recall: the same executors as the API engines' tools.
-      // A live declaration may name only the profile's read-only MCP tools (relayed names are normalised).
-      artifactTool: async (ctx, args) =>
-        runArtifactCommand(store, { chatId: ctx.chatId, messageId: ctx.messageId, liveTools: () => liveToolRisks(toolProvider.relayMcpTools(ctx.mcpServerIds)) }, args),
-      recallTool: async (ctx, args) => runRecallCommand(store, ctx, args),
-      // set_chat_status (spec 2026-11-15-chat-done-status-design), as the API engines get it from the thread tools: off with them.
-      chatStatusTool: CHAT_STATUS_OFFERED,
-      // Clean chats; the profile's MCP servers, its sandboxed run_command and the browser (when it is on), relayed through OtherBench's own server.
-      scratchRoot: claudeScratchRoot,
-      relayTools: (policy) => toolProvider.relayTools(policy),
-      // A job's Claude Code runs git here with its hooks taken from this empty folder (core hardened-git.ts).
-      jobNoHooksDir: () => jobGit.ensureNoHooksDir(),
-      // A background helper's call between replies is gated with the chat's settings as they are now.
-      chatSettings: (chatId, profileId) => {
-        const chat = store.chats.get(chatId);
-        const profile = store.profiles.get(profileId);
-        return chat && profile ? { autoMode: chat.autoMode, planMode: chat.planMode === true, policy: profile.toolPolicy } : null;
-      },
-    }),
+    claudeEngine,
     // A title or memory call names no account: it runs on main, or one with room while main is limited.
     () => claudeAccounts?.defaultRef() ?? MAIN_ACCOUNT
   );
@@ -841,6 +844,7 @@ async function openContainer(options: ContainerOptions, onStoreClosed: () => voi
     appNotes,
     claudeImport,
     terminals,
+    claudeCounts: () => claudeEngine.counts(),
     close: () => {
       // Every step runs, whatever an earlier one threw: one that throws must not leave a later one's timer running
       // against the database that closes all the same (a scheduler that wouldn't stop left the chat-to-chat retry

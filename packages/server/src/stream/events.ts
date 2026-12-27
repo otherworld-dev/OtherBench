@@ -77,6 +77,11 @@ export class AppEventBus {
     };
   }
 
+  /** How many are subscribed: the open event streams and the server's own listeners. */
+  get listenerCount(): number {
+    return this.listeners.size;
+  }
+
   /** Approvals requested and not yet resolved, oldest first. */
   pendingApprovals(): PendingApprovalSummary[] {
     return [...this.pending.values()];

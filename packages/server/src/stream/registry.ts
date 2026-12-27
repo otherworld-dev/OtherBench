@@ -169,6 +169,15 @@ export class StreamRegistry {
     turnRunner.on((event) => this.handleEvent(event));
   }
 
+  /** What is held now, for the server's memory log: replies kept for replay, their events, and open chat streams. */
+  counts(): { replies: number; events: number; watching: number } {
+    let events = 0;
+    for (const buffer of this.buffers.values()) events += buffer.events.length;
+    let watching = 0;
+    for (const subscribers of this.chatSubscribers.values()) watching += subscribers.size;
+    return { replies: this.buffers.size, events, watching };
+  }
+
   registerTurn(chatId: string, messageIds: string[]): void {
     for (const messageId of messageIds) {
       if (!this.buffers.has(messageId)) {
