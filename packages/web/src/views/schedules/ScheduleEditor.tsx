@@ -21,6 +21,7 @@ import {
   timeZoneOptions,
   type ScheduleDraft,
 } from './draft.js';
+import { engineTraits } from '@otherbench/core/domain/engine-traits.js';
 
 interface ScheduleEditorProps {
   /** Editing this schedule; absent makes a new one. */
@@ -109,7 +110,7 @@ export function ScheduleEditor({ schedule, prefill, machine, onSaved, onCancel }
   const profile = profiles.find((p) => p.id === draft.profileId);
   const connection = profile ? connections.find((c) => c.id === profile.connectionId) : undefined;
   // Auto mode is Claude Code's: offered only for its profiles. A tick left over from another profile is kept, and ignored by the run.
-  const offersAuto = connection?.kind === 'claude_code';
+  const offersAuto = !!connection && engineTraits(connection).offersAuto;
   const warnings = profile && connection ? unattendedWarnings(profile.toolPolicy, connection.kind, targetHasFolder(draft, chats, projects), draft.autoMode) : [];
   const preview = previewRuns(draft, timezone, editedAt);
   const profileChoices = profiles.filter((p) => p.archivedAt === null || p.id === draft.profileId);

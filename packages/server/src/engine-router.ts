@@ -4,6 +4,7 @@ import type { ChatEngine, ConnectionTestResult, DiscoveredModel, EngineEvent, En
 import type { ClaudeAccountRef } from '@otherbench/core/types/claude-accounts.js';
 import type { Connection } from '@otherbench/core/types/config.js';
 import type { PlanUsage } from '@otherbench/core/types/usage.js';
+import { engineTraits, usesClaudeLogin } from '@otherbench/core/domain/engine-traits.js';
 
 /**
  * Sends `claude_code` connections to the Claude Code engine and everything else to the AI SDK engine.
@@ -19,19 +20,19 @@ export class RoutingChatEngine implements ChatEngine {
 
   private pick(kind: Connection['kind']): ChatEngine {
     if (isGenerationKind(kind)) throw new Error(`"${kind}" is a generation connection, not a chat model.`);
-    return kind === 'claude_code' ? this.claudeCode : this.aisdk;
+    return engineTraits({ kind }).engine === 'claude_code' ? this.claudeCode : this.aisdk;
   }
 
   stream(req: EngineRequest): AsyncIterable<EngineEvent> {
     const { connection } = req.profile;
-    if (connection.kind === 'claude_code' && !connection.baseUrl && req.claudeAccount === undefined && this.defaultClaudeAccount) {
+    if (usesClaudeLogin(connection) && req.claudeAccount === undefined && this.defaultClaudeAccount) {
       return this.claudeCode.stream({ ...req, claudeAccount: this.defaultClaudeAccount() });
     }
     return this.pick(connection.kind).stream(req);
   }
 
   async listCommands(input: Parameters<NonNullable<ChatEngine['listCommands']>>[0]): Promise<CommandRow[]> {
-    return input.profile.connection.kind === 'claude_code' && this.claudeCode.listCommands ? this.claudeCode.listCommands(input) : [];
+    return engineTraits(input.profile.connection).runsOwnTools && this.claudeCode.listCommands ? this.claudeCode.listCommands(input) : [];
   }
 
   listModels(conn: Connection, apiKey: string | null): Promise<DiscoveredModel[]> {

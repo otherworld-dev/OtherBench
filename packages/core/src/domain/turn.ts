@@ -32,6 +32,7 @@ import { TurnPromptBuilder } from './turn-prompt.js';
 import { openHistoryView, retryOnOverflow } from './turn-history.js';
 import type { HistorySummaryPart } from './history-summary.js';
 import type { GuidedTurn, TurnEvent, TurnInput, TurnResult, TurnRunnerOptions } from './turn-types.js';
+import { engineTraits, usesClaudeLogin } from './engine-traits.js';
 
 // `appendDelta` lives in parts.ts now (the web folds with it too); kept exported here for peer/forward.ts.
 export { appendDelta } from './parts.js';
@@ -685,7 +686,7 @@ export class TurnRunner {
       // A self-started or follow-on reply streams from a process already running,
       // on that process's own account: it is never asked, so it can't pin the chat.
       let claudeAccount: ClaudeAccountRef | undefined;
-      if (profile.connection.kind === 'claude_code' && !profile.connection.baseUrl && !variant.stream && this.claudeAccountFor) {
+      if (usesClaudeLogin(profile.connection) && !variant.stream && this.claudeAccountFor) {
         try {
           claudeAccount = this.claudeAccountFor(chatId, profile);
         } catch (err) {
@@ -731,7 +732,7 @@ export class TurnRunner {
           ? listed.filter((t) => t.source !== 'artifact' && t.source !== 'recall' && t.source !== 'thread' && t.source !== 'subagent' && t.source !== 'chats' && t.source !== 'addon')
           : listed;
       // Claude Code runs its own sub-agents (Task/Agent); OtherBench's tool is for API profiles only.
-      const ownAgents = profile.connection.kind === 'claude_code' ? usable.filter((t) => t.source !== 'subagent') : usable;
+      const ownAgents = engineTraits(profile.connection).runsOwnTools ? usable.filter((t) => t.source !== 'subagent') : usable;
       // And in case a tool provider lists them anyway (the profile above has both off).
       const offered = incognito ? ownAgents.filter((t) => t.source !== 'recall' && t.source !== 'chats') : ownAgents;
       // propose_plan only while the chat's Plan mode is on (spec 2026-10-12-thread-cards-design §4).
@@ -811,7 +812,8 @@ export class TurnRunner {
       const { messages: requestMessages, unread, seeded, cut } = filesForModel(
         this.store,
         visionMessages,
-        profile.connection.kind !== 'claude_code',
+        // Only the AI SDK engine sends a PDF as a document.
+        engineTraits(profile.connection).engine === 'api',
         tools.some((t) => t.source === 'artifact') ? { chatId, onBranch: branchOf(this.store, userMessageId) } : undefined
       );
       // Said once, on the reply to the message that carried the file.
@@ -879,7 +881,7 @@ export class TurnRunner {
       // (docs/features/history-summary.md). Claude Code compacts for itself, and a handover or a reply
       // the engine started is its own session's business: none of them is touched.
       const view =
-        profile.connection.kind !== 'claude_code' && !variant.stream && !handover
+        !engineTraits(profile.connection).compactsItself && !variant.stream && !handover
           ? openHistoryView(this.store, this.engine, this.now, this.generateId, { chatId, messageId, userMessageId, profile, requestProfile, messages: requestMessages, tools, signal: controller.signal })
           : null;
       // The summary is kept as a part of this reply: the next turn on this path finds it there, and the thread draws its line from it.

@@ -15,6 +15,7 @@ import { sandboxPrompt } from './sandbox-paths.js';
 import { keepToolImages } from './tool-images.js';
 import { availableToolsPrompt, namesItsTools } from './tools-prompt.js';
 import { canReachFolders, extraFoldersPrompt } from './workspace.js';
+import { engineTraits } from './engine-traits.js';
 
 /**
  * Sub-agents for API profiles (spec 2026-10-12-api-subagents-design). This
@@ -341,7 +342,7 @@ export function eligibleSubagentProfiles(store: Store): Profile[] {
   return store.profiles.list().filter((p) => {
     if (p.archivedAt !== null) return false;
     const connection = store.connections.get(p.connectionId);
-    return connection !== null && connection.kind !== 'claude_code' && availableOn(connection, self);
+    return connection !== null && !engineTraits(connection).runsOwnTools && availableOn(connection, self);
   });
 }
 

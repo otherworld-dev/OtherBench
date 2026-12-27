@@ -21,6 +21,7 @@ import { realScheduler, type Scheduler } from '../memory/scheduler.js';
 import type { TurnClaim, TurnGate } from '../turn-gate.js';
 import { chatTip, collectMessageTree } from '../chat-read.js';
 import { runAttachmentParts } from './attachments.js';
+import { engineTraits } from '@otherbench/core/domain/engine-traits.js';
 
 export interface ScheduleLimits {
   maxConcurrent: number;
@@ -322,7 +323,7 @@ export class ScheduleService {
       this.starting.set(schedule.id, claim);
       const previous = this.store.schedules.lastCompleted(schedule.id);
       // Auto mode is Claude Code's: on any other profile the schedule's Auto changes nothing.
-      const autoMode = schedule.autoMode && profile.connection.kind === 'claude_code';
+      const autoMode = schedule.autoMode && engineTraits(profile.connection).offersAuto;
       const text = scheduledPromptText({
         name: schedule.name,
         prompt: schedule.prompt,

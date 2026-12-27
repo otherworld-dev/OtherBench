@@ -7,6 +7,7 @@ import type { CanonMessage, SerializedError } from '@otherbench/core/types/messa
 import type { Container } from '../container.js';
 import { resolveProfile } from '../profile-resolution.js';
 import { lineAfter, startTurn } from '../turn-start.js';
+import { usesClaudeLogin } from '@otherbench/core/domain/engine-traits.js';
 
 /** How long an account is held when its limit error doesn't say when it resets: the length of the 5-hour window. */
 const UNKNOWN_RESET_HOLD_MS = 5 * 3600_000;
@@ -39,7 +40,7 @@ function cutOffByLimit(message: CanonMessage): boolean {
 function ranOnClaudeLogin(store: Store, message: CanonMessage): boolean {
   if (message.engineMeta) return isClaudeLogin(message.engineMeta.backend);
   const connection = message.producedBy ? store.connections.get(message.producedBy.connectionId) : null;
-  return connection?.kind === 'claude_code' && !connection.baseUrl;
+  return !!connection && usesClaudeLogin(connection);
 }
 
 /**

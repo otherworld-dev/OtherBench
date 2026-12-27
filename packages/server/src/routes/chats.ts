@@ -24,6 +24,7 @@ import { HandoverError } from '../handover/service.js';
 import { appDefaultProfileId, resolveProfile } from '../profile-resolution.js';
 import { optionalBoolean, requireNonEmptyString, readJsonBody } from '../validation.js';
 import { chatView, chatViews, parseFoldersBody, parseWorkspaceBody } from '../workspace-view.js';
+import { engineTraits } from '@otherbench/core/domain/engine-traits.js';
 
 interface ChatBody {
   title?: unknown;
@@ -625,7 +626,7 @@ async function applyAutoTitle(container: Container, chatId: string, assistantMes
     // concept) keeps the fallback decision below correct by construction
     // even if this function ever grows another abort source.
     let timedOut = false;
-    const budgetMs = profile.connection.kind === 'claude_code' ? CLAUDE_CODE_TITLE_GENERATION_TIMEOUT_MS : TITLE_GENERATION_TIMEOUT_MS;
+    const budgetMs = engineTraits(profile.connection).engine === 'claude_code' ? CLAUDE_CODE_TITLE_GENERATION_TIMEOUT_MS : TITLE_GENERATION_TIMEOUT_MS;
     const timer = setTimeout(() => {
       timedOut = true;
       controller.abort();

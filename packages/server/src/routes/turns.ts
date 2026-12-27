@@ -14,6 +14,7 @@ import { sseStream, STREAM_KEEPALIVE_MS } from '../stream/sse.js';
 import { startTurn } from '../turn-start.js';
 import { requireNonEmptyString, readJsonBody } from '../validation.js';
 import { chatView, workspaceResolver } from '../workspace-view.js';
+import { engineTraits } from '@otherbench/core/domain/engine-traits.js';
 
 interface TurnBody {
   parentId?: unknown;
@@ -146,7 +147,7 @@ export function contextCommandOf(parts: Part[], profiles: ResolvedProfile[]): Pa
   for (const p of parts) {
     if (p.type === 'context') return p.kind === 'compact' ? { kind: 'compact', focus: p.focus?.trim() ?? '' } : { kind: 'clear' };
   }
-  if (!profiles.some((p) => p.connection.kind === 'claude_code')) return null;
+  if (!profiles.some((p) => engineTraits(p.connection).compactsItself)) return null;
   const text = parts.flatMap((p) => (p.type === 'text' ? [p.text] : [])).join('\n');
   return parseContextCommand(text);
 }

@@ -2,6 +2,7 @@ import { DEFAULT_SCHEDULE_TIME_LIMIT_MINUTES, MAX_SCHEDULES, SCHEDULE_NAME_MAX, 
 import { projectDisplayName } from '@otherbench/core/domain/projects.js';
 import type { Store } from '@otherbench/core/ports/store.js';
 import type { PeerScheduleRow, PeerScheduleSummary } from '@otherbench/core/types/peer.js';
+import { engineTraits } from '@otherbench/core/domain/engine-traits.js';
 
 /**
  * Schedules across machines (docs/features/scheduled-tasks.md). A machine tells each paired machine what its
@@ -53,7 +54,7 @@ export function ownSchedules(store: Store, runs: ScheduleRunState | undefined): 
       target: s.target.kind === 'chat' ? { kind: 'chat', chatId: s.target.chatId } : { kind: 'project', projectId: s.target.projectId },
       profileId: s.profileId,
       // As a run decides it: the schedule's Auto counts only on a Claude Code profile.
-      autoMode: s.autoMode && connection?.kind === 'claude_code',
+      autoMode: s.autoMode && !!connection && engineTraits(connection).offersAuto,
       timeLimitMinutes: s.timeLimitMinutes,
       running: runs?.isRunning(s.id) ?? false,
       lastRun: last ? { status: last.status, startedAt: last.startedAt, chatId: last.chatId } : null,

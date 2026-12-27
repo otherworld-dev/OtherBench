@@ -1,10 +1,12 @@
 import { useEffect, useRef } from 'react';
 import type { Dispatch, JSX, RefObject, SetStateAction } from 'react';
 import type { Connection, Profile } from '@otherbench/core/types/config.js';
+import { engineTraits } from '@otherbench/core/domain/engine-traits.js';
 
 /** True when the profile runs through Claude Code (its own tools, needs a workspace) rather than OtherBench's tool layer. */
 export function isClaudeCodeProfile(profile: Profile, connections: Connection[]): boolean {
-  return connections.find((c) => c.id === profile.connectionId)?.kind === 'claude_code';
+  const connection = connections.find((c) => c.id === profile.connectionId);
+  return !!connection && engineTraits(connection).runsOwnTools;
 }
 
 /** Closes an open list on a press anywhere outside `ref`, which wraps the list and the button that opens it. */

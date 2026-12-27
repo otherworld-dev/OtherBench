@@ -10,6 +10,7 @@ import { chatIsIdle } from '../peer/forward.js';
 import { resolveProfile } from '../profile-resolution.js';
 import { ChatBusyError } from '../turn-gate.js';
 import { startTurn } from '../turn-start.js';
+import { engineTraits } from '@otherbench/core/domain/engine-traits.js';
 
 /** Why a handover can't start, with the status and kind the route answers with. */
 export class HandoverError extends Error {
@@ -83,7 +84,7 @@ export class HandoverService {
       // The profile that wrote the reply: its session is the one that holds the chat.
       const profile = await resolveProfile(this.container, message.producedBy.profileId);
       // Only Claude Code's engine runs a handover with every tool refused; a profile moved to a model API since would not.
-      if (profile.connection.kind !== 'claude_code') throw new HandoverError(400, "That reply's profile no longer runs on Claude Code, so it can't write the handover.", 'not_a_reply');
+      if (engineTraits(profile.connection).engine !== 'claude_code') throw new HandoverError(400, "That reply's profile no longer runs on Claude Code, so it can't write the handover.", 'not_a_reply');
       result = await startTurn(this.container, { chatId, parentId: messageId, userParts: [{ type: 'handover-request' }], profiles: [profile] }, claim ?? undefined);
     } catch (err) {
       this.running.delete(chatId);
