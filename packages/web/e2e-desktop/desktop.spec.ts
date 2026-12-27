@@ -193,3 +193,39 @@ test('several windows streaming at once never stall a send', async ({ app }) => 
   await app.invoke(page, 'dock', { view: 'code' });
   await app.invoke(page, 'dock', { view: 'overview' });
 });
+
+test('a server that dies is started again, and the open window carries on with what was typed', async ({ app }) => {
+  // 2026-12-27: the server ran out of memory overnight, and the window stayed open with nothing behind it.
+  const page = app.main;
+  // A chat of its own, open before anything is typed.
+  const chatId = await createChat(app.api, { profileId: app.profileId, title: 'Open when the server dies' });
+  await page.reload();
+  // The checks before this one can leave the window in Code mode.
+  await sidebar(page).getByTestId('mode-switch').getByRole('button', { name: 'Chat', exact: true }).click();
+  await sidebar(page).getByTestId(`chat-row-${chatId}`).locator('[data-row-main]').click();
+  // And with four panes open: this chat's own.
+  const pane = page.getByRole('main').getByRole('region', { name: 'Open when the server dies' });
+  const box = pane.getByRole('textbox', { name: /message/i });
+  await expect(box).toHaveCount(1);
+  await expect(pane.getByText(mockReply)).toHaveCount(0);
+  await box.fill('typed before the server died');
+  await expect(box).toHaveValue('typed before the server died');
+  await page.evaluate(() => ((window as unknown as { samePage?: boolean }).samePage = true));
+
+  app.killServer();
+  const banner = page.getByTestId('server-status-banner');
+  await expect(banner).toContainText('Starting it again');
+  await expect(banner).toHaveCount(0, { timeout: 45_000 });
+
+  // The same address and token, so nothing had to be reloaded.
+  expect(await app.invoke(page, 'bootstrap')).toEqual(app.server);
+  expect(await page.evaluate(() => (window as unknown as { samePage?: boolean }).samePage)).toBe(true);
+  await expect(box).toHaveValue('typed before the server died');
+  await box.press('Enter');
+  await expect(pane.getByText(mockReply)).toBeVisible();
+
+  // The dead server's log is kept, says how it ended, and has its memory line.
+  const log = app.readLog('server.prev.log');
+  expect(log).toContain('the server exited without being asked to');
+  expect(log).toMatch(/memory: heap \d+ of \d+ MB/);
+});

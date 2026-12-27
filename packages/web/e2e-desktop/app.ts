@@ -1,5 +1,5 @@
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
-import { createWriteStream, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, statSync } from 'node:fs';
+import { createWriteStream, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -53,6 +53,10 @@ export interface DesktopApp {
   profileId: string;
   /** Every request any of the app's windows has made, as URLs, in order. */
   requests: string[];
+  /** Ends the app's server by force, as a crash would: the one listening on this launch's port, and only if this run's scratch database is on its command line. */
+  killServer(): void;
+  /** What the app's log folder holds under `name` (`server.log`, `server.prev.log`), or null. */
+  readLog(name: string): string | null;
   /** The window an undocked view opened, once it has. */
   windowFor(view: View): Promise<Page>;
   /** Whether a window for `view` is open. */
@@ -271,6 +275,17 @@ async function launch(logPath: string): Promise<{ app: DesktopApp; close: () => 
       dataDir,
       profileId,
       requests,
+      killServer: () => {
+        const script = `Get-NetTCPConnection -State Listen -LocalPort ${new URL(server.baseUrl).port} | ForEach-Object { $_.OwningProcess }`;
+        const out = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], { encoding: 'utf8' }).stdout ?? '';
+        const pid = Number(out.trim());
+        if (!Number.isInteger(pid) || pid <= 0 || !processesUsing(root).includes(pid)) throw new Error(`Couldn't tell which process is this run's server (got "${out.trim()}").`);
+        process.kill(pid, 'SIGKILL');
+      },
+      readLog: (name) => {
+        const path = join(localDir, E2E_IDENTIFIER, 'logs', name);
+        return existsSync(path) ? readFileSync(path, 'utf8') : null;
+      },
       windowFor: (view) => waitFor(`the ${view} window`, 15_000, () => findWindow(view)),
       hasWindow: (view) => findWindow(view) !== null,
       invoke: (page, command, args) => invokeIn(page, command, args),

@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { configureTransport, onUnauthorized } from './transport.js';
-import { createFetchSseConnect, SseClient, SseParser, type SseConnect, type SseHandlers } from './sse.js';
+import { createFetchSseConnect, retryStreamsNow, SseClient, SseParser, type SseConnect, type SseHandlers } from './sse.js';
 
 /** A minimal, fully hand-controlled stream double: no real network. */
 class FakeEventSource {
@@ -173,6 +173,22 @@ describe('SseClient', () => {
   });
   afterEach(() => {
     vi.useRealTimers();
+  });
+
+  it('retryStreamsNow ends a wait at once, and leaves open and closed streams alone', () => {
+    const make = (url: string) => new SseClient({ url, onHello: vi.fn(), onEvent: vi.fn(), connect: FakeEventSource.connect, backoffScheduleMs: [60_000] });
+    const [waiting, open, closed] = [make('/waiting'), make('/open'), make('/closed')];
+    for (const c of [waiting, open, closed]) c.connect();
+    FakeEventSource.instances[0]!.emitError();
+    FakeEventSource.instances[2]!.emitError();
+    closed.close();
+
+    retryStreamsNow();
+    retryStreamsNow();
+    vi.advanceTimersByTime(120_000);
+    expect(FakeEventSource.instances.map((e) => e.url)).toEqual(['/waiting', '/open', '/closed', '/waiting']);
+    waiting.close();
+    open.close();
   });
 
   it('dispatches a parsed hello payload to onHello and reports status open', () => {

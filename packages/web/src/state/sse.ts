@@ -147,7 +147,8 @@ export function createFetchSseConnect(fetchImpl: typeof fetch = (...args) => fet
  * its own types (useAppEvents.ts).
  */
 export interface SseClientOptions<H = HelloBuffer[], E = TurnEvent> {
-  url: string;
+  /** A function is asked again for each connection: a restarted server can be on another port (desktop/serverStatus.ts). */
+  url: string | (() => string);
   onHello: (hello: H) => void;
   onEvent: (event: E) => void;
   /** Picks `H` out of the parsed `hello` payload. Defaults to the chat stream's `inFlight` array. */
@@ -157,6 +158,14 @@ export interface SseClientOptions<H = HelloBuffer[], E = TurnEvent> {
   connect?: SseConnect;
   /** Injectable for tests; defaults to `[500, 1000, 2000, 5000, 10000, 15000]`. */
   backoffScheduleMs?: number[];
+}
+
+/** The clients waiting out a backoff delay now. */
+const waiting = new Set<{ retryNow(): void }>();
+
+/** Every stream that is waiting to reconnect does it now: the server is known to be back. */
+export function retryStreamsNow(): void {
+  for (const client of [...waiting]) client.retryNow();
 }
 
 /**
@@ -184,12 +193,23 @@ export class SseClient<H = HelloBuffer[], E = TurnEvent> {
     this.open();
   }
 
+  /** Ends the wait before the next attempt, if there is one, and starts the backoff over. */
+  retryNow(): void {
+    if (this.closed || this.reconnectTimer === null) return;
+    this.stopWaiting();
+    this.attempt = 0;
+    this.open();
+  }
+
+  private stopWaiting(): void {
+    waiting.delete(this);
+    if (this.reconnectTimer !== null) clearTimeout(this.reconnectTimer);
+    this.reconnectTimer = null;
+  }
+
   close(): void {
     this.closed = true;
-    if (this.reconnectTimer !== null) {
-      clearTimeout(this.reconnectTimer);
-      this.reconnectTimer = null;
-    }
+    this.stopWaiting();
     this.conn?.close();
     this.conn = null;
   }
@@ -201,7 +221,8 @@ export class SseClient<H = HelloBuffer[], E = TurnEvent> {
     // out the backoff delay", a distinct state a UI indicator cares about.
     this.opts.onStatusChange?.('connecting');
 
-    const conn = connect(this.opts.url, {
+    const { url } = this.opts;
+    const conn = connect(typeof url === 'function' ? url() : url, {
       onEvent: (type, data) => {
         if (type === 'hello') {
           this.attempt = 0; // a successful connect resets the backoff schedule
@@ -241,8 +262,9 @@ export class SseClient<H = HelloBuffer[], E = TurnEvent> {
     const delay = schedule[Math.min(this.attempt, schedule.length - 1)] ?? schedule.at(-1) ?? 15000;
     this.attempt += 1;
     this.opts.onStatusChange?.('reconnecting');
+    waiting.add(this);
     this.reconnectTimer = setTimeout(() => {
-      this.reconnectTimer = null;
+      this.stopWaiting();
       if (this.closed) return;
       this.open();
     }, delay);

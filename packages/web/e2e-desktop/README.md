@@ -68,6 +68,9 @@ The maintainer's installed OtherBench, running or not, and its data:
 5. With four windows open (main, Code, Overview, hidden quick chat) and four
    panes streaming `#slow` at once, every send still gets its reply, and a send
    after them answers straight away.
+6. The server is killed as a crash would end it: the window says so, the shell
+   starts it again at the same address, and the message typed before it died
+   is still there and sends.
 
 ## CI
 
