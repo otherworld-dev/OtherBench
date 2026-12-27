@@ -9,7 +9,7 @@ export const useServerStatus = create<{ state: ServerState }>(() => ({ state: 'r
 
 /**
  * Follows the desktop shell's server (desktop/src-tauri/src/supervise.rs): when it died and was started again, asks
- * the shell where it is now (normally the same place) and reconnects this window's streams at once. Each stream's
+ * the shell where it is now and for its new token, and reconnects this window's streams at once. Each stream's
  * `hello` then re-reads what it shows, as after any drop. Called once per window, before anything is drawn.
  */
 export function watchServer(): void {

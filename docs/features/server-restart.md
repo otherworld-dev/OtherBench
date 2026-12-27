@@ -7,8 +7,9 @@ a server that ran out of memory overnight left the window open with nothing behi
 ## Restart
 
 - `desktop/src-tauri/src/supervise.rs` looks at the server twice a second. One that exits without being asked to is
-  started again on the same port with the same token, so the open windows reach it as before. If the port has been
-  taken meanwhile it gets another, and the windows ask the shell where it is.
+  started again on the same port, or another if that has been taken meanwhile, and always with a new token: while no
+  server is up, another program could listen on the port and be sent the old token by a window reconnecting. The
+  windows ask the shell for both.
 - Up to 5 restarts an hour: the first at once, then after 2, 10, 30 and 60 seconds. After that it is left off and the
   windows say so. A first start that fails is shown as before and not retried.
 - Quitting, and an update about to install, set `quitting` before they stop the server, so it isn't started again.

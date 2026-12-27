@@ -3,7 +3,7 @@
 //! The server used to be started once and never looked at again, so when it ran out of memory
 //! (2026-12-27) the window stayed open with nothing behind it and every message failed to send until
 //! the app was quit and reopened. Now a server that exits without being asked to is started again,
-//! on the same port with the same token (main.rs), so the open windows carry on by themselves.
+//! on the same port with a new token (main.rs), which the open windows ask for, and carry on by themselves.
 //!
 //! One that keeps dying isn't restarted for ever: every start has work to do (and memory notes to
 //! catch up on, which cost money), so after `MAX_RESTARTS` within `WINDOW` it is left stopped and the

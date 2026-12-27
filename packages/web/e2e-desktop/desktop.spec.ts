@@ -217,8 +217,11 @@ test('a server that dies is started again, and the open window carries on with w
   await expect(banner).toContainText('Starting it again');
   await expect(banner).toHaveCount(0, { timeout: 45_000 });
 
-  // The same address and token, so nothing had to be reloaded.
-  expect(await app.invoke(page, 'bootstrap')).toEqual(app.server);
+  // The same address with a new token (the old one may have gone to whatever took the port meanwhile), and nothing reloaded.
+  const now = await app.invoke<{ baseUrl: string; token: string }>(page, 'bootstrap');
+  expect(now.baseUrl).toBe(app.server.baseUrl);
+  expect(now.token).not.toBe(app.server.token);
+  expect((await app.api.get('/api/chats')).status()).toBe(401);
   expect(await page.evaluate(() => (window as unknown as { samePage?: boolean }).samePage)).toBe(true);
   await expect(box).toHaveValue('typed before the server died');
   await box.press('Enter');

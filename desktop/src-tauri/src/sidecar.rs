@@ -147,13 +147,11 @@ fn open_log(log_dir: &Path) -> Result<(PathBuf, File), String> {
 /// from the server's stdout, on a thread of its own, and is told when the
 /// channel is lost.
 ///
-/// `address`: the port and token of the server this one replaces, so the windows already open reach
-/// it as they reached that one. Without it, any free port and a new token.
-pub fn start(spec: &LaunchSpec, handler: Arc<dyn rpc::Handler>, address: Option<(u16, String)>) -> Result<Server, String> {
-    let (port, token) = match address {
-        Some(address) => address,
-        None => (0, generate_token()?),
-    };
+/// `port`: the port of the server this one replaces, or 0 for any free one. The token is always new: while
+/// no server was up, another program could have listened on that port and been sent the old one by a window
+/// reconnecting.
+pub fn start(spec: &LaunchSpec, handler: Arc<dyn rpc::Handler>, port: u16) -> Result<Server, String> {
+    let token = generate_token()?;
     fs::create_dir_all(&spec.log_dir).map_err(|e| format!("cannot create log directory: {e}"))?;
     let (log_path, mut log) = open_log(&spec.log_dir)?;
 

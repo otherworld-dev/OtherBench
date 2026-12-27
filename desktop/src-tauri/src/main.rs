@@ -458,20 +458,20 @@ fn main() {
             let quitting = quitting.clone();
             let app = app.handle().clone();
             std::thread::spawn(move || {
-                // The first server's port and token, which every one after it is given (sidecar::start).
-                let mut address: Option<(u16, String)> = None;
+                // The last server's port, which the one after it is given; its token is never used again (sidecar::start).
+                let mut port = 0;
                 supervise::run(
                     &server,
                     &quitting,
                     supervise::POLL,
                     || {
                         let spec = spec.as_ref().map_err(Clone::clone)?;
-                        let started = sidecar::start(spec, handler.clone(), address.clone()).or_else(|e| match &address {
+                        let started = sidecar::start(spec, handler.clone(), port).or_else(|e| match port {
+                            0 => Err(e),
                             // Its port may have been taken meanwhile: any other will do, and the windows ask which.
-                            Some((port, token)) if *port != 0 => sidecar::start(spec, handler.clone(), Some((0, token.clone()))),
-                            _ => Err(e),
+                            _ => sidecar::start(spec, handler.clone(), 0),
                         })?;
-                        address = Some((started.port, started.token.clone()));
+                        port = started.port;
                         let boot = Bootstrap { base_url: format!("http://127.0.0.1:{}", started.port), token: started.token.clone() };
                         Ok((started, boot))
                     },
