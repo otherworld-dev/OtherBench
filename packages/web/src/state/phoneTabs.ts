@@ -132,7 +132,9 @@ export function usePhoneTabs(): PhoneTabRow[] {
       const title = tabTitle(t.id, names);
       const chat = isChatTab(t.id) ? chats.find((c) => c.id === t.id) : undefined;
       if (title === null || (!isModePlace(t.place) && t.id !== activeChatId && (chat?.archivedAt ?? null) !== null)) return [];
-      return [{ ...t, title, owner: tabOwnerName(t.id, names), chat }];
+      // A chat in no app or project needs no name for that.
+      const owner = chat && chat.appId === null && chat.projectId === null ? '' : tabOwnerName(t.id, names);
+      return [{ ...t, title, owner, chat }];
     });
   }, [mode, paneState, awayPanes, activeChatId, undocked, chats, projects, projectsLoaded, apps, appsLoaded]);
 }

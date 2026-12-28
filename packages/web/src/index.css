@@ -570,6 +570,9 @@ body {
   padding-top: 0.5rem;
   padding-bottom: 0.5rem;
 }
+[data-phone] [data-testid="phone-tabs"] [role="menu"] button {
+  min-height: 2.75rem;
+}
 [data-phone] textarea,
 [data-phone] input:not([type="checkbox"], [type="radio"], [type="range"]),
 [data-phone] select {

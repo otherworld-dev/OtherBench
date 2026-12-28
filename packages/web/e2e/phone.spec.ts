@@ -260,3 +260,84 @@ test('a phone: the profile list opens above the message box and picks another pr
   expect(await page.getByRole('listbox', { name: 'Compare profiles' }).evaluate(inSight)).toBe(true);
   await expectNoSidewaysOverflow(page, 'compare list');
 });
+
+/** One finger dragged sideways across `target`, as real touches (Playwright has only taps). */
+async function swipe(page: Page, target: import('@playwright/test').Locator, dx: number): Promise<void> {
+  const box = (await target.boundingBox())!;
+  const x = box.x + box.width / 2 - dx / 2;
+  const y = box.y + box.height / 2;
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] });
+  for (let i = 1; i <= 5; i++) await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: x + (dx * i) / 5, y }] });
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  await cdp.detach();
+}
+
+test('a phone: each chat opened is a tab; the Tabs screen lists, closes and brings them back; the top bar swipes between them', async ({ page, request }) => {
+  const suffix = randomUUID().slice(0, 8);
+  const first = `First ${suffix}`;
+  const second = `Second, with a title long enough to run past the edge of any phone ${suffix}`;
+  await seed(request, first);
+  await seed(request, second);
+  await page.goto('/');
+  const drawer = page.getByTestId('sidebar-drawer');
+  for (const title of [first, second]) {
+    await page.getByRole('button', { name: 'Open the sidebar' }).tap();
+    await drawer.getByRole('button', { name: title }).first().tap();
+    await expect(drawer).toBeHidden();
+  }
+  const title = page.getByTestId('phone-title');
+  const count = page.getByTestId('phone-tabs-button');
+  const tabs = page.getByTestId('phone-tabs');
+  await expect(title).toContainText(second);
+  await expect(count).toHaveText('2');
+  await expect(page.getByTestId('tab-bar')).toHaveCount(0);
+  await expectNoSidewaysOverflow(page, 'top bar');
+
+  await swipe(page, title, 120);
+  await expect(title).toContainText(first);
+  await swipe(page, title, -120);
+  await expect(title).toContainText(second);
+
+  await count.tap();
+  await expect(tabs.getByRole('listitem')).toHaveCount(2);
+  await expectNoSidewaysOverflow(page, 'tabs screen');
+  await page.screenshot({ path: test.info().outputPath('tabs.png') });
+  for (const button of await tabs.getByRole('button').all()) {
+    const box = (await button.boundingBox())!;
+    expect(Math.min(box.width, box.height)).toBeGreaterThanOrEqual(44);
+  }
+  await pressBack(page, 1);
+  await expect(tabs).toHaveCount(0);
+  await expect(title).toContainText(second);
+
+  // Closed by a swipe, then back with Undo, in its place and on show again.
+  await count.tap();
+  await swipe(page, tabs.getByRole('listitem').filter({ hasText: second }), -200);
+  await expect(tabs.getByRole('listitem')).toHaveCount(1);
+  await page.getByTestId('toast').getByRole('button', { name: 'Undo' }).tap();
+  await expect(tabs.getByRole('listitem')).toHaveCount(2);
+  await tabs.getByRole('listitem').filter({ hasText: first }).getByRole('button').first().tap();
+  await expect(tabs).toHaveCount(0);
+  await expect(title).toContainText(first);
+
+  // Tabs last over a reload.
+  await page.reload();
+  await expect(count).toHaveText('2');
+  await expect(title).toContainText(first);
+
+  // Holding the title opens the chat's menu, over the chat.
+  await title.dispatchEvent('contextmenu', { clientX: 120, clientY: 30, bubbles: true, cancelable: true });
+  const menu = page.getByRole('menu', { name: 'Chat actions' });
+  await expect(menu).toBeVisible();
+  await page.screenshot({ path: test.info().outputPath('title-menu.png') });
+  await menu.getByRole('menuitem', { name: 'Close tab', exact: true }).tap();
+  await expect(title).toContainText(second);
+
+  // With the last tab gone, the Chats screen.
+  await count.tap();
+  await tabs.getByRole('button', { name: 'Tab options' }).tap();
+  await page.getByRole('menuitem', { name: 'Close all tabs' }).tap();
+  await expect(tabs).toHaveCount(0);
+  await expect(drawer).toBeVisible();
+});
