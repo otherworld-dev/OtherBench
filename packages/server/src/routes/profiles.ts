@@ -5,7 +5,7 @@ import { engineTraits } from '@otherbench/core/domain/engine-traits.js';
 import { isGenerationKind } from '@otherbench/core/domain/media.js';
 import { normaliseHost } from '@otherbench/core/domain/browser-hosts.js';
 import { MAX_BROWSER_ALLOWED_SITES, parseAllowedSites } from '@otherbench/core/domain/browser-sites.js';
-import type { MediaChoice, MediaPolicy, ModelParams, Profile, ToolPolicy } from '@otherbench/core/types/config.js';
+import type { Connection, MediaChoice, MediaPolicy, ModelParams, Profile, ToolPolicy } from '@otherbench/core/types/config.js';
 import { sweepOrphanedBlobs } from '@otherbench/store-sqlite/blob-gc.js';
 import type { Container } from '../container.js';
 import { optionalBoolean, optionalNullableString, optionalStringArray, parseSandboxHosts, requireNonEmptyString, readJsonBody } from '../validation.js';
@@ -200,12 +200,9 @@ function parseToolPolicy(container: Container, value: unknown, base: ToolPolicy 
   };
 }
 
-/** Whether a move between two connections is one between Claude Code and another kind. */
-function movesEngine(container: Container, from: string, to: string): boolean {
-  const runsOwnTools = (id: string): boolean => {
-    const conn = container.store.connections.get(id);
-    return !!conn && engineTraits(conn).runsOwnTools;
-  };
+/** Whether a move between two connections, or a connection's change of kind, is one between Claude Code and another kind. */
+export function movesEngine(from: Connection | null, to: Connection | null): boolean {
+  const runsOwnTools = (conn: Connection | null): boolean => conn !== null && engineTraits(conn).runsOwnTools;
   return runsOwnTools(from) !== runsOwnTools(to);
 }
 
@@ -264,7 +261,7 @@ export function profilesRoutes(container: Container): Hono {
     // another provider: the yes given for one doesn't carry over, unless this request gives it again.
     const named = (body.toolPolicy as { agentUserSettings?: unknown } | undefined)?.agentUserSettings !== undefined;
     const policy = patch.toolPolicy ?? existing.toolPolicy;
-    if (patch.connectionId !== undefined && !named && policy.agentUserSettings === true && movesEngine(container, existing.connectionId, patch.connectionId)) {
+    if (patch.connectionId !== undefined && !named && policy.agentUserSettings === true && movesEngine(container.store.connections.get(existing.connectionId), container.store.connections.get(patch.connectionId))) {
       patch.toolPolicy = { ...policy, agentUserSettings: false };
     }
     if (body.isDefault !== undefined) patch.isDefault = optionalBoolean(body.isDefault, 'isDefault', false);

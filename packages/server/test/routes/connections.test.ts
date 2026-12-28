@@ -223,6 +223,51 @@ describe('GET /api/connections and GET /api/connections/:id', () => {
   });
 });
 
+describe("the global rules switch when a connection's kind changes", () => {
+  const patch = (id: string, body: unknown) => app().request(`/api/connections/${id}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  const policy = { fs: 'read' as const, shell: false, mcpServerIds: [] as string[], approvalMode: 'ask_on_mutate' as const };
+  const flagOf = (id: string) => container.store.profiles.get(id)!.toolPolicy.agentUserSettings;
+  function setUp(kind: 'claude_code' | 'anthropic'): void {
+    const base = { baseUrl: null, secretRef: null, extraHeaders: {}, status: 'unknown', statusMessage: null, checkedAt: null } as const;
+    container.store.connections.create({ ...base, id: 'c1', name: 'C1', kind });
+    container.store.connections.create({ ...base, id: 'c2', name: 'C2', kind });
+    const profile = (id: string, connectionId: string, archivedAt: number | null, on?: boolean) =>
+      container.store.profiles.create({ id, name: id, description: null, colour: null, connectionId, modelId: 'm', systemPrompt: null, params: {}, toolPolicy: { ...policy, ...(on ? { agentUserSettings: true } : {}) }, isDefault: false, archivedAt });
+    profile('a', 'c1', null, true);
+    profile('archived', 'c1', 1, true);
+    profile('unset', 'c1', null);
+    profile('other', 'c2', null, true);
+  }
+
+  it.each([['claude_code', 'openai'], ['anthropic', 'claude_code']] as const)('goes off on every profile of it from %s to %s', async (from, to) => {
+    setUp(from);
+    expect((await patch('c1', { kind: to })).status).toBe(200);
+    expect(container.store.profiles.get('a')!.toolPolicy).toEqual({ ...policy, agentUserSettings: false });
+    expect(flagOf('archived')).toBe(false);
+    expect(container.store.profiles.get('unset')!.toolPolicy).toEqual(policy);
+    expect(flagOf('other')).toBe(true);
+  });
+
+  it('stays on when the engine stays the same', async () => {
+    setUp('anthropic');
+    for (const body of [{ name: 'New name' }, { kind: 'openai' }, { kind: 'openai', extraHeaders: {} }]) {
+      expect((await patch('c1', body)).status).toBe(200);
+      expect(flagOf('a')).toBe(true);
+    }
+  });
+
+  it('leaves the connection as it was when a profile cannot be changed', async () => {
+    setUp('claude_code');
+    vi.spyOn(container.store.profiles, 'update').mockImplementation(() => {
+      throw new Error('disk full');
+    });
+    const quiet = vi.spyOn(console, 'error').mockImplementation(() => {});
+    expect((await patch('c1', { kind: 'openai' })).status).toBe(500);
+    quiet.mockRestore();
+    expect(container.store.connections.get('c1')!.kind).toBe('claude_code');
+  });
+});
+
 describe('PATCH /api/connections/:id', () => {
   it('rotates the apiKey in place without ever echoing it back', async () => {
     const created = await json(
