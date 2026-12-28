@@ -135,6 +135,9 @@ export const chatsApi = {
   /** Re-runs the reply to `messageId` on another Claude account (202). */
   continueOnAccount: (chatId: string, body: { messageId: string; account: string }) =>
     post<{ userMessageId: string; assistantMessageIds: string[] }>(`/chats/${chatId}/continue-on-account`, body),
+  /** "Carry on with..." (202): carries the failed reply `messageId` on as another AI's profile; `stopBackground` as in `CreateTurnBody`. */
+  carryOn: (chatId: string, body: { messageId: string; profileId: string; stopBackground?: true }) =>
+    post<{ userMessageId: string; assistantMessageIds: string[] }>(`/chats/${chatId}/carry-on`, body),
   /** Start fresh chat on the fresh chat card (202): the summary turn's ids; the new chat follows as `chat-handed-over`. */
   handover: (chatId: string, body: { messageId: string }) => post<{ userMessageId: string; assistantMessageIds: string[] }>(`/chats/${chatId}/handover`, body),
   delete: (id: string) => del(`/chats/${id}`),

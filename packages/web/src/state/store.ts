@@ -841,6 +841,8 @@ export const useOtherBenchStore = create<OtherBenchState>()((set, get) => ({
     });
     return text;
   },
+  composerProfilePick: null,
+  pickComposerProfile: (chatId, profileId) => set({ composerProfilePick: { chatId, profileId } }),
   composerFocus: null,
   focusComposer: (chatId) => {
     // Not on a phone: focus brings the keyboard up over half the chat that was just opened to be read.

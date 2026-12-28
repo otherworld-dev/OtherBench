@@ -15,6 +15,7 @@ import { actionSummary, COMPUTER_SCREEN_ABOUT, typedTextForCard } from '@otherbe
 import { isToolImageRef, type ToolImageRef } from '@otherbench/core/domain/tool-images.js';
 import { ApprovalPrompt } from './ApprovalPrompt.js';
 import { AttachmentChip } from './AttachmentChip.js';
+import { CarryOnWith } from './CarryOnWith.js';
 import { ContinueOnAccount } from './ContinueOnAccount.js';
 import { HandoverCard } from './HandoverCard.js';
 import { isHandoverRequest } from '@otherbench/core/domain/handover.js';
@@ -1109,7 +1110,12 @@ export const Message = memo(function Message({
       {message.status === 'error' && message.error && (
         <p className="text-xs text-[var(--danger)]">{message.error.message}</p>
       )}
-      <ContinueOnAccount message={message} />
+      {message.status === 'error' && (
+        <div className="flex flex-wrap gap-2 empty:hidden">
+          <ContinueOnAccount message={message} />
+          <CarryOnWith message={message} />
+        </div>
+      )}
       {offerHandover && <HandoverCard message={message} />}
 
     </article>

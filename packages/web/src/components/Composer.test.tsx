@@ -918,6 +918,15 @@ describe('Composer profile picker', () => {
     expect(useOtherBenchStore.getState().chats[0]!.profileId).toBe('p1');
   });
 
+  it('goes to the profile its chat was carried on with, and no other chat\'s', () => {
+    useOtherBenchStore.getState().setProfiles([makeProfile(), makeProfile({ id: 'p2', name: 'Second' })]);
+    render(<Composer chat={makeChat()} />);
+    act(() => useOtherBenchStore.getState().pickComposerProfile('chat-other', 'p2'));
+    expect(screen.getByRole('button', { name: /^Default · / })).toBeInTheDocument();
+    act(() => useOtherBenchStore.getState().pickComposerProfile('chat-1', 'p2'));
+    expect(screen.getByRole('button', { name: /^Second · / })).toBeInTheDocument();
+  });
+
   it('closes the profile list on a click outside it, and keeps it open for a press inside', async () => {
     const chat = makeChat({ profileId: 'p1' });
     useOtherBenchStore.getState().setChats([chat]);

@@ -1,3 +1,5 @@
+import type { EngineGroup } from '../../domain/engine-traits.js';
+
 // --- app settings ----------------------------------------------------------------
 
 /** App-wide settings (one set per database). Defaults: `DEFAULT_APP_SETTINGS`. */
@@ -77,6 +79,12 @@ export interface AppSettings {
   deckStartCommand: string;
   /** The same for a GitHub issue's, with `{issue}` becoming `#45`. */
   issueStartCommand: string;
+  /**
+   * The profile "Carry on with..." offers for each AI (Settings, Profiles), by profile id; a group left out uses its
+   * first profile (`carryOnTargets`). Machine-local and never synced, like every setting, so an id here may be of a
+   * profile deleted on a paired machine: whoever reads it falls back.
+   */
+  engineDefaults: Partial<Record<EngineGroup, string>>;
 }
 
 export interface SettingsRepo {

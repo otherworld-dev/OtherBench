@@ -281,6 +281,24 @@ describe('SdkEventMapper on synthetic messages', () => {
     other.map({ type: 'assistant', error: 'authentication_failed', message: { content: [] }, parent_tool_use_id: 'toolu_1', uuid: 'u', session_id: 's' } as unknown as SDKMessage);
     expect(other.map({ type: 'result', subtype: 'error_during_execution', is_error: true, errors: ['boom'], usage: { input_tokens: 0, output_tokens: 0 } } as unknown as SDKMessage)).toEqual([{ type: 'result-error', text: 'boom' }]);
   });
+  it("says a failed result was the model's refusal, from its stop reason or the reply's last message, and not a helper's", () => {
+    const assistant = (stop: string | null, parent: string | null = null) =>
+      ({ type: 'assistant', message: { stop_reason: stop, content: [] }, parent_tool_use_id: parent, uuid: 'u', session_id: 's' }) as unknown as SDKMessage;
+    const failed = (stop: string | null) => ({ type: 'result', subtype: 'success', is_error: true, stop_reason: stop, result: 'No.', usage: {} }) as unknown as SDKMessage;
+    const refusal = [{ type: 'result-error', text: 'No.', refused: true }];
+    expect(new SdkEventMapper().map(failed('refusal'))).toEqual(refusal);
+    const m = new SdkEventMapper();
+    m.map(assistant('refusal'));
+    expect(m.map(failed(null))).toEqual(refusal);
+    // Neither the next turn's failure, nor one after a message that wasn't refused.
+    expect(m.map(failed(null))).toEqual([{ type: 'result-error', text: 'No.' }]);
+    m.map(assistant('refusal'));
+    m.map(assistant('tool_use'));
+    expect(m.map(failed(null))).toEqual([{ type: 'result-error', text: 'No.' }]);
+    const other = new SdkEventMapper();
+    other.map(assistant('refusal', 'toolu_1'));
+    expect(other.map(failed(null))).toEqual([{ type: 'result-error', text: 'No.' }]);
+  });
   it("maps an assistant message Claude Code marks as rate limited, which carries no reset time", () => {
     const m = new SdkEventMapper();
     const limited = (content: object[]) => ({ type: 'assistant', error: 'rate_limit', message: { content }, parent_tool_use_id: null, uuid: 'u', session_id: 's' }) as unknown as SDKMessage;

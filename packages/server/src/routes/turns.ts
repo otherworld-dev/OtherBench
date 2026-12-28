@@ -7,7 +7,7 @@ import { CLEAR_ON_ITS_OWN, contextLineOf, contextPart, NOTHING_TO_COMPACT, parse
 import { HANDOVER_NO_REGENERATE, isHandoverRequest } from '@otherbench/core/domain/handover.js';
 import type { Part } from '@otherbench/core/types/messages.js';
 import type { ResolvedProfile } from '@otherbench/core/types/config.js';
-import { BACKGROUND_RUNNING, BackgroundRunningError, backgroundBlocksSwitch, isSwitching, stopBackgroundWork, switchesEngine, switchStarted } from '../background-switch.js';
+import { BACKGROUND_RUNNING, BackgroundRunningError, stopThenStart } from '../background-switch.js';
 import type { Container } from '../container.js';
 import { writeClearLine } from '../context-commands.js';
 import { appDefaultProfileId, resolveProfile } from '../profile-resolution.js';
@@ -201,33 +201,17 @@ function notesWaiting(container: Container, c: Context, chatId: string): Respons
   return container.notes?.hasWaiting(chatId) ? c.json({ kind: 'notes-waiting', error: NOTES_WAITING }, 409) : null;
 }
 
-/**
- * Runs `start`, which starts a reply on `profiles`. When Claude works in the
- * background in the chat and a profile is on another engine, it is a 409
- * `background-running` instead, with nothing written, unless the user said to
- * stop that work (`stopBackground`) and it has all stopped. A second such
- * request while one is stopping it is refused, so a message goes out once.
- */
+/** `stopThenStart` for a route: a send held back by Claude's background work is a 409 `background-running`. */
 async function startSwitching(container: Container, c: Context, chatId: string, profiles: ResolvedProfile[], stopBackground: unknown, start: () => Promise<Response>): Promise<Response> {
-  if (!switchesEngine(profiles)) return start();
-  const refused = (): Response => c.json({ kind: 'background-running', error: BACKGROUND_RUNNING }, 409);
-  const blocked = (): boolean => backgroundBlocksSwitch(container, chatId, profiles);
-  const stop = blocked();
-  if (stop && (stopBackground !== true || isSwitching(container.store, chatId))) return refused();
-  const ended = switchStarted(container.store, chatId);
   try {
-    if (stop) {
-      if (!(await stopBackgroundWork(container, chatId)) || blocked()) return refused();
-      // Up to 10 s later: the chat may be gone, or have messages of the user's waiting.
-      const refusal = workspaceRefusal(container, c, chatId) ?? notesWaiting(container, c, chatId);
-      if (refusal) return refusal;
-    }
-    return await start();
+    return await stopThenStart(container, { chatId, profiles, stopBackground: stopBackground === true }, async (waited) => {
+      // The chat may be gone by now, or have messages of the user's waiting.
+      const refusal = waited ? (workspaceRefusal(container, c, chatId) ?? notesWaiting(container, c, chatId)) : null;
+      return refusal ?? start();
+    });
   } catch (err) {
-    if (err instanceof BackgroundRunningError) return refused();
+    if (err instanceof BackgroundRunningError) return c.json({ kind: 'background-running', error: BACKGROUND_RUNNING }, 409);
     throw err;
-  } finally {
-    ended();
   }
 }
 

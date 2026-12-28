@@ -26,6 +26,7 @@ export const DEFAULT_APP_SETTINGS: Readonly<AppSettings> = {
   appNotesToCollectives: true,
   deckStartCommand: '',
   issueStartCommand: '',
+  engineDefaults: {},
 };
 
 /** The port the desktop app's remote access listens on unless Settings names another. */

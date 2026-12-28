@@ -132,6 +132,29 @@ export function isSwitching(store: Store, chatId: string): boolean {
   return switching.get(store)?.has(chatId) ?? false;
 }
 
+/**
+ * Runs `start`, which starts a reply on `profiles`. When Claude works in the
+ * background in the chat and a profile is on another engine, it throws a
+ * `BackgroundRunningError` instead, with nothing written, unless the user said
+ * to stop that work (`stopBackground`) and it has all stopped. A second such
+ * request while one is stopping it is refused, so a message goes out once.
+ * `start` is told whether it waited for that: up to 10 s, in which the chat
+ * may have changed.
+ */
+export async function stopThenStart<T>(container: Pick<Container, 'store' | 'streamRegistry' | 'engine'>, i: { chatId: string; profiles: ResolvedProfile[]; stopBackground: boolean }, start: (waited: boolean) => Promise<T>): Promise<T> {
+  if (!switchesEngine(i.profiles)) return start(false);
+  const blocked = (): boolean => backgroundBlocksSwitch(container, i.chatId, i.profiles);
+  const stop = blocked();
+  if (stop && (!i.stopBackground || isSwitching(container.store, i.chatId))) throw new BackgroundRunningError();
+  const ended = switchStarted(container.store, i.chatId);
+  try {
+    if (stop && (!(await stopBackgroundWork(container, i.chatId)) || blocked())) throw new BackgroundRunningError();
+    return await start(stop);
+  } finally {
+    ended();
+  }
+}
+
 /** Whether a turn Claude Code starts by itself after this message comes too late: the chat is, or is being, carried on by another engine. */
 export function movedToAnotherEngine(store: Store, chatId: string, messageId: string): boolean {
   return isSwitching(store, chatId) || anotherEngineRepliedAfter(store, chatId, messageId);

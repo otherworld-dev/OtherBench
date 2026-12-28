@@ -7,6 +7,7 @@ import { machineName } from '../../state/machines.js';
 import { useChanged } from '../../lib/useChanged.js';
 import { useComputerUseAvailable } from '../../lib/computerUse.js';
 import { isGenerationKind } from '@otherbench/core/domain/media.js';
+import { EngineDefaultsSection } from './EngineDefaultsSection.js';
 import { GenerationSection, generationProblem, type GenerationState } from './GenerationSection.js';
 import { schedulesDeletedLine, useProfileScheduleCount } from '../schedules/useScheduleCount.js';
 import { engineTraits } from '@otherbench/core/domain/engine-traits.js';
@@ -910,7 +911,10 @@ export function ProfilesPanel(): JSX.Element {
             onCancel={() => setEditingId(null)}
           />
         ) : (
-          <p className="text-sm text-[var(--text-faint)]">Select a profile to edit, or create a new one.</p>
+          <div className="space-y-8">
+            <p className="text-sm text-[var(--text-faint)]">Select a profile to edit, or create a new one.</p>
+            <EngineDefaultsSection />
+          </div>
         )}
       </div>
     </div>

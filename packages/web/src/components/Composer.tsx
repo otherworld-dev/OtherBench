@@ -114,6 +114,17 @@ export function Composer({ chat, parentId, continuesFrom = null, onPrimaryProfil
     textareaRef.current?.focus();
   }
 
+  // "Carry on with..." moved the chat to another profile: the next message goes there too.
+  useEffect(
+    () =>
+      useOtherBenchStore.subscribe((now, before) => {
+        const pick = now.composerProfilePick;
+        if (pick === null || pick === before.composerProfilePick || pick.chatId !== chat.id) return;
+        setSelectedProfileIds((ids) => [pick.profileId, ...ids.slice(1).filter((id) => id !== pick.profileId)]);
+      }),
+    [chat.id]
+  );
+
   const primaryId = selectedProfileIds[0] ?? null;
   useEffect(() => {
     onPrimaryProfileChange?.(primaryId);

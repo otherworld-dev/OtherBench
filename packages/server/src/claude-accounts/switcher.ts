@@ -16,13 +16,13 @@ const UNKNOWN_RESET_HOLD_MS = 5 * 3600_000;
 export const NOT_HERE = 'This chat runs on another machine.';
 
 /**
- * The replies already carried on to another account, per container, whether
- * the switcher did it or the user asked: one Set for both, so a cut-off reply
- * is never continued twice. In memory only; a restart forgets it.
+ * The replies already carried on to another account or another AI
+ * (carry-on.ts), per container, whether the switcher did it or the user asked:
+ * one Set for all, so a cut-off reply is never continued twice. In memory only; a restart forgets it.
  */
 const continuedReplies = new WeakMap<object, Set<string>>();
 
-function continued(container: Container): Set<string> {
+export function continued(container: Container): Set<string> {
   let set = continuedReplies.get(container);
   if (!set) {
     set = new Set();

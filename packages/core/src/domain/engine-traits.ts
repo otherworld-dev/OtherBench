@@ -3,8 +3,11 @@
  * behaviour they mean instead of naming a connection kind. Pure, and
  * browser-safe: the web UI imports it.
  */
-import type { Connection, ConnectionKind } from '../types/config.js';
-import type { CanonMessage } from '../types/messages.js';
+import type { AppSettings } from '../ports/store.js';
+import { isClaudeLogin } from '../types/claude-accounts.js';
+import type { Connection, ConnectionKind, Profile } from '../types/config.js';
+import type { CanonMessage, ErrorKind } from '../types/messages.js';
+import { availableOn } from './availability.js';
 import { isPublicAddress, normaliseHost } from './browser-hosts.js';
 import { isGenerationKind } from './media.js';
 import { isLocalOrPrivateHost } from './network-hosts.js';
@@ -138,4 +141,53 @@ export function engineOfMessage(m: CanonMessage, kindOf: (connectionId: string) 
   if (m.engineMeta) return m.engineMeta.engine;
   const kind = m.producedBy ? kindOf(m.producedBy.connectionId) : null;
   return kind === null ? null : engineTraits({ kind }).engine;
+}
+
+/** The groups in the order the UI lists them. */
+const ENGINE_GROUPS = Object.keys(ENGINE_GROUP_NAMES) as EngineGroup[];
+
+/** The group a connection's chats belong to; null when it can't chat (image and video generators, a kind this build doesn't know). */
+export function chatEngineGroup(c: Pick<Connection, 'kind' | 'baseUrl'>): EngineGroup | null {
+  return isKnownKind(c.kind) && !isGenerationKind(c.kind) ? engineGroup(c) : null;
+}
+
+/** Who wrote a reply: its Claude login session's group, else its connection's; null when neither can be told. */
+export function engineGroupOfReply(m: CanonMessage, connectionOf: (id: string) => Pick<Connection, 'kind' | 'baseUrl'> | null | undefined): EngineGroup | null {
+  if (m.engineMeta && isClaudeLogin(m.engineMeta.backend)) return 'claude';
+  const connection = m.producedBy ? connectionOf(m.producedBy.connectionId) : null;
+  return connection ? engineGroup(connection) : null;
+}
+
+/** The chat profiles usable on this machine, by group, in the order given; a group with none is left out. */
+export function engineProfiles(i: { profiles: Profile[]; connections: Connection[]; selfNodeId: string }): { group: EngineGroup; profiles: Profile[] }[] {
+  const groupOf = new Map(i.connections.map((c) => [c.id, availableOn(c, i.selfNodeId) ? chatEngineGroup(c) : null]));
+  const live = i.profiles.filter((p) => p.archivedAt === null);
+  return ENGINE_GROUPS.map((group) => ({ group, profiles: live.filter((p) => groupOf.get(p.connectionId) === group) })).filter((g) => g.profiles.length > 0);
+}
+
+/** The failures "Carry on with..." is offered for: a limit, a sign-in problem, service trouble, a refusal. */
+export const CARRY_ON_KINDS: readonly ErrorKind[] = ['rate_limit', 'auth', 'transient', 'content_filter'];
+
+/**
+ * Who a failed reply can be carried on with: one profile for each group but
+ * its own. That is the default set for the group, or its first profile when
+ * none is set or the one set can't be used. A connection whose last test
+ * failed is left out.
+ */
+export function carryOnTargets(i: {
+  failed: CanonMessage;
+  profiles: Profile[];
+  connections: Connection[];
+  defaults: AppSettings['engineDefaults'];
+  selfNodeId: string;
+}): { group: EngineGroup; profile: Profile }[] {
+  const own = engineGroupOfReply(i.failed, (id) => i.connections.find((c) => c.id === id));
+  return engineProfiles({ ...i, connections: i.connections.filter((c) => c.status !== 'error') })
+    .filter((g) => g.group !== own)
+    .map(({ group, profiles }) => ({ group, profile: profiles.find((p) => p.id === i.defaults?.[group]) ?? profiles[0]! }));
+}
+
+/** The message that carries a failed reply on as another profile; `from` and `to` are profile names. */
+export function carryOnPrompt(from: string, to: string): string {
+  return `[OtherBench] Carry on from where this stopped. The last reply, by ${from}, was cut off, and you're now answering as ${to}. Don't start over: check what's already been done (files changed, commands run) first.`;
 }

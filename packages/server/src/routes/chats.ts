@@ -19,6 +19,7 @@ import type { Container } from '../container.js';
 import { contentDisposition } from './attachments.js';
 import { recordBackgroundUsage } from '../background-usage.js';
 import { chatTip, collectMessageTree } from '../chat-read.js';
+import { carryOn, CarryOnError } from '../carry-on.js';
 import { continueOnAccount, NOT_HERE } from '../claude-accounts/switcher.js';
 import { HandoverError } from '../handover/service.js';
 import { appDefaultProfileId, resolveProfile } from '../profile-resolution.js';
@@ -429,6 +430,19 @@ export function chatsRoutes(container: Container): Hono {
     const account = requireNonEmptyString(body.account, 'account');
     const result = await continueOnAccount(container, { chatId, messageId, account, midReply: false });
     return c.json(result, 202);
+  });
+
+  // "Carry on with...": carries a failed reply on with another AI (carry-on.ts).
+  app.post('/:id/carry-on', async (c) => {
+    const body = (await readJsonBody(c)) as { messageId?: unknown; profileId?: unknown; stopBackground?: unknown };
+    const messageId = requireNonEmptyString(body.messageId, 'messageId');
+    const profileId = requireNonEmptyString(body.profileId, 'profileId');
+    try {
+      return c.json(await carryOn(container, { chatId: c.req.param('id'), messageId, profileId, stopBackground: body.stopBackground === true }), 202);
+    } catch (err) {
+      if (err instanceof CarryOnError) return c.json({ error: err.message, ...err.extras }, err.status);
+      throw err;
+    }
   });
 
   // "Start fresh chat" on the fresh chat card (spec 2026-11-06-fresh-chat-handover-design): the summary

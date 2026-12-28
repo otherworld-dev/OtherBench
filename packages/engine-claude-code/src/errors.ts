@@ -44,6 +44,8 @@ export interface ClaudeCodeFailureContext {
   apiStatus?: number | null | undefined;
   /** The SDK's own error type for it (`SDKAssistantMessageError`: `authentication_failed`, `overloaded`, ...). */
   apiError?: string | null | undefined;
+  /** The model refused: the turn's stop reason was `refusal`. */
+  refused?: boolean | undefined;
   /** The process's stderr, when the failure is the process ending: see `OWN_STDERR_LINE`. */
   stderr?: readonly string[];
 }
@@ -71,6 +73,9 @@ export function classifyClaudeCodeFailure(text: string, ctx: ClaudeCodeFailureCo
   /** A wording check, used only when no status says what happened. */
   const says = (pattern: RegExp): boolean => status === null && pattern.test(words);
   const who = isClaudeLogin(ctx.backend) ? 'Claude' : ctx.backend;
+
+  // The stop reason says it outright. Claude Code's words explain the refusal, so they stay as they are.
+  if (ctx.refused === true) return { kind: 'content_filter', retryable: false, message: tail(text) || `${who} refused to answer this.` };
 
   if (status === 401 || ctx.apiError === 'authentication_failed' || says(AUTH_TEXT)) {
     // `/login` fixes main's login; another account is signed in from Settings; an endpoint backend uses the connection's token.

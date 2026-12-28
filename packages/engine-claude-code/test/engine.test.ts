@@ -254,6 +254,14 @@ Memory v2` } });
     expect(events.at(-1)).toMatchObject({ type: 'error', error: { kind: 'capability' } });
   });
 
+  it('fails a refused turn as content_filter', async () => {
+    const { query } = fakeQuery(async function* () {
+      yield init();
+      yield { type: 'result', subtype: 'success', is_error: true, stop_reason: 'refusal', result: 'Claude Code is unable to respond to this request.', usage: {} } as unknown as SDKMessage;
+    });
+    expect((await collect(engine(query).stream(req()))).at(-1)).toEqual({ type: 'error', error: { kind: 'content_filter', retryable: false, message: 'Claude Code is unable to respond to this request.' } });
+  });
+
   it("marks a usage limit Claude Code reports with no reset time, even when the result's text is vague", async () => {
     const { query } = fakeQuery(async function* () {
       yield init();

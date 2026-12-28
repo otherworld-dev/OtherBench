@@ -245,7 +245,7 @@ export class ReplyTurns {
             continue;
           }
           if (event.type === 'result-error') {
-            if (!req.signal.aborted) yield { type: 'error', error: classifyClaudeCodeFailure(event.text, { backend, modelId: req.profile.modelId, rateLimitResetsAt, rateLimited, apiStatus: event.status, apiError: event.apiError }) };
+            if (!req.signal.aborted) yield { type: 'error', error: classifyClaudeCodeFailure(event.text, { backend, modelId: req.profile.modelId, rateLimitResetsAt, rateLimited, apiStatus: event.status, apiError: event.apiError, refused: event.refused }) };
             continue;
           }
           if (event.type === 'finish') finished = true;
@@ -394,7 +394,7 @@ export class ReplyTurns {
             live.close();
             if (!sawInit && !reused && plan.mode !== 'fresh' && isMissingSessionError(event.text)) return 'missing-session';
             yield* flushNotice();
-            yield { type: 'error', error: classifyClaudeCodeFailure(event.text, { backend, modelId: profile.modelId, rateLimitResetsAt, rateLimited, autoMode, apiStatus: event.status, apiError: event.apiError }) };
+            yield { type: 'error', error: classifyClaudeCodeFailure(event.text, { backend, modelId: profile.modelId, rateLimitResetsAt, rateLimited, autoMode, apiStatus: event.status, apiError: event.apiError, refused: event.refused }) };
             return 'done';
           } else {
             if (event.type === 'finish') {

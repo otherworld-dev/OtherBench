@@ -26,6 +26,11 @@ panel under `packages/web/src/views/settings/`:
   (temperature, top-p, max output tokens, thinking budget), and tool policy
   (fs mode, shell on/off, approval mode, and an MCP-server allowlist
   checklist).
+  With no profile open, **Carry on with** (`EngineDefaultsSection.tsx`) sets
+  which profile the button of that name uses for each AI (`engineDefaults` in
+  `app_setting`, never synced). One that is gone or can't be used falls back
+  to that AI's first profile (`carryOnTargets`, core `engine-traits.ts`). The
+  button itself is `CarryOnWith.tsx`, and `server/src/carry-on.ts` behind it.
 - **MCP Servers** (`McpServersPanel.tsx`) — full CRUD (create/edit/delete)
   for stdio and HTTP servers, env vars and headers (write-only, same pattern
   as connection API keys), and live health read the same way as the
