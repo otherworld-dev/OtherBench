@@ -186,7 +186,10 @@
   at all: anything under `.claude/certificates/`, and `.env`/`.env.*` in any
   folder (`isSecretAgentPath`), judged on the path given, where it resolves
   and its place in its folder, so a link to one counts. A Windows short name
-  (`CERTIF~1`) is refused too, with its own reason. A Grep or Glob over a
+  (`CERTIF~1`) is refused too, with its own reason. OtherBench's own file
+  tools refuse the same paths to every other AI (`secretPathRefusal`, used by
+  the permission broker before any card, a job included, and again by
+  `fs-tools.ts` when the call runs), and `search_files` skips them. A Grep or Glob over a
   whole folder is filtered by Claude Code itself: every process gets deny
   rules for these paths on the SDK's flag-settings layer
   (`SECRET_DENY_RULES`), which Claude Code turns into exclusions inside

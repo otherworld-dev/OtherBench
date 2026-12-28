@@ -34,7 +34,7 @@ import { DEFAULT_MAX_PENDING, PendingApprovals } from './permissions/pending.js'
 import { jobDecision } from './permissions/job.js';
 import { guidedDecision } from './permissions/guided.js';
 import { checkPolicy } from './permissions/policy.js';
-import { askOnMutateReadPass, isProtectedAgentWrite, sourceDecision, workspaceDenial } from './permissions/sources.js';
+import { askOnMutateReadPass, isProtectedAgentWrite, secretDenial, sourceDecision, workspaceDenial } from './permissions/sources.js';
 import { cardSummary } from './permissions/summaries.js';
 
 export type { ApprovalChoice, ApprovalRequest } from '../ports/tool-provider.js';
@@ -222,6 +222,11 @@ export class PermissionBroker {
 
     const noWorkspace = workspaceDenial(tool, ctx);
     if (noWorkspace) return noWorkspace;
+
+    // A secret file (`.env`, the certificates folder) is kept from every AI's
+    // file tools, a job's included, whatever has been granted.
+    const secret = secretDenial(tool, args, ctx);
+    if (secret) return secret;
 
     // A job (permissions/job.ts): its writes are allowed or refused by
     // rule here, and anything that reaches past its folder is refused, before

@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterAll, vi } from 'vitest';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PermissionBroker, SUBAGENT_THREAD_REFUSAL } from '../src/domain/permissions.js';
@@ -966,5 +966,78 @@ describe('PermissionBroker and sub-agents', () => {
     const broker = new PermissionBroker(new InMemoryStore());
     const decision = expectAsk(broker.decide(READ_FILE(), { path: 'a.txt' }, makePolicy({ approvalMode: 'always_ask' }), makeCtx()));
     expect(decision.request).not.toHaveProperty('subagent');
+  });
+});
+
+describe('secret files', () => {
+  const dir = join(realBase, 'secrets-ws');
+  const certs = join(dir, '.claude', 'certificates');
+  mkdirSync(certs, { recursive: true });
+  mkdirSync(join(dir, 'a'), { recursive: true });
+  mkdirSync(join(dir, '.claude', 'worktrees', 'w'), { recursive: true });
+  symlinkSync(certs, join(dir, 'link'), 'junction');
+  const LIST_DIR = () => makeTool({ name: 'list_dir' });
+  const SEARCH = () => makeTool({ name: 'search_files' });
+  const at = (o: Partial<ToolContext> = {}) => makeCtx({ workspaceRoot: dir, ...o });
+  const SECRETS = ['.env', 'a/.env.local', '.ENV', '.env.example', 'a/../.env', '.env::$DATA', '.env. ', '.claude/certificates/k.pem', '.claude/certificates/new/k.pem', 'link/k.pem', 'ENV~1', '.claude/CERTIF~1/k.pem', join(dir, '.env')];
+  const secretStore = () => {
+    const store = new InMemoryStore();
+    for (const tool of ['read_file', 'write_file', 'edit_file', 'list_dir', 'search_files']) {
+      store.grants.create({ id: `g-${tool}`, chatId: 'chat-1', profileId: 'profile-1', toolName: tool, source: 'fs', scope: 'chat', constraint: null, expiresAt: null });
+    }
+    return store;
+  };
+
+  it('refuses one to every file tool in either approval mode, with no card and whatever has been granted', () => {
+    const broker = new PermissionBroker(secretStore());
+    for (const approvalMode of ['ask_on_mutate', 'always_ask'] as const) {
+      expect(broker.decide(WRITE_FILE(), { path: 'a.txt' }, makePolicy({ approvalMode }), at())).toMatchObject({ kind: 'allow', grantedBy: 'grant' });
+      for (const tool of [READ_FILE(), WRITE_FILE(), makeTool({ name: 'edit_file', risk: 'mutate' }), LIST_DIR(), SEARCH()]) {
+        for (const path of SECRETS) {
+          const decision = broker.decide(tool, { path }, makePolicy({ approvalMode }), at());
+          expect(decision, `${tool.name} ${path}`).toMatchObject({ kind: 'deny', reason: expect.stringMatching(/secret file/) });
+        }
+      }
+    }
+    expect(broker.pendingCount).toBe(0);
+  });
+
+  it('refuses the certificates folder as the place to list or search, and the folder a call without a path means', () => {
+    const broker = new PermissionBroker(secretStore());
+    for (const tool of [LIST_DIR(), SEARCH()]) {
+      for (const path of ['.claude/certificates', 'link', certs]) expect(broker.decide(tool, { path }, makePolicy(), at()).kind, path).toBe('deny');
+      expect(broker.decide(tool, {}, makePolicy(), at({ workspaceRoot: certs })).kind).toBe('deny');
+      for (const path of ['.', '.claude', 'a']) expect(broker.decide(tool, { path }, makePolicy(), at()).kind, path).toBe('allow');
+      expect(broker.decide(tool, {}, makePolicy(), at()).kind).toBe('allow');
+    }
+  });
+
+  it("judges an extra folder's files too, and a secret name in no folder at all", () => {
+    const broker = new PermissionBroker(secretStore());
+    const other = join(realBase, 'secrets-other');
+    mkdirSync(join(other, '.claude', 'certificates', 'sub'), { recursive: true });
+    const folders = [{ root: other, access: 'readwrite' as const }];
+    expect(broker.decide(READ_FILE(), { path: join(other, 'a.txt') }, makePolicy(), at({ folders })).kind).toBe('allow');
+    expect(broker.decide(READ_FILE(), { path: join(other, '.env') }, makePolicy(), at({ folders })).kind).toBe('deny');
+    const inside = join(other, '.claude', 'certificates', 'sub');
+    expect(broker.decide(READ_FILE(), { path: join(inside, 'k.pem') }, makePolicy(), at({ folders: [{ root: inside, access: 'read' }] })).kind).toBe('deny');
+    expect(broker.decide(WRITE_FILE(), { path: join(realBase, 'nowhere', '.env') }, makePolicy({ approvalMode: 'always_ask' }), at()).kind).toBe('deny');
+  });
+
+  it("refuses one in a job too, before the job's own rules allow the write, and counts it as the job's refusal", () => {
+    const broker = new PermissionBroker(new InMemoryStore());
+    const job = at({ job: true, unattended: true });
+    expect(broker.decide(WRITE_FILE(), { path: 'a/ok.txt' }, makePolicy(), job)).toEqual({ kind: 'allow', grantedBy: 'job' });
+    for (const tool of [READ_FILE(), WRITE_FILE()]) {
+      expect(broker.decide(tool, { path: 'a/.env' }, makePolicy(), job)).toEqual({ kind: 'deny', reason: '"a/.env" is a secret file that OtherBench keeps from every AI.', job: true });
+    }
+  });
+
+  it('leaves ordinary files alone, in a worktree under .claude too', () => {
+    const broker = new PermissionBroker(secretStore());
+    const tree = join(dir, '.claude', 'worktrees', 'w');
+    for (const path of ['.envrc', 'src/env.ts', 'notes~old.txt', 'my-long-name~1.txt', join(tree, 'a.txt')]) {
+      expect(broker.decide(READ_FILE(), { path }, makePolicy(), at({ workspaceRoot: tree })).kind, path).toBe('allow');
+    }
   });
 });

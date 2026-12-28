@@ -1238,3 +1238,25 @@ describe('the browser tool (spec 2026-10-12-model-browser-design)', () => {
     expect(await provider.requestApproval(agent, { path: 'a.txt' }, policy(), ctx())).toEqual({ allowed: true, grantedBy: 'auto_read' });
   });
 });
+
+describe('secret files', () => {
+  it('are refused to an API model with no card, and to Auto and an endpoint\'s Auto, and the refusal is audited', async () => {
+    const { provider, store, broker } = makeProvider();
+    const seen: ToolApprovalEvent[] = [];
+    provider.onApprovalEvent((e) => seen.push(e));
+    const tools = await provider.listTools(policy({ approvalMode: 'always_ask' }));
+    for (const name of ['read_file', 'write_file', 'edit_file']) {
+      const tool = tools.find((t) => t.name === name)!;
+      const args = { path: '.env', content: 'x', oldString: 'a', newString: 'b' };
+      const refused = { error: true, code: 'permission_denied', message: '".env" is a secret file that OtherBench keeps from every AI.' };
+      expect(await tool.execute(args, ctx())).toMatchObject(refused);
+      for (const opts of [{ deferAsk: true }, { deferAsk: true, approveDeferrable: true }]) {
+        expect(await provider.requestApproval(tool, args, policy(), ctx(), opts)).toEqual({ allowed: false, reason: refused.message });
+      }
+    }
+    expect(seen).toEqual([]);
+    expect(broker.pendingCount).toBe(0);
+    expect(existsSync(join(ws, '.env'))).toBe(false);
+    expect(new Set(store.audit.list('chat-1').map((a) => a.grantedBy))).toEqual(new Set(['deny:policy']));
+  });
+});

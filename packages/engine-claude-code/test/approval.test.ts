@@ -92,7 +92,7 @@ describe("the claude-setup standard's secret files", () => {
     const requestApproval = vi.fn(async () => ({ allowed: true as const, grantedBy: 'policy' }));
     const gate = createGate({ approvals: { requestApproval }, policy, ctx: ctx() });
     const decision = await gate('Read', { file_path: join(ws, '.env') });
-    expect(decision).toEqual({ allow: false, reason: `"Read" was blocked: ${join(ws, '.env')} is a secret file that OtherBench keeps from Claude Code.` });
+    expect(decision).toEqual({ allow: false, reason: `"Read" was blocked: ${join(ws, '.env')} is a secret file that OtherBench keeps from every AI.` });
     expect(requestApproval).not.toHaveBeenCalled();
   });
   it('says to use the full path for a ~ path', async () => {

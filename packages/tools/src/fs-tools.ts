@@ -1,6 +1,7 @@
 import { constants as fsConstants, lstatSync, statSync, type Dirent } from 'node:fs';
 import { mkdir, open, readdir, unlink, type FileHandle } from 'node:fs/promises';
 import { dirname, isAbsolute, join, relative, resolve as resolvePath, sep } from 'node:path';
+import { secretPathRefusal } from '@otherbench/core/domain/agent-tools.js';
 import { containPath, containPathIn, PathEscapeError } from '@otherbench/core/domain/paths.js';
 import type { ToolContext, ToolSpec } from '@otherbench/core/ports/tool-provider.js';
 
@@ -21,6 +22,8 @@ interface ToolError {
   message: string;
 }
 
+const SECRET_FILE = 'secret_file';
+
 function toolError(code: string, message: string): ToolError {
   return { error: true, code, message };
 }
@@ -35,6 +38,8 @@ class NotUniqueError extends Error {
 class FileTooLargeError extends Error {}
 /** A write into one of the chat's extra folders that is read-only. */
 class ReadOnlyFolderError extends Error {}
+/** A secret file, or a path that could hide one (core secretPathRefusal). */
+class SecretFileError extends Error {}
 
 /**
  * See openVerified()'s doc comment for what this guards against and why.
@@ -100,6 +105,7 @@ async function runTool<T>(fn: () => Promise<T>): Promise<T | ToolError> {
     if (err instanceof NotUniqueError) return toolError('not_unique', err.message);
     if (err instanceof FileTooLargeError) return toolError('file_too_large', err.message);
     if (err instanceof ReadOnlyFolderError) return toolError('read_only_folder', err.message);
+    if (err instanceof SecretFileError) return toolError(SECRET_FILE, err.message);
     const code = (err as NodeJS.ErrnoException)?.code;
     const message = err instanceof Error ? err.message : String(err);
     if (code === 'ENOENT') return toolError('not_found', message);
@@ -288,6 +294,8 @@ interface Located {
   writable: boolean;
   /** As given for the workspace; made absolute for an extra folder (a relative path means the workspace). */
   candidate: string;
+  /** Throws SecretFileError when what the path (or, in a search, `path` under it) leads to is a secret: the verified opens ask it again. */
+  refuseSecret: (resolved: string, path?: string) => void;
 }
 
 /**
@@ -296,11 +304,21 @@ interface Located {
  * The callers then run their usual verified open against that one folder, so
  * everything below -- identity bracketing, both containment verdicts, the
  * hard-link refusal -- applies to extra folders exactly as to the workspace.
+ *
+ * A secret file is refused here, links resolved. The broker has refused it
+ * already; this holds for what the path leads to by now, and the tools hand
+ * `refuseSecret` on to the open, which judges the very path it opens.
  */
 function locate(ctx: ToolContext, candidate: string): Located {
-  const { root, writable } = containPathIn(ctx.workspaceRoot, ctx.folders ?? [], candidate);
-  if (root === ctx.workspaceRoot) return { root, writable, candidate };
-  return { root, writable, candidate: isAbsolute(candidate) ? candidate : resolvePath(ctx.workspaceRoot!, candidate) };
+  const { root, writable, path } = containPathIn(ctx.workspaceRoot, ctx.folders ?? [], candidate);
+  const realRoot = containPath(root, '.');
+  const refuseSecret = (resolved: string, as = candidate): void => {
+    const refusal = secretPathRefusal(as, { root: realRoot, path: resolved });
+    if (refusal !== null) throw new SecretFileError(refusal);
+  };
+  refuseSecret(path);
+  if (root === ctx.workspaceRoot) return { root, writable, candidate, refuseSecret };
+  return { root, writable, refuseSecret, candidate: isAbsolute(candidate) ? candidate : resolvePath(ctx.workspaceRoot!, candidate) };
 }
 
 /** `locate`, refusing a folder the chat may only read. */
@@ -335,6 +353,14 @@ interface RaceHooks {
   afterSnapshot?: () => void | Promise<void>;
 }
 
+/**
+ * A caller's own say on the path containPath resolved: throws to refuse it.
+ * Asked at both containment verdicts, so before anything is made or opened and
+ * again once it has been. The file tools refuse secrets with it; the viewer,
+ * where the user opens their own file, passes none.
+ */
+type PathCheck = (resolved: string) => void;
+
 interface VerifiedOpen {
   handle: FileHandle;
   resolved: string;
@@ -356,7 +382,7 @@ async function openVerified(
   workspaceRoot: string | null,
   candidate: string,
   flags: number,
-  opts: { createParents?: boolean; __raceHooksForTests?: RaceHooks } = {}
+  opts: { createParents?: boolean; check?: PathCheck; __raceHooksForTests?: RaceHooks } = {}
 ): Promise<VerifiedOpen> {
   // (A) Before any containment work: what does this path name right now?
   // Taken FIRST, so that a swap landing between here and containPath either
@@ -367,6 +393,7 @@ async function openVerified(
 
   // (B) Containment verdict #1.
   const resolved = containPath(workspaceRoot, candidate);
+  opts.check?.(resolved);
   if (opts.__raceHooksForTests?.afterContainPath) await opts.__raceHooksForTests.afterContainPath();
 
   if (opts.createParents) {
@@ -490,7 +517,7 @@ async function openVerified(
     // (G) Containment verdict #2. A swap that is still in place fails here,
     // even if every identity above agreed (which is exactly what happens
     // when the swap lands before the first snapshot is taken).
-    containPath(workspaceRoot, candidate);
+    opts.check?.(containPath(workspaceRoot, candidate));
   } catch (err) {
     await handle.close().catch(() => {});
     // A refusal must not leave debris where it was refused. O_EXCL above
@@ -518,12 +545,13 @@ async function openVerified(
 async function readdirVerified(
   workspaceRoot: string | null,
   candidate: string,
-  opts: { __raceHooksForTests?: RaceHooks } = {}
+  opts: { check?: PathCheck; __raceHooksForTests?: RaceHooks } = {}
 ): Promise<{ resolved: string; dirents: Dirent[] }> {
   const candidateAbs = absoluteCandidate(workspaceRoot, candidate);
   const pre = candidateAbs === null ? null : identityOf(candidateAbs);
 
   const resolved = containPath(workspaceRoot, candidate);
+  opts.check?.(resolved);
   if (opts.__raceHooksForTests?.afterContainPath) await opts.__raceHooksForTests.afterContainPath();
 
   const mid = identityOf(resolved);
@@ -538,7 +566,7 @@ async function readdirVerified(
   // directory that existed at (C), so a listing cannot be served out of
   // something that materialised in between.
   if (!sameIdentity(identityOf(resolved), mid)) throw new ToctouGuardError(candidate);
-  containPath(workspaceRoot, candidate);
+  opts.check?.(containPath(workspaceRoot, candidate));
 
   return { resolved, dirents };
 }
@@ -649,7 +677,7 @@ export const readFileTool: ToolSpec = {
       const endLine = optionalPositiveInt(args, 'endLine');
 
       const at = locate(ctx, path);
-      const { handle, resolved } = await openVerified(at.root, at.candidate, fsConstants.O_RDONLY);
+      const { handle, resolved } = await openVerified(at.root, at.candidate, fsConstants.O_RDONLY, { check: at.refuseSecret });
       try {
         const stat = await handle.stat();
         if (stat.isDirectory()) throw Object.assign(new Error(`"${path}" is a directory.`), { code: 'EISDIR' });
@@ -716,7 +744,7 @@ export const listDirTool: ToolSpec = {
     return runTool(async () => {
       const path = optionalString(args, 'path') ?? '.';
       const at = locate(ctx, path);
-      const { resolved, dirents } = await readdirVerified(at.root, at.candidate);
+      const { resolved, dirents } = await readdirVerified(at.root, at.candidate, { check: at.refuseSecret });
       const entries = dirents
         .map((d) => ({
           name: d.name,
@@ -802,7 +830,7 @@ export const searchFilesTool: ToolSpec = {
   description:
     'Searches the workspace for files. Supply "glob" to match filenames (supports *, **, ?), "query" to grep ' +
     'file contents (plain substring), or both. Binary files are silently skipped when grepping content. Files ' +
-    'refused by security checks (e.g. hard links) are reported in "skipped", not silently dropped.',
+    'refused by security checks (e.g. hard links, secret files such as .env) are reported in "skipped", not silently dropped.',
   parameters: {
     type: 'object',
     properties: {
@@ -829,6 +857,7 @@ export const searchFilesTool: ToolSpec = {
       const skipped: SkippedFile[] = [];
       let scanned = 0;
       let truncated = false;
+      const shownIn = (full: string): string => relative(root, full).split(sep).join('/');
 
       async function walk(dir: string): Promise<void> {
         if (truncated) return;
@@ -839,8 +868,10 @@ export const searchFilesTool: ToolSpec = {
           // a moment ago can be a junction out of the workspace by the time
           // we descend into it, and the walk would then enumerate whatever
           // it points at. Same bracketing (and same residual) as list_dir.
-          ({ dirents } = await readdirVerified(at.root, dir));
-        } catch {
+          ({ dirents } = await readdirVerified(at.root, dir, { check: (resolved) => at.refuseSecret(resolved, shownIn(dir)) }));
+        } catch (err) {
+          // The certificates folder isn't looked in at all, not even for names.
+          if (err instanceof SecretFileError) skipped.push({ path: shownIn(dir), code: SECRET_FILE, message: err.message });
           return; // vanished mid-walk, swapped, or unreadable -- skip rather than fail the whole search
         }
         for (const d of dirents) {
@@ -864,13 +895,13 @@ export const searchFilesTool: ToolSpec = {
             return;
           }
 
-          const relPath = relative(root, full).split(sep).join('/');
+          const relPath = shownIn(full);
           if (globRegExp && !globRegExp.test(relPath)) continue;
 
           if (!query) {
             matches.push({ path: relPath });
           } else {
-            const { matches: found, refusal } = await grepFile(at.root, full, query);
+            const { matches: found, refusal } = await grepFile(at.root, full, query, (resolved) => at.refuseSecret(resolved, relPath));
             if (refusal) skipped.push({ path: relPath, code: refusal.code, message: refusal.message });
             for (const m of found) {
               matches.push({ path: relPath, line: m.line, preview: m.preview });
@@ -897,7 +928,7 @@ interface GrepOutcome {
   matches: { line: number; preview: string }[];
   /**
    * Set when the file was not merely absent/unreadable but explicitly
-   * REFUSED by openVerified's policy checks (hard link, TOCTOU redirect).
+   * REFUSED by openVerified's policy checks (hard link, TOCTOU redirect, secret).
    * Distinguishing this from "no match" is the point: a refusal is a signal
    * the model can act on (the structured-error contract this whole module
    * exists to uphold), and collapsing it into an empty result is exactly the
@@ -908,19 +939,20 @@ interface GrepOutcome {
 
 /**
  * Greps one file's content for `query`, reusing openVerified for the same
- * TOCTOU protection read_file gets. A HardLinkError or ToctouGuardError from
- * openVerified is an explicit refusal, not an ordinary vanished-mid-walk
- * file, and is reported back via `refusal` rather than swallowed -- see
- * GrepOutcome. Any other error (ENOENT because the file vanished between the
+ * TOCTOU protection read_file gets. A SecretFileError (thrown before the file
+ * is opened), HardLinkError or ToctouGuardError from openVerified is an
+ * explicit refusal, not an ordinary vanished-mid-walk file, and is reported
+ * back via `refusal` rather than swallowed -- see GrepOutcome. Any other error (ENOENT because the file vanished between the
  * directory listing and the open, a permissions error, ...) still means
  * "skip this one file, don't fail the whole search" and is dropped silently,
  * same as before.
  */
-async function grepFile(workspaceRoot: string | null, absolutePath: string, query: string): Promise<GrepOutcome> {
+async function grepFile(workspaceRoot: string | null, absolutePath: string, query: string, check: PathCheck): Promise<GrepOutcome> {
   let handle: FileHandle;
   try {
-    ({ handle } = await openVerified(workspaceRoot, absolutePath, fsConstants.O_RDONLY));
+    ({ handle } = await openVerified(workspaceRoot, absolutePath, fsConstants.O_RDONLY, { check }));
   } catch (err) {
+    if (err instanceof SecretFileError) return { matches: [], refusal: { code: SECRET_FILE, message: err.message } };
     if (err instanceof HardLinkError) return { matches: [], refusal: { code: 'hard_link', message: err.message } };
     if (err instanceof ToctouGuardError) return { matches: [], refusal: { code: 'toctou_guard', message: err.message } };
     return { matches: [] }; // vanished/swapped mid-walk, or genuinely unreadable -- skip this file rather than fail the whole search
@@ -978,7 +1010,7 @@ export const writeFileTool: ToolSpec = {
         at.root,
         at.candidate,
         fsConstants.O_WRONLY | fsConstants.O_CREAT,
-        { createParents: true }
+        { createParents: true, check: at.refuseSecret }
       );
       try {
         const buf = Buffer.from(content, 'utf8');
@@ -1027,7 +1059,7 @@ export const editFileTool: ToolSpec = {
       // another for the write (which would reopen a second TOCTOU window
       // between them).
       const at = locateForWrite(ctx, path);
-      const { handle, resolved } = await openVerified(at.root, at.candidate, fsConstants.O_RDWR);
+      const { handle, resolved } = await openVerified(at.root, at.candidate, fsConstants.O_RDWR, { check: at.refuseSecret });
       try {
         const stat = await handle.stat();
         if (stat.isDirectory()) throw Object.assign(new Error(`"${path}" is a directory.`), { code: 'EISDIR' });

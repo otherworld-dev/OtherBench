@@ -102,11 +102,12 @@ function isClaudeDataPath(segments: readonly string[], at: number): boolean {
 }
 
 /**
- * True for a path Claude Code's tools may not touch at all, read or write, in
- * the claude-setup standard: anything under `.claude/certificates/`, and a
+ * True for a path no AI's file tools may touch at all, read or write, in the
+ * claude-setup standard: anything under `.claude/certificates/`, and a
  * `.env` or `.env.*` file in any folder. OtherBench refuses these itself, so
  * it doesn't depend on Claude Code applying the project's own deny rules
- * after OtherBench's hook has answered. By name alone, on a relative or an
+ * after OtherBench's hook has answered; every other AI has only OtherBench's
+ * refusal. By name alone, on a relative or an
  * absolute path; a Windows 8.3 short name could hide either, which is
  * hasShortNameSegment's to catch.
  */
@@ -125,6 +126,23 @@ export function isSecretAgentPath(path: string): boolean {
  */
 export function hasShortNameSegment(path: string): boolean {
   return pathSegments(path).some((s) => /^[^.]{1,6}~\d+(\.[^.]{1,3})?$/.test(s));
+}
+
+/**
+ * Why no AI's file tool may touch this path, or null when one may: it is a
+ * secret by the name given, by where it leads or by its place in its folder,
+ * or a short name in it could hide one. `raw` is the path as the call gave it;
+ * `contained` is where it leads and the folder it is in, both with links
+ * resolved (`containPathIn`, then `containPath(root, '.')`). A folder's own
+ * path may hold a short name; a `path` that isn't under `root` is judged whole.
+ * Text only, with no Node module, as the web UI loads this file too.
+ */
+export function secretPathRefusal(raw: string, contained: { root: string; path: string }): string | null {
+  const { root, path } = contained;
+  const inFolder = path.slice(0, root.length).toLowerCase() === root.toLowerCase() ? path.slice(root.length) : path;
+  if (isSecretAgentPath(raw) || isSecretAgentPath(path) || isSecretAgentPath(inFolder)) return `"${raw}" is a secret file that OtherBench keeps from every AI.`;
+  if (hasShortNameSegment(inFolder)) return `"${raw}" uses a Windows short name, which could stand for a secret file. Use the long name.`;
+  return null;
 }
 
 /** A path's segments compared the way Windows opens them: an NTFS stream suffix cut, trailing dots and spaces dropped, lower case. */

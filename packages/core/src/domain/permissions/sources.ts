@@ -9,10 +9,10 @@
  * or matches a grant; a branch only adds refusals and shortcuts, and every
  * call it lets past goes on to the grants and a card in `decide()`.
  */
-import { AGENT_PATH_ARG_KEYS, classifyAgentTool, isProtectedAgentPath } from '../agent-tools.js';
+import { AGENT_PATH_ARG_KEYS, classifyAgentTool, isProtectedAgentPath, isSecretAgentPath, secretPathRefusal } from '../agent-tools.js';
 import { confirmPromptsOf } from '../media.js';
 import { canonicalHost, isLocalOrPrivateHost } from '../network-hosts.js';
-import { containPathIn } from '../paths.js';
+import { containPath, containPathIn } from '../paths.js';
 import type { ToolContext, ToolSpec } from '../../ports/tool-provider.js';
 import type { Store } from '../../ports/store.js';
 import type { ToolPolicy } from '../../types/config.js';
@@ -62,6 +62,27 @@ export function workspaceDenial(tool: ToolSpec, ctx: ToolContext): Decision | nu
     };
   }
   return null;
+}
+
+/**
+ * Why a file tool's call can't go ahead because its path is a secret
+ * (`secretPathRefusal`), or null. Asked before a job's own rules, which allow
+ * writes, and before every shortcut, grant and card, so none can let one
+ * through. fs-tools' `locate` refuses it again when the call runs.
+ */
+export function secretDenial(tool: ToolSpec, args: unknown, ctx: ToolContext): Decision | null {
+  if (tool.source !== 'fs') return null;
+  // A listing or search with no path means the workspace.
+  const raw = stringField(args, 'path') ?? '.';
+  let reason: string | null;
+  try {
+    const { root, path } = containPathIn(ctx.workspaceRoot, ctx.folders ?? [], raw);
+    reason = secretPathRefusal(raw, { root: containPath(root, '.'), path });
+  } catch {
+    // In none of the chat's folders, which the tool refuses: only a secret's own name is refused here, so it gets no card.
+    reason = isSecretAgentPath(raw) ? secretPathRefusal(raw, { root: '', path: raw }) : null;
+  }
+  return reason === null ? null : { kind: 'deny', reason, ...(ctx.job === true ? { job: true as const } : {}) };
 }
 
 /**

@@ -1,6 +1,6 @@
 import { closeSync, constants, fstatSync, lstatSync, openSync, readSync, statSync } from 'node:fs';
-import { join, relative } from 'node:path';
-import { hasShortNameSegment, isSecretAgentPath } from '@otherbench/core/domain/agent-tools.js';
+import { join } from 'node:path';
+import { hasShortNameSegment, secretPathRefusal } from '@otherbench/core/domain/agent-tools.js';
 import { containPath } from '@otherbench/core/domain/paths.js';
 
 /** The most read of any one file. The rest is left out, and the cut is said. */
@@ -24,8 +24,7 @@ export function readRuleFile(root: string, path: string, budget: { left: number 
   try {
     const resolved = containPath(root, path);
     // Judged on the name as written and on what it leads to.
-    const inRoot = relative(containPath(root, '.'), resolved);
-    if (isSecretAgentPath(path) || isSecretAgentPath(resolved) || isSecretAgentPath(inRoot) || hasShortNameSegment(path) || hasShortNameSegment(inRoot)) return 'refused';
+    if (secretPathRefusal(path, { root: containPath(root, '.'), path: resolved }) !== null || hasShortNameSegment(path)) return 'refused';
     const before = statSync(resolved, { bigint: true });
     if (before.isDirectory()) return 'absent';
     // Not a pipe or a device, which could hold the server up.

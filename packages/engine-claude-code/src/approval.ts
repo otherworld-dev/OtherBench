@@ -1,7 +1,7 @@
 import { isAbsolute, relative, sep } from 'node:path';
 import type { HelperRegistry } from './helpers.js';
 import type { CanUseTool, HookCallback } from '@anthropic-ai/claude-agent-sdk';
-import { AGENT_PATH_ARG_KEYS, classifyAgentTool, hasShortNameSegment, isSecretAgentPath } from '@otherbench/core/domain/agent-tools.js';
+import { AGENT_PATH_ARG_KEYS, classifyAgentTool, isSecretAgentPath, secretPathRefusal } from '@otherbench/core/domain/agent-tools.js';
 import { HANDOVER_NO_TOOLS } from '@otherbench/core/domain/handover.js';
 import { ARTIFACT_TOOL } from '@otherbench/core/domain/artifacts.js';
 import { AGENT_ASK_TOOL, DECLINED_QUESTION, PLAN_TOOL, UNATTENDED_QUESTION, answersByQuestion, isInvalid, parseQuestions } from '@otherbench/core/domain/thread-tools.js';
@@ -133,11 +133,6 @@ export function normaliseAgentArgs(
       return null;
     }
   };
-  // The claude-setup standard's secrets (core isSecretAgentPath), judged on the
-  // path as given, as it resolves, and relative to its resolved folder, so a
-  // link to one counts and so does one in a folder that is itself under `.claude`.
-  const secret = (raw: string, contained: ContainedIn): boolean =>
-    isSecretAgentPath(raw) || isSecretAgentPath(contained.path) || isSecretAgentPath(relative(containPath(contained.root, '.'), contained.path));
   // A backstop only: what a Grep over a folder reads is filtered by Claude Code
   // itself, through the deny rules OtherBench gives every process (SECRET_DENY_RULES).
   if (toolName === 'Grep' && typeof input['glob'] === 'string' && /\.env|certificates/i.test(input['glob'])) return { secret: input['glob'] };
@@ -149,8 +144,10 @@ export function normaliseAgentArgs(
     if (v.trim().startsWith('~')) return { home: v };
     const contained = contain(v.trim());
     if (contained === null) return { outside: v };
-    if (secret(v.trim(), contained)) return { secret: v };
-    if (hasShortNameSegment(relative(containPath(contained.root, '.'), contained.path))) return { shortName: v };
+    // The rule every AI's file tools have (core secretPathRefusal). A refusal that isn't for a secret's name is for a short one.
+    if (secretPathRefusal(v.trim(), { root: containPath(contained.root, '.'), path: contained.path }) !== null) {
+      return isSecretAgentPath(v.trim()) || isSecretAgentPath(contained.path) ? { secret: v } : { shortName: v };
+    }
     if (category === 'file-write' && !contained.writable) return { readOnly: v };
     if (rel === undefined) {
       if (contained.root === workspaceRoot) {
@@ -260,7 +257,7 @@ export function createGate(deps: {
         return { allow: false, reason: `"${toolName}" was blocked: ${normalised.shortName} uses a Windows short name. Use the long name.` };
       }
       if ('secret' in normalised) {
-        return { allow: false, reason: `"${toolName}" was blocked: ${normalised.secret} is a secret file that OtherBench keeps from Claude Code.` };
+        return { allow: false, reason: `"${toolName}" was blocked: ${normalised.secret} is a secret file that OtherBench keeps from every AI.` };
       }
       if ('readOnly' in normalised) {
         return { allow: false, reason: `"${toolName}" was blocked: ${normalised.readOnly} is in a read-only folder.` };

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { CLEAN_CHAT_AGENT_TOOLS, agentDisallowedTools, agentPolicyDenial, classifyAgentTool, hasShortNameSegment, isProtectedAgentPath, isSecretAgentPath } from '../src/domain/agent-tools.js';
+import { CLEAN_CHAT_AGENT_TOOLS, agentDisallowedTools, agentPolicyDenial, classifyAgentTool, hasShortNameSegment, isProtectedAgentPath, isSecretAgentPath, secretPathRefusal } from '../src/domain/agent-tools.js';
 import type { ToolPolicy } from '../src/types/config.js';
 
 const policy = (o: Partial<ToolPolicy> = {}): ToolPolicy => ({ fs: 'readwrite', shell: true, mcpServerIds: [], approvalMode: 'ask_on_mutate', ...o });
@@ -143,5 +143,36 @@ describe('hasShortNameSegment', () => {
   });
   it.each(['notes~1.txt.bak', 'my-long-name~1.txt', 'a~b', '.env~1', 'src/x.ts'])('sees none in %s', (p) => {
     expect(hasShortNameSegment(p)).toBe(false);
+  });
+});
+
+describe('secretPathRefusal', () => {
+  const root = 'E:\\Git\\X';
+  const at = (path: string, folder = root) => ({ root: folder, path });
+  it('says which path is a secret, by the name given or by where it leads', () => {
+    const said = (raw: string) => `"${raw}" is a secret file that OtherBench keeps from every AI.`;
+    expect(secretPathRefusal('.env', at(`${root}\\.env`))).toBe(said('.env'));
+    expect(secretPathRefusal('.env.example', at(`${root}\\.env.example`))).toBe(said('.env.example'));
+    expect(secretPathRefusal('notes.txt', at(`${root}\\a\\.ENV`))).toBe(said('notes.txt'));
+    expect(secretPathRefusal('.env', at(`${root}\\notes.txt`))).toBe(said('.env'));
+    expect(secretPathRefusal('certs/k.pem', at('/ws/.claude/certificates/k.pem', '/ws'))).toBe(said('certs/k.pem'));
+  });
+  it('sees a folder that is itself inside the certificates folder', () => {
+    expect(secretPathRefusal('k.pem', at('/x/.claude/certificates/sub/k.pem', '/x/.claude/certificates/sub'))).not.toBeNull();
+    expect(secretPathRefusal('.', at('/x/.claude/certificates', '/x/.claude/certificates'))).not.toBeNull();
+  });
+  it("refuses a short name inside the folder, but not one in the folder's own path", () => {
+    expect(secretPathRefusal('ENV~1', at(`${root}\\ENV~1`))).toMatch(/short name/);
+    expect(secretPathRefusal('src\\CERTIF~1\\k.pem', at(`${root}\\src\\CERTIF~1\\k.pem`))).toMatch(/short name/);
+    const short = 'C:\\Users\\RUNNER~1\\ws';
+    expect(secretPathRefusal('a.txt', at(`${short}\\a.txt`, short))).toBeNull();
+    expect(secretPathRefusal(`${short}\\a.txt`, at(`c:\\users\\runner~1\\ws\\a.txt`, short))).toBeNull();
+    expect(secretPathRefusal('.', at(short, short))).toBeNull();
+    // A path that isn't under the folder named is judged whole.
+    expect(secretPathRefusal('a.txt', at(`${short}\\a.txt`))).toMatch(/short name/);
+  });
+  it('lets ordinary files through, in a worktree under .claude too', () => {
+    const tree = '/x/.claude/worktrees/w';
+    for (const p of ['src/a.ts', '.envrc', 'notes~old.txt', 'my-long-name~1.txt', '.claude/private/p.md']) expect(secretPathRefusal(p, at(`${tree}/${p}`, tree)), p).toBeNull();
   });
 });
