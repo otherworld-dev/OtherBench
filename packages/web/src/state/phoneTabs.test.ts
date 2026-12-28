@@ -6,7 +6,8 @@ import { viewTabId } from '../viewer/items.js';
 import { resetCodeAppsOnlyForTests } from './codeAppsOnly.js';
 import { closeTabs } from './closeTabs.js';
 import { DEFAULT_PANE_STATE } from './panes.js';
-import { closePhoneTabs, phoneTabs } from './phoneTabs.js';
+import { closePhoneTabs, dropChatOnPhone } from './phoneTabs.js';
+import { phoneTabs } from './phoneTabsModel.js';
 import { useOtherBenchStore } from './store.js';
 
 function chat(id: string, over: Partial<Chat> = {}): Chat {
@@ -150,12 +151,56 @@ describe('closing tabs on a phone', () => {
     expect(listed()).toEqual(['p1', 'p2', 'c2']);
   });
 
-  it('quietly closes with no toast, and the shared close goes the same way as the phone one', () => {
-    closePhoneTabs(['p1'], true);
-    expect(useToasts.getState().toasts).toEqual([]);
+  it('the shared close goes the same way as the phone one, and an archived chat leaves with no toast', () => {
     s().setActiveChatId('p2');
-    closeTabs(['p2']);
+    dropChatOnPhone('p2');
     expect(s().activeChatId).toBe('c1');
-    expect(useToasts.getState().toasts.at(-1)?.text).toBe('Closed Chat p2.');
+    expect(useToasts.getState().toasts).toEqual([]);
+    closeTabs(['c1']);
+    expect(s().activeChatId).toBe('c2');
+    expect(useToasts.getState().toasts.at(-1)?.text).toBe('Closed Chat c1.');
+  });
+
+  it('goes to the next tab when the open chat is deleted, here or by another device, taking its files along', () => {
+    s().setActiveChatId('p1');
+    s().openTab(viewTabId('p1', { kind: 'file', path: 'a.txt' }));
+    s().setActiveChatId('p1');
+    s().applyAppEvent({ type: 'chat-deleted', chatId: 'p1' });
+    expect(listed()).toEqual(['p2', 'c1', 'c2']);
+    expect(s().activeChatId).toBe('p2');
+    s().removeChat('p2');
+    expect([s().mode, s().activeChatId]).toEqual(['code', 'c1']);
+  });
+
+  it('never lands on a tab the screen leaves out: a chat that has gone, or an archived one in a set', () => {
+    s().setActiveChatId('p1');
+    useOtherBenchStore.setState({ chats: s().chats.filter((c) => c.id !== 'p2') });
+    closePhoneTabs(['p1']);
+    expect(s().activeChatId).toBe('c1');
+
+    s().createTabSet('Work');
+    s().showAsTab('p3');
+    s().showAsTab('c1');
+    s().upsertChat(chat('p3', { archivedAt: 1 }));
+    expect(listed()).toEqual(['c1']);
+    closePhoneTabs(['c1']);
+    expect(s().activeChatId).toBeNull();
+    expect(s().paneState.tabs).toEqual(['p3']);
+  });
+
+  it('leaves the other side showing one of its own tabs, and Undo what it did show', () => {
+    expect(s().mode).toBe('code');
+    closePhoneTabs(['p2']);
+    expect(s().awayPanes.chat!.panes).toEqual(['p1']);
+    undo();
+    expect(s().awayPanes.chat!.panes).toEqual(['p2']);
+    expect(s().activeChatId).toBe('c2');
+  });
+
+  it('opens a chat though every pane was pinned on a wider window', () => {
+    const ids = ['c1', 'c2', 'x1', 'x2'];
+    useOtherBenchStore.setState({ paneState: { ...DEFAULT_PANE_STATE, layout: 'grid-4', tabs: ids, panes: ids, pinned: [0, 1, 2, 3] }, activeChatId: 'c1', chats: [...s().chats, chat('c3', { appId: 'a' })] });
+    s().setActiveChatId('c3');
+    expect(s().activeChatId).toBe('c3');
   });
 });

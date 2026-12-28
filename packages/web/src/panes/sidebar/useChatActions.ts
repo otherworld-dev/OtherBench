@@ -8,7 +8,7 @@ import { api, type ChatPatchBody } from '../../state/api.js';
 import { setChatPinned } from '../../state/chatActions.js';
 import { closeTabs } from '../../state/closeTabs.js';
 import { isModePlace, modeOfChat } from '../../state/mode.js';
-import { closePhoneTabs } from '../../state/phoneTabs.js';
+import { dropChatOnPhone } from '../../state/phoneTabs.js';
 import { NO_PROJECT_KEY } from '../../state/sidebarGroups.js';
 import { useOtherBenchStore } from '../../state/store.js';
 import { schedulesDeletedLine, useScheduleCount } from '../../views/schedules/useScheduleCount.js';
@@ -315,7 +315,7 @@ export function useChatActions({
     if (!updated) return;
     // Before the pane is emptied, so it takes the next tab as Close tab does.
     const { mode } = useOtherBenchStore.getState();
-    if (onPhone() && isModePlace(mode)) closePhoneTabs([chat.id], true);
+    if (onPhone() && isModePlace(mode)) dropChatOnPhone(chat.id);
     else if (fromTab && mode === 'code') closeTabs([chat.id]);
     if (useOtherBenchStore.getState().activeChatId === chat.id) setActiveChatId(null);
     focusLater(next, LIST_SELECTOR);
@@ -329,8 +329,6 @@ export function useChatActions({
   async function deleteChat(chatId: string): Promise<void> {
     const next = neighbourSelector(chatId);
     await api.chats.delete(chatId);
-    // On a phone the next tab shows; elsewhere the pane is left empty.
-    if (onPhone()) closePhoneTabs([chatId], true);
     removeChat(chatId);
     if (useOtherBenchStore.getState().activeChatId === chatId) setActiveChatId(null);
     setDeletingChatId(null);

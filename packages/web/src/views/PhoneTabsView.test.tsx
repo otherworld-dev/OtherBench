@@ -92,7 +92,7 @@ describe('the Tabs screen', () => {
   });
 
   it("starts a new chat in the open chat's app, and a plain one outside an app", async () => {
-    vi.mocked(api.chats.create).mockResolvedValueOnce(chat('c9', { appId: 'a' }) as never).mockResolvedValueOnce(chat('p9') as never);
+    vi.mocked(api.chats.create).mockResolvedValueOnce(chat('c9', { appId: 'a' })).mockResolvedValueOnce(chat('p9'));
     render(<PhoneTabsView onClose={() => {}} />);
     await userEvent.click(screen.getByRole('button', { name: 'New chat in Budget' }));
     expect(api.chats.create).toHaveBeenLastCalledWith({ appId: 'a' });

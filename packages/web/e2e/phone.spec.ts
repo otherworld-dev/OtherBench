@@ -326,11 +326,30 @@ test('a phone: each chat opened is a tab; the Tabs screen lists, closes and brin
   await expect(count).toHaveText('2');
   await expect(title).toContainText(first);
 
-  // Holding the title opens the chat's menu, over the chat.
-  await title.dispatchEvent('contextmenu', { clientX: 120, clientY: 30, bubbles: true, cancelable: true });
+  // Holding the title opens the chat's menu, over the chat, and Back closes it. So does a tap.
+  const held = (await title.boundingBox())!;
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: held.x + 40, y: held.y + 20 }] });
   const menu = page.getByRole('menu', { name: 'Chat actions' });
+  // Long enough to count as a long press; Chrome on Windows says so when the finger lifts, Android's while it's down.
+  await page.waitForTimeout(1000);
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
   await expect(menu).toBeVisible();
   await page.screenshot({ path: test.info().outputPath('title-menu.png') });
+  await pressBack(page, 1);
+  await expect(menu).toHaveCount(0);
+
+  // A row's menu in the Chats screen goes on Back too, and the screen stays.
+  await page.getByRole('button', { name: 'Open the sidebar' }).tap();
+  await drawer.getByRole('button', { name: first }).first().click({ button: 'right' });
+  await expect(menu).toBeVisible();
+  await pressBack(page, 2);
+  await expect(menu).toHaveCount(0);
+  await expect(drawer).toBeVisible();
+  await pressBack(page, 1);
+  await expect(drawer).toBeHidden();
+
+  await title.tap();
   await menu.getByRole('menuitem', { name: 'Close tab', exact: true }).tap();
   await expect(title).toContainText(second);
 

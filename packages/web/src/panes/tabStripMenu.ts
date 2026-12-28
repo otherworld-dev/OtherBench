@@ -2,7 +2,7 @@ import type { MenuItem } from '../components/Menu.js';
 import { onPhone } from '../lib/useMediaQuery.js';
 import { closeTabs } from '../state/closeTabs.js';
 import { paneTabs, tabMoves, tabPane, type Direction } from '../state/panes.js';
-import { phoneTabs } from '../state/phoneTabs.js';
+import { phoneTabs } from '../state/phoneTabsModel.js';
 import { useOtherBenchStore } from '../state/store.js';
 
 const MOVE_LABELS: Record<Direction, string> = { left: 'Move left', right: 'Move right', up: 'Move up', down: 'Move down' };

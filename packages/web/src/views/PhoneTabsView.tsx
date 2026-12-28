@@ -21,7 +21,7 @@ const KIND_ICONS: Partial<Record<TabKind, typeof FileIcon>> = { file: FileIcon, 
 /** How far a row is dragged sideways to close its tab. */
 const CLOSE_PX = 110;
 
-const BUTTON = 'btn flex size-11 shrink-0 items-center justify-center text-xl leading-none';
+const BUTTON = 'btn flex size-11 shrink-0 items-center justify-center';
 
 /**
  * A phone's Tabs screen (spec 2026-12-27-phone-tabs-design), opened by the count in the top bar as Firefox's is:
@@ -78,7 +78,7 @@ export function PhoneTabsView({ onClose }: { onClose: () => void }): JSX.Element
           onClick={() => void createChat(app ? { appId: app.id } : undefined)}
           className={BUTTON}
         >
-          <span aria-hidden="true">+</span>
+          <span aria-hidden="true" className="text-xl leading-none">+</span>
         </button>
         <button
           ref={menuButton}
@@ -166,7 +166,12 @@ function TabRow({ tab, active, faded, activity, now }: { tab: PhoneTabRow; activ
           <span className="truncate text-base">{tab.title}</span>
         </span>
       </button>
-      <button type="button" aria-label={`Close tab ${tab.title}`} onClick={() => closePhoneTabs([tab.id])} className="flex size-12 shrink-0 items-center justify-center text-[var(--text-muted)]">
+      <button type="button" aria-label={`Close tab ${tab.title}`} onClick={(e) => {
+        // The button goes with its row, so focus moves to the row beside it.
+        const row = e.currentTarget.closest('li');
+        (row?.nextElementSibling ?? row?.previousElementSibling)?.querySelector('button')?.focus();
+        closePhoneTabs([tab.id]);
+      }} className="flex size-12 shrink-0 items-center justify-center text-[var(--text-muted)]">
         <span aria-hidden="true">✕</span>
       </button>
     </li>

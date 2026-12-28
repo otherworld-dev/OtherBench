@@ -16,7 +16,7 @@ const SWIPE_PX = 48;
  * The top of a phone's screen, in place of the tab strip (spec 2026-12-27-phone-tabs-design): the button that opens
  * the Chats screen, what is showing, how many things need the user (the Overview's count, as on the mode switch;
  * it opens the Chats screen too, where those chats carry their status words) and how many tabs are open, which opens
- * the Tabs screen. A swipe along it goes to the next or previous tab, and holding a chat's title opens its menu, the
+ * the Tabs screen. A swipe along it goes to the next or previous tab, and holding or tapping a chat's title opens its menu, the
  * one a right-click on its tab opens elsewhere, whose Rename edits the title here.
  */
 export function PhoneBar({ onOpenDrawer }: { onOpenDrawer: () => void }): JSX.Element {
@@ -58,19 +58,26 @@ export function PhoneBar({ onOpenDrawer }: { onOpenDrawer: () => void }): JSX.El
           <InlineNameInput key={chatId} initial={title} label="Chat title" onCommit={(name) => void renameFromTab(chatId, name)} onCancel={endTabRename} />
         </span>
       ) : (
-        <div
+        <button
+          type="button"
           data-testid="phone-title"
+          aria-haspopup={chatId === null ? undefined : 'menu'}
+          // An iPhone's browser says nothing of a long press, and a keyboard has none: a tap opens the menu too.
+          onClick={(e) => {
+            const r = e.currentTarget.getBoundingClientRect();
+            if (chatId !== null) requestTabMenu(chatId, { x: r.left, y: r.bottom });
+          }}
           ref={swipe}
           onContextMenu={(e) => {
             if (chatId === null) return;
             e.preventDefault();
             requestTabMenu(chatId, { x: e.clientX, y: e.clientY });
           }}
-          className="flex min-h-11 min-w-0 flex-1 touch-pan-y select-none flex-col justify-center px-1 leading-tight"
+          className="flex min-h-11 min-w-0 flex-1 touch-pan-y select-none flex-col justify-center px-1 text-left leading-tight"
         >
           {appName !== null && <span className="truncate text-xs text-[var(--text-faint)]">{appName}</span>}
           <span className="truncate text-sm font-medium">{title}</span>
-        </div>
+        </button>
       )}
       {needsYou > 0 && (
         <button type="button" onClick={onOpenDrawer} data-testid="phone-needs-you" aria-label={`${needsYou} waiting for you`} className="flex h-11 min-w-11 shrink-0 items-center justify-center rounded-full px-1">

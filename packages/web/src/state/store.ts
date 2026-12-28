@@ -33,6 +33,7 @@ import {
   togglePanePin as togglePanePinIn,
   type PaneState,
 } from './panes.js';
+import { tabsOfChat, withoutTabs } from './phoneTabsModel.js';
 import { announceAccountEvent, reloadOnAccountEvent } from './claudeAccounts.js';
 import { pendingHandovers } from './handover.js';
 import { toast } from '../lib/toasts.js';
@@ -188,7 +189,17 @@ function asMember(place: Place, panes: PaneState, chatId: string | null): PaneSt
  */
 function shownOnPhone(panes: PaneState, id: string): PaneState {
   const before = panes.panes[panes.focusedPane] ?? null;
-  return showAsPaneTab(before === null || panes.tabs.includes(before) ? panes : withTabIn(panes, before, panes.focusedPane), id);
+  const kept = before === null || panes.tabs.includes(before) ? panes : withTabIn(panes, before, panes.focusedPane);
+  const next = showAsPaneTab(kept, id);
+  // Pins are a wider window's, and a phone has no way to undo them: they never stop something opening.
+  return next.panes.includes(id) ? next : showAsPaneTab({ ...kept, pinned: [] }, id);
+}
+
+/** `chatId`, deleted, out of every place. On a phone the next tab shows, if it was the one on show; elsewhere its pane empties. */
+function withoutChat(state: OtherBenchState, chatId: string): Partial<OtherBenchState> {
+  if (!onPhone()) return forgetEverywhere(state, (p) => forgetChat(p, chatId));
+  const view = withoutTabs(state, tabsOfChat(chatId));
+  return { ...view, ...forgetEverywhere(view, (p) => forgetChat(p, chatId)) };
 }
 
 const initialTabSets = loadTabSets();
@@ -385,7 +396,7 @@ export const useOtherBenchStore = create<OtherBenchState>()((set, get) => ({
       const { [chatId]: wikiView, ...wikiViews } = state.wikiViews;
       return {
         chats: state.chats.filter((c) => c.id !== chatId),
-        ...forgetEverywhere(state, (p) => forgetChat(p, chatId)),
+        ...withoutChat(state, chatId),
         ...(view ? { issueViews } : {}),
         ...(deckView ? { deckViews } : {}),
         ...(wikiView ? { wikiViews } : {}),
@@ -470,7 +481,7 @@ export const useOtherBenchStore = create<OtherBenchState>()((set, get) => ({
           return { chats, ...refiled(state, movedModes(state.chats[idx], event.chat)) };
         }
         case 'chat-deleted':
-          return { chats: state.chats.filter((c) => c.id !== event.chatId), ...forgetEverywhere(state, (p) => forgetChat(p, event.chatId)) };
+          return { chats: state.chats.filter((c) => c.id !== event.chatId), ...withoutChat(state, event.chatId) };
         case 'approval-requested': {
           const { chatId, messageId, requestId, toolName, kind, at } = event;
           const summary = { chatId, messageId, requestId, toolName, ...(kind ? { kind } : {}), ...(at !== undefined ? { at } : {}) };
