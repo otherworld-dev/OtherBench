@@ -456,6 +456,26 @@ describe('running a chat on the machine it runs on', () => {
     });
   });
 
+  it("a send to another engine from the laptop is refused while Claude works in the background on the PC, and the laptop's go-ahead stops it there", async () => {
+    const { pc, laptop, chatId, profileId } = await setup();
+    const list = (...ids: string[]) => pc.container.streamRegistry.setHelpers(chatId, ids.map((taskId) => ({ taskId, callId: null, kind: 'local_agent', label: taskId, startedAt: 1, lastActivity: null })));
+    list('k1');
+    const stopped: string[] = [];
+    pc.container.engine.stopHelper = async (_chat, taskId) => {
+      stopped.push(taskId);
+      list();
+      return true;
+    };
+    const body = { parentId: null, parts: [{ type: 'text', text: 'hi' }], profileIds: [profileId] };
+    const refused = await laptop.api('POST', `/api/chats/${chatId}/turns`, body);
+    expect(refused.status).toBe(409);
+    expect(await refused.json()).toEqual({ kind: 'background-running', error: 'Claude is still working in the background in this chat.' });
+    expect(pc.container.store.messages.latestId(chatId)).toBeNull();
+
+    expect((await laptop.api('POST', `/api/chats/${chatId}/turns`, { ...body, stopBackground: true })).status).toBe(202);
+    expect(stopped).toEqual(['k1']);
+  });
+
   it('forwards POST and DELETE notes for a chat that runs on a peer', async () => {
     const { pc, laptop, chatId, profileId } = await setup();
     const stream = await laptop.api('GET', `/api/chats/${chatId}/stream`);

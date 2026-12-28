@@ -35,9 +35,11 @@ vi.mock('../state/api.js', () => ({
   },
   ApiError: class ApiError extends Error {
     readonly status: number;
-    constructor(status: number, message: string) {
+    readonly kind: string | undefined;
+    constructor(status: number, message: string, kind?: string) {
       super(message);
       this.status = status;
+      this.kind = kind;
     }
   },
 }));
@@ -461,6 +463,24 @@ describe('Thread', () => {
     // Reverted back to variant-b once the server rejected the switch.
     await waitFor(() => expect(useOtherBenchStore.getState().chats[0]?.headMessageId).toBe('variant-b'));
     expect(screen.getByRole('alert')).toHaveTextContent(/couldn't keep|failed to keep/i);
+  });
+
+  it('Retry asks first when Claude works in the background, and the failed reply is back meanwhile', async () => {
+    const root = makeMessage('root', 'chat-1', { role: 'user' });
+    const failing = variantMessage('failing', 'root', { createdAt: 1, status: 'error', error: { kind: 'rate_limit', message: 'boom', retryable: true } });
+    useOtherBenchStore.getState().loadMessages('chat-1', [root, failing, variantMessage('other', 'root', { createdAt: 2 })], null);
+    mockedRetry.mockRejectedValueOnce(new ApiError(409, 'Claude is still working in the background in this chat.', 'background-running')).mockResolvedValueOnce({ messageId: 'failing' });
+    const user = userEvent.setup();
+    render(<Thread chat={makeChat({ headMessageId: 'root' })} />);
+    await user.click(screen.getByTestId('variant-tab-failing'));
+    await user.click(screen.getByRole('button', { name: /retry profile failing/i }));
+
+    const dialog = await screen.findByRole('alertdialog', { name: 'Claude is still working' });
+    expect(useOtherBenchStore.getState().messages['failing']).toEqual(failing);
+    await user.click(within(dialog).getByRole('button', { name: 'Stop it and send' }));
+    expect(mockedRetry).toHaveBeenLastCalledWith('failing', { stopBackground: true });
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument());
+    expect(useOtherBenchStore.getState().messages['failing']?.status).toBe('streaming');
   });
 
   it('Retry calls the retry endpoint for that variant only and resets it locally, leaving its sibling untouched', async () => {
@@ -1001,6 +1021,38 @@ describe('Thread regenerate, edit and branch switching', () => {
     // No compare tab strip -- a regenerated pair is browsed with the switcher.
     expect(screen.queryByTestId('variant-tabs')).not.toBeInTheDocument();
     expect(screen.getByTestId('branch-switcher')).toHaveTextContent('2 / 2');
+  });
+
+  it('Regenerate asks first when Claude works in the background, then stops it and goes', async () => {
+    load(usr('u1', null, 1), asst('a1', 'u1', 2));
+    mockedRegenerate.mockRejectedValueOnce(new ApiError(409, 'Claude is still working in the background in this chat.', 'background-running')).mockResolvedValueOnce({ userMessageId: 'u1', assistantMessageId: 'a2' });
+    mount('u1');
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: 'Regenerate' }));
+    await user.click(await screen.findByRole('button', { name: 'Stop it and send' }));
+    expect(mockedRegenerate).toHaveBeenLastCalledWith('chat-1', 'a1', { stopBackground: true });
+    await waitFor(() => expect(useOtherBenchStore.getState().chats[0]?.headMessageId).toBe('a2'));
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
+  });
+
+  it('an edited message asks first when Claude works in the background; Cancel keeps the edit open', async () => {
+    seedProfile();
+    load(usr('u1', null, 1, 'first'), asst('a1', 'u1', 2));
+    mockedCreate.mockRejectedValueOnce(new ApiError(409, 'Claude is still working in the background in this chat.', 'background-running'));
+    mount('u1');
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: 'Edit' }));
+    await user.type(screen.getByRole('textbox', { name: 'Edit message' }), ', reworded');
+    await user.click(screen.getByRole('button', { name: 'Save and send' }));
+    await user.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Cancel' }));
+    expect(screen.getByRole('textbox', { name: 'Edit message' })).toHaveValue('first, reworded');
+
+    mockedCreate.mockRejectedValueOnce(new ApiError(409, 'Claude is still working in the background in this chat.', 'background-running')).mockResolvedValueOnce({ userMessageId: 'u1b', assistantMessageIds: ['a1b'] });
+    mockedSetHead.mockResolvedValue(makeChat());
+    await user.click(screen.getByRole('button', { name: 'Save and send' }));
+    await user.click(await screen.findByRole('button', { name: 'Stop it and send' }));
+    expect(mockedCreate).toHaveBeenLastCalledWith('chat-1', { parentId: null, parts: [{ type: 'text', text: 'first, reworded' }], profileIds: ['p1'], stopBackground: true });
+    await waitFor(() => expect(screen.queryByRole('textbox', { name: 'Edit message' })).not.toBeInTheDocument());
   });
 
   it('shows the error and leaves the thread alone when regenerate is rejected', async () => {

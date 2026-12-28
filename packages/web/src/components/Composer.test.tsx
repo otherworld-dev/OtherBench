@@ -218,6 +218,74 @@ describe('Composer', () => {
     expect(textbox).not.toHaveFocus();
   });
 
+  describe('to another engine while Claude works in the background', () => {
+    const refusal = () => new ApiError(409, 'Claude is still working in the background in this chat.', 'background-running');
+    const body = { parentId: null, parts: [{ type: 'text', text: 'carry on' }, { type: 'image', attachmentId: 'att-1', mime: 'image/png' }], profileIds: ['p1'] };
+    /** Sends "carry on" with a picture; the server refuses it. */
+    async function refused() {
+      useOtherBenchStore.getState().setProfiles([makeProfile({ name: 'Gemini Pro' })]);
+      mockedUpload.mockResolvedValue(makeAttachment());
+      mockedSetHead.mockResolvedValue(makeChat());
+      mockedCreate.mockRejectedValueOnce(refusal());
+      const user = userEvent.setup();
+      render(<Composer chat={makeChat()} />);
+      await user.upload(screen.getByTestId('composer-file-input'), new File(['x'], 'photo.png', { type: 'image/png' }));
+      await screen.findByText('photo.png');
+      await user.type(screen.getByRole('textbox', { name: /message/i }), 'carry on');
+      await user.click(screen.getByRole('button', { name: 'Send' }));
+      const dialog = await screen.findByRole('alertdialog', { name: 'Claude is still working' });
+      return { user, dialog };
+    }
+    const stillInTheBox = () => {
+      expect(screen.getByRole('textbox', { name: /message/i })).toHaveValue('carry on');
+      expect(screen.getByText('photo.png')).toBeInTheDocument();
+      expect(useOtherBenchStore.getState().messages).toEqual({});
+    };
+
+    it('asks first, and Cancel sends nothing and leaves the message in the box', async () => {
+      const { user, dialog } = await refused();
+      expect(dialog).toHaveAccessibleDescription('Claude has work running in the background in this chat. Stop it and send this to Gemini Pro?');
+      expect(mockedCreate).toHaveBeenLastCalledWith('chat-1', body);
+      await user.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+      expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
+      expect(mockedCreate).toHaveBeenCalledTimes(1);
+      stillInTheBox();
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Send' })).toBeEnabled();
+    });
+
+    it('stops the work and sends once, however often it is clicked, and the box empties', async () => {
+      const { user, dialog } = await refused();
+      let answer!: (r: { userMessageId: string; assistantMessageIds: string[] }) => void;
+      mockedCreate.mockReturnValueOnce(new Promise((r) => (answer = r)));
+      const go = within(dialog).getByRole('button', { name: 'Stop it and send' });
+      fireEvent.click(go);
+      fireEvent.click(go);
+      expect(mockedCreate).toHaveBeenCalledTimes(2);
+      expect(mockedCreate).toHaveBeenLastCalledWith('chat-1', { ...body, stopBackground: true });
+      expect(screen.getByRole('button', { name: 'Send' })).toBeDisabled();
+      stillInTheBox();
+      await act(async () => answer({ userMessageId: 'u1', assistantMessageIds: ['a1'] }));
+      expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
+      expect(screen.getByRole('textbox', { name: /message/i })).toHaveValue('');
+      expect(screen.queryByText('photo.png')).not.toBeInTheDocument();
+      expect(useOtherBenchStore.getState().messages['u1']).toBeDefined();
+      await user.keyboard('x');
+      expect(screen.getByRole('textbox', { name: /message/i })).toHaveValue('x');
+    });
+
+    it("says so when the work couldn't be stopped, and the message stays in the box", async () => {
+      const { user, dialog } = await refused();
+      mockedCreate.mockRejectedValueOnce(refusal());
+      await user.click(within(dialog).getByRole('button', { name: 'Stop it and send' }));
+      expect(await within(dialog).findByRole('alert')).toHaveTextContent("Couldn't send: Claude is still working in the background in this chat.");
+      stillInTheBox();
+      await user.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+      expect(mockedCreate).toHaveBeenCalledTimes(2);
+      stillInTheBox();
+    });
+  });
+
   it('sends /compact to the one profile the server ran, with one reply stub', async () => {
     const p2 = makeProfile({ id: 'p2', name: 'Other' });
     useOtherBenchStore.getState().setProfiles([makeProfile(), p2]);

@@ -209,7 +209,7 @@ export function Composer({ chat, parentId, continuesFrom = null, onPrimaryProfil
 
   useComposerFocus(chat.id, textareaRef);
 
-  const { sending, sendError, handleSend } = useComposerSend({
+  const { sending, sendError, handleSend, switchDialog } = useComposerSend({
     chat,
     parentId,
     text,
@@ -313,6 +313,7 @@ export function Composer({ chat, parentId, continuesFrom = null, onPrimaryProfil
         noteReturned={noteReturned}
         continuesFrom={continuesFrom}
       />
+      {switchDialog}
 
       <input
         ref={fileInputRef}

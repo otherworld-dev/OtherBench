@@ -1,5 +1,6 @@
 import { applySubagentEvent } from '@otherbench/core/domain/parts.js';
 import type { EngineBackgroundEvent } from '@otherbench/core/ports/chat-engine.js';
+import { movedToAnotherEngine } from './background-switch.js';
 import type { Container } from './container.js';
 import { resolveProfile } from './profile-resolution.js';
 import { chatIsIdle } from './peer/forward.js';
@@ -47,7 +48,8 @@ function countOf(container: Container, chatId: string): number {
  * on that chat's stream, a helper's card in an earlier reply is brought up to
  * date (stored, and subscribers told to reload), a turn the agent started
  * by itself is run as a reply (one running the user's notes as a follow-on),
- * and notes it never read go back to the user.
+ * and notes it never read go back to the user. Once another engine has
+ * replied after it, such a turn is declined and its notes go back.
  */
 export function handleBackground(container: Container, event: EngineBackgroundEvent): void {
   switch (event.type) {
@@ -80,6 +82,13 @@ export function handleBackground(container: Container, event: EngineBackgroundEv
         release();
         influence?.settleIfIdle(start.chatId, (id) => chatIsIdle(container, id));
       };
+      // The chat has moved on: the engine drops the turn and marks its session unsafe.
+      if (movedToAnotherEngine(container.store, start.chatId, start.afterMessageId)) {
+        start.decline();
+        if (start.noteIds) container.notes?.dropped(start.chatId, start.noteIds);
+        settle();
+        return;
+      }
       // Notes the user sent mid-reply, which Claude Code ran after the reply ended.
       if (start.noteIds) {
         if (!container.notes) {

@@ -21,6 +21,7 @@ import { BackgroundHelpers } from '../components/BackgroundHelpers.js';
 import { WorkspacePrompt } from '../components/WorkspacePrompt.js';
 import { Message, userTextPreview } from '../components/Message.js';
 import { VariantTabs } from '../components/VariantTabs.js';
+import { isBackgroundRunning, useSwitchQuestion } from '../components/useSwitchQuestion.js';
 import { FactCards } from '../components/AppNoteCards.js';
 import { WaitingNotes } from '../components/WaitingNotes.js';
 import { api, ApiError } from '../state/api.js';
@@ -559,6 +560,8 @@ export function Thread({ chat }: { chat: Chat | null }): JSX.Element {
   }, [pinned, accounts.length, loadAccounts]);
   const tint = pinned && pinned !== 'main' ? (accounts.find((a) => a.slug === pinned)?.colour ?? 'var(--accent)') : null;
 
+  const switchQuestion = useSwitchQuestion();
+
   // The handlers below are only ever run from a drawn chat's buttons, so `chat` is set in them (`chat!`). They sit
   // above the no-chat return because the effect after them keeps the latest of each for the messages' buttons.
   /** Moves the head to `messageId`, optimistically, rolling back (with a message) if the server refuses. */
@@ -595,22 +598,34 @@ export function Thread({ chat }: { chat: Chat | null }): JSX.Element {
     });
   }
 
+  /** Asks whether to stop Claude's background work and `send` again, when that is why the server refused; false for any other failure. */
+  function askToStop(err: unknown, to: string, send: () => Promise<void>): boolean {
+    if (!isBackgroundRunning(err)) return false;
+    switchQuestion.ask({ to, send });
+    return true;
+  }
+
   async function regenerate(reply: CanonMessage): Promise<void> {
     setSwitchError(null);
     try {
-      const result = await api.turns.regenerate(chat!.id, reply.id);
-      const by = reply.producedBy;
-      if (by) {
-        registerMessage(
-          buildAssistantStub(chat!, result.assistantMessageId, result.userMessageId, { id: by.profileId, name: by.profileName, connectionId: by.connectionId, modelId: by.modelId }, true)
-        );
-      }
-      // The server already moved its head; mirror that here.
-      setHeadMessageId(chat!.id, result.assistantMessageId);
+      await sendRegenerate(reply);
     } catch (err) {
+      if (askToStop(err, reply.producedBy?.profileName ?? 'another profile', () => sendRegenerate(reply, true))) return;
       console.error('[otherbench-web] failed to regenerate:', err);
       setSwitchError("Couldn't regenerate that reply. Please try again.");
     }
+  }
+
+  async function sendRegenerate(reply: CanonMessage, stopBackground = false): Promise<void> {
+    const result = await (stopBackground ? api.turns.regenerate(chat!.id, reply.id, { stopBackground }) : api.turns.regenerate(chat!.id, reply.id));
+    const by = reply.producedBy;
+    if (by) {
+      registerMessage(
+        buildAssistantStub(chat!, result.assistantMessageId, result.userMessageId, { id: by.profileId, name: by.profileName, connectionId: by.connectionId, modelId: by.modelId }, true)
+      );
+    }
+    // The server already moved its head; mirror that here.
+    setHeadMessageId(chat!.id, result.assistantMessageId);
   }
 
   /**
@@ -636,10 +651,8 @@ export function Thread({ chat }: { chat: Chat | null }): JSX.Element {
       setSwitchError('No profile is available to send the edited message with.');
       return;
     }
-    setEditBusy(true);
-    setSwitchError(null);
-    try {
-      const result = await api.turns.create(chat!.id, { parentId: original.parentId, parts, profileIds: [profile.id] });
+    const send = async (stopBackground = false): Promise<void> => {
+      const result = await api.turns.create(chat!.id, { parentId: original.parentId, parts, profileIds: [profile.id], ...(stopBackground ? { stopBackground } : {}) });
       registerMessage(buildUserStub(chat!, result.userMessageId, original.parentId, result.userParts ?? parts));
       for (const id of result.assistantMessageIds) registerMessage(buildAssistantStub(chat!, id, result.userMessageId, profile));
       // Same head rule as Composer: head lands on the new USER message and the
@@ -651,7 +664,14 @@ export function Thread({ chat }: { chat: Chat | null }): JSX.Element {
         toast({ text: "Sent, but couldn't save which branch the chat is on. It may open on the earlier one next time.", tone: 'error', chatId: chat!.id });
       });
       setEditingId(null);
+    };
+    setEditBusy(true);
+    setSwitchError(null);
+    try {
+      await send();
     } catch (err) {
+      // The edit stays open, with its text, until it has gone.
+      if (askToStop(err, profile.name, () => send(true))) return;
       console.error('[otherbench-web] failed to send edited message:', err);
       setSwitchError("Couldn't send the edited message. Please try again.");
     } finally {
@@ -667,6 +687,16 @@ export function Thread({ chat }: { chat: Chat | null }): JSX.Element {
   }
 
   async function retryVariant(variant: CanonMessage): Promise<void> {
+    try {
+      await sendRetry(variant);
+    } catch (err) {
+      if (askToStop(err, variant.producedBy?.profileName ?? 'another profile', () => sendRetry(variant, true))) return;
+      console.error(`[otherbench-web] failed to retry ${variant.id}:`, err);
+      setSwitchError(`Couldn't retry that reply: ${err instanceof Error && err.message ? err.message : 'please try again'}`);
+    }
+  }
+
+  async function sendRetry(variant: CanonMessage, stopBackground = false): Promise<void> {
     setRetryingIds((s) => new Set(s).add(variant.id));
     // Optimistic, local-only: clears the failed attempt's parts/error so the
     // retried stream's deltas build on a clean slate rather than appending
@@ -679,12 +709,11 @@ export function Thread({ chat }: { chat: Chat | null }): JSX.Element {
     resetMessageForRetry(variant.id);
     const cleared = useOtherBenchStore.getState().messages[variant.id];
     try {
-      await api.turns.retry(variant.id);
+      await (stopBackground ? api.turns.retry(variant.id, { stopBackground }) : api.turns.retry(variant.id));
     } catch (err) {
-      console.error(`[otherbench-web] failed to retry ${variant.id}:`, err);
       // No retry started, so nothing will fill the cleared reply: it goes back as it was, with its Retry.
       if (previous && cleared) useOtherBenchStore.getState().restoreMessageAfterRetry(cleared, previous, previousExtras);
-      setSwitchError(`Couldn't retry that reply: ${err instanceof Error && err.message ? err.message : 'please try again'}`);
+      throw err;
     } finally {
       setRetryingIds((s) => {
         const next = new Set(s);
@@ -771,6 +800,7 @@ export function Thread({ chat }: { chat: Chat | null }): JSX.Element {
             void replies.stop();
           }}
         >
+          {switchQuestion.dialog}
           {switchError && (
             <div role="alert" className="flex items-center justify-between gap-3 border-b border-[var(--danger)] bg-[var(--bg-raised)] px-4 py-2 text-sm text-[var(--danger)]">
               <span>{switchError}</span>

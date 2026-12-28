@@ -91,6 +91,8 @@ export interface CreateTurnBody {
   parentId: string | null;
   parts: Part[];
   profileIds: string[];
+  /** Stop Claude's background work in the chat first; without it a send to another engine meanwhile is a 409 `background-running`. */
+  stopBackground?: true;
 }
 
 export interface TurnResult {
@@ -191,11 +193,12 @@ export const chatSendsApi = {
 export const turnsApi = {
   create: (chatId: string, body: CreateTurnBody) => post<TurnResult>(`/chats/${chatId}/turns`, body),
   cancel: (messageId: string) => post<void>(`/messages/${messageId}/cancel`),
-  retry: (messageId: string) => post<{ messageId: string }>(`/messages/${messageId}/retry`),
+  /** `stopBackground`: as in `CreateTurnBody`. */
+  retry: (messageId: string, opts?: { stopBackground: true }) => post<{ messageId: string }>(`/messages/${messageId}/retry`, opts),
   setHead: (chatId: string, messageId: string) => post<Chat>(`/chats/${chatId}/head`, { messageId }),
   /** One more reply under the user message `messageId` answers, by the profile that wrote `messageId` (or `profileId`). Makes the new reply the head. */
-  regenerate: (chatId: string, messageId: string, profileId?: string) =>
-    post<RegenerateResult>(`/chats/${chatId}/regenerate`, { messageId, ...(profileId ? { profileId } : {}) }),
+  regenerate: (chatId: string, messageId: string, opts: { profileId?: string; stopBackground?: true } = {}) =>
+    post<RegenerateResult>(`/chats/${chatId}/regenerate`, { messageId, ...opts }),
 };
 
 export const notesApi = {

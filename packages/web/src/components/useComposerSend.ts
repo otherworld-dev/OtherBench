@@ -1,4 +1,4 @@
-import { useState, type Dispatch, type RefObject, type SetStateAction } from 'react';
+import { useState, type Dispatch, type JSX, type RefObject, type SetStateAction } from 'react';
 import type { Chat } from '@otherbench/core/ports/store.js';
 import type { Part } from '@otherbench/core/types/messages.js';
 import type { Profile } from '@otherbench/core/types/config.js';
@@ -12,6 +12,7 @@ import { useOtherBenchStore } from '../state/store.js';
 import { useAppNotesStore } from '../state/appNotes.js';
 import { attachmentToPart, type ChipAttachment } from './composerAttachments.js';
 import type { HistoryBrowsing } from './useComposerHistory.js';
+import { isBackgroundRunning, useSwitchQuestion } from './useSwitchQuestion.js';
 
 export interface ComposerSendInput {
   chat: Chat;
@@ -43,6 +44,16 @@ export interface ComposerSend {
   sending: boolean;
   sendError: string | null;
   handleSend: () => Promise<void>;
+  /** The question before a send to another engine while Claude works in the background, when it is asked. */
+  switchDialog: JSX.Element | null;
+}
+
+/** Why a send failed, for the user: the message is still in the box. */
+function sendFailure(err: unknown): string {
+  if (err instanceof ApiError) return err.kind === 'command' ? err.message : `Couldn't send: ${err.message}`;
+  // What fetch throws when no answer came at all.
+  if (err instanceof TypeError) return "Couldn't reach OtherBench's server. Your message is still here: send it again once the server is back.";
+  return "Couldn't send the message. Please try again.";
 }
 
 /** Sending the box: as a turn, as a note to a running reply, or (a `# fact` in an app chat) to the app's notes. */
@@ -74,6 +85,7 @@ export function useComposerSend({
   const addFactCard = useAppNotesStore((s) => s.addCard);
   const [sending, setSending] = useState(false);
   const [sendError, setSendError] = useState<string | null>(null);
+  const switchQuestion = useSwitchQuestion();
 
   async function handleSend(): Promise<void> {
     const trimmed = text.trim();
@@ -103,28 +115,42 @@ export function useComposerSend({
     try {
       // The chat went quiet between the click and the server: a normal message after all.
       if (!busy || !(await sendNote(trimmed))) await sendTurnOrNote(trimmed);
-      // Only what was sent: a note that came back meanwhile went after it, and stays, chips included.
-      const sentIds = new Set(attachments.map((a) => a.id).filter((id) => !returnedAttachmentIds.current.has(id)));
-      setText((now) => (now.startsWith(text) ? now.slice(text.length).trimStart() : now));
-      setBrowsing(null);
-      setAttachments((now) => now.filter((a) => !sentIds.has(a.id)));
-      textareaRef.current?.focus();
+      emptyBox();
     } catch (err) {
+      if (isBackgroundRunning(err)) {
+        const names = selectedProfileIds.map((id) => profiles.find((p) => p.id === id)?.name ?? id);
+        switchQuestion.ask({ to: names.join(' and '), send: () => stopAndSend(trimmed) });
+        return;
+      }
       console.error('[otherbench-web] failed to send:', err);
       // The message stays in the box to send again; say why it didn't go.
-      setSendError(
-        err instanceof ApiError
-          ? err.kind === 'command'
-            ? err.message
-            : `Couldn't send: ${err.message}`
-          : // What fetch throws when no answer came at all.
-            err instanceof TypeError
-            ? "Couldn't reach OtherBench's server. Your message is still here: send it again once the server is back."
-            : "Couldn't send the message. Please try again."
-      );
+      setSendError(sendFailure(err));
     } finally {
       setSending(false);
     }
+  }
+
+  /** Sends what was asked about, once Claude's background work is stopped. The question shows what this throws, and the message stays in the box. */
+  async function stopAndSend(trimmed: string): Promise<void> {
+    setSending(true);
+    try {
+      await sendTurnOrNote(trimmed, true);
+      emptyBox();
+    } catch (err) {
+      console.error("[otherbench-web] failed to stop Claude's background work and send:", err);
+      throw new Error(sendFailure(err), { cause: err });
+    } finally {
+      setSending(false);
+    }
+  }
+
+  /** Takes out only what was sent: a note that came back meanwhile went after it, and stays, chips included. */
+  function emptyBox(): void {
+    const sentIds = new Set(attachments.map((a) => a.id).filter((id) => !returnedAttachmentIds.current.has(id)));
+    setText((now) => (now.startsWith(text) ? now.slice(text.length).trimStart() : now));
+    setBrowsing(null);
+    setAttachments((now) => now.filter((a) => !sentIds.has(a.id)));
+    textareaRef.current?.focus();
   }
 
   /** Files `fact` in the app's notes and shows its card in this chat; the box empties once it's saved. */
@@ -166,15 +192,15 @@ export function useComposerSend({
   }
 
   /** Sends the box as a turn, or as a note when notes this box hadn't heard of are waiting (another tab's, or a reply just started). */
-  async function sendTurnOrNote(trimmed: string): Promise<void> {
+  async function sendTurnOrNote(trimmed: string, stopBackground = false): Promise<void> {
     try {
-      await sendTurn(trimmed);
+      await sendTurn(trimmed, stopBackground);
     } catch (err) {
       if (!(err instanceof ApiError && err.status === 409 && err.kind === 'notes-waiting') || !(await sendNote(trimmed))) throw err;
     }
   }
 
-  async function sendTurn(trimmed: string): Promise<void> {
+  async function sendTurn(trimmed: string, stopBackground: boolean): Promise<void> {
     const parts: Part[] = [
       ...(trimmed.length > 0 ? [{ type: 'text', text: trimmed } as Part] : []),
       ...attachments.map(attachmentToPart),
@@ -182,7 +208,7 @@ export function useComposerSend({
     // The effective tail to parent this turn on -- see ComposerProps.parentId's
     // doc for why this must NOT just be chat.headMessageId.
     const effectiveParentId = parentId ?? chat.headMessageId;
-    const result = await api.turns.create(chat.id, { parentId: effectiveParentId, parts, profileIds: selectedProfileIds });
+    const result = await api.turns.create(chat.id, { parentId: effectiveParentId, parts, profileIds: selectedProfileIds, ...(stopBackground ? { stopBackground } : {}) });
 
     // What the server stored and ran, not what was typed: a /clear is a context line, and a /compact runs one profile.
     registerMessage(buildUserStub(chat, result.userMessageId, effectiveParentId, result.userParts ?? parts));
@@ -208,5 +234,5 @@ export function useComposerSend({
     });
   }
 
-  return { sending, sendError, handleSend };
+  return { sending, sendError, handleSend, switchDialog: switchQuestion.dialog };
 }

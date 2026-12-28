@@ -8,6 +8,7 @@ import type { Store } from '@otherbench/core/ports/store.js';
 import type { ResolvedProfile } from '@otherbench/core/types/config.js';
 import type { CanonMessage, MessageStatus, NoteAttachment, UserNotePart } from '@otherbench/core/types/messages.js';
 import type { NoteOutcome, ReplyNote } from '@otherbench/core/types/notes.js';
+import { movedToAnotherEngine } from '../background-switch.js';
 import type { AppEventBus } from '../stream/events.js';
 import type { StreamRegistry } from '../stream/registry.js';
 import type { TurnClaim, TurnGate } from '../turn-gate.js';
@@ -344,9 +345,9 @@ export class NotesService {
     } catch {
       return false;
     }
-    // Checked again: a /clear, or the chat deleted, while the profile resolved.
+    // Checked again: a /clear, another engine's reply, or the chat deleted, while the profile resolved.
     const now = this.store.chats.get(chat.id);
-    if (!now || lineAfter({ store: this.store }, now.headMessageId, after.id)) return false;
+    if (!now || lineAfter({ store: this.store }, now.headMessageId, after.id) || movedToAnotherEngine(this.store, chat.id, after.id)) return false;
     // Claude Code is already running this turn, so it is never refused for a busy chat: held in the gate until it is announced.
     const held = this.gate.hold(chat.id);
     try {

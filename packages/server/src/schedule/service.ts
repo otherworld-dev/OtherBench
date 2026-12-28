@@ -20,6 +20,7 @@ import type { Workspace, WorkspaceStatus } from '@otherbench/core/types/workspac
 import { realScheduler, type Scheduler } from '../memory/scheduler.js';
 import type { TurnClaim, TurnGate } from '../turn-gate.js';
 import { chatTip, collectMessageTree } from '../chat-read.js';
+import { BackgroundRunningError } from '../background-switch.js';
 import { runAttachmentParts } from './attachments.js';
 import { engineTraits } from '@otherbench/core/domain/engine-traits.js';
 
@@ -49,6 +50,8 @@ export interface ScheduleServiceDeps {
   gate: TurnGate;
   /** Whether the chat has messages sent during a reply still to go out (`NotesService.hasWaiting`): they go before a run. */
   hasWaitingNotes?: (chatId: string) => boolean;
+  /** Whether Claude's background work in the chat keeps this profile, on another engine, out of it (background-switch.ts). */
+  backgroundBlocks?: (chatId: string, profile: ResolvedProfile) => boolean;
   emit: (e: AppEvent) => void;
   now?: () => number;
   scheduler?: Scheduler;
@@ -103,6 +106,7 @@ export class ScheduleService {
   private readonly resolveWorkspace: ScheduleServiceDeps['resolveWorkspace'];
   private readonly gate: TurnGate;
   private readonly hasWaitingNotes: NonNullable<ScheduleServiceDeps['hasWaitingNotes']>;
+  private readonly backgroundBlocks: NonNullable<ScheduleServiceDeps['backgroundBlocks']>;
   private readonly emit: ScheduleServiceDeps['emit'];
   private readonly now: () => number;
   private readonly scheduler: Scheduler;
@@ -125,6 +129,7 @@ export class ScheduleService {
     this.resolveWorkspace = deps.resolveWorkspace;
     this.gate = deps.gate;
     this.hasWaitingNotes = deps.hasWaitingNotes ?? (() => false);
+    this.backgroundBlocks = deps.backgroundBlocks ?? (() => false);
     this.emit = deps.emit;
     this.now = deps.now ?? Date.now;
     this.scheduler = deps.scheduler ?? realScheduler;
@@ -321,6 +326,8 @@ export class ScheduleService {
       // A project run's chat was made just now: taken here, like a chat run's was when it was found free.
       const claim = this.starting.get(schedule.id) ?? this.gate.claim(target.chatId);
       this.starting.set(schedule.id, claim);
+      // Nobody is there to ask whether to stop it. `startTurn` refuses too; here, before the run's files are copied into the chat.
+      if (this.backgroundBlocks(target.chatId, profile)) throw new BackgroundRunningError();
       const previous = this.store.schedules.lastCompleted(schedule.id);
       // Auto mode is Claude Code's: on any other profile the schedule's Auto changes nothing.
       const autoMode = schedule.autoMode && engineTraits(profile.connection).offersAuto;

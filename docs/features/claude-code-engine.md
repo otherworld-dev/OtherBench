@@ -60,6 +60,18 @@
   chat on the stream (`backgroundApprovals`) and shown under the helper.
   Any other call with no reply running is refused ("No OtherBench reply is
   waiting on this tool call.").
+- Switching engine while that work runs (`server/src/background-switch.ts`).
+  A turn, retry or regenerate on a profile of another engine (a compare
+  holding one too) is a 409 `background-running` with nothing written. The
+  app then asks (`components/useSwitchQuestion.tsx`) and sends again with
+  `stopBackground: true`: the chat's tasks are stopped first, and if one
+  can't be, or any is left after 10 s, it is the same 409 and the message
+  stays in the box. `startTurn` checks again in the step that writes the
+  message, for every starter: a scheduled run is recorded as not started,
+  waiting messages go back to the box. While a chat is being switched, and
+  once another engine has replied after Claude's reply on the chat's branch,
+  a turn Claude Code starts by itself is declined (its session is then
+  unsafe) and any messages it carried go back to the box.
 - Claude Code executes its own tools; OtherBench gates them. A PreToolUse hook
   (matcher `*`) sends every call through `OtherBenchToolProvider.requestApproval`
   -> `PermissionBroker` (`source: 'agent'`), ahead of any allow-rules in the

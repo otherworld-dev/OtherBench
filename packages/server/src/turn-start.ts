@@ -3,6 +3,7 @@ import type { TurnInput, TurnResult } from '@otherbench/core/domain/turn.js';
 import type { SelfStart } from '@otherbench/core/ports/chat-engine.js';
 import type { ResolvedProfile } from '@otherbench/core/types/config.js';
 import type { Container } from './container.js';
+import { BackgroundRunningError, backgroundBlocksSwitch, movedToAnotherEngine, switchesEngine, switchStarted } from './background-switch.js';
 import { ChatBusyError, type TurnClaim } from './turn-gate.js';
 
 /** What starting a turn needs from the container. */
@@ -26,14 +27,26 @@ export type TurnStartDeps = Pick<Container, 'store' | 'turnRunner' | 'streamRegi
  * with nothing written, when something else started there meanwhile. Without
  * one the start is never refused for being busy (a person's send). Either way
  * the hold ends here.
+ *
+ * A turn on another engine while Claude Code works in the background in the
+ * chat throws a `BackgroundRunningError`, whoever starts it: looked at in the
+ * step that writes the message, so no helper can appear in between. From there
+ * until the new reply is on the chat's branch the chat counts as being
+ * switched, and a turn Claude Code starts by itself is declined.
  */
 export async function startTurn(container: TurnStartDeps, input: TurnInput, claim?: TurnClaim): Promise<TurnResult> {
   const gate = container.turnGate;
   const held = claim ?? gate?.hold(input.chatId);
+  let switched: (() => void) | undefined;
   try {
     if (claim && gate && !gate.holdsAlone(claim)) throw new ChatBusyError();
+    if (switchesEngine(input.profiles)) {
+      if (backgroundBlocksSwitch(container, input.chatId, input.profiles)) throw new BackgroundRunningError();
+      switched = switchStarted(container.store, input.chatId);
+    }
     return await startHeld(container, input);
   } finally {
+    switched?.();
     held?.release();
   }
 }
@@ -75,11 +88,12 @@ async function startHeld(container: TurnStartDeps, input: TurnInput): Promise<Tu
  * A chat or reply that's gone, or a profile that can't be resolved, declines it,
  * as does a /clear or /compact line on the chat's thread after that reply: the
  * conversation it would carry on has been put aside (spec 2026-10-17-claude-slash-commands).
+ * So does another engine's reply after it (background-switch.ts).
  */
 export async function startSelfStartedTurn(container: TurnStartDeps & { resolveProfile: (id: string) => Promise<ResolvedProfile> }, start: SelfStart): Promise<void> {
   const chat = container.store.chats.get(start.chatId);
   const after = container.store.messages.get(start.afterMessageId);
-  if (!chat || !after || after.chatId !== chat.id || lineAfter(container, chat.headMessageId, after.id)) {
+  if (!chat || !after || after.chatId !== chat.id || lineAfter(container, chat.headMessageId, after.id) || movedToAnotherEngine(container.store, chat.id, after.id)) {
     start.decline();
     return;
   }
@@ -90,9 +104,9 @@ export async function startSelfStartedTurn(container: TurnStartDeps & { resolveP
     start.decline();
     return;
   }
-  // Checked again: a /clear, or the chat deleted, while the profile resolved (a secret read) puts it aside too.
+  // Checked again: a /clear, another engine's reply, or the chat deleted, while the profile resolved (a secret read) puts it aside too.
   const now = container.store.chats.get(chat.id);
-  if (!now || lineAfter(container, now.headMessageId, after.id)) {
+  if (!now || lineAfter(container, now.headMessageId, after.id) || movedToAnotherEngine(container.store, chat.id, after.id)) {
     start.decline();
     return;
   }

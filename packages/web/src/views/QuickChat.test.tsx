@@ -22,7 +22,7 @@ vi.mock('../desktop/bridge.js', () => ({
 
 import { hideQuick, openChatInMain } from '../desktop/bridge.js';
 import { useUpdateActivity } from '../desktop/useUpdateActivity.js';
-import { api } from '../state/api.js';
+import { api, ApiError } from '../state/api.js';
 import { useOtherBenchStore } from '../state/store.js';
 import { hasUnsentText } from '../state/unsent.js';
 import { QuickChat } from './QuickChat.js';
@@ -52,6 +52,26 @@ afterEach(() => {
 });
 
 describe('QuickChat', () => {
+  it('asks before a follow-up on another engine while Claude works in the background, keeping the text until it goes', async () => {
+    vi.mocked(api.turns.create).mockReset();
+    vi.mocked(api.turns.create)
+      .mockResolvedValueOnce({ userMessageId: 'u1', assistantMessageIds: ['a1'] })
+      .mockRejectedValueOnce(Object.assign(new ApiError(409, 'Claude is still working.'), { status: 409, kind: 'background-running' }))
+      .mockResolvedValueOnce({ userMessageId: 'u2', assistantMessageIds: ['a2'] });
+    const user = userEvent.setup();
+    render(<QuickChat />);
+    await screen.findByText(/Quick chat · Profile p-default/);
+    const box = screen.getByRole('textbox', { name: 'Quick message' });
+    await user.type(box, 'first{Enter}');
+    await waitFor(() => expect(box).toHaveValue(''));
+    act(() => useOtherBenchStore.setState((s) => ({ messages: { ...s.messages, a1: { ...s.messages['a1']!, status: 'complete', createdAt: s.messages['u1']!.createdAt + 1 } } })));
+    await user.type(box, 'and then{Enter}');
+    await user.click(await screen.findByRole('button', { name: 'Stop it and send' }));
+    expect(api.turns.create).toHaveBeenLastCalledWith('q1', expect.objectContaining({ stopBackground: true, parts: [{ type: 'text', text: 'and then' }] }));
+    await waitFor(() => expect(box).toHaveValue(''));
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
+  });
+
   it('tells the updater when it is used and while it holds unsent text', async () => {
     const user = userEvent.setup();
     const { unmount } = render(<QuickChat />);
