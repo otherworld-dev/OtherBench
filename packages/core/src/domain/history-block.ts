@@ -84,9 +84,14 @@ function askedQuestions(args: unknown): string {
 const LINE_END = /\r\n|[\n\r\v\f\u0085\u2028\u2029]/;
 /** The same, kept by `split`. */
 const LINE_ENDS = new RegExp(`(${LINE_END.source})`);
-/** Terminal escape sequences: OSC (title and link), CSI (colour and cursor), then any other. */
+/**
+ * Terminal escape sequences: OSC (title and link), CSI (colour and cursor),
+ * then any other. Of an OSC that never ends only the start is one, so that a
+ * stray character doesn't take the rest of its line along. An OSC's text stops
+ * at the next escape, which keeps this linear.
+ */
 // eslint-disable-next-line no-control-regex -- matching control characters is the point
-const ANSI = /(?:\x1b\]|\x9d)[^\x07\x1b\x9c\n\r]*(?:\x07|\x1b\\|\x9c)?|(?:\x1b\[|\x9b)[0-?]*[ -/]*[@-~]|\x1b[ -/]*[0-~]/g;
+const ANSI = /(?:\x1b\]|\x9d)(?:[^\x07\x1b\x9c\x9d\n\r]*(?:\x07|\x1b\\|\x9c))?|(?:\x1b\[|\x9b)[0-?]*[ -/]*[@-~]|\x1b[ -/]*[0-~]/g;
 /** Control characters but tab, once the line ends are split off. */
 // eslint-disable-next-line no-control-regex -- matching control characters is the point
 const CONTROL = /[\x00-\x08\x0a-\x1f\x7f-\x9f]/g;
@@ -139,30 +144,31 @@ export function toolLine(call: { name: string; args: unknown }, seen: ToolOutcom
 const BLOCK_LINE = /^\[\s*(?:user\s*\]|assistant|tool|asked|plan\s*->)/i;
 /** What a reader doesn't see: control and format characters, and others that show as nothing or as a blank. */
 const UNSEEN = /[\p{Cc}\p{Cf}\p{Default_Ignorable_Code_Point}\u2800]+/gu;
-/**
- * The terminal codes that leave a stray escape before a `[` as it was: a whole
- * title or link, a colour, and the start of a title that never ends.
- */
+/** Control characters but tab, newline and carriage return. */
 // eslint-disable-next-line no-control-regex -- matching control characters is the point
-const QUIET_ANSI = /(?:\x1b\]|\x9d)(?:[^\x07\x1b\x9c\x9d\n\r]*(?:\x07|\x1b\\|\x9c))?|(?:\x1b\[|\x9b)[0-?]*m/g;
+const CONTROL_IN_REPLY = /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]/g;
 
 /**
  * One line of a reply, marked when it could be read as one of the block's own.
- * A model reads the raw line, where `ESC[user]` says `[user]` although a
- * terminal takes `ESC[u` for a code, so it is tried with codes left in, taken
- * out, and only the quiet ones taken out.
+ * Characters a reader doesn't see are looked past but sent: emoji and some
+ * scripts need them.
  */
 function markLine(line: string): string {
-  const posing = [line, line.replace(ANSI, ''), line.replace(QUIET_ANSI, '')].some((view) =>
-    BLOCK_LINE.test(view.replace(UNSEEN, '').trimStart()),
-  );
-  return posing ? `| ${line}` : line;
+  return BLOCK_LINE.test(line.replace(UNSEEN, '').trimStart()) ? `| ${line}` : line;
 }
 
-/** A reply's text with those lines marked, so that a model can't write words for the user, or a call it never made. */
+/**
+ * A reply's text with those lines marked, so that a model can't write words for
+ * the user, or a call it never made. What is looked at is what is sent: terminal
+ * codes and control characters are taken out first. One pass over each is
+ * enough: a code that is only joined up by taking another out loses its escape
+ * to the second, so no code is left.
+ */
 function markLines(text: string): string {
   // Split with the line ends kept, at the odd places.
   return text
+    .replace(ANSI, '')
+    .replace(CONTROL_IN_REPLY, '')
     .split(LINE_ENDS)
     .map((part, i) => (i % 2 === 0 ? markLine(part) : part))
     .join('');
