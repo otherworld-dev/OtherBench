@@ -469,6 +469,13 @@ export function closeTab(state: PaneState, chatId: string): PaneState {
   return { ...state, tabs, tabPanes, panes, pinned };
 }
 
+/** `ids` out of the tabs and every pane, which empties; what shows next is the caller's to say (state/phoneTabs.ts). */
+export function dropTabs(state: PaneState, ids: ReadonlySet<string>): PaneState {
+  const gone = (id: string | null): boolean => id !== null && ids.has(id);
+  if (!state.tabs.some(gone) && !state.panes.some(gone)) return state;
+  return settled(withoutEmptyPins({ ...state, tabs: state.tabs.filter((id) => !gone(id)), panes: state.panes.map((id) => (gone(id) ? null : id)) }));
+}
+
 /** A deleted chat leaves the tabs and every pane, with its viewer tabs. */
 export function forgetChat(state: PaneState, chatId: string): PaneState {
   const gone = (id: string | null): boolean => id === chatId || (id !== null && parseViewTab(id)?.chatId === chatId);

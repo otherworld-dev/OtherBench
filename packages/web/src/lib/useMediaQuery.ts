@@ -11,6 +11,11 @@ export function matchesNow(query: string): boolean {
   return typeof window !== 'undefined' && typeof window.matchMedia === 'function' && window.matchMedia(query).matches;
 }
 
+/** Whether the window is in the phone layout right now, for code outside a component. */
+export function onPhone(): boolean {
+  return matchesNow(PHONE_BREAKPOINT);
+}
+
 /**
  * Reactive `window.matchMedia` subscription. Used to drive the "inspector
  * collapses below ~1100px" layout rule (App.tsx, and each pane's header)

@@ -3,7 +3,7 @@ import { chatsWorkingElsewhere } from './peerActivity.js';
 import type { Project } from '@otherbench/core/ports/store.js';
 import type { ReplyNote } from '@otherbench/core/types/notes.js';
 import { CLIENT_ID, makeClientId } from '../lib/clientId.js';
-import { PHONE_BREAKPOINT } from '../lib/useMediaQuery.js';
+import { onPhone, PHONE_BREAKPOINT } from '../lib/useMediaQuery.js';
 import { ALL_APPS_TAB_ID } from './allAppsTab.js';
 import { appTabId } from './appTab.js';
 import { isModePlace, loadMode, saveMode, type Place } from './mode.js';
@@ -182,6 +182,15 @@ function asMember(place: Place, panes: PaneState, chatId: string | null): PaneSt
   return withTabIn(panes, chatId, panes.panes.indexOf(chatId));
 }
 
+/**
+ * `panes` with `id` shown on a phone, where whatever opens is a tab (spec 2026-12-27-phone-tabs-design): the layout
+ * never splits, and what was on show without a tab is made one first, so opening something never loses it.
+ */
+function shownOnPhone(panes: PaneState, id: string): PaneState {
+  const before = panes.panes[panes.focusedPane] ?? null;
+  return showAsPaneTab(before === null || panes.tabs.includes(before) ? panes : withTabIn(panes, before, panes.focusedPane), id);
+}
+
 const initialTabSets = loadTabSets();
 
 /** The place this window starts in: the one remembered, unless it is a set that has gone. */
@@ -320,7 +329,7 @@ export const useOtherBenchStore = create<OtherBenchState>()((set, get) => ({
     if (sentElsewhere(placeFor(get(), chatId, adding), { kind: 'tab', chatId })) return;
     set((state) => {
       const view = inMode(state, placeFor(state, chatId, adding));
-      return { ...view, overviewOpen: false, ...withPanes(openPaneTab(synced(view), chatId)) };
+      return { ...view, overviewOpen: false, phoneTabsOpen: false, ...withPanes(onPhone() ? shownOnPhone(synced(view), chatId) : openPaneTab(synced(view), chatId)) };
     });
     toastIfNoRoom(get().paneState, chatId);
   },
@@ -328,7 +337,7 @@ export const useOtherBenchStore = create<OtherBenchState>()((set, get) => ({
     if (sentElsewhere(placeFor(get(), chatId, true), { kind: 'tab', chatId })) return;
     set((state) => {
       const view = inMode(state, placeFor(state, chatId, true));
-      return { ...view, overviewOpen: false, ...withPanes(showAsPaneTab(synced(view), chatId)) };
+      return { ...view, overviewOpen: false, phoneTabsOpen: false, ...withPanes(onPhone() ? shownOnPhone(synced(view), chatId) : showAsPaneTab(synced(view), chatId)) };
     });
     toastIfNoRoom(get().paneState, chatId);
   },
@@ -387,7 +396,8 @@ export const useOtherBenchStore = create<OtherBenchState>()((set, get) => ({
     if (chatId !== null && sentElsewhere(placeFor(get(), chatId, false), { kind: 'chat', chatId })) return;
     set((state) => {
       const view = inMode(state, placeFor(state, chatId, false));
-      return { ...view, overviewOpen: false, ...withPanes(asMember(view.mode, showChat(synced(view), chatId), chatId)) };
+      const panes = chatId !== null && onPhone() ? shownOnPhone(synced(view), chatId) : asMember(view.mode, showChat(synced(view), chatId), chatId);
+      return { ...view, overviewOpen: false, phoneTabsOpen: false, ...withPanes(panes) };
     });
     toastIfNoRoom(get().paneState, chatId);
   },
@@ -717,6 +727,8 @@ export const useOtherBenchStore = create<OtherBenchState>()((set, get) => ({
       const away = state.awayPanes[place];
       return away ? { awayPanes: { ...state.awayPanes, [place]: back(away) } } : {};
     }),
+  phoneTabsOpen: false,
+  setPhoneTabsOpen: (open) => set({ phoneTabsOpen: open }),
   overview: null,
   setOverview: (overview) => set({ overview }),
   // Only the main window's choice is remembered; an undocked Overview isn't open in any other.
@@ -743,8 +755,9 @@ export const useOtherBenchStore = create<OtherBenchState>()((set, get) => ({
     if (sentElsewhere('code', { kind: 'home', appId })) return;
     set((state) => {
       const view = inMode(state, 'code');
-      // Shown in the pane, not made a tab: only what the user asks to be a tab becomes one.
-      return { ...view, overviewOpen: false, ...withPanes(showChat(synced(view), appTabId(appId))) };
+      // Shown in the pane, not made a tab: only what the user asks to be a tab becomes one, except on a phone.
+      const show = onPhone() ? shownOnPhone : showChat;
+      return { ...view, overviewOpen: false, phoneTabsOpen: false, ...withPanes(show(synced(view), appTabId(appId))) };
     });
     toastIfNoRoom(get().paneState, appTabId(appId));
   },
@@ -752,7 +765,8 @@ export const useOtherBenchStore = create<OtherBenchState>()((set, get) => ({
     if (sentElsewhere('code', { kind: 'all-apps' })) return;
     set((state) => {
       const view = inMode(state, 'code');
-      return { ...view, overviewOpen: false, ...withPanes(showChat(synced(view), ALL_APPS_TAB_ID)) };
+      const show = onPhone() ? shownOnPhone : showChat;
+      return { ...view, overviewOpen: false, phoneTabsOpen: false, ...withPanes(show(synced(view), ALL_APPS_TAB_ID)) };
     });
     toastIfNoRoom(get().paneState, ALL_APPS_TAB_ID);
   },
