@@ -34,6 +34,7 @@ import { openHistoryView, retryOnOverflow, trustedHistorySummary } from './turn-
 import type { HistorySummaryPart } from './history-summary.js';
 import type { GuidedTurn, TurnEvent, TurnInput, TurnResult, TurnRunnerOptions } from './turn-types.js';
 import { engineOfMessage, engineTraits, usesClaudeLogin } from './engine-traits.js';
+import { foreignToolsAsNotes, withOthersWorkedHere } from './engine-switch.js';
 
 // `appendDelta` lives in parts.ts now (the web folds with it too); kept exported here for peer/forward.ts.
 export { appendDelta } from './parts.js';
@@ -753,16 +754,22 @@ export class TurnRunner {
       const promptChat = job && !this.jobAppContextOf(chatId) ? null : chat;
       // A guided chat's prompt is the guided one alone (core guided.ts): nothing of the user's own (no global memory or
       // About you, no app notes, project instructions or memory), only the note naming its tools an API model gets.
-      const requestProfile = isGuided
+      const promptProfile = isGuided
         ? prompts.withTools(profile, tools)
         : prompts.withRecall(
         prompts.withArtifacts(prompts.withTools(prompts.withSandbox(prompts.withFolders(prompts.withAppNotes(prompts.withProjectMemory(prompts.withProjectInstructions(prompts.withGlobalMemory(profile, promptChat, canRecall), promptChat), promptChat), promptChat), folders), workspaceRoot, folders), tools), tools),
         canRecall
       );
+      // A model API is sent the real history, so it is told when another engine worked here, and that engine's
+      // calls to tools it isn't offered go as text. An engine that keeps sessions gets the history block instead.
+      const { engine: reader, keepsSessions } = engineTraits(profile.connection);
+      const engineOf = (m: CanonMessage) => engineOfMessage(m, (id) => this.store.connections.get(id)?.kind ?? null);
+      const requestProfile = keepsSessions ? promptProfile : withOthersWorkedHere(promptProfile, cutAtContextLine(this.store.messages.pathToRoot(userMessageId)), reader, engineOf);
       // Other machines' folder paths in tool calls and results, as they are
       // on this machine (spec §6); the stored messages are untouched.
+      const local = translateForNode(prompts.buildRequestMessages(userMessageId, requestProfile), selfNodeId, locationPaths);
       const translated = prompts.withNotes(
-        translateForNode(prompts.buildRequestMessages(userMessageId, requestProfile), selfNodeId, locationPaths),
+        keepsSessions ? local : foreignToolsAsNotes(local, new Set(tools.map((t) => t.name)), reader, engineOf),
         [...prompts.artifactsListNotes(tools, chatId, userMessageId), ...(plan !== undefined ? [PLAN_MODE_NOTE] : [])],
         userMessageId,
         profile
@@ -898,7 +905,6 @@ export class TurnRunner {
       if (view) keepSummary(await view.fitWindow());
 
       // An engine with its own session may be seeded from the history, where a stored summary stands in for what doesn't fit.
-      const keepsSessions = engineTraits(profile.connection).keepsSessions;
       const trusted = keepsSessions ? trustedHistorySummary(cutAtContextLine(this.store.messages.pathToRoot(userMessageId))) : null;
       // What is compared is the words, not only the status: a retry may have failed again by the time it is asked.
       const failedReplies = (): string => JSON.stringify(this.store.messages.pathToRoot(userMessageId).flatMap((m) => (m.role === 'assistant' && m.status === 'error' ? [[m.id, m.parts, m.error]] : [])));
@@ -932,7 +938,7 @@ export class TurnRunner {
         ...(handover ? { handover: true } : {}),
         ...(agenda ? { agenda: true } : {}),
         latestMessageForSession: (sessionId: string) => this.store.messages.latestBySession(chatId, sessionId)?.id ?? null,
-        engineOf: (m) => engineOfMessage(m, (id) => this.store.connections.get(id)?.kind ?? null),
+        engineOf,
         branchIds: () => new Set(this.store.messages.pathToRoot(userMessageId).map((m) => m.id)),
         ...(failedNow !== null ? { failedRepliesChanged: () => failedReplies() !== failedNow } : {}),
         ...(trusted ? { historySummary: { uptoMessageId: trusted.part.uptoMessageId, text: trusted.part.text } } : {}),

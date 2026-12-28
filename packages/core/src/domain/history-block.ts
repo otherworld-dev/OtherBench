@@ -53,9 +53,24 @@ function field(value: unknown, name: string): unknown {
   return typeof value === 'object' && value !== null ? (value as Record<string, unknown>)[name] : undefined;
 }
 
-function pathOrCommand(args: unknown): string {
+/** The first `max` characters of `text`, never ending inside a surrogate pair. */
+function head(text: string, max: number): string {
+  const code = text.length > max ? text.charCodeAt(max - 1) : 0;
+  return text.slice(0, code >= 0xd800 && code <= 0xdbff ? max - 1 : max);
+}
+
+/** The last `max` characters of `text`, never starting inside a surrogate pair. */
+function tail(text: string, max: number): string {
+  const end = text.length > max ? text.slice(text.length - max) : text;
+  const code = end.charCodeAt(0);
+  return code >= 0xdc00 && code <= 0xdfff ? end.slice(1) : end;
+}
+
+function pathOrCommand(args: unknown, shown: (text: string) => string): string {
   const v = field(args, 'path') ?? field(args, 'file_path') ?? field(args, 'command');
-  return typeof v === 'string' ? ` ${v.length > 120 ? `${v.slice(0, 117)}...` : v}` : '';
+  if (typeof v !== 'string') return '';
+  const text = shown(v);
+  return ` ${text.length > 120 ? `${head(text, 117)}...` : text}`;
 }
 
 /** The question texts of an ask call, read leniently (it may be malformed). */
@@ -74,14 +89,15 @@ const ANSI = /(?:\x1b\]|\x9d)[^\x07\x1b\x9c\n\r]*(?:\x07|\x1b\\|\x9c)?|(?:\x1b\[
 // eslint-disable-next-line no-control-regex -- matching control characters is the point
 const CONTROL = /[\x00-\x08\x0a-\x1f\x7f-\x9f]/g;
 
+/** Text another engine wrote, as plain text on one line. */
+function oneLine(text: string): string {
+  return text.replace(ANSI, '').split(LINE_END).join(' ').replace(CONTROL, '');
+}
+
 /** The end of a failed command's output, as plain text, each line marked so that none reads as someone speaking. */
 function outputTail(result: unknown): string {
   const output = field(result, 'output');
-  let tail = (typeof output === 'string' ? output : resultText(result)).replace(ANSI, '').slice(-FAILED_OUTPUT_CHARS);
-  // Never start inside a surrogate pair.
-  const code = tail.charCodeAt(0);
-  if (code >= 0xdc00 && code <= 0xdfff) tail = tail.slice(1);
-  return tail
+  return tail((typeof output === 'string' ? output : resultText(result)).replace(ANSI, ''), FAILED_OUTPUT_CHARS)
     .trimEnd()
     .split(LINE_END)
     .map((line) => `\n  | ${line.replace(CONTROL, '')}`)
@@ -98,18 +114,21 @@ function commandEnd(result: unknown): { status: string; failed: boolean } | unde
 
 /**
  * One tool call with its result as a history shows it. `detail` adds what
- * another engine's work needs: how a command ended, and the end of a failed
- * command's output. Nothing else a tool returned is shown, but for the answers
- * to questions and plans.
+ * another engine's work needs: how a command ended, the end of a failed
+ * command's output, and whether a tool answered at all; its first line is one
+ * line, whatever the call holds. Nothing else a tool returned is shown, but for
+ * the answers to questions and plans.
  */
 export function toolLine(call: { name: string; args: unknown }, seen: ToolOutcome | undefined, detail: boolean): string {
+  const shown = detail ? oneLine : (text: string) => text;
   // Questions and plans keep what was decided (spec 2026-10-12-thread-cards-design §6).
-  if (isAskTool(call.name)) return `[asked: ${askedQuestions(call.args)} -> ${(seen ? resultText(seen.result) : 'no answer').slice(0, 500)}]`;
-  if (isPlanTool(call.name)) return `[plan -> ${(seen ? resultText(seen.result) : 'no answer').split('\n')[0]}]`;
+  if (isAskTool(call.name)) return `[asked: ${shown(askedQuestions(call.args))} -> ${head(shown(seen ? resultText(seen.result) : 'no answer'), 500)}]`;
+  if (isPlanTool(call.name)) return `[plan -> ${shown((seen ? resultText(seen.result) : 'no answer').split(detail ? LINE_END : '\n')[0]!)}]`;
   // A command by its arguments or its result: no other tool's `signal` or output is read.
   const isCommand = typeof field(call.args, 'command') === 'string' || field(seen?.result, 'exitCode') !== undefined;
   const ended = detail && isCommand ? commandEnd(seen?.result) : undefined;
-  const line = `[tool ${call.name}${pathOrCommand(call.args)} -> ${ended?.status ?? (seen?.isError ? 'error' : 'ok')}]`;
+  const status = ended?.status ?? (seen?.isError ? 'error' : detail && !seen ? 'no result' : 'ok');
+  const line = `[tool ${shown(call.name)}${pathOrCommand(call.args, shown)} -> ${status}]`;
   const failed = seen?.isError === true || ended?.failed === true;
   return detail && isCommand && failed ? `${line}${outputTail(seen?.result)}` : line;
 }
@@ -124,9 +143,12 @@ function renderParts(parts: Part[], results: Map<string, ToolOutcome>, detail: b
   return lines.join('\n');
 }
 
-/** Stored text must not end the block early: a closing tag in it, however it is written, is defused. */
-function fenced(text: string): string {
-  return defuse(text, 'otherbench-history');
+/**
+ * Stored text must not end the block early: a closing tag in it, however it is
+ * written, is defused, and so is one left open, which what follows would close.
+ */
+export function fenced(text: string): string {
+  return defuse(text, 'otherbench-history').replace(/<\s*\/\s*otherbench-history\b/gi, '</otherbench-history_');
 }
 
 function renderMessage(m: CanonMessage, detail: boolean): string {
@@ -160,7 +182,7 @@ function newestThatFit(blocks: string[], limit: number): string {
     const block = blocks[i]!;
     const add = block.length + (kept.length > 0 ? 2 : 0);
     if (size + add > limit) {
-      if (kept.length === 0) kept.push(block.slice(block.length - limit));
+      if (kept.length === 0) kept.push(tail(block, limit));
       break;
     }
     kept.unshift(block);
@@ -179,8 +201,9 @@ function read(i: HistoryBlockInput): { messages: CanonMessage[]; blocks: string[
   return { messages, blocks: messages.map((m) => renderMessage(m, others)), note: others ? `${OTHERS_WORKED_HERE}\n\n` : '' };
 }
 
-function wrap(heading: string, content: string): string {
-  return `<otherbench-history>\n${heading}\n\n${content}\n</otherbench-history>`;
+/** `body` is defused again as a whole: what was cut and joined must hold no tag either. */
+function wrap(heading: string, note: string, body: string): string {
+  return `<otherbench-history>\n${heading}\n\n${note}${fenced(body)}\n</otherbench-history>`;
 }
 
 /**
@@ -199,7 +222,7 @@ export function historyBlock(i: HistoryBlockInput): string {
     const before = summary === null ? '' : `${fenced(historySummaryBlock(clip(summary, SUMMARY_MAX_CHARS)))}\n\n`;
     body = `[earlier messages omitted]\n${before}${newestThatFit(blocks, HISTORY_CHAR_LIMIT - before.length)}`;
   }
-  return wrap('The conversation so far in OtherBench, before you joined it:', `${note}${body}`);
+  return wrap('The conversation so far in OtherBench, before you joined it:', note, body);
 }
 
 /**
@@ -209,6 +232,6 @@ export function historyBlock(i: HistoryBlockInput): string {
 export function catchUpBlock(i: HistoryBlockInput): string | null {
   const { blocks, note } = read(i);
   if (blocks.length === 0) return '';
-  const block = wrap('What happened in this chat since your last reply:', `${note}${blocks.join('\n\n')}`);
+  const block = wrap('What happened in this chat since your last reply:', note, blocks.join('\n\n'));
   return block.length > HISTORY_CHAR_LIMIT ? null : block;
 }
