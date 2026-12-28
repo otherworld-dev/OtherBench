@@ -119,6 +119,11 @@ export class TerminalManager {
     return (await this.opts.shells()).map(({ id, label, default: isDefault }) => ({ id, label, default: isDefault }));
   }
 
+  /** How many are open, in every app. */
+  get count(): number {
+    return this.terminals.size;
+  }
+
   list(appId: string): TerminalInfo[] {
     return [...this.terminals.values()].filter((t) => t.info.appId === appId).map((t) => ({ ...t.info }));
   }

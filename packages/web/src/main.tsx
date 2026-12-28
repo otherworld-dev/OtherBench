@@ -5,6 +5,7 @@ import { createRoot } from 'react-dom/client';
 import { Root } from './Root.js';
 import { ErrorBoundary } from './components/ErrorBoundary.js';
 import { desktopBootstrap, isIndicatorView } from './desktop/bridge.js';
+import { watchServer } from './desktop/serverStatus.js';
 import { configureTransport } from './state/transport.js';
 import { keepOtherBenchTitle } from './lib/otherBenchTitle.js';
 import { initSidebarWidth } from './state/sidebarWidth.js';
@@ -35,7 +36,10 @@ const root = createRoot(rootEl);
 try {
   const indicator = isIndicatorView();
   const desktop = indicator ? null : await desktopBootstrap();
-  if (desktop) configureTransport(desktop);
+  if (desktop) {
+    configureTransport(desktop);
+    watchServer();
+  }
   root.render(
     <StrictMode>
       {/* The last of the boundaries: the panes, messages and full-screen views each have their own (components/ErrorBoundary.tsx). */}

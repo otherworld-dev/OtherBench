@@ -2,6 +2,8 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { HelperStopError } from '@otherbench/core/ports/chat-engine.js';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { setFlagsFromString } from 'node:v8';
+import { runInNewContext } from 'node:vm';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Options, SDKMessage, SDKUserMessage } from '@anthropic-ai/claude-agent-sdk';
 import type { EngineBackgroundEvent, EngineEvent, EngineRequest } from '@otherbench/core/ports/chat-engine.js';
@@ -4238,5 +4240,37 @@ describe('ClaudeCodeChatEngine coming back after another engine replied', () => 
       await vi.waitFor(() => expect(row()?.unsafe).toBe(true));
       e.dispose();
     });
+  });
+});
+
+describe('what an idle process holds', () => {
+  it("lets go of each reply's history once the reply is over, while the process waits for the next message", async () => {
+    setFlagsFromString('--expose-gc');
+    const gc = runInNewContext('gc') as () => void;
+    const { query, starts } = liveQuery(async function* () {
+      yield init();
+      yield delta('hello');
+      yield success();
+    });
+    const e = engine(query);
+    // Its own function, so no variable of this test keeps the message.
+    const reply = async (make: () => EngineRequest): Promise<WeakRef<CanonMessage>> => {
+      const request = make();
+      await collect(e.stream(request));
+      return new WeakRef(request.messages[0]!);
+    };
+    const first = await reply(() => req());
+    const second = await reply(() => followUp());
+    expect(starts).toHaveLength(1);
+    expect(e.counts()).toEqual({ processes: 1, idle: 1, tasks: 0 });
+
+    await vi.waitFor(() => {
+      gc();
+      // Booleans: a failed `expect` would keep the message itself, and the next try find it.
+      expect({ first: first.deref() !== undefined, second: second.deref() !== undefined }).toEqual({ first: false, second: false });
+    });
+    expect(starts[0]!.stopped()).toBe(false);
+    e.dispose();
+    expect(e.counts().processes).toBe(0);
   });
 });

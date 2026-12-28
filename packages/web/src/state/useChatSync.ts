@@ -120,7 +120,7 @@ export function useChatSync(chatId: string | null, reportStatus = true): void {
       });
 
     const client = new SseClient<ChatHello, (TurnEvent & Partial<BackgroundMark>) | ChatLevelEvent>({
-      url: api.streamUrl(chatId),
+      url: () => api.streamUrl(chatId),
       readHello: (payload) => payload as ChatHello,
       onHello: (hello) => {
         applyHello(hello.inFlight ?? []);

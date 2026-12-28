@@ -112,7 +112,7 @@ export function useAppEvents(): void {
     // In a plain browser, scheduled runs can raise browser notifications instead (lib/browserNotify.ts, opt-in).
     const browser = !isDesktop();
     const client = new SseClient<AppEventsHello, AppEvent>({
-      url: api.eventsUrl(),
+      url: () => api.eventsUrl(),
       readHello: (payload) => payload as AppEventsHello,
       // A hello comes on every connect, so after a reconnect too: events may have been missed meanwhile.
       onHello: (hello) => {

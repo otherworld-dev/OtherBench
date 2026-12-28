@@ -11,8 +11,8 @@ const statuses = vi.hoisted(() => [] as ((status: 'idle' | 'connecting' | 'open'
 vi.mock('./sse.js', () => ({
   SseClient: class {
     private readonly stream: { url: string; closed: boolean };
-    constructor(opts: { url: string; onHello: (hello: unknown) => void; onStatusChange: (status: 'idle' | 'connecting' | 'open' | 'reconnecting') => void }) {
-      this.stream = { url: opts.url, closed: false };
+    constructor(opts: { url: () => string; onHello: (hello: unknown) => void; onStatusChange: (status: 'idle' | 'connecting' | 'open' | 'reconnecting') => void }) {
+      this.stream = { url: opts.url(), closed: false };
       streams.push(this.stream);
       hellos.push(opts.onHello);
       statuses.push(opts.onStatusChange);
