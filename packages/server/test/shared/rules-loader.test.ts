@@ -86,6 +86,47 @@ describe('loadProjectFiles', () => {
     expect(r.prompt.length).toBeLessThan(101_000);
   });
 
+  it('says so when only part of a file was read, however little that part trims to', () => {
+    put(ws, 'AGENTS.md', `RULE${' '.repeat(1024 * 1024)}LOST`);
+    const r = load()!;
+    expect(r.prompt).toContain('RULE');
+    expect(r.prompt).not.toContain('LOST');
+    expect(r.notice).toBe(CUT);
+    // Exactly 1 MB is read whole.
+    put(ws, 'AGENTS.md', `RULE${' '.repeat(1024 * 1024 - 4)}`);
+    expect(load()!.notice).toBeNull();
+    // An AGENTS.md left to the engine isn't in the prompt, so it wasn't cut.
+    put(ws, 'AGENTS.md', `RULE${' '.repeat(1024 * 1024)}`);
+    expect(loadProjectFiles({ workspaceRoot: ws, configDir: config, userRules: false, leaveOutAgentsMd: true })).toBeNull();
+  });
+
+  it('reads at most 8 MB a load, and names what it left out for that', () => {
+    const mb = (text: string) => text.padEnd(1024 * 1024);
+    put(ws, 'AGENTS.md', Array.from({ length: 12 }, (_, i) => `@f${i}.md`).join(' '));
+    for (let i = 0; i < 12; i++) put(ws, `f${i}.md`, mb(`TEXT-${i}.`));
+    const r = load()!;
+    expect(r.prompt).toContain('TEXT-6.');
+    expect(r.prompt).not.toContain('TEXT-8.');
+    expect(r.notice).toBe('Left out of the project rules: f7.md, f8.md, f9.md, f10.md, f11.md.');
+  });
+
+  it('counts files it read and then refused towards the 8 MB', () => {
+    put(ws, 'AGENTS.md', `${Array.from({ length: 9 }, (_, i) => `@b${i}.md`).join(' ')} @last.md`);
+    for (let i = 0; i < 9; i++) put(ws, `b${i}.md`, Buffer.alloc(1024 * 1024));
+    put(ws, 'last.md', 'LAST');
+    const r = load()!;
+    expect(r.prompt).not.toContain('LAST');
+    expect(r.notice).toContain('and 5 more.');
+  });
+
+  it('names an import that is there but too deep, and not one that is missing', () => {
+    for (let i = 0; i <= 6; i++) put(ws, i === 0 ? 'AGENTS.md' : `l${i}.md`, `level${i} @l${i + 1}.md${i === 5 ? ' @gone.md' : ''}`);
+    const r = load()!;
+    expect(r.prompt).toContain('level5');
+    expect(r.prompt).not.toContain('level6');
+    expect(r.notice).toBe('Left out of the project rules: l6.md.');
+  });
+
   it('is not stopped by a folder with a rules file name', () => {
     mkdirSync(join(ws, 'AGENTS.md'));
     put(ws, 'CLAUDE.md', 'FALLBACK');

@@ -47,6 +47,15 @@ describe('collectRules', () => {
     expect(rules({ 'AGENTS.md': 'ask @adam about @types/node, @/lib/x.ts and @gone.md, see @../out.md and @~/home.md' }).skipped).toEqual(['../out.md', '~/home.md']);
   });
 
+  it('only asks whether an import past the depth limit is there, never for its text', () => {
+    const files = { ...chainOf(7), 'l5.md': 'level5 @l6.md @gone.md' };
+    const asked: [string, boolean][] = [];
+    const r = collectRules({ read: (p, onlyCheck) => (asked.push([p, onlyCheck === true]), files[p as keyof typeof files] ?? null), globalRules: null, leaveOutAgentsMd: false });
+    expect(asked.filter(([, onlyCheck]) => onlyCheck).map(([p]) => p)).toEqual(['l6.md', 'gone.md']);
+    expect(asked).not.toContainEqual(['l6.md', false]);
+    expect(r.skipped).toEqual(['l6.md']);
+  });
+
   it('leaves AGENTS.md to Codex', () => {
     expect(rules({ 'AGENTS.md': 'A', 'CLAUDE.local.md': 'L' }, { leaveOutAgentsMd: true }).files).toEqual(['CLAUDE.local.md']);
     const r = rules({ 'AGENTS.md': 'AGENTS-TEXT', 'CLAUDE.md': 'C', 'CLAUDE.local.md': 'L @AGENTS.md' }, { leaveOutAgentsMd: true });

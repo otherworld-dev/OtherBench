@@ -13,8 +13,12 @@ export const IMPORT_DEPTH = 5;
 /** How many imports are looked up in all, so a file naming thousands can't hold the server up. */
 const IMPORT_LOOKUPS = 500;
 
-/** Reads a file by its path in the chat's folder. Null: not there, not text, or not allowed. */
-export type RuleReader = (relPath: string) => string | null;
+/**
+ * Reads a file by its path in the chat's folder. Null: not there, not text, or
+ * not allowed. `onlyCheck` asks only whether it is there: the text isn't used,
+ * so the file needn't be opened.
+ */
+export type RuleReader = (relPath: string, onlyCheck?: boolean) => string | null;
 
 export interface ProjectRules {
   text: string;
@@ -66,12 +70,13 @@ export function collectRules(i: { read: RuleReader; globalRules: string | null; 
       skipped.add(`imports after the first ${IMPORT_LOOKUPS}`);
       return;
     }
-    const text = i.read(path);
+    const tooDeep = depth > IMPORT_DEPTH;
+    const text = i.read(path, tooDeep);
     if (text === null) {
       metAt.set(path, 0);
       return;
     }
-    if (depth > IMPORT_DEPTH) {
+    if (tooDeep) {
       skipped.add(path);
       return;
     }

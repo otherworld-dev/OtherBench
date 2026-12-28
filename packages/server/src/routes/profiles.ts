@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { Hono } from 'hono';
 import { HTTPException } from 'hono/http-exception';
+import { engineTraits } from '@otherbench/core/domain/engine-traits.js';
 import { isGenerationKind } from '@otherbench/core/domain/media.js';
 import { normaliseHost } from '@otherbench/core/domain/browser-hosts.js';
 import { MAX_BROWSER_ALLOWED_SITES, parseAllowedSites } from '@otherbench/core/domain/browser-sites.js';
@@ -199,6 +200,15 @@ function parseToolPolicy(container: Container, value: unknown, base: ToolPolicy 
   };
 }
 
+/** Whether a move between two connections is one between Claude Code and another kind. */
+function movesEngine(container: Container, from: string, to: string): boolean {
+  const runsOwnTools = (id: string): boolean => {
+    const conn = container.store.connections.get(id);
+    return !!conn && engineTraits(conn).runsOwnTools;
+  };
+  return runsOwnTools(from) !== runsOwnTools(to);
+}
+
 function getProfileOrThrow(container: Container, id: string): Profile {
   const profile = container.store.profiles.get(id);
   if (!profile) throw new HTTPException(404, { message: `Profile "${id}" not found.` });
@@ -250,6 +260,13 @@ export function profilesRoutes(container: Container): Hono {
     if (body.systemPrompt !== undefined) patch.systemPrompt = optionalNullableString(body.systemPrompt, 'systemPrompt') ?? null;
     if (body.params !== undefined) patch.params = parseParams(body.params);
     if (body.toolPolicy !== undefined) patch.toolPolicy = parseToolPolicy(container, body.toolPolicy, existing.toolPolicy);
+    // The user's own settings mean something else on the other side of Claude Code, and may go to
+    // another provider: the yes given for one doesn't carry over, unless this request gives it again.
+    const named = (body.toolPolicy as { agentUserSettings?: unknown } | undefined)?.agentUserSettings !== undefined;
+    const policy = patch.toolPolicy ?? existing.toolPolicy;
+    if (patch.connectionId !== undefined && !named && policy.agentUserSettings === true && movesEngine(container, existing.connectionId, patch.connectionId)) {
+      patch.toolPolicy = { ...policy, agentUserSettings: false };
+    }
     if (body.isDefault !== undefined) patch.isDefault = optionalBoolean(body.isDefault, 'isDefault', false);
     if (body.useGlobalMemory !== undefined) patch.useGlobalMemory = optionalBoolean(body.useGlobalMemory, 'useGlobalMemory', true);
     if (body.browserAllowedSites !== undefined) patch.browserAllowedSites = parseAllowedSitesBody(body.browserAllowedSites);
