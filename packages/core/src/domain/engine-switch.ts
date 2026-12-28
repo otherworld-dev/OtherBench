@@ -12,6 +12,7 @@ import { OTHERS_WORKED_HERE, fenced, toolLine, type ToolOutcome } from './histor
  */
 
 type EngineOf = (m: CanonMessage) => EngineId | null;
+type TextPart = Extract<Part, { type: 'text' }>;
 
 /** Stands in for a message that held nothing but the result of a call noted further up: providers refuse an empty one. */
 const RESULT_ABOVE = '[tool result, noted with its call above]';
@@ -19,6 +20,28 @@ const RESULT_ABOVE = '[tool result, noted with its call above]';
 function fromAnother(m: CanonMessage, reader: EngineId, engineOf: EngineOf): boolean {
   const engine = engineOf(m);
   return engine !== null && engine !== reader;
+}
+
+/**
+ * Puts the line breaks a note needs into the notes themselves: some APIs
+ * (OpenAI-compatible, Ollama, LM Studio) join a turn's text parts with nothing
+ * between, and a note's lines mark where its untrusted output is. Parts that
+ * are never sent as words are looked past; a user's note ends the turn. Only
+ * the notes, which are new objects, are written to.
+ */
+function onOwnLines(parts: Part[], notes: ReadonlySet<Part>): void {
+  let before: Part | null = null;
+  for (const p of parts) {
+    if (p.type === 'user-note') before = null;
+    // An image or a file can reach the model as a line of text in its place.
+    if (!(p.type === 'image' || p.type === 'file' || (p.type === 'text' && p.text !== ''))) continue;
+    const broken = (before?.type === 'text' && before.text.endsWith('\n')) || (p.type === 'text' && p.text.startsWith('\n'));
+    if (before && !broken) {
+      if (notes.has(p)) (p as TextPart).text = `\n${(p as TextPart).text}`;
+      else if (notes.has(before)) (before as TextPart).text += '\n';
+    }
+    before = p;
+  }
 }
 
 /**
@@ -74,11 +97,16 @@ export function foreignToolsAsNotes(messages: CanonMessage[], offered: ReadonlyS
 
   return messages.map((m) => {
     if (!m.parts.some((p) => replaced.has(p))) return m;
+    const notes = new Set<Part>();
     const parts = m.parts.flatMap((p): Part[] => {
       const note = replaced.get(p);
       if (note === undefined) return [p];
-      return note === null ? [] : [{ type: 'text', text: note }];
+      if (note === null) return [];
+      const part: TextPart = { type: 'text', text: note };
+      notes.add(part);
+      return [part];
     });
+    onOwnLines(parts, notes);
     return { ...m, parts: parts.length > 0 ? parts : [{ type: 'text', text: RESULT_ABOVE }] };
   });
 }
