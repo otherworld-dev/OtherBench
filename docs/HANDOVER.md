@@ -62,6 +62,7 @@ setup have their own pages (see Where to look).
 - [Guided chats: an add-on's attended chat with only its own tools](features/guided-chats.md)
 - [Release commands: releasing an app for an add-on, from commands approved here](features/release-commands.md)
 - [Android app](features/android-app.md)
+- [Phone tabs](features/phone-tabs.md)
 - [When the server dies: restart, logs and the memory line](features/server-restart.md)
 - [Remote access from the desktop app](features/remote-access-desktop.md)
 

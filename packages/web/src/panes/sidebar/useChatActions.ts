@@ -3,10 +3,12 @@ import { exportFilename } from '@otherbench/core/domain/export.js';
 import { PROJECT_NAME_MAX } from '@otherbench/core/domain/projects.js';
 import type { Chat } from '@otherbench/core/ports/store.js';
 import { saveFile } from '../../lib/saveFile.js';
+import { onPhone } from '../../lib/useMediaQuery.js';
 import { api, type ChatPatchBody } from '../../state/api.js';
 import { setChatPinned } from '../../state/chatActions.js';
 import { closeTabs } from '../../state/closeTabs.js';
-import { modeOfChat } from '../../state/mode.js';
+import { isModePlace, modeOfChat } from '../../state/mode.js';
+import { dropChatOnPhone } from '../../state/phoneTabs.js';
 import { NO_PROJECT_KEY } from '../../state/sidebarGroups.js';
 import { useOtherBenchStore } from '../../state/store.js';
 import { schedulesDeletedLine, useScheduleCount } from '../../views/schedules/useScheduleCount.js';
@@ -303,7 +305,8 @@ export function useChatActions({
 
   /**
    * Hides the chat from the sidebar (spec §3: reuses `archivedAt`). `fromTab`: archived from its tab's menu, which in
-   * Code mode closes the tab as well; a tab set keeps it, hidden, for when the chat is unarchived.
+   * Code mode closes the tab as well; a tab set keeps it, hidden, for when the chat is unarchived. On a phone, where
+   * every opened chat is a tab, its tab goes wherever it was archived from.
    */
   async function archiveChat(chat: Chat, fromTab = false): Promise<void> {
     const next = neighbourSelector(chat.id);
@@ -311,7 +314,9 @@ export function useChatActions({
     const updated = await patchChat(chat, { archivedAt: Date.now() }, "Couldn't archive the chat");
     if (!updated) return;
     // Before the pane is emptied, so it takes the next tab as Close tab does.
-    if (fromTab && useOtherBenchStore.getState().mode === 'code') closeTabs([chat.id]);
+    const { mode } = useOtherBenchStore.getState();
+    if (onPhone() && isModePlace(mode)) dropChatOnPhone(chat.id);
+    else if (fromTab && mode === 'code') closeTabs([chat.id]);
     if (useOtherBenchStore.getState().activeChatId === chat.id) setActiveChatId(null);
     focusLater(next, LIST_SELECTOR);
   }

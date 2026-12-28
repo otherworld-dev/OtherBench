@@ -270,6 +270,9 @@ export interface OtherBenchState {
   setOverview(overview: Overview): void;
   /** The Overview window is showing instead of the panes. Closed by choosing any chat, tab, mode or app home. Remembered per browser. */
   overviewOpen: boolean;
+  /** A phone's Tabs screen (views/PhoneTabsView.tsx) is showing over the chat. Opening anything closes it. Not remembered. */
+  phoneTabsOpen: boolean;
+  setPhoneTabsOpen(open: boolean): void;
   /** Opening it while it is undocked brings its own window forward instead. */
   setOverviewOpen(open: boolean): void;
   /**
