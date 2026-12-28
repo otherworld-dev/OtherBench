@@ -13,13 +13,16 @@ mod mention;
 mod notify;
 mod rpc;
 mod sidecar;
+mod supervise;
 mod tray;
 mod update;
 
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 
 use serde::Serialize;
+use supervise::Running;
 use tauri::{Emitter, Manager, RunEvent, WindowEvent};
 
 /// Passed by the autostart entry so a sign-in launch goes straight to the tray.
@@ -55,17 +58,34 @@ struct Bootstrap {
     token: String,
 }
 
-/// Startup outcome, filled in once by the launcher thread. `bootstrap`
-/// waits on it, so the window can appear before the server is ready.
+/// Where the server is, or why there is none; empty while it starts or restarts.
+/// `bootstrap` waits on it, so the window can appear before the server is ready.
 #[derive(Default)]
 struct Launch {
     result: Mutex<Option<Result<Bootstrap, String>>>,
     ready: Condvar,
 }
 
+impl Launch {
+    fn set(&self, result: Option<Result<Bootstrap, String>>) {
+        *self.result.lock().unwrap_or_else(|e| e.into_inner()) = result;
+        self.ready.notify_all();
+    }
+}
+
+/// The server died or came back, for every window (web/src/desktop/serverStatus.ts). It never carries the
+/// token: a window asks for that itself (`bootstrap`), which the indicator bar may not.
+#[derive(Clone, Serialize)]
+struct ServerStatus {
+    /// `restarting`, `running` (again) or `stopped` (given up on).
+    state: &'static str,
+}
+
 struct AppState {
     launch: Arc<Launch>,
     server: Arc<Mutex<Option<sidecar::Server>>>,
+    /// Set before the server is stopped on purpose, so it isn't started again.
+    quitting: Arc<AtomicBool>,
     /// This launch's own arguments (`--open-folder`, `--send`), handed to the
     /// web app once by `launch_args`; a second launch's arrive as `open-args`.
     args: Mutex<Option<Vec<String>>>,
@@ -337,6 +357,7 @@ fn main() {
     let data_dir = test_data_dir(&identifier, std::env::var_os(TEST_DATA_DIR_VAR));
     let launch = Arc::new(Launch::default());
     let server: Arc<Mutex<Option<sidecar::Server>>> = Arc::new(Mutex::new(None));
+    let quitting = Arc::new(AtomicBool::new(false));
 
     let app = tauri::Builder::default()
         // Must be the first plugin. A second launch exits immediately and
@@ -354,7 +375,7 @@ fn main() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
-        .manage(AppState { launch: launch.clone(), server: server.clone(), args: Mutex::new(Some(std::env::args().collect())) })
+        .manage(AppState { launch: launch.clone(), server: server.clone(), quitting: quitting.clone(), args: Mutex::new(Some(std::env::args().collect())) })
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         // Undocked windows open where they were last, on the same screen (docks.rs).
         // Only theirs: the main window keeps its place as before.
@@ -402,11 +423,13 @@ fn main() {
             // Started before the server and independent of it: a build whose server won't start can still be replaced.
             let addr_of = server.clone();
             let stop_of = server.clone();
+            let quitting_of = quitting.clone();
             let updates = update::Updates::new(
                 app.handle(),
                 bundled_server(app.handle()).is_some(),
                 Box::new(move || addr_of.lock().ok().and_then(|s| s.as_ref().map(|s| (s.port, s.token.clone())))),
                 Box::new(move || {
+                    quitting_of.store(true, Ordering::SeqCst);
                     let taken = stop_of.lock().ok().and_then(|mut s| s.take());
                     if let Some(s) = taken {
                         s.stop();
@@ -432,17 +455,47 @@ fn main() {
             let launch = launch.clone();
             let server = server.clone();
             let handler: Arc<dyn rpc::Handler> = shell;
+            let quitting = quitting.clone();
+            let app = app.handle().clone();
             std::thread::spawn(move || {
-                let outcome = spec.and_then(|spec| sidecar::start(&spec, handler)).map(|s| {
-                    let boot = Bootstrap { base_url: format!("http://127.0.0.1:{}", s.port), token: s.token.clone() };
-                    *server.lock().expect("server lock") = Some(s);
-                    boot
-                });
-                if let Err(e) = &outcome {
-                    eprintln!("[otherbench-desktop] server failed to start: {e}");
-                }
-                *launch.result.lock().expect("launch lock") = Some(outcome);
-                launch.ready.notify_all();
+                // The last server's port, which the one after it is given; its token is never used again (sidecar::start).
+                let mut port = 0;
+                supervise::run(
+                    &server,
+                    &quitting,
+                    supervise::POLL,
+                    || {
+                        let spec = spec.as_ref().map_err(Clone::clone)?;
+                        let started = sidecar::start(spec, handler.clone(), port).or_else(|e| match port {
+                            0 => Err(e),
+                            // Its port may have been taken meanwhile: any other will do, and the windows ask which.
+                            _ => sidecar::start(spec, handler.clone(), 0),
+                        })?;
+                        port = started.port;
+                        let boot = Bootstrap { base_url: format!("http://127.0.0.1:{}", started.port), token: started.token.clone() };
+                        Ok((started, boot))
+                    },
+                    |status| {
+                        let state = match status {
+                            supervise::Status::Up { boot, again } => {
+                                launch.set(Some(Ok(boot)));
+                                again.then_some("running")
+                            }
+                            supervise::Status::Restarting => {
+                                launch.set(None);
+                                Some("restarting")
+                            }
+                            supervise::Status::Down { why, again } => {
+                                eprintln!("[otherbench-desktop] the server isn't running: {why}");
+                                launch.set(Some(Err(why)));
+                                again.then_some("stopped")
+                            }
+                        };
+                        if let Some(state) = state {
+                            let _ = app.emit("server-status", ServerStatus { state });
+                        }
+                    },
+                );
             });
             Ok(())
         })
@@ -454,6 +507,7 @@ fn main() {
             // Sessions end and the server is told (computer.stopped "quit") before its pipes close.
             computer::shutdown(handle);
             let state = handle.state::<AppState>();
+            state.quitting.store(true, Ordering::SeqCst);
             let taken = state.server.lock().ok().and_then(|mut s| s.take());
             if let Some(s) = taken {
                 s.stop();

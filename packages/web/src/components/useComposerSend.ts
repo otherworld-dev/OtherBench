@@ -113,7 +113,14 @@ export function useComposerSend({
       console.error('[otherbench-web] failed to send:', err);
       // The message stays in the box to send again; say why it didn't go.
       setSendError(
-        err instanceof ApiError ? (err.kind === 'command' ? err.message : `Couldn't send: ${err.message}`) : "Couldn't send the message. Please try again."
+        err instanceof ApiError
+          ? err.kind === 'command'
+            ? err.message
+            : `Couldn't send: ${err.message}`
+          : // What fetch throws when no answer came at all.
+            err instanceof TypeError
+            ? "Couldn't reach OtherBench's server. Your message is still here: send it again once the server is back."
+            : "Couldn't send the message. Please try again."
       );
     } finally {
       setSending(false);

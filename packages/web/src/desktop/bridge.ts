@@ -21,6 +21,14 @@ export async function desktopBootstrap(): Promise<TransportConfig | null> {
   return invoke<TransportConfig>('bootstrap');
 }
 
+/** The server died and is being started again, is back, or keeps dying and is left stopped (desktop/src-tauri/src/supervise.rs). */
+export type ServerState = 'restarting' | 'running' | 'stopped';
+
+/** Each time the shell's server dies or comes back. */
+export function onServerStatus(cb: (state: ServerState) => void): Promise<() => void> {
+  return onDesktopEvent<{ state: ServerState }>('server-status', (p) => cb(p.state));
+}
+
 /** This window's label in the shell (main, quick, code, overview...), if it says. */
 function windowLabel(): string | undefined {
   const internals = (window as unknown as { __TAURI_INTERNALS__?: { metadata?: { currentWindow?: { label?: string } } } }).__TAURI_INTERNALS__;

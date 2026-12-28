@@ -5,15 +5,15 @@
 //! process on the machine can read), and stdin piped. Its first stdout line is
 //! `{"port":N,"rpc":"<word>"}`; after it, stdout and stdin carry only the
 //! computer-use channel (rpc.rs). Everything it logs goes to stderr, which is
-//! copied to `server.log` in the app's log directory; the run before it is
-//! kept beside it as `server.prev.log`. Dropping our end of
+//! copied to `server.log` in the app's log directory; the runs before it are
+//! kept beside it (`open_log`). Dropping our end of
 //! stdin is the shutdown signal: the server closes and exits when its stdin
 //! ends, which also covers this process dying without running any cleanup.
 
 use std::fs::{self, File};
 use std::io::{BufReader, Read, Write};
 
-use crate::{job, rpc};
+use crate::{job, rpc, supervise};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::{mpsc, Arc};
@@ -62,9 +62,9 @@ pub struct LaunchSpec {
     pub data_dir: Option<PathBuf>,
 }
 
-/// The server's arguments: announce mode, the CORS origins, and for a test build its own data folder.
-fn serve_args(spec: &LaunchSpec) -> Vec<String> {
-    let mut args: Vec<String> = ["serve", "--port", "0", "--announce", "--desktop-rpc"].map(String::from).to_vec();
+/// The server's arguments: announce mode on `port` (0: any free one), the CORS origins, and for a test build its own data folder.
+fn serve_args(spec: &LaunchSpec, port: u16) -> Vec<String> {
+    let mut args: Vec<String> = ["serve", "--port", &port.to_string(), "--announce", "--desktop-rpc"].map(String::from).to_vec();
     for origin in &spec.cors_origins {
         args.extend(["--cors-origin".to_string(), origin.clone()]);
     }
@@ -81,6 +81,8 @@ pub struct Server {
     job: job::Guard,
     /// Our end of the server's stdin: answers and events go through it, and closing it is the shutdown signal.
     writer: rpc::Writer,
+    /// This run's log, for a last line saying how it ended.
+    log: File,
     pub port: u16,
     pub token: String,
 }
@@ -112,19 +114,31 @@ fn tail(path: &Path, max_bytes: u64) -> String {
     buf
 }
 
-/// This run's log, and the one kept from the run before it.
+/// This run's log.
 const LOG_NAME: &str = "server.log";
-const PREV_LOG_NAME: &str = "server.prev.log";
+/// How many earlier runs' logs are kept: more than the supervisor restarts in a row (supervise.rs), so the
+/// log of the crash that began it is still there.
+const PREV_LOGS: u32 = 8;
 
-/// Opens a new, empty `server.log` in `log_dir`, first keeping the last run's as `server.prev.log`
-/// (in place of an older one): after a crash and a relaunch, the crashed run's log is still there to
-/// read. A rename that fails (the old log open in a program that locks it, say) is not an error: the
-/// server must still start, so the old log is then overwritten as it always was.
+/// The log of the run `ago` runs before this one: `server.prev.log`, `server.prev2.log` and so on.
+fn prev_log_name(ago: u32) -> String {
+    if ago == 1 {
+        "server.prev.log".into()
+    } else {
+        format!("server.prev{ago}.log")
+    }
+}
+
+/// Opens a new, empty `server.log` in `log_dir`, first moving the earlier runs' logs along by one (the
+/// oldest goes): after a crash and a restart, the crashed run's log is still there to read. A rename that
+/// fails (an old log open in a program that locks it, say) is not an error: the server must still start,
+/// so the log in its way is then overwritten.
 fn open_log(log_dir: &Path) -> Result<(PathBuf, File), String> {
     let log_path = log_dir.join(LOG_NAME);
-    if log_path.exists() {
-        let _ = fs::rename(&log_path, log_dir.join(PREV_LOG_NAME));
+    for ago in (1..PREV_LOGS).rev() {
+        let _ = fs::rename(log_dir.join(prev_log_name(ago)), log_dir.join(prev_log_name(ago + 1)));
     }
+    let _ = fs::rename(&log_path, log_dir.join(prev_log_name(1)));
     let log = File::create(&log_path).map_err(|e| format!("cannot create {}: {e}", log_path.display()))?;
     Ok((log_path, log))
 }
@@ -132,13 +146,17 @@ fn open_log(log_dir: &Path) -> Result<(PathBuf, File), String> {
 /// Starts the server. `handler` reads the computer-use channel (computer.rs)
 /// from the server's stdout, on a thread of its own, and is told when the
 /// channel is lost.
-pub fn start(spec: &LaunchSpec, handler: Arc<dyn rpc::Handler>) -> Result<Server, String> {
+///
+/// `port`: the port of the server this one replaces, or 0 for any free one. The token is always new: while
+/// no server was up, another program could have listened on that port and been sent the old one by a window
+/// reconnecting.
+pub fn start(spec: &LaunchSpec, handler: Arc<dyn rpc::Handler>, port: u16) -> Result<Server, String> {
     let token = generate_token()?;
     fs::create_dir_all(&spec.log_dir).map_err(|e| format!("cannot create log directory: {e}"))?;
     let (log_path, mut log) = open_log(&spec.log_dir)?;
 
     let mut cmd = Command::new(plain_path(&spec.node));
-    cmd.arg(plain_path(&spec.script)).args(serve_args(spec));
+    cmd.arg(plain_path(&spec.script)).args(serve_args(spec, port));
     cmd.env("OTHERBENCH_TOKEN", &token)
         .env("OTHERBENCH_APP_VERSION", &spec.app_version)
         .stdin(Stdio::piped())
@@ -215,7 +233,7 @@ pub fn start(spec: &LaunchSpec, handler: Arc<dyn rpc::Handler>) -> Result<Server
         Err(_) => return Err(fail(child, job, &log_path, format!("the server did not announce a port within {}s", timeout.as_secs()))),
     };
 
-    Ok(Server { writer, child, job, port, token })
+    Ok(Server { writer, child, job, log, port, token })
 }
 
 fn fail(mut child: Child, job: job::Guard, log_path: &Path, reason: String) -> String {
@@ -231,10 +249,16 @@ fn fail(mut child: Child, job: job::Guard, log_path: &Path, reason: String) -> S
     }
 }
 
-impl Server {
+impl supervise::Running for Server {
+    fn exited(&mut self) -> Option<String> {
+        let status = self.child.try_wait().ok()??;
+        let _ = writeln!(self.log, "[otherbench-desktop] the server exited without being asked to ({status})");
+        Some(status.to_string())
+    }
+
     /// Closes the server's stdin, waits briefly for it to exit, then kills it.
     /// What it started goes too only if it had to be killed (job.rs).
-    pub fn stop(mut self) {
+    fn stop(mut self) {
         self.job.stopping();
         self.writer.close();
         let deadline = Instant::now() + SHUTDOWN_GRACE;
@@ -299,12 +323,17 @@ mod tests {
 
     #[test]
     fn the_real_app_uses_the_default_database_and_peer_port() {
-        assert_eq!(serve_args(&spec(None)), ["serve", "--port", "0", "--announce", "--desktop-rpc", "--cors-origin", "http://tauri.localhost"]);
+        assert_eq!(serve_args(&spec(None), 0), ["serve", "--port", "0", "--announce", "--desktop-rpc", "--cors-origin", "http://tauri.localhost"]);
+    }
+
+    #[test]
+    fn a_restarted_server_is_given_the_port_it_had() {
+        assert_eq!(serve_args(&spec(None), 51234)[1..3], ["--port", "51234"]);
     }
 
     #[test]
     fn a_test_build_gets_its_own_database_and_any_free_peer_port() {
-        let args = serve_args(&spec(Some(PathBuf::from(r"C:\Temp\e2e"))));
+        let args = serve_args(&spec(Some(PathBuf::from(r"C:\Temp\e2e"))), 0);
         let db = args.iter().position(|a| a == "--db").expect("--db");
         assert_eq!(PathBuf::from(&args[db + 1]), PathBuf::from(r"C:\Temp\e2e").join("otherbench.db"));
         let peer = args.iter().position(|a| a == "--peer-port").expect("--peer-port");
@@ -329,30 +358,31 @@ mod tests {
     }
 
     #[test]
-    fn a_new_start_keeps_the_last_runs_log_and_drops_the_one_before_it() {
+    fn a_new_start_keeps_the_earlier_runs_logs_and_drops_the_oldest() {
         let dir = temp_logs("rotate");
-        fs::write(dir.join("server.prev.log"), "two runs ago").unwrap();
-        fs::write(dir.join("server.log"), "the run that crashed").unwrap();
-        let (path, mut log) = open_log(&dir).unwrap();
-        assert_eq!(fs::read_to_string(dir.join("server.prev.log")).unwrap(), "the run that crashed");
-        assert_eq!(fs::read_to_string(&path).unwrap(), "");
-        // The new log is the one written to, and the next start keeps it in turn.
-        log.write_all(b"this run").unwrap();
-        drop(log);
-        let _ = open_log(&dir).unwrap();
-        assert_eq!(fs::read_to_string(dir.join("server.prev.log")).unwrap(), "this run");
+        for run in 0..PREV_LOGS + 3 {
+            let (path, mut log) = open_log(&dir).unwrap();
+            assert_eq!(fs::read_to_string(&path).unwrap(), "");
+            log.write_all(format!("run {run}").as_bytes()).unwrap();
+        }
+        let newest = PREV_LOGS + 2;
+        assert_eq!(fs::read_to_string(dir.join("server.log")).unwrap(), format!("run {newest}"));
+        assert_eq!(fs::read_to_string(dir.join("server.prev.log")).unwrap(), format!("run {}", newest - 1));
+        assert_eq!(fs::read_to_string(dir.join("server.prev2.log")).unwrap(), format!("run {}", newest - 2));
+        assert_eq!(fs::read_dir(&dir).unwrap().count() as u32, PREV_LOGS + 1);
         let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
-    fn a_log_that_cannot_be_kept_does_not_stop_the_new_one() {
-        // A folder named server.prev.log can't be replaced by a file, so the rename fails.
+    fn logs_that_cannot_be_moved_along_do_not_stop_the_new_one() {
+        // A folder in every name's place can't be replaced by a file, so nothing can move.
         let dir = temp_logs("blocked");
-        fs::create_dir_all(dir.join("server.prev.log").join("in the way")).unwrap();
+        for ago in 1..=PREV_LOGS {
+            fs::create_dir_all(dir.join(prev_log_name(ago)).join("in the way")).unwrap();
+        }
         fs::write(dir.join("server.log"), "the run before").unwrap();
         let (path, _log) = open_log(&dir).unwrap();
         assert_eq!(fs::read_to_string(&path).unwrap(), "");
-        assert!(dir.join("server.prev.log").is_dir());
         let _ = fs::remove_dir_all(&dir);
     }
 

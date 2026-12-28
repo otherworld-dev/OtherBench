@@ -18,6 +18,7 @@ import { NewerDatabaseError } from '@otherbench/store-sqlite/migrations/index.js
 import { DatabaseLockedError } from './db-lock.js';
 import { adoptLegacyData, DATA_DIR, DB_NAME, LegacyDataError } from './legacy-data.js';
 import { announceLine, exitOnStdinClose } from './desktop.js';
+import { startMemoryLog, whatIsRunning } from './memory-log.js';
 import {
   InvalidTrustProxyError,
   RemoteNeedsHttpsError,
@@ -579,10 +580,13 @@ export async function runServe(
       : null;
   tlsWatcher?.start();
 
+  const stopMemoryLog = startMemoryLog({ running: () => whatIsRunning(container) });
+
   let closed = false;
   const close = () => {
     if (closed) return;
     closed = true;
+    stopMemoryLog();
     if (expiryTimer) clearInterval(expiryTimer);
     tlsWatcher?.stop();
     detachPush?.();
