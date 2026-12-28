@@ -56,15 +56,15 @@ export function jobProfile(profile: ResolvedProfile): ResolvedProfile {
 }
 
 /**
- * Files a job may never write, by any tool: anything under a `.git` or
- * `.claude` folder, Claude Code's own config files, and the files the
+ * Files a job may never write, by any tool: anything under a `.git`,
+ * `.claude` or `.codex` folder, Claude Code's own config files, and the files the
  * sandbox protects because something on Windows runs them when the folder is
  * next used (git, VS Code, JetBrains, the shell). Matched per segment the way
  * Windows opens a name (case, trailing dots and spaces, NTFS streams), and
  * any segment that looks like an 8.3 short name counts too, since it could
  * be any of these.
  */
-const PROTECTED_FOLDERS = new Set(['.git', '.claude', '.vscode', '.idea']);
+const PROTECTED_FOLDERS = new Set(['.git', '.claude', '.codex', '.vscode', '.idea']);
 const PROTECTED_FILES = new Set([
   '.gitmodules',
   '.gitconfig',

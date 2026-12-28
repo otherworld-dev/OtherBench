@@ -1110,7 +1110,7 @@ describe('agent-setup files', () => {
   });
 
   it('judges a workspace under a .claude folder by what is in it, but one that is the setup folder as that folder', () => {
-    for (const root of [join(dir, '.claude', 'worktrees', 'w'), join(dir, '.claude', 'ws')]) {
+    for (const root of [['.claude', 'worktrees', 'w'], ['.claude', 'worktrees', 'w', 'packages', 'p'], ['.claude', 'private'], ['.claude', 'scratch', 's'], ['.codex', 'worktrees', 'w']].map((p) => join(dir, ...p))) {
       mkdirSync(root, { recursive: true });
       const inside = at({ workspaceRoot: root });
       for (const path of ['src/a.ts', join(root, 'src', 'a.ts')]) expect(decide(path, inside).kind, path).toBe('allow');
@@ -1119,6 +1119,42 @@ describe('agent-setup files', () => {
     const config = at({ workspaceRoot: join(dir, '.claude') });
     for (const path of ['settings.json', 'skills/x/SKILL.md']) expect(decide(path, config).kind, path).toBe('ask');
     expect(decide('memory/a.md', config).kind).toBe('allow');
+  });
+
+  // The real folder, not the name the chat was given: `linked` leads into .claude/skills.
+  const INSIDE: [string, string][] = [
+    ['.claude/skills', 'x/SKILL.md'], ['.claude/skills/x', 'run.sh'], ['.claude/commands-real', 'go.md'], ['.claude/ws', 'src/a.ts'],
+    ['.agents/skills/x', 'SKILL.md'], ['.codex/anything', 'a.txt'], ['.codex', 'config.toml'], ['.claude/worktrees/w/.claude/skills', 'x.md'], ['linked', 'x/SKILL.md'],
+  ];
+  it.each(INSIDE)('counts every write in a workspace that sits inside a setup folder: %s', (place, file) => {
+    mkdirSync(join(dir, '.claude', 'skills'), { recursive: true });
+    if (place === 'linked') symlinkSync(join(dir, '.claude', 'skills'), join(dir, 'linked'), 'junction');
+    else mkdirSync(join(dir, place), { recursive: true });
+    const root = join(dir, place);
+    const inside = at({ workspaceRoot: root });
+    for (const path of [file, join(root, file)]) expect(decide(path, inside).kind, path).toBe('ask');
+    // Claude Code's own edit, as its gate hands it over: `path` from the workspace.
+    const store = new InMemoryStore();
+    store.grants.create({ id: 'g', chatId: null, profileId: 'profile-1', toolName: 'Edit', source: 'agent', scope: 'always', constraint: null, expiresAt: null });
+    const edit = makeTool({ name: 'Edit', source: 'agent', risk: 'mutate' });
+    for (const args of [{ path: file, file_path: file }, { path: file }, { path: file, file_path: join(root, file) }]) {
+      expect(expectAsk(new PermissionBroker(store).decide(edit, args, makePolicy(), inside)).request.onceOnly, JSON.stringify(args)).toBe(true);
+    }
+  });
+
+  it("judges Claude Code's edit from the workspace too, and leaves ordinary ones to the grants", () => {
+    const store = new InMemoryStore();
+    store.grants.create({ id: 'g', chatId: null, profileId: 'profile-1', toolName: 'Edit', source: 'agent', scope: 'always', constraint: null, expiresAt: null });
+    const broker = new PermissionBroker(store);
+    const edit = (root: string, path: string) => broker.decide(makeTool({ name: 'Edit', source: 'agent', risk: 'mutate' }), { path, file_path: join(root, path) }, makePolicy(), at({ workspaceRoot: root })).kind;
+    const config = join(dir, '.claude');
+    expect(edit(config, 'settings.json')).toBe('ask');
+    expect(edit(config, 'memory/a.md')).toBe('allow');
+    for (const tree of [join(dir, '.claude', 'worktrees', 'w'), join(dir, '.codex', 'worktrees', 'w')]) {
+      mkdirSync(tree, { recursive: true });
+      expect(edit(tree, 'src/a.ts'), tree).toBe('allow');
+      for (const path of ['AGENTS.md', '.codex/config.toml', '.claude/settings.json']) expect(edit(tree, path), `${tree} ${path}`).toBe('ask');
+    }
   });
 
   it('counts a write through an extra folder, one inside an agent-setup folder included', () => {
@@ -1132,7 +1168,7 @@ describe('agent-setup files', () => {
     expect(decide(join(other, '.claude', 'skills', 'x', 'run.sh'), roots(join(other, '.claude', 'skills', 'x'))).kind).toBe('ask');
     expect(decide(join(other, 'CLAUDE.md'), roots(join(other, 'CLAUDE.md'))).kind).toBe('ask');
     // A folder nested in a workspace that is itself under .claude is still judged from the workspace.
-    const ws = join(dir, '.claude', 'ws');
+    const ws = join(dir, '.claude', 'worktrees', 'nest');
     mkdirSync(join(ws, 'lib'), { recursive: true });
     expect(decide('lib/a.ts', at({ workspaceRoot: ws, folders: [{ root: join(ws, 'lib'), access: 'readwrite' }] })).kind).toBe('allow');
     expect(decide(join(dir, 'nested', '.mcp.json'), roots(join(dir, 'nested'))).kind).toBe('ask');

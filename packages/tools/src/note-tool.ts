@@ -1,6 +1,7 @@
 import { constants, lstatSync } from 'node:fs';
 import { unlink, type FileHandle } from 'node:fs/promises';
 import { join } from 'node:path';
+import { isProtectedAgentPath } from '@otherbench/core/domain/agent-tools.js';
 import { cardLine } from '@otherbench/core/domain/card-text.js';
 import { containPath } from '@otherbench/core/domain/paths.js';
 import { NOTES_INDEX_LIMIT, tidyNotesIndex } from '@otherbench/core/domain/project-rules.js';
@@ -23,8 +24,6 @@ const MAX_SUMMARY = 300;
 const NOTE_NAME = /^[\p{L}\p{N}_][\p{L}\p{M}\p{N}_.-]*\.md$/u;
 /** Names Windows opens as a device, whatever comes after the first dot. */
 const DEVICE_NAME = /^(con|prn|aux|nul|com\p{N}|lpt\p{N})(\.|$)/iu;
-/** The index itself, and the names an engine reads as rules wherever it finds them. */
-const TAKEN = new Set([INDEX.toLowerCase(), 'claude.md', 'claude.local.md', 'agents.md']);
 
 interface Note {
   file: string;
@@ -37,8 +36,9 @@ function noteOf(args: unknown): Note {
   const file = requireString(args, 'file');
   const content = requireString(args, 'content');
   const summary = cardLine(requireString(args, 'summary'), MAX_SUMMARY);
-  if (file.length > MAX_NAME || !NOTE_NAME.test(file) || DEVICE_NAME.test(file) || TAKEN.has(file.toLowerCase())) {
-    throw new ArgsError(`${JSON.stringify(file.slice(0, MAX_NAME))} can't be a note's name. Use a plain name of letters, digits, "-" and "_" ending in .md, such as build-steps.md, and not ${INDEX}, CLAUDE.md or AGENTS.md.`);
+  // Not the index itself, nor a name an AI reads as its setup wherever it finds it.
+  if (file.length > MAX_NAME || !NOTE_NAME.test(file) || DEVICE_NAME.test(file) || file.toLowerCase() === INDEX.toLowerCase() || isProtectedAgentPath(file)) {
+    throw new ArgsError(`${JSON.stringify(file.slice(0, MAX_NAME))} can't be a note's name. Use a plain name of letters, digits, "-" and "_" ending in .md, such as build-steps.md, and not ${INDEX} or a file that sets up an AI, such as CLAUDE.md or AGENTS.md.`);
   }
   if (content.trim() === '') throw new ArgsError('"content" must not be empty.');
   if (Buffer.byteLength(content, 'utf8') > MAX_READ_BYTES) throw new ArgsError('"content" is longer than 1 MB.');

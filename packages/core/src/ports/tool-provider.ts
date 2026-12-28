@@ -111,6 +111,14 @@ export interface ToolContext {
    * branch, which allows only a live grant for exactly this call.
    */
   live?: LiveCallRef;
+  /**
+   * A person approved this very call on a card that said it changes an AI's
+   * setup files (`ApprovalRequest.onceOnly`). Set only by
+   * `OtherBenchToolProvider` as it runs an approved fs call, over whatever was
+   * here. Without it the file tools refuse a write that turns out to lead to
+   * such a file once they open it.
+   */
+  setupApproved?: boolean;
   signal: AbortSignal;
   /** The model's id for this tool call, when the engine knows it. */
   toolCallId?: string;
@@ -190,7 +198,7 @@ export interface ApprovalRequest {
   subagent?: SubagentTag;
   /**
    * The write is to an AI's setup files, asked about every time: the card
-   * offers only "Allow once", and any other answer stores no grant.
+   * offers only "Allow once", and any other yes counts as that and stores no grant.
    */
   onceOnly?: true;
 }

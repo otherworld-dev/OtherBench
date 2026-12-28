@@ -44,8 +44,8 @@ export const AGENT_PATH_ARG_KEYS: readonly string[] = ['file_path', 'notebook_pa
 /**
  * True for a workspace-relative path that an AI itself reads as its setup:
  * anything under a `.claude` directory (settings and settings.local.json with
- * their hooks, skills, commands, agents), a `.codex` one, or an `.agents` one
- * but for its notes (`.md` files directly in `.agents/memory/`); a `.mcp.json`
+ * their hooks, skills, commands, agents), a `.codex` one but for its
+ * worktrees, or an `.agents` one but for its notes (`.md` files directly in `.agents/memory/`); a `.mcp.json`
  * file; or a `CLAUDE.md`, `CLAUDE.local.md`, `AGENTS.md` or
  * `AGENTS.override.md` file in any directory. Writing one of these can make an
  * AI run commands on a later turn with no card (a hook, a skill's inline
@@ -72,15 +72,31 @@ export function isProtectedAgentPath(relPath: string): boolean {
   if (segments.some((s) => /~\d/.test(s)) || SETUP_FILES.has(last ?? '')) return true;
   // A raw path key isn't resolved, so a `..` anywhere (Windows also reads `...` and `.. ` that way) means no data exemption.
   const climbs = relPath.split(/[\\/]+/).some((s) => /^\.{2,}[. ]*$/.test(s));
-  return segments.some((s, i) => SETUP_FOLDERS.has(s) && (climbs || !(s === '.claude' ? isClaudeDataPath(segments, i) : s === '.agents' && isAgentsNote(segments, i))));
+  return segments.some((s, i) => SETUP_FOLDERS.has(s) && (climbs || !isSetupFolderData(segments, i)));
 }
 
 const SETUP_FILES: ReadonlySet<string> = new Set(['.mcp.json', 'claude.md', 'claude.local.md', 'agents.md', 'agents.override.md']);
 const SETUP_FOLDERS: ReadonlySet<string> = new Set(['.claude', '.codex', '.agents']);
 
-/** Whether a folder of this name is an AI's setup folder. */
-export function isAgentSetupFolderName(name: string): boolean {
-  return SETUP_FOLDERS.has(pathSegments(name)[0] ?? '');
+/**
+ * The end of a folder's path from the last AI setup folder in it
+ * (`.claude/skills/x`), or '' when it is in none. Put before a path relative
+ * to that folder, it lets `isProtectedAgentPath` judge the path by where the
+ * folder sits: `run.sh` in a `.claude/skills/x` is setup, `src/a.ts` in a
+ * `.claude/worktrees/x` isn't. Pass a path with its links resolved.
+ */
+export function setupFolderTail(dir: string): string {
+  const segments = pathSegments(dir);
+  const at = Math.max(...[...SETUP_FOLDERS].map((name) => segments.lastIndexOf(name)));
+  return at === -1 ? '' : segments.slice(at).join('/');
+}
+
+/** Whether a path in the setup folder at `at` is one of the kinds of data kept there that no AI reads as its setup. */
+function isSetupFolderData(segments: readonly string[], at: number): boolean {
+  if (segments[at] === '.claude') return isClaudeDataPath(segments, at);
+  if (segments[at] === '.agents') return isAgentsNote(segments, at);
+  // Codex's git worktrees (`.codex/worktrees/<name>/`), as Claude Code's: a worktree's own setup files are still judged.
+  return segments[at + 1] === 'worktrees' && segments.length > at + 2;
 }
 
 /** A project's notes: a `.md` file directly in `.agents/memory/`. `at` is the index of the `.agents` segment. */

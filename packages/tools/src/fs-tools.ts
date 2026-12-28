@@ -3,6 +3,7 @@ import { mkdir, open, readdir, unlink, type FileHandle } from 'node:fs/promises'
 import { dirname, isAbsolute, join, relative, resolve as resolvePath, sep } from 'node:path';
 import { secretPathRefusal } from '@otherbench/core/domain/agent-tools.js';
 import { containPath, containPathIn, PathEscapeError } from '@otherbench/core/domain/paths.js';
+import { isSetupPlace } from '@otherbench/core/domain/permissions.js';
 import type { ToolContext, ToolSpec } from '@otherbench/core/ports/tool-provider.js';
 
 // ---------------------------------------------------------------------------
@@ -40,6 +41,8 @@ class FileTooLargeError extends Error {}
 class ReadOnlyFolderError extends Error {}
 /** A secret file, or a path that could hide one (core secretPathRefusal). */
 class SecretFileError extends Error {}
+/** A write that leads to an AI's setup file, though the call wasn't approved as one (`ToolContext.setupApproved`). */
+class SetupFileError extends Error {}
 
 /**
  * See openVerified()'s doc comment for what this guards against and why.
@@ -106,6 +109,7 @@ async function runTool<T>(fn: () => Promise<T>): Promise<T | ToolError> {
     if (err instanceof FileTooLargeError) return toolError('file_too_large', err.message);
     if (err instanceof ReadOnlyFolderError) return toolError('read_only_folder', err.message);
     if (err instanceof SecretFileError) return toolError(SECRET_FILE, err.message);
+    if (err instanceof SetupFileError) return toolError('setup_file', err.message);
     const code = (err as NodeJS.ErrnoException)?.code;
     const message = err instanceof Error ? err.message : String(err);
     if (code === 'ENOENT') return toolError('not_found', message);
@@ -321,11 +325,22 @@ function locate(ctx: ToolContext, candidate: string): Located {
   return { root, writable, refuseSecret, candidate: isAbsolute(candidate) ? candidate : resolvePath(ctx.workspaceRoot!, candidate) };
 }
 
-/** `locate`, refusing a folder the chat may only read. */
-function locateForWrite(ctx: ToolContext, candidate: string): Located {
+/**
+ * `locate`, refusing a folder the chat may only read. Its `refuse` is what a
+ * write hands on to the open: a secret, or an AI's setup file when the call
+ * wasn't approved as a write to one. The broker judged that before the grant
+ * or the card; a link put in the path since would lead the write there unasked.
+ */
+function locateForWrite(ctx: ToolContext, candidate: string): Located & { refuse: PathCheck } {
   const located = locate(ctx, candidate);
   if (!located.writable) throw new ReadOnlyFolderError(`"${candidate}" is in a read-only folder (${located.root}); it can be read but not changed.`);
-  return located;
+  const refuse = (resolved: string): void => {
+    located.refuseSecret(resolved);
+    if (ctx.setupApproved !== true && isSetupPlace(ctx.workspaceRoot!, located.root, candidate, resolved)) {
+      throw new SetupFileError(`"${candidate}" now leads to a file that sets up an AI, which it didn't when this call was approved, so nothing was changed. Try again: a write there needs its own approval.`);
+    }
+  };
+  return { ...located, refuse };
 }
 
 /** How a path is reported back: relative inside the workspace, as always; absolute in an extra folder. */
@@ -1010,7 +1025,7 @@ export const writeFileTool: ToolSpec = {
         at.root,
         at.candidate,
         fsConstants.O_WRONLY | fsConstants.O_CREAT,
-        { createParents: true, check: at.refuseSecret }
+        { createParents: true, check: at.refuse }
       );
       try {
         const buf = Buffer.from(content, 'utf8');
@@ -1059,7 +1074,7 @@ export const editFileTool: ToolSpec = {
       // another for the write (which would reopen a second TOCTOU window
       // between them).
       const at = locateForWrite(ctx, path);
-      const { handle, resolved } = await openVerified(at.root, at.candidate, fsConstants.O_RDWR, { check: at.refuseSecret });
+      const { handle, resolved } = await openVerified(at.root, at.candidate, fsConstants.O_RDWR, { check: at.refuse });
       try {
         const stat = await handle.stat();
         if (stat.isDirectory()) throw Object.assign(new Error(`"${path}" is a directory.`), { code: 'EISDIR' });

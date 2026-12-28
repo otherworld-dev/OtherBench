@@ -1098,7 +1098,8 @@ describe('secret files are kept from every AI', () => {
     for (const root of [join(ws, '.claude', 'worktrees', 'w'), join(base, 'RUNNER~1')]) {
       mkdirSync(root, { recursive: true });
       const c = ctx({ workspaceRoot: root });
-      expect(await writeFileTool.execute({ path: 'src/my-long-name~1.txt', content: 'hello' }, c)).toMatchObject({ bytesWritten: 5 });
+      // A `~1` name counts as a possible setup file, so the broker asks about it as one.
+      expect(await writeFileTool.execute({ path: 'src/my-long-name~1.txt', content: 'hello' }, { ...c, setupApproved: true })).toMatchObject({ bytesWritten: 5 });
       expect(await readFileTool.execute({ path: join(root, 'src', 'my-long-name~1.txt') }, c)).toMatchObject({ content: 'hello' });
       expect(await searchFilesTool.execute({ query: 'hello' }, c)).toMatchObject({ matches: [{ path: 'src/my-long-name~1.txt' }], skipped: [] });
     }

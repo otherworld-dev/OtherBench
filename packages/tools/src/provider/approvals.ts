@@ -15,7 +15,7 @@
  * variant's request touches only that request's waiter.
  */
 import { COMPUTER_UNATTENDED_REASON, isUnattendedRun } from '@otherbench/core/domain/computer-apps.js';
-import { auditGrantedBy, UNATTENDED_REASON, type Decision, type PermissionBroker } from '@otherbench/core/domain/permissions.js';
+import { auditGrantedBy, SETUP_UNATTENDED_REASON, UNATTENDED_REASON, type Decision, type PermissionBroker } from '@otherbench/core/domain/permissions.js';
 import type { ApprovalChoice, ApprovalRequest, ToolApprovalEvent, ToolContext, ToolSpec } from '@otherbench/core/ports/tool-provider.js';
 import { ANSWER_REFUSED_REASON, cancelledAuth, deniedAuth, DROPPED_REASON, guidedDeniedAuth, jobDeniedAuth, messageOf, quoting, type Authorization, type SettleCause } from './outcomes.js';
 
@@ -88,7 +88,7 @@ export class ApprovalRoundTrip {
       return {
         ok: false,
         code: 'approval_unavailable',
-        reason: tool.source === 'computer' ? COMPUTER_UNATTENDED_REASON : UNATTENDED_REASON,
+        reason: tool.source === 'computer' ? COMPUTER_UNATTENDED_REASON : request.onceOnly === true ? SETUP_UNATTENDED_REASON : UNATTENDED_REASON,
         grantedBy: 'deny:unattended',
       };
     }
@@ -137,7 +137,8 @@ export class ApprovalRoundTrip {
    * keeps what it always did: the failure is logged and the call goes ahead
    * on the answer, with no grant stored, and as what it now is: once (the
    * audit row and the `resolved` event must not claim a grant that doesn't
-   * exist).
+   * exist). Any yes to a card that offered only "Allow once" is once from
+   * the start, for the same reason.
    */
   private awaitApproval(
     request: ApprovalRequest,
@@ -146,9 +147,10 @@ export class ApprovalRoundTrip {
     const requestId = request.id;
     return new Promise((resolve) => {
       let done = false;
-      const settle = (choice: ApprovalChoice, cause: SettleCause, decidedOnNode?: string): void => {
+      const settle = (answer: ApprovalChoice, cause: SettleCause, decidedOnNode?: string): void => {
         if (done) return;
         done = true;
+        const choice: ApprovalChoice = request.onceOnly === true && answer.choice !== 'deny' ? { choice: 'once' } : answer;
         signal.removeEventListener('abort', onAbort);
         this.waiters.delete(requestId);
         let final = choice;

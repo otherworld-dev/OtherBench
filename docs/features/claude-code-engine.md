@@ -175,11 +175,17 @@
   (`write_file`, `edit_file`) have the same rule for every other AI, judged on
   where the path leads as well as how it is written, and stricter in Auto:
   they always get a card (`asksInAutoMode`), and an unattended run is refused,
-  with Auto allowed on its schedule too. The notes in `.agents/memory/` (`.md`
+  with Auto allowed on its schedule too. They judge it again as they open the
+  file: a write that has come to lead to such a file since a grant or an
+  ordinary card let it through is refused (`setup_file`), unless its own card
+  was answered (`ToolContext.setupApproved`, set only by the tool provider).
+  A chat whose folder is itself in a setup folder (`.claude/skills/x`) is
+  judged by where the folder sits, for every AI (`setupFolderTail`). The notes in `.agents/memory/` (`.md`
   files directly in it) are an exception and follow the usual rules, and so are
   the claude-setup standard's data
   folders (Auto, grants):
-  anything in `.claude/private/` or `.claude/scratch/` (throwaway scripts and
+  anything in a Codex worktree (`.codex/worktrees/<name>/`), but for its own
+  setup files; anything in `.claude/private/` or `.claude/scratch/` (throwaway scripts and
   probes), which Claude Code never loads; anything in `.claude/worktrees/`
   and `.md` notes in `.claude/agent-memory/`, which Claude Code exempts from
   its own protected paths (a worktree's own `.claude/`, `CLAUDE.md` and

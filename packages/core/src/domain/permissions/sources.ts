@@ -10,8 +10,8 @@
  * call it lets past goes on to the grants and a card in `decide()`.
  */
 import { realpathSync } from 'node:fs';
-import { basename, isAbsolute, join, relative, resolve } from 'node:path';
-import { AGENT_PATH_ARG_KEYS, classifyAgentTool, isAgentSetupFolderName, isProtectedAgentPath, isSecretAgentPath, secretPathRefusal } from '../agent-tools.js';
+import { isAbsolute, join, relative, resolve } from 'node:path';
+import { AGENT_PATH_ARG_KEYS, classifyAgentTool, isProtectedAgentPath, isSecretAgentPath, secretPathRefusal, setupFolderTail } from '../agent-tools.js';
 import { confirmPromptsOf } from '../media.js';
 import { canonicalHost, isLocalOrPrivateHost } from '../network-hosts.js';
 import { containPath, containPathIn } from '../paths.js';
@@ -239,7 +239,8 @@ export function askOnMutateReadPass(tool: ToolSpec, policy: ToolPolicy): Decisio
  * whichever AI makes it: OtherBench's own file tools
  * (`isProtectedFsWrite`), or a Claude Code file-write call where the
  * workspace-relative `path` (set by the engine's gate,
- * engine-claude-code/src/approval.ts), or any other path key, is setup.
+ * engine-claude-code/src/approval.ts), or any other path key, is setup, by its
+ * name or by where the workspace sits (`isSetupPlace`).
  * A file-write call with no usable `path` cannot be checked, so it counts as
  * protected too (fail closed: ask, store nothing).
  */
@@ -252,7 +253,7 @@ export function isProtectedAgentWrite(tool: ToolSpec, args: unknown, ctx: ToolCo
   // others (`file_path`, `notebook_path`). Any protected one protects the call.
   for (const key of AGENT_PATH_ARG_KEYS) {
     const raw = stringField(args, key);
-    if (raw !== null && isProtectedAgentPath(raw)) return true;
+    if (raw !== null && (isProtectedAgentPath(raw) || leadsToSetup(ctx, raw.trim()) === true)) return true;
   }
   return false;
 }
@@ -265,22 +266,37 @@ export function isProtectedAgentWrite(tool: ToolSpec, args: unknown, ctx: ToolCo
  */
 function isProtectedFsWrite(args: unknown, ctx: ToolContext): boolean {
   const raw = stringField(args, 'path');
-  const workspace = ctx.workspaceRoot;
-  if (raw === null || raw.trim() === '' || !workspace) return true;
+  return raw === null || raw.trim() === '' || leadsToSetup(ctx, raw) !== false;
+}
+
+/** `isSetupPlace` for a path as a call gave it, or null when it can't be judged: it is in none of the chat's folders. */
+function leadsToSetup(ctx: ToolContext, raw: string): boolean | null {
+  if (!ctx.workspaceRoot) return null;
   try {
-    const { root, path } = containPathIn(workspace, ctx.folders ?? [], raw);
-    const written = isAbsolute(raw) ? resolve(raw) : resolve(workspace, raw);
-    return isSetupIn(workspace, root, path) || isSetupIn(workspace, root, written);
+    const { root, path } = containPathIn(ctx.workspaceRoot, ctx.folders ?? [], raw);
+    return isSetupPlace(ctx.workspaceRoot, root, raw, path);
   } catch {
-    return true;
+    return null;
   }
 }
 
 /**
+ * Whether a path in one of a chat's folders (`folder`: the workspace or an
+ * extra one) is an AI's setup, by where it leads (`path`, links resolved) or
+ * by how it is written (`raw`). The file tools ask it again as they open the
+ * file, about the very path they open.
+ */
+export function isSetupPlace(workspace: string, folder: string, raw: string, path: string): boolean {
+  const written = isAbsolute(raw) ? resolve(raw) : resolve(workspace, raw);
+  return isSetupIn(workspace, folder, path) || isSetupIn(workspace, folder, written);
+}
+
+/**
  * `isProtectedAgentPath` for an absolute path in one of a chat's folders. In
- * the workspace it is judged from there, so a workspace that sits under a
- * `.claude` folder (a git worktree) isn't all setup; one that IS such a folder
- * is judged as that. An extra folder is judged by its whole path, as Claude
+ * the workspace it is judged from the last setup folder the workspace is or
+ * sits in (`setupFolderTail`), so everything in a workspace that is a
+ * `.claude/skills` is setup, and a git worktree in `.claude/worktrees/` is
+ * judged by what is in it. An extra folder is judged by its whole path, as Claude
  * Code's edits there are: `.claude/skills/x` given as a folder is still a
  * skill. Its own short names are spelled out first; a `~` left after that is
  * only part of a name.
@@ -288,8 +304,7 @@ function isProtectedFsWrite(args: unknown, ctx: ToolContext): boolean {
 function isSetupIn(workspace: string, folder: string, path: string): boolean {
   const inWorkspace = placeIn(workspace, path);
   if (inWorkspace !== null) {
-    const name = basename(longName(workspace));
-    return isProtectedAgentPath(isAgentSetupFolderName(name) ? join(name, inWorkspace) : inWorkspace);
+    return isProtectedAgentPath(join(setupFolderTail(longName(workspace)), inWorkspace));
   }
   const inFolder = placeIn(folder, path);
   return isProtectedAgentPath(inFolder === null ? path : join(longName(folder), inFolder));

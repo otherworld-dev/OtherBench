@@ -49,11 +49,17 @@ describe('save_note', () => {
 
   it.each([
     '../a.md', 'x/a.md', 'x\\a.md', 'a.txt', 'a', '.md', '.a.md', 'MEMORY.md', 'memory.md', 'Memory.MD', 'MEMORY~1.md', 'MEMOR~1.MD', 'C:\\a.md', '/a.md', 'a.md:stream', 'MEMORY.md::$DATA',
-    'a.md.', 'a.md ', ' a.md', 'MEMORY.md ', 'con.md', 'NUL.md', 'com1.md', 'lpt9.x.md', 'aux.md', 'a\n.md', 'a\u202e.md', 'a).md', 'a].md', 'a b.md', 'CLAUDE.md', 'claude.local.md', 'AGENTS.md', '', `${'x'.repeat(200)}.md`, 7, null,
+    'a.md.', 'a.md ', ' a.md', 'MEMORY.md ', 'con.md', 'NUL.md', 'com1.md', 'lpt9.x.md', 'aux.md', 'a\n.md', 'a\u202e.md', 'a).md', 'a].md', 'a b.md', 'CLAUDE.md', 'claude.local.md', 'AGENTS.md', 'AGENTS.override.md', 'agents.Override.MD', '', `${'x'.repeat(200)}.md`, 7, null,
   ])('refuses the name %j', async (file) => {
     expect(failed(await save(file))).toBe(true);
     expect(await noteTool.describeCall!({ file, content: 'x', summary: 'y' }, ctx())).toHaveProperty('refuse');
     expect(readdirSync(home)).toEqual([]);
+  });
+
+  it('refuses the name of a file that sets up an AI before any card, naming it', async () => {
+    for (const file of ['AGENTS.override.md', 'CLAUDE.md']) {
+      expect(await noteTool.describeCall!({ file, content: 'x', summary: 'y' }, ctx())).toEqual({ refuse: expect.stringContaining(`"${file}"`) });
+    }
   });
 
   it('refuses a call with no text, no summary or no notes folder', async () => {

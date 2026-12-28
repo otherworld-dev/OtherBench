@@ -110,7 +110,7 @@ import { agentStatusOf } from '../domain/chat-status-tool.js';
 import { UserAsks } from '../domain/user-asks.js';
 import type { AskAnswerResult, AskInput, AskOutcome, AskReply } from '../types/thread.js';
 import { toStoredWorkspace } from '../domain/workspace.js';
-import { asksInAutoMode, auditGrantedBy, isDeferrableInAutoMode, PermissionBroker, UNATTENDED_REASON } from '../domain/permissions.js';
+import { asksInAutoMode, auditGrantedBy, isDeferrableInAutoMode, PermissionBroker, SETUP_UNATTENDED_REASON, UNATTENDED_REASON } from '../domain/permissions.js';
 import type { MediaWorkflow } from '../domain/media-workflows.js';
 import { compareApps, compareAppFolders } from '../domain/apps.js';
 import { parseAppRemotes } from '../domain/app-remotes.js';
@@ -507,14 +507,15 @@ export class FakeToolProvider implements ToolProvider {
     // Nobody can answer this run's cards: drop the request, raise none.
     if (ctx.unattended === true) {
       this.broker.discard(request.id);
-      return FAKE_UNATTENDED;
+      return request.onceOnly === true ? { ...FAKE_UNATTENDED, reason: SETUP_UNATTENDED_REASON } : FAKE_UNATTENDED;
     }
     // Waiter registered BEFORE notifying so a listener may answer synchronously.
     const pending = new Promise<{ choice: ApprovalChoice; cancelled: boolean }>((resolve) => {
       let done = false;
-      const settleChoice = (choice: ApprovalChoice, cancelled = false): void => {
+      const settleChoice = (answer: ApprovalChoice, cancelled = false): void => {
         if (done) return;
         done = true;
+        const choice: ApprovalChoice = request.onceOnly === true && answer.choice !== 'deny' ? { choice: 'once' } : answer;
         ctx.signal.removeEventListener('abort', onAbort);
         this.waiters.delete(request.id);
         this.broker.resolve(request.id, choice);

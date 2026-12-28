@@ -1,8 +1,8 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { PermissionBroker, UNATTENDED_REASON } from '@otherbench/core/domain/permissions.js';
+import { PermissionBroker, SETUP_UNATTENDED_REASON, UNATTENDED_REASON } from '@otherbench/core/domain/permissions.js';
 import { createPlanGate, PLAN_REFUSAL } from '@otherbench/core/domain/thread-tools.js';
 import { FakeSandbox, InMemoryStore } from '@otherbench/core/testing/fakes.js';
 import type { ApprovalChoice, ApprovalRequest, ToolApprovalEvent, ToolContext, ToolSpec } from '@otherbench/core/ports/tool-provider.js';
@@ -976,6 +976,96 @@ describe('unattended (scheduled) runs', () => {
     expect(out).toEqual({ allowed: false, reason: UNATTENDED_REASON });
     expect(broker.pendingCount).toBe(0);
     expect(store.audit.list('chat-1').map((a) => a.grantedBy)).toEqual(['deny:unattended']);
+  });
+});
+
+describe("a write to an AI's setup files", () => {
+  const WRITE = { path: 'notes/x.md', content: 'planted' };
+  /** `notes` starts as a link to a plain folder; `swap` points it into .claude/skills. */
+  async function setup() {
+    const made = makeProvider();
+    mkdirSync(join(ws, 'plain'));
+    mkdirSync(join(ws, '.claude', 'skills'), { recursive: true });
+    const point = (at: string) => symlinkSync(join(ws, at), join(ws, 'notes'), 'junction');
+    point('plain');
+    const swap = () => {
+      rmSync(join(ws, 'notes'));
+      point(join('.claude', 'skills'));
+    };
+    const tools = await made.provider.listTools(policy());
+    const events: ToolApprovalEvent[] = [];
+    const answer = (choice: ApprovalChoice, first?: () => void) =>
+      made.provider.onApprovalEvent((e) => {
+        events.push(e);
+        if (e.type !== 'request') return;
+        first?.();
+        made.provider.resolveApproval(e.request.id, choice);
+      });
+    return { ...made, swap, events, answer, write: tools.find((t) => t.name === 'write_file')!, edit: tools.find((t) => t.name === 'edit_file')! };
+  }
+  const planted = () => existsSync(join(ws, '.claude', 'skills', 'x.md'));
+  const REFUSED = { error: true, code: 'setup_file', message: expect.stringMatching(/notes\/x\.md.*try again/i) };
+
+  it('is refused at the open when the folder came to lead there while an ordinary card waited', async () => {
+    const s = await setup();
+    s.answer({ choice: 'once' }, s.swap);
+    // Nothing the model or its turn sends counts as the approval.
+    expect(await s.write.execute({ ...WRITE, setupApproved: true }, ctx({ setupApproved: true }))).toEqual(REFUSED);
+    expect(s.events[0]).not.toHaveProperty('request.onceOnly');
+    expect(planted()).toBe(false);
+  });
+
+  it('is refused at the open when it came to lead there after a grant matched, for write_file and edit_file', async () => {
+    const s = await setup();
+    for (const toolName of ['write_file', 'edit_file']) {
+      s.store.grants.create({ id: `g-${toolName}`, chatId: null, profileId: 'profile-1', toolName, source: 'fs', scope: 'always', constraint: null, expiresAt: null });
+    }
+    expect(await s.write.execute(WRITE, ctx())).toMatchObject({ bytesWritten: 7 });
+    const decide = s.broker.decide.bind(s.broker);
+    vi.spyOn(s.broker, 'decide').mockImplementationOnce((...args) => {
+      const decision = decide(...args);
+      s.swap();
+      return decision;
+    });
+    expect(await s.write.execute(WRITE, ctx())).toEqual(REFUSED);
+    expect(planted()).toBe(false);
+    rmSync(join(ws, 'notes'));
+    symlinkSync(join(ws, 'plain'), join(ws, 'notes'), 'junction');
+    vi.spyOn(s.broker, 'decide').mockImplementationOnce((...args) => {
+      const decision = decide(...args);
+      s.swap();
+      return decision;
+    });
+    expect(await s.edit.execute({ path: 'notes/x.md', oldString: 'planted', newString: 'y' }, ctx())).toEqual(REFUSED);
+    expect(readFileSync(join(ws, 'plain', 'x.md'), 'utf8')).toBe('planted');
+  });
+
+  it.each([{ choice: 'once' }, { choice: 'chat' }, { choice: 'always', constraint: { pathPrefix: '.' } }] as ApprovalChoice[])('runs once its own card is answered $choice, and is recorded as allowed once', async (choice) => {
+    const s = await setup();
+    s.swap();
+    s.answer(choice);
+    expect(await s.write.execute(WRITE, ctx())).toMatchObject({ bytesWritten: 7 });
+    expect(planted()).toBe(true);
+    expect(s.events).toMatchObject([{ type: 'request', request: { onceOnly: true } }, { type: 'resolved', choice: 'once' }]);
+    expect(s.store.audit.list('chat-1')[0]).toMatchObject({ grantedBy: 'ask:once' });
+    expect(s.store.grants.list()).toEqual([]);
+  });
+
+  it('stays denied when its card is denied', async () => {
+    const s = await setup();
+    s.swap();
+    s.answer({ choice: 'deny' });
+    expect(await s.write.execute(WRITE, ctx())).toMatchObject({ code: 'approval_denied' });
+    expect(planted()).toBe(false);
+  });
+
+  it('is refused unattended without suggesting a grant, which could never cover it', async () => {
+    const s = await setup();
+    const edit = { name: 'Edit', description: '', parameters: {}, risk: 'mutate' as const, source: 'agent' as const, execute: async () => undefined };
+    expect(await s.write.execute({ path: 'AGENTS.md', content: 'x' }, ctx({ unattended: true }))).toEqual({ error: true, code: 'approval_unavailable', message: SETUP_UNATTENDED_REASON });
+    expect(await s.provider.requestApproval(edit, { path: 'AGENTS.md' }, policy(), ctx({ unattended: true }))).toEqual({ allowed: false, reason: SETUP_UNATTENDED_REASON });
+    expect(SETUP_UNATTENDED_REASON).not.toMatch(/Always grant/);
+    expect(s.store.audit.list('chat-1').map((a) => a.grantedBy)).toEqual(['deny:unattended', 'deny:unattended']);
   });
 });
 

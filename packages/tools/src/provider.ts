@@ -575,7 +575,8 @@ export class OtherBenchToolProvider implements ToolProvider {
     if (!auth.ok) return { kind: 'refused', args: call.args, denied: auth };
     // The answer and a stop can come in the same step, the answer first: a stopped reply runs nothing all the same.
     if (ctx.signal.aborted) return { kind: 'refused', args: call.args, denied: cancelledAuth(STOPPED_BEFORE_RUN_REASON) };
-    return { kind: 'approved', args: call.args, grantedBy: auth.grantedBy, ...(auth.decidedOnNode ? { decidedOnNode: auth.decidedOnNode } : {}) };
+    const setup = decision.kind === 'ask' && decision.request.onceOnly === true;
+    return { kind: 'approved', args: call.args, grantedBy: auth.grantedBy, ...(auth.decidedOnNode ? { decidedOnNode: auth.decidedOnNode } : {}), ...(setup ? { setup: true as const } : {}) };
   }
 
   /**
@@ -592,7 +593,7 @@ export class OtherBenchToolProvider implements ToolProvider {
    */
   private async runApproved(
     tool: ToolSpec,
-    call: { args: unknown; grantedBy: string; decidedOnNode?: string },
+    call: { args: unknown; grantedBy: string; decidedOnNode?: string; setup?: true },
     ctx: ToolContext,
     startedAt: number
   ): Promise<unknown> {
@@ -604,7 +605,8 @@ export class OtherBenchToolProvider implements ToolProvider {
     }
     let result: unknown;
     try {
-      result = await tool.execute(call.args, ctx);
+      // Said here for every file tool, so nothing an engine put in the context counts as that approval.
+      result = await tool.execute(call.args, tool.source === 'fs' ? { ...ctx, setupApproved: call.setup === true } : ctx);
     } catch (err) {
       if (!isScreenTool(tool.source)) throw err;
       // An engine error can quote the page: the browser's error carries the page's line, naming the site the call was approved for.

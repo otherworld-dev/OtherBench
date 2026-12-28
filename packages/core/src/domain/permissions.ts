@@ -40,9 +40,9 @@ import { cardSummary } from './permissions/summaries.js';
 export type { ApprovalChoice, ApprovalRequest } from '../ports/tool-provider.js';
 export { auditGrantedBy, type Decision } from './permissions/decision.js';
 export { SUBAGENT_COMPUTER_REFUSAL } from './permissions/computer.js';
-export { allowedWhilePlanning, asksInAutoMode, isDeferrableInAutoMode, openNeedsStandingGrant, PLAN_BROWSER_OPEN_REFUSAL, UNATTENDED_REASON } from './permissions/modes.js';
+export { allowedWhilePlanning, asksInAutoMode, isDeferrableInAutoMode, openNeedsStandingGrant, PLAN_BROWSER_OPEN_REFUSAL, SETUP_UNATTENDED_REASON, UNATTENDED_REASON } from './permissions/modes.js';
 export { MEDIA_OFF_REASON } from './permissions/policy.js';
-export { SUBAGENT_MEDIA_REFUSAL, SUBAGENT_THREAD_REFUSAL } from './permissions/sources.js';
+export { isSetupPlace, SUBAGENT_MEDIA_REFUSAL, SUBAGENT_THREAD_REFUSAL } from './permissions/sources.js';
 
 export interface PermissionBrokerOptions {
   /** Hard cap on simultaneously pending approvals; the oldest is evicted past it. Default 200. */

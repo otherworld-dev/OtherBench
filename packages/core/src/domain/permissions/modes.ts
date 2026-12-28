@@ -24,6 +24,14 @@ export const UNATTENDED_REASON =
   'The browser needs an Always grant for each website it opens, reads or acts on, or the website on the profile\'s site list.';
 
 /**
+ * The same for a write to an AI's setup files (`ApprovalRequest.onceOnly`):
+ * no grant ever covers one, so it must not suggest any.
+ */
+export const SETUP_UNATTENDED_REASON =
+  'Nobody is watching this scheduled run, and this call would change a file that sets up an AI, so it can only run when someone is there to approve it. ' +
+  'It did not run, and nothing can allow it ahead of time. Say in your reply what you wanted to change.';
+
+/**
  * Whether, in Claude Code auto mode, a call the broker would ask about may go
  * to Claude Code's own classifier instead of an OtherBench card (spec
  * 2026-10-03-claude-code-auto-mode-design section 3). Every Claude Code tool

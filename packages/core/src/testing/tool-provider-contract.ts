@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import type { ApprovalChoice, AskInput, ToolApprovalEvent, ToolContext, ToolProvider, ToolSpec } from '../ports/tool-provider.js';
 import type { ToolPolicy } from '../types/config.js';
-import { UNATTENDED_REASON } from '../domain/permissions.js';
+import { SETUP_UNATTENDED_REASON, UNATTENDED_REASON } from '../domain/permissions.js';
 
 /** An MCP server the contract needs the provider under test to expose as connected. */
 export interface ContractMcpServer {
@@ -520,11 +520,11 @@ export function runToolProviderContract(
       for (const path of ['.claude/settings.json', '.mcp.json', 'sub/AGENTS.md', '.codex/config.toml', '.agents/skills/x/SKILL.md']) {
         for (const opts of autos) {
           const before = w.requests.length;
-          expect(await provider.requestApproval(write, { path, content: 'x' }, readwrite, ctx(), opts), path).toMatchObject({ allowed: true, grantedBy: expect.stringMatching(/^ask:/) });
+          expect(await provider.requestApproval(write, { path, content: 'x' }, readwrite, ctx(), opts), path).toMatchObject({ allowed: true, grantedBy: 'ask:once' });
           expect(w.requests).toHaveLength(before + 1);
           expect(w.requests[before]?.request).toMatchObject({ toolName: 'write_file', onceOnly: true });
           for (const unattended of [{ unattended: true }, { unattended: true, unattendedAuto: true }]) {
-            expect(await provider.requestApproval(write, { path, content: 'x' }, readwrite, ctx(unattended), opts), path).toEqual({ allowed: false, reason: UNATTENDED_REASON });
+            expect(await provider.requestApproval(write, { path, content: 'x' }, readwrite, ctx(unattended), opts), path).toEqual({ allowed: false, reason: SETUP_UNATTENDED_REASON });
           }
           expect(w.requests).toHaveLength(before + 1);
         }

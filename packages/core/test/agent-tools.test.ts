@@ -79,6 +79,8 @@ describe('isProtectedAgentPath', () => {
     '.claude/worktrees/agent-ac386f1830c42d696/crates/schema-gen/tests/read_xsd.rs', '.claude/worktrees/x/src/main.ts', '.Claude/Worktrees/x/a.txt',
     '.agents/memory/MEMORY.md', '.Agents/Memory/a.md', 'sub/.agents/memory/a.md', '.claude/worktrees/x/.agents/memory/a.md',
     '.claude/agent-memory/reviewer/notes.md', '.claude/agent-memory/MEMORY.md',
+    // Codex's worktrees, as Claude Code's.
+    '.codex/worktrees/x/src/a.ts', 'C:\\Users\\a\\.Codex\\Worktrees\\ab12\\repo\\src\\a.ts', '.codex/worktrees/x/.agents/memory/a.md',
     // Claude Code's auto memory in its own project folder, as the gate is handed it (absolute).
     'C:\\Users\\a\\.claude\\projects\\E--Git-App\\memory\\MEMORY.md', '/home/a/.claude/projects/-home-a-app/memory/user_role.md',
   ])('treats %s as data', (p) => {
@@ -102,6 +104,8 @@ describe('isProtectedAgentPath', () => {
     // A worktree is a checkout of the repo: its own Claude Code config is still config.
     '.claude/worktrees', '.claude/worktrees/x/.claude/settings.json', '.claude/worktrees/x/.claude/hooks/h.sh', '.claude/worktrees/x/CLAUDE.md',
     '.claude/worktrees/x/.mcp.json', '.claude/worktrees/../settings.json', '.claude/WORKTR~1/x/a.ts',
+    '.codex/worktrees', '.codex/worktrees/x/.codex/config.toml', '.codex/worktrees/x/.claude/settings.json', '.codex/worktrees/x/AGENTS.md', '.codex/worktrees/x/CLAUDE.md',
+    '.codex/worktrees/x/.mcp.json', '.codex/worktrees/../config.toml', '.codex/WORKTR~1/x/a.ts', '.codex/private/a.md', '.codex/scratch/a.mjs', '.codex/memory/a.md',
     '.claude/agent-memory', '.claude/agent-memory/reviewer/hook.sh', '.claude/agent-memory/settings.json',
     // A project folder's transcripts are resumed; only its memory notes are data.
     '.claude/projects', '.claude/projects/E--Git-App', '.claude/projects/E--Git-App/abc.jsonl', '.claude/projects/E--Git-App/memory',

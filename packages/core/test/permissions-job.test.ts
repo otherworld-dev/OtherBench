@@ -38,7 +38,7 @@ describe('Job rules (permissions/job.ts)', () => {
 
   it("refuses every AI's agent-setup files the same way, to Claude Code and an API model alike", () => {
     const b = new PermissionBroker(new InMemoryStore());
-    for (const rel of ['CLAUDE.md', '.mcp.json', '.claude/settings.json', 'AGENTS.md', 'sub/AGENTS.override.md', '.codex/config.toml', '.agents/skills/x/SKILL.md']) {
+    for (const rel of ['CLAUDE.md', '.mcp.json', '.claude/settings.json', 'AGENTS.md', 'sub/AGENTS.override.md', '.codex/config.toml', '.codex/worktrees/x/a.ts', '.agents/skills/x/SKILL.md']) {
       expect(b.decide(agent('Write'), { file_path: join(ws, rel), path: rel }, jobPolicy(), ctx()), rel).toMatchObject({ kind: 'deny', job: true });
       for (const name of ['write_file', 'edit_file']) expect(b.decide(own(name, 'fs'), { path: rel }, jobPolicy(), ctx()), `${name} ${rel}`).toMatchObject({ kind: 'deny', job: true });
     }
