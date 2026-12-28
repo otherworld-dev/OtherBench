@@ -512,6 +512,28 @@ export function runToolProviderContract(
       expect(w.requests).toHaveLength(0);
     });
 
+    it("never skips the card for a file tool's write to an agent-setup file: Auto asks, an unattended run is refused, no grant covers it", async () => {
+      const w = watch({ choice: 'chat' });
+      const readwrite = policy({ fs: 'readwrite' });
+      const autos = [{ deferAsk: true }, { deferAsk: true, approveDeferrable: true }];
+      const write = (await listed(readwrite)).find((t) => t.name === 'write_file') as ToolSpec;
+      for (const path of ['.claude/settings.json', '.mcp.json', 'sub/AGENTS.md', '.codex/config.toml', '.agents/skills/x/SKILL.md']) {
+        for (const opts of autos) {
+          const before = w.requests.length;
+          expect(await provider.requestApproval(write, { path, content: 'x' }, readwrite, ctx(), opts), path).toMatchObject({ allowed: true, grantedBy: expect.stringMatching(/^ask:/) });
+          expect(w.requests).toHaveLength(before + 1);
+          expect(w.requests[before]?.request).toMatchObject({ toolName: 'write_file', onceOnly: true });
+          for (const unattended of [{ unattended: true }, { unattended: true, unattendedAuto: true }]) {
+            expect(await provider.requestApproval(write, { path, content: 'x' }, readwrite, ctx(unattended), opts), path).toEqual({ allowed: false, reason: UNATTENDED_REASON });
+          }
+          expect(w.requests).toHaveLength(before + 1);
+        }
+      }
+      for (const path of ['.claude/memory/a.md', '.claude/scratch/x.mjs', 'src/a.ts']) {
+        expect(await provider.requestApproval(write, { path, content: 'x' }, readwrite, ctx(), { deferAsk: true }), path).toMatchObject({ allowed: true, grantedBy: 'auto' });
+      }
+    });
+
     // ---- The sandboxed shell (spec 2026-10-12-sandbox-design) ----
 
     it('shellRuns "sandbox" swaps the host run_command for the sandboxed one: exactly one, never both', async () => {

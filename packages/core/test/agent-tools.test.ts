@@ -57,11 +57,14 @@ describe('isProtectedAgentPath', () => {
     '.claude./settings.json', '.claude /settings.json', 'CLAUDE.md.', 'CLAUDE.md::$DATA', '.mcp.json ',
     // 8.3 short names: containPath's realpathSync does not expand them, and
     // Windows opens CLAUDE~1 as .claude (or CLAUDE.local.md), MCP~1.JSO as .mcp.json.
+    // The other AIs' own: Codex's config and the shared .agents folder.
+    'AGENTS.md', 'sub/agents.MD', 'AGENTS.override.md', 'AGENTS.md.', 'AGENTS.md::$DATA', '.codex', '.codex/config.toml', 'sub\\.Codex\\hooks\\h.sh', '.codex./x',
+    '.agents', '.agents/skills/x/SKILL.md', '.Agents/x.md', 'sub/.agents/y.json', '.claude/worktrees/x/AGENTS.md', '.claude/private/.codex/config.toml',
     'CLAUDE~1/settings.local.json', 'claude~2\\settings.json', 'CLAUDE~1.MD', 'docs/CLAUDE~1.MD', 'MCP~1.JSO', 'sub/CLAUDE~12/x',
   ])('protects %s', (p) => {
     expect(isProtectedAgentPath(p)).toBe(true);
   });
-  it.each(['src/a.ts', '.', 'README.md', 'claude.mdx', 'my.claude/x', '.claudex/settings.json', 'mcp.json', '.mcp.json.bak', 'CLAUDE.md/inner.txt', 'docs/CLAUDE-notes.md'])('does not protect %s', (p) => {
+  it.each(['AGENTS.txt', 'my-agents.md', 'AGENTS.md/inner.txt', 'codex/config.toml', 'agents/x.md', '.agentsx/a', 'src/a.ts', '.', 'README.md', 'claude.mdx', 'my.claude/x', '.claudex/settings.json', 'mcp.json', '.mcp.json.bak', 'CLAUDE.md/inner.txt', 'docs/CLAUDE-notes.md'])('does not protect %s', (p) => {
     expect(isProtectedAgentPath(p)).toBe(false);
   });
 
@@ -74,6 +77,7 @@ describe('isProtectedAgentPath', () => {
     '.claude/scratch/unlink-check.php', '.claude/scratch/probe/run.sh', '.Claude/Scratch/x.png', 'sub/.claude/scratch/x.txt',
     // Claude Code's own exemptions: its helpers' worktrees, and agent memory notes.
     '.claude/worktrees/agent-ac386f1830c42d696/crates/schema-gen/tests/read_xsd.rs', '.claude/worktrees/x/src/main.ts', '.Claude/Worktrees/x/a.txt',
+    '.agents/memory/MEMORY.md', '.Agents/Memory/a.md', 'sub/.agents/memory/a.md', '.claude/worktrees/x/.agents/memory/a.md',
     '.claude/agent-memory/reviewer/notes.md', '.claude/agent-memory/MEMORY.md',
     // Claude Code's auto memory in its own project folder, as the gate is handed it (absolute).
     'C:\\Users\\a\\.claude\\projects\\E--Git-App\\memory\\MEMORY.md', '/home/a/.claude/projects/-home-a-app/memory/user_role.md',
@@ -81,6 +85,8 @@ describe('isProtectedAgentPath', () => {
     expect(isProtectedAgentPath(p)).toBe(false);
   });
   it.each([
+    '.agents/memory', '.agents/memory/x.txt', '.agents/memory/sub/x.md', '.agents/memory/AGENTS.md', '.agents/memory/../skills/x.md', '.agents/private/x.md',
+    '.agents/scratch/x.mjs', '.agents/worktrees/x/a.ts',
     '.claude/private', '.claude/history', '.claude/memory', '.claude/memory/notes.txt', '.claude/memory/sub/x.md', '.claude/memory/settings.json',
     '.claude/private/.claude/settings.json', '.claude/history/x/.claude/hooks/h.sh', '.claude/private/CLAUDE.md', '.claude/memory/CLAUDE.md',
     '.claude/private/.mcp.json', '.claude/memory/CLAUDE~1.MD', 'CLAUDE~1/private/x.md', '.claude/PRIVAT~1/x.md', '.claude/certificates/key.pem',

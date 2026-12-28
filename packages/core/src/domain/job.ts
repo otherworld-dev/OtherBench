@@ -12,7 +12,7 @@
  */
 import { lstatSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { pathSegments } from './agent-tools.js';
+import { isProtectedAgentPath, pathSegments } from './agent-tools.js';
 import type { ResolvedProfile, ToolPolicy } from '../types/config.js';
 
 /**
@@ -124,7 +124,8 @@ export function isCiConfigPath(relPath: string): boolean {
 export function isJobProtectedPath(relPath: string): boolean {
   const segments = pathSegments(relPath);
   if (segments.length === 0) return true;
-  if (segments.some((s) => /~\d/.test(s))) return true;
+  // Any AI's setup files (AGENTS.md, .codex, .agents but for its notes), as nobody is there to ask; and any short name.
+  if (isProtectedAgentPath(relPath)) return true;
   if (segments.some((s) => PROTECTED_FOLDERS.has(s))) return true;
   const last = segments[segments.length - 1] ?? '';
   return PROTECTED_FILES.has(last) || isCiConfigPath(relPath);
@@ -220,7 +221,7 @@ export function jobGitProblem(folder: string): string | null {
 
 /** What a refused write in a job chat tells the model. */
 export function jobProtectedReason(path: string): string {
-  return `jobs can't change ${path}: files under .git and .claude, and editor, shell and Claude Code config files, are off limits in a job.`;
+  return `jobs can't change ${path}: files under .git and .claude, and editor, shell and AI setup files, are off limits in a job.`;
 }
 
 /** What any other refused call in a job chat tells the model. */

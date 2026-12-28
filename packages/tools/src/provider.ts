@@ -22,7 +22,7 @@ import { chatsTool } from './chats-tool.js';
 import type { ChatMessenger } from '@otherbench/core/ports/chat-messenger.js';
 import { cardLine } from '@otherbench/core/domain/card-text.js';
 import { COMPUTER_LIMITS, COMPUTER_OFF_REASON, COMPUTER_UNATTENDED_REASON, isUnattendedRun, screenContentError } from '@otherbench/core/domain/computer-apps.js';
-import { allowedWhilePlanning, isDeferrableInAutoMode, PermissionBroker, type Decision } from '@otherbench/core/domain/permissions.js';
+import { allowedWhilePlanning, asksInAutoMode, isDeferrableInAutoMode, PermissionBroker, type Decision } from '@otherbench/core/domain/permissions.js';
 import { PLAN_REFUSAL } from '@otherbench/core/domain/thread-tools.js';
 import { UserAsks } from '@otherbench/core/domain/user-asks.js';
 import type { ComputerDriver } from '@otherbench/core/ports/computer.js';
@@ -553,10 +553,10 @@ export class OtherBenchToolProvider implements ToolProvider {
     }
     // Never in a scheduled run, unless its schedule allows auto mode: nobody
     // is there, so the call is refused below rather than handed on.
-    // Sending work to other chats is the exception (spec 2026-11-06-chat-to-chat-design): it asks once per chat in
-    // auto mode too, as the maintainer chose, since text planted in this chat could otherwise set other chats working unasked.
+    // Nor a call that asks in auto mode too (`asksInAutoMode`): sending work to other chats, and a file tool's
+    // write to an AI's setup files.
     // Nor in a job chat: its classifier is no boundary for untrusted instructions, so whatever the job rules left to ask is refused or carded.
-    if (decision.kind === 'ask' && opts.deferAsk === true && call.tool.source !== 'chats' && ctx.job !== true && (ctx.unattended !== true || ctx.unattendedAuto === true)) {
+    if (decision.kind === 'ask' && opts.deferAsk === true && !asksInAutoMode(decision.request) && ctx.job !== true && (ctx.unattended !== true || ctx.unattendedAuto === true)) {
       // Auto mode: no card, no event and nothing stored -- the pending
       // request is dropped unanswered. A Claude Code tool goes to its
       // classifier. One of OtherBench's own (relayed, artifact, recall, plan)

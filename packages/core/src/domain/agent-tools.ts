@@ -42,13 +42,15 @@ export const CLEAN_CHAT_AGENT_TOOLS: readonly string[] = ['TodoWrite', 'AskUserQ
 export const AGENT_PATH_ARG_KEYS: readonly string[] = ['file_path', 'notebook_path', 'path'];
 
 /**
- * True for a workspace-relative path that Claude Code itself reads as
- * configuration: anything under a `.claude` directory (settings and
- * settings.local.json with their hooks, skills, commands, agents), a
- * `.mcp.json` file, or a `CLAUDE.md` / `CLAUDE.local.md` file in any
- * directory. Writing one of these can make Claude Code run commands on a later
- * turn with no Bash card (a hook, a skill's inline shell, an MCP server
- * command), so the broker never lets a stored grant cover a write to one.
+ * True for a workspace-relative path that an AI itself reads as its setup:
+ * anything under a `.claude` directory (settings and settings.local.json with
+ * their hooks, skills, commands, agents), a `.codex` one, or an `.agents` one
+ * but for its notes (`.md` files directly in `.agents/memory/`); a `.mcp.json`
+ * file; or a `CLAUDE.md`, `CLAUDE.local.md`, `AGENTS.md` or
+ * `AGENTS.override.md` file in any directory. Writing one of these can make an
+ * AI run commands on a later turn with no card (a hook, a skill's inline
+ * shell, an MCP server command), so the broker never lets a stored grant cover
+ * a write to one, whichever AI makes it.
  *
  * Case-insensitive, and each segment is compared the way Windows opens it:
  * trailing dots and spaces dropped, and an NTFS stream suffix (`:$DATA`) cut,
@@ -67,10 +69,23 @@ export const AGENT_PATH_ARG_KEYS: readonly string[] = ['file_path', 'notebook_pa
 export function isProtectedAgentPath(relPath: string): boolean {
   const segments = pathSegments(relPath);
   const last = segments[segments.length - 1];
-  if (segments.some((s) => /~\d/.test(s)) || last === '.mcp.json' || last === 'claude.md' || last === 'claude.local.md') return true;
+  if (segments.some((s) => /~\d/.test(s)) || SETUP_FILES.has(last ?? '')) return true;
   // A raw path key isn't resolved, so a `..` anywhere (Windows also reads `...` and `.. ` that way) means no data exemption.
   const climbs = relPath.split(/[\\/]+/).some((s) => /^\.{2,}[. ]*$/.test(s));
-  return segments.some((s, i) => s === '.claude' && (climbs || !isClaudeDataPath(segments, i)));
+  return segments.some((s, i) => SETUP_FOLDERS.has(s) && (climbs || !(s === '.claude' ? isClaudeDataPath(segments, i) : s === '.agents' && isAgentsNote(segments, i))));
+}
+
+const SETUP_FILES: ReadonlySet<string> = new Set(['.mcp.json', 'claude.md', 'claude.local.md', 'agents.md', 'agents.override.md']);
+const SETUP_FOLDERS: ReadonlySet<string> = new Set(['.claude', '.codex', '.agents']);
+
+/** Whether a folder of this name is an AI's setup folder. */
+export function isAgentSetupFolderName(name: string): boolean {
+  return SETUP_FOLDERS.has(pathSegments(name)[0] ?? '');
+}
+
+/** A project's notes: a `.md` file directly in `.agents/memory/`. `at` is the index of the `.agents` segment. */
+function isAgentsNote(segments: readonly string[], at: number): boolean {
+  return segments.length === at + 3 && segments[at + 1] === 'memory' && (segments[at + 2] ?? '').endsWith('.md');
 }
 
 /**

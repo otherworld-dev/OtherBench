@@ -110,7 +110,7 @@ import { agentStatusOf } from '../domain/chat-status-tool.js';
 import { UserAsks } from '../domain/user-asks.js';
 import type { AskAnswerResult, AskInput, AskOutcome, AskReply } from '../types/thread.js';
 import { toStoredWorkspace } from '../domain/workspace.js';
-import { auditGrantedBy, isDeferrableInAutoMode, PermissionBroker, UNATTENDED_REASON } from '../domain/permissions.js';
+import { asksInAutoMode, auditGrantedBy, isDeferrableInAutoMode, PermissionBroker, UNATTENDED_REASON } from '../domain/permissions.js';
 import type { MediaWorkflow } from '../domain/media-workflows.js';
 import { compareApps, compareAppFolders } from '../domain/apps.js';
 import { parseAppRemotes } from '../domain/app-remotes.js';
@@ -441,7 +441,7 @@ export class FakeToolProvider implements ToolProvider {
 
   async requestApproval(tool: ToolSpec, args: unknown, policy: ToolPolicy, ctx: ToolContext, opts: ApprovalOptions = {}): Promise<ApprovalOutcome> {
     const decision = this.broker.decide(tool, args, policy, ctx);
-    if (decision.kind === 'ask' && opts.deferAsk === true && (ctx.unattended !== true || ctx.unattendedAuto === true)) {
+    if (decision.kind === 'ask' && opts.deferAsk === true && !asksInAutoMode(decision.request) && (ctx.unattended !== true || ctx.unattendedAuto === true)) {
       this.broker.discard(decision.request.id);
       return isDeferrableInAutoMode(tool, args) ? { deferred: true } : { allowed: true, grantedBy: 'auto' };
     }

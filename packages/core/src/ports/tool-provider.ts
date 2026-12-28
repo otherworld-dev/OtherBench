@@ -188,6 +188,11 @@ export interface ApprovalRequest {
   summary: string;
   /** Set when a sub-agent's tool call raised this card. */
   subagent?: SubagentTag;
+  /**
+   * The write is to an AI's setup files, asked about every time: the card
+   * offers only "Allow once", and any other answer stores no grant.
+   */
+  onceOnly?: true;
 }
 
 /** The human's answer to a previously-issued `ApprovalRequest`, as `PermissionBroker.resolve()` consumes it. */
@@ -245,7 +250,8 @@ export interface ApprovalOptions {
    * Claude Code auto mode: a call the broker would ask about raises no card.
    * A Claude Code tool is handed to its own classifier (`{ deferred: true }`,
    * `isDeferrableInAutoMode`); one of OtherBench's own tools is approved
-   * (grantedBy `auto`). Deny/allow are unaffected, and an unattended run
+   * (grantedBy `auto`), but for the few that ask in auto mode too
+   * (`asksInAutoMode`). Deny/allow are unaffected, and an unattended run
    * still refuses what it would have asked about, unless its schedule allows
    * auto mode (`ToolContext.unattendedAuto`).
    */

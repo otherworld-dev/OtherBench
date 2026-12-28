@@ -9,7 +9,9 @@
  * or matches a grant; a branch only adds refusals and shortcuts, and every
  * call it lets past goes on to the grants and a card in `decide()`.
  */
-import { AGENT_PATH_ARG_KEYS, classifyAgentTool, isProtectedAgentPath, isSecretAgentPath, secretPathRefusal } from '../agent-tools.js';
+import { realpathSync } from 'node:fs';
+import { basename, isAbsolute, join, relative, resolve } from 'node:path';
+import { AGENT_PATH_ARG_KEYS, classifyAgentTool, isAgentSetupFolderName, isProtectedAgentPath, isSecretAgentPath, secretPathRefusal } from '../agent-tools.js';
 import { confirmPromptsOf } from '../media.js';
 import { canonicalHost, isLocalOrPrivateHost } from '../network-hosts.js';
 import { containPath, containPathIn } from '../paths.js';
@@ -233,13 +235,16 @@ export function askOnMutateReadPass(tool: ToolSpec, policy: ToolPolicy): Decisio
 }
 
 /**
- * A Claude Code file-write call where the workspace-relative `path` (set by the
- * engine's gate, engine-claude-code/src/approval.ts), or any other path key,
- * is Claude Code config.
+ * A file write that would change an AI's setup (`isProtectedAgentPath`),
+ * whichever AI makes it: OtherBench's own file tools
+ * (`isProtectedFsWrite`), or a Claude Code file-write call where the
+ * workspace-relative `path` (set by the engine's gate,
+ * engine-claude-code/src/approval.ts), or any other path key, is setup.
  * A file-write call with no usable `path` cannot be checked, so it counts as
  * protected too (fail closed: ask, store nothing).
  */
-export function isProtectedAgentWrite(tool: ToolSpec, args: unknown): boolean {
+export function isProtectedAgentWrite(tool: ToolSpec, args: unknown, ctx: ToolContext): boolean {
+  if (tool.source === 'fs') return tool.risk !== 'read' && isProtectedFsWrite(args, ctx);
   if (tool.source !== 'agent' || classifyAgentTool(tool.name).category !== 'file-write') return false;
   const path = stringField(args, 'path');
   if (path === null || isProtectedAgentPath(path)) return true;
@@ -250,6 +255,62 @@ export function isProtectedAgentWrite(tool: ToolSpec, args: unknown): boolean {
     if (raw !== null && isProtectedAgentPath(raw)) return true;
   }
   return false;
+}
+
+/**
+ * Whether an fs tool's write is to an AI's setup file, by where the path leads
+ * (what the tool will open) and by how it is written: a link out of
+ * `.claude/commands` is still read from there. A path that can't be judged
+ * (missing, or in none of the chat's folders) counts as one.
+ */
+function isProtectedFsWrite(args: unknown, ctx: ToolContext): boolean {
+  const raw = stringField(args, 'path');
+  const workspace = ctx.workspaceRoot;
+  if (raw === null || raw.trim() === '' || !workspace) return true;
+  try {
+    const { root, path } = containPathIn(workspace, ctx.folders ?? [], raw);
+    const written = isAbsolute(raw) ? resolve(raw) : resolve(workspace, raw);
+    return isSetupIn(workspace, root, path) || isSetupIn(workspace, root, written);
+  } catch {
+    return true;
+  }
+}
+
+/**
+ * `isProtectedAgentPath` for an absolute path in one of a chat's folders. In
+ * the workspace it is judged from there, so a workspace that sits under a
+ * `.claude` folder (a git worktree) isn't all setup; one that IS such a folder
+ * is judged as that. An extra folder is judged by its whole path, as Claude
+ * Code's edits there are: `.claude/skills/x` given as a folder is still a
+ * skill. Its own short names are spelled out first; a `~` left after that is
+ * only part of a name.
+ */
+function isSetupIn(workspace: string, folder: string, path: string): boolean {
+  const inWorkspace = placeIn(workspace, path);
+  if (inWorkspace !== null) {
+    const name = basename(longName(workspace));
+    return isProtectedAgentPath(isAgentSetupFolderName(name) ? join(name, inWorkspace) : inWorkspace);
+  }
+  const inFolder = placeIn(folder, path);
+  return isProtectedAgentPath(inFolder === null ? path : join(longName(folder), inFolder));
+}
+
+/** `path` relative to `root`, given as either its own spelling or its resolved one, or null when it isn't in it. */
+function placeIn(root: string, path: string): string | null {
+  for (const from of [containPath(root, '.'), resolve(root)]) {
+    const rel = relative(from, path);
+    if (!isAbsolute(rel) && !/^\.\.([\\/]|$)/.test(rel)) return rel;
+  }
+  return null;
+}
+
+/** `dir` with links and Windows short names resolved, or as it is when that can't be asked (a `~` in it then still counts as a short name). */
+function longName(dir: string): string {
+  try {
+    return realpathSync.native(dir).replaceAll('~', '-');
+  } catch {
+    return dir;
+  }
 }
 
 /** Whether `path` resolves into one of the chat's read-only extra folders. False when it resolves nowhere. */

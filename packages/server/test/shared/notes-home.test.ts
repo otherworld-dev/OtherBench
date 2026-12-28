@@ -83,7 +83,7 @@ describe('notesHome', () => {
 
   it('refuses a folder where a note would be an agent-setup file', () => {
     const file = '.claude/settings.json';
-    for (const dir of [folder(ws, '.claude', 'commands'), folder(ws, '.claude', 'agents'), folder(ws, '.claude', 'skills', 'x'), folder(ws, '.claude'), folder(ws, 'sub', '.claude', 'commands')]) {
+    for (const dir of [folder(ws, '.claude', 'commands'), folder(ws, '.claude', 'agents'), folder(ws, '.claude', 'skills', 'x'), folder(ws, '.claude'), folder(ws, 'sub', '.claude', 'commands'), folder(ws, '.agents', 'skills', 'x'), folder(ws, '.codex')]) {
       setting(ws, file, dir);
       expect(home(), dir).toBeNull();
     }
@@ -106,7 +106,7 @@ describe('notesHome', () => {
   });
 
   it("refuses the user's own setting too when it names an agent-setup folder, and keeps Claude Code's own", () => {
-    for (const dir of [folder(ws, '.claude', 'commands'), folder(config, 'commands'), folder(config, 'skills', 'x'), folder(tmp, 'elsewhere', '.claude', 'agents')]) {
+    for (const dir of [folder(ws, '.claude', 'commands'), folder(config, 'commands'), folder(config, 'skills', 'x'), folder(tmp, 'elsewhere', '.claude', 'agents'), folder(tmp, 'elsewhere', '.agents', 'skills', 'x')]) {
       setting(config, 'settings.json', dir);
       expect(home(), dir).toBeNull();
     }

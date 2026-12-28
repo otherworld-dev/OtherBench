@@ -61,6 +61,12 @@ describe('ApprovalPrompt', () => {
     expect(screen.getByText(/asks each time/)).toBeInTheDocument();
   });
 
+  it.each([['fs', 'write_file'], ['agent', 'Edit']] as const)('offers only Allow once for a file that sets up an AI (%s)', (source, toolName) => {
+    render(<ApprovalPrompt request={request({ source, toolName, args: { path: 'AGENTS.md' }, summary: `${toolName}(AGENTS.md)`, onceOnly: true })} onResolve={vi.fn()} />);
+    expect(screen.getAllByRole('button').map((b) => b.textContent)).toEqual(['Deny', 'Allow once']);
+    expect(screen.getByText(/set up an AI, so OtherBench asks each time/)).toBeInTheDocument();
+  });
+
   it('still offers every choice for a Claude Code tool it knows', () => {
     render(<ApprovalPrompt request={request({ source: 'agent', toolName: 'Edit', args: { file_path: 'a.ts' }, summary: 'Edit(a.ts)' })} onResolve={vi.fn()} />);
     expect(screen.getByTestId('approval-chat')).toBeInTheDocument();

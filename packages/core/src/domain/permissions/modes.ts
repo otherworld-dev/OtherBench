@@ -8,7 +8,7 @@
  */
 import { classifyAgentTool } from '../agent-tools.js';
 import { BROWSER_READ_COMMANDS } from '../browser-hosts.js';
-import type { ToolSpec } from '../../ports/tool-provider.js';
+import type { ApprovalRequest, ToolSpec } from '../../ports/tool-provider.js';
 import { PLAN_REFUSAL } from '../thread-tools.js';
 import { stringField } from './fields.js';
 
@@ -37,6 +37,20 @@ export const UNATTENDED_REASON =
  */
 export function isDeferrableInAutoMode(tool: ToolSpec, _args: unknown): boolean {
   return tool.source === 'agent';
+}
+
+/**
+ * Whether a call the broker would ask about gets its card in auto mode too (in
+ * an unattended run: is refused), whichever AI is working and whether or not
+ * there is a classifier. Sending work to other chats (spec
+ * 2026-11-06-chat-to-chat-design) asks once per chat, as the maintainer chose,
+ * since text planted in this chat could otherwise set other chats working
+ * unasked. A write to an AI's setup files asks every time: it could make an AI
+ * run commands later. Claude Code's own edit of one still goes to its
+ * classifier, as `isDeferrableInAutoMode` says.
+ */
+export function asksInAutoMode(request: ApprovalRequest): boolean {
+  return request.source === 'chats' || (request.onceOnly === true && request.source !== 'agent');
 }
 
 /**

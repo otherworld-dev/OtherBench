@@ -20,6 +20,8 @@ export interface PendingRequest {
    * nothing to scope such a grant to and it would have to be blanket.
    */
   args: unknown;
+  /** Its card offered only "Allow once" (`ApprovalRequest.onceOnly`): whatever is answered, no grant is stored. */
+  onceOnly?: true;
 }
 
 export class PendingApprovals {

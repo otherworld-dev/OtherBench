@@ -124,6 +124,8 @@ function StandardApprovalPrompt({ request, onResolve }: ApprovalPromptProps): JS
   // A Claude Code tool OtherBench doesn't know is never pre-authorised (PermissionBroker.resolve keeps no grant for
   // it), so only a one-off answer is offered rather than choices that would quietly act like "Allow once".
   const unknownAgentTool = request.source === 'agent' && classifyAgentTool(request.toolName).category === 'other';
+  // Nor is a write to a file that sets up an AI, whichever AI asks (the broker marks its card).
+  const onceOnly = unknownAgentTool || request.onceOnly === true;
   const network = networkTarget(request);
   // A browser card names the site (`args.host`, which the server takes from the page's committed address). Everything else
   // it shows from the page (`target`, the address in the summary) is untrusted text, so it is shown as plain, labelled lines.
@@ -242,7 +244,7 @@ function StandardApprovalPrompt({ request, onResolve }: ApprovalPromptProps): JS
         >
           {labels.once}
         </button>
-        {!unknownAgentTool && (
+        {!onceOnly && (
           <>
             <button
               type="button"
@@ -274,6 +276,7 @@ function StandardApprovalPrompt({ request, onResolve }: ApprovalPromptProps): JS
         </p>
       )}
       {unknownAgentTool && <p className="text-xs text-[var(--text-muted)]">OtherBench doesn&rsquo;t know this Claude Code tool, so it asks each time.</p>}
+      {request.onceOnly === true && <p className="text-xs text-[var(--text-muted)]">This file can set up an AI, so OtherBench asks each time.</p>}
       <DesktopOnlyNote />
       {error && <p className="text-xs text-[var(--danger)]">{error}</p>}
     </div>

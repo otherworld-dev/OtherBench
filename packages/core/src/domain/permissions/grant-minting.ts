@@ -38,14 +38,15 @@ export function persistAnswer(store: Store, pending: PendingRequest, choice: App
   // so it never pre-authorises future calls. 'chat'/'always' act like 'once'.
   if (pending.tool.source === 'agent' && classifyAgentTool(pending.tool.name).category === 'other') return;
 
-  // Likewise for a Claude Code write to its own config files. A grant on
+  // Likewise for any AI's write to an AI's setup files. A grant on
   // `.claude/settings.local.json` (or a `pathPrefix` covering `.claude/`,
-  // `.mcp.json` or a CLAUDE.md) would let the model write a hook, a skill's
-  // inline shell or an MCP server command that Claude Code then runs on a
-  // later turn with no Bash card -- a file grant turned into a shell grant.
+  // `.mcp.json` or an AGENTS.md) would let the model write a hook, a skill's
+  // inline shell or an MCP server command that is then run on a later turn
+  // with no shell card -- a file grant turned into a shell grant.
   // 'chat'/'always' act like 'once', and decide() never matches a grant for
-  // such a write either.
-  if (isProtectedAgentWrite(pending.tool, pending.args)) return;
+  // such a write either. `onceOnly` is what decide() found, `isProtected...`
+  // what is there now: a link may have changed while the card waited.
+  if (pending.onceOnly === true || isProtectedAgentWrite(pending.tool, pending.args, pending.ctx)) return;
 
   // Computer use of an app that isn't provably ordinary (a shell, Explorer,
   // a script host, anything unknown) is only ever allowed once. Its card offers

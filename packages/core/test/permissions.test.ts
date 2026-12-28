@@ -1041,3 +1041,107 @@ describe('secret files', () => {
     }
   });
 });
+
+describe('agent-setup files', () => {
+  const dir = join(realBase, 'setup-ws');
+  mkdirSync(join(dir, '.claude', 'skills'), { recursive: true });
+  mkdirSync(join(dir, '.claude', 'memory'), { recursive: true });
+  mkdirSync(join(dir, 'plain'), { recursive: true });
+  symlinkSync(join(dir, '.claude'), join(dir, 'link'), 'junction');
+  symlinkSync(join(dir, 'plain'), join(dir, '.claude', 'commands'), 'junction');
+  const WRITERS = () => ['write_file', 'edit_file', 'some_later_tool'].map((name) => makeTool({ name, risk: 'mutate' }));
+  const at = (o: Partial<ToolContext> = {}) => makeCtx({ workspaceRoot: dir, ...o });
+  const SETUP = ['.claude/settings.json', '.claude/skills/x/SKILL.md', '.mcp.json', 'CLAUDE.md', 'sub/AGENTS.md', '.codex/config.toml', '.agents/skills/x/SKILL.md'];
+  const ORDINARY = ['.claude/memory/a.md', '.claude/scratch/x.mjs', '.agents/memory/a.md', 'src/a.ts'];
+  /** Grants as an earlier version could have stored them: one for the whole tool, or one for a folder. */
+  const granted = (constraint: { pathPrefix: string } | null) => {
+    const store = new InMemoryStore();
+    for (const tool of WRITERS()) store.grants.create({ id: `g-${tool.name}`, chatId: null, profileId: 'profile-1', toolName: tool.name, source: 'fs', scope: 'always', constraint, expiresAt: null });
+    return store;
+  };
+  const decide = (path: string, ctx = at(), store = granted(null)) => new PermissionBroker(store).decide(WRITE_FILE(), { path, content: 'x' }, makePolicy(), ctx);
+
+  it('asks about every write to one, once only, in either approval mode and whatever has been granted', () => {
+    for (const constraint of [null, { pathPrefix: '.' }]) {
+      const broker = new PermissionBroker(granted(constraint));
+      for (const approvalMode of ['ask_on_mutate', 'always_ask'] as const) {
+        for (const tool of WRITERS()) {
+          for (const path of [...SETUP, ...SETUP.map((p) => join(dir, p))]) {
+            expect(expectAsk(broker.decide(tool, { path }, makePolicy({ approvalMode }), at())).request.onceOnly, `${tool.name} ${path}`).toBe(true);
+          }
+          for (const path of ORDINARY) expect(broker.decide(tool, { path }, makePolicy({ approvalMode }), at()), path).toMatchObject({ kind: 'allow', grantedBy: 'grant' });
+        }
+      }
+    }
+  });
+
+  it('a chat or always answer for one stores no grant, even if the path has become harmless by then', () => {
+    const store = new InMemoryStore();
+    const broker = new PermissionBroker(store);
+    const swapped = join(dir, 'swapped');
+    symlinkSync(join(dir, '.claude', 'skills'), swapped, 'junction');
+    const requests = ['.claude/settings.json', 'AGENTS.md', 'swapped/x.md'].flatMap((path) => [0, 1].map(() => expectAsk(broker.decide(WRITE_FILE(), { path }, makePolicy(), at())).request.id));
+    rmSync(swapped);
+    requests.forEach((id, i) => broker.resolve(id, i % 2 === 0 ? { choice: 'chat' } : { choice: 'always', constraint: { pathPrefix: '.' } }));
+    expect(store.grants.list()).toEqual([]);
+  });
+
+  it('leaves the once-only mark off other cards, and puts it on a Claude Code edit of one', () => {
+    const broker = new PermissionBroker(new InMemoryStore());
+    expect(expectAsk(broker.decide(WRITE_FILE(), { path: 'src/a.ts' }, makePolicy(), at())).request).not.toHaveProperty('onceOnly');
+    const edit = makeTool({ name: 'Edit', source: 'agent', risk: 'mutate' });
+    expect(expectAsk(broker.decide(edit, { path: 'AGENTS.md' }, makePolicy(), at())).request.onceOnly).toBe(true);
+    expect(expectAsk(broker.decide(edit, { path: 'src/a.ts' }, makePolicy(), at())).request).not.toHaveProperty('onceOnly');
+  });
+
+  it('judges where the path leads as well as how it is written', () => {
+    for (const path of ['link/settings.json', 'link/skills/new/SKILL.md', '.claude/commands/x.md', 'src/../CLAUDE.md', 'a/../.claude/memory/../x.md', '.CLAUDE/settings.json', 'CLAUDE.md::$DATA', 'longer-name~1/x.json', '.claude']) {
+      expect(decide(path).kind, path).toBe('ask');
+    }
+    expect(decide('link/memory/a.md').kind).toBe('allow');
+    expect(decide('plain/x.md').kind).toBe('allow');
+  });
+
+  it('asks when the path is missing, empty or in none of the folders', () => {
+    const broker = new PermissionBroker(granted(null));
+    for (const args of [{}, { path: '' }, { path: 7 }, null, { path: '../elsewhere/a.ts' }, { path: 'a\0b' }]) {
+      expect(broker.decide(WRITE_FILE(), args, makePolicy(), at()).kind, JSON.stringify(args)).toBe('ask');
+    }
+  });
+
+  it('judges a workspace under a .claude folder by what is in it, but one that is the setup folder as that folder', () => {
+    for (const root of [join(dir, '.claude', 'worktrees', 'w'), join(dir, '.claude', 'ws')]) {
+      mkdirSync(root, { recursive: true });
+      const inside = at({ workspaceRoot: root });
+      for (const path of ['src/a.ts', join(root, 'src', 'a.ts')]) expect(decide(path, inside).kind, path).toBe('allow');
+      for (const path of ['CLAUDE.md', '.claude/settings.json', join(root, 'AGENTS.md')]) expect(decide(path, inside).kind, path).toBe('ask');
+    }
+    const config = at({ workspaceRoot: join(dir, '.claude') });
+    for (const path of ['settings.json', 'skills/x/SKILL.md']) expect(decide(path, config).kind, path).toBe('ask');
+    expect(decide('memory/a.md', config).kind).toBe('allow');
+  });
+
+  it('counts a write through an extra folder, one inside an agent-setup folder included', () => {
+    const other = join(realBase, 'setup-other');
+    mkdirSync(join(other, '.claude', 'skills', 'x'), { recursive: true });
+    mkdirSync(join(dir, 'nested'), { recursive: true });
+    writeFileSync(join(other, 'CLAUDE.md'), '# rules');
+    const roots = (...all: string[]) => at({ folders: all.map((root) => ({ root, access: 'readwrite' as const })) });
+    expect(decide(join(other, 'src', 'a.ts'), roots(other)).kind).toBe('allow');
+    expect(decide(join(other, 'AGENTS.md'), roots(other)).kind).toBe('ask');
+    expect(decide(join(other, '.claude', 'skills', 'x', 'run.sh'), roots(join(other, '.claude', 'skills', 'x'))).kind).toBe('ask');
+    expect(decide(join(other, 'CLAUDE.md'), roots(join(other, 'CLAUDE.md'))).kind).toBe('ask');
+    // A folder nested in a workspace that is itself under .claude is still judged from the workspace.
+    const ws = join(dir, '.claude', 'ws');
+    mkdirSync(join(ws, 'lib'), { recursive: true });
+    expect(decide('lib/a.ts', at({ workspaceRoot: ws, folders: [{ root: join(ws, 'lib'), access: 'readwrite' }] })).kind).toBe('allow');
+    expect(decide(join(dir, 'nested', '.mcp.json'), roots(join(dir, 'nested'))).kind).toBe('ask');
+    // Read-only stays refused, with no card.
+    expect(decide(join(other, 'CLAUDE.md'), at({ folders: [{ root: other, access: 'read' }] })).kind).toBe('deny');
+  });
+
+  it('never affects a read', () => {
+    const broker = new PermissionBroker(new InMemoryStore());
+    for (const path of SETUP) for (const name of ['read_file', 'list_dir', 'search_files']) expect(broker.decide(makeTool({ name }), { path }, makePolicy(), at()), path).toMatchObject({ kind: 'allow', grantedBy: 'auto_read' });
+  });
+});

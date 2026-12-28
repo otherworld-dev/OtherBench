@@ -40,7 +40,7 @@ import { cardSummary } from './permissions/summaries.js';
 export type { ApprovalChoice, ApprovalRequest } from '../ports/tool-provider.js';
 export { auditGrantedBy, type Decision } from './permissions/decision.js';
 export { SUBAGENT_COMPUTER_REFUSAL } from './permissions/computer.js';
-export { allowedWhilePlanning, isDeferrableInAutoMode, openNeedsStandingGrant, PLAN_BROWSER_OPEN_REFUSAL, UNATTENDED_REASON } from './permissions/modes.js';
+export { allowedWhilePlanning, asksInAutoMode, isDeferrableInAutoMode, openNeedsStandingGrant, PLAN_BROWSER_OPEN_REFUSAL, UNATTENDED_REASON } from './permissions/modes.js';
 export { MEDIA_OFF_REASON } from './permissions/policy.js';
 export { SUBAGENT_MEDIA_REFUSAL, SUBAGENT_THREAD_REFUSAL } from './permissions/sources.js';
 
@@ -252,11 +252,12 @@ export class PermissionBroker {
     const readPass = askOnMutateReadPass(tool, policy);
     if (readPass) return readPass;
 
-    // A Claude Code write to its own config (see isProtectedAgentPath) is
-    // asked about every time (a card, or in Auto Claude Code's classifier): no
-    // stored grant, however scoped, may cover it. Nor may one cover computer
-    // use of a high-risk app.
-    const grant = isProtectedAgentWrite(tool, args) || isHighRiskComputerCall(tool, args) ? null : findMatchingGrant(this.store, tool, args, ctx);
+    // A write to an AI's setup files (see isProtectedAgentPath) is asked about
+    // every time (a card, or for Claude Code's own edit in Auto its
+    // classifier): no stored grant, however scoped, may cover it. Nor may one
+    // cover computer use of a high-risk app.
+    const setupWrite = isProtectedAgentWrite(tool, args, ctx);
+    const grant = setupWrite || isHighRiskComputerCall(tool, args) ? null : findMatchingGrant(this.store, tool, args, ctx);
     if (grant) {
       // A 'once' grant authorises exactly one call; consume it immediately
       // so a second identical call is asked about again rather than reusing
@@ -283,9 +284,10 @@ export class PermissionBroker {
       source: tool.source,
       args,
       summary: cardSummary(this.store, tool, args, ctx),
+      ...(setupWrite ? { onceOnly: true as const } : {}),
       ...(ctx.subagent ? { subagent: ctx.subagent } : ctx.shownSubagent ? { subagent: ctx.shownSubagent } : {}),
     };
-    this.pending.add(request.id, { tool, ctx, args });
+    this.pending.add(request.id, { tool, ctx, args, ...(setupWrite ? { onceOnly: true as const } : {}) });
     return { kind: 'ask', request };
   }
 
