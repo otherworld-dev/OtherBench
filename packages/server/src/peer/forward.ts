@@ -21,6 +21,7 @@ import { sseStream, STREAM_IDLE_TIMEOUT_MS } from '../stream/sse.js';
 import { listLocationDirs } from './location-dirs.js';
 import { chatSendsPeerRoutes } from '../chat-sends/peer-routes.js';
 import { chatSendsRoutes } from '../routes/chat-sends.js';
+import { setupChangesRoutes } from '../routes/setup-changes.js';
 import { PeerError } from './service.js';
 import { PeerVersionError } from './version.js';
 import { attachmentHandoverRoutes, handOverAttachments } from './attachment-handover.js';
@@ -211,6 +212,8 @@ const PEER_NO_INPUT: readonly RegExp[] = [
   /^\/chats\/[^/]+\/sends\/[^/]+\/remote-stop$/,
   /^\/chats\/[^/]+\/sends\/stop$/,
   /^\/chats\/[^/]+\/computer\/stop$/,
+  // Keep or Undo on a setup change (docs/features/setup-changes.md): it reaches no reply.
+  /^\/chats\/[^/]+\/setup-changes\/[^/]+$/,
   /^\/messages\/[^/]+\/cancel$/,
   /^\/chats\/[^/]+\/helpers\/[^/]+\/stop$/,
   /^\/chats\/[^/]+\/grants\/[^/]+$/,
@@ -790,6 +793,14 @@ export function forwardingRoutes(container: Container, runs: RemoteRuns): Hono {
       return forward(container, c, nodeId, `/chats/${chatId}/sends/${encodeURIComponent(c.req.param('sendId'))}/${action}`);
     });
   }
+  // Setup files a command changed, and Keep or Undo: they are on the machine the chat runs on.
+  app.get('/chats/:id/setup-changes', chatRoute('setup-changes'));
+  app.post('/chats/:id/setup-changes/:changeId', async (c, next) => {
+    const chatId = c.req.param('id');
+    const nodeId = remoteNode(chatId);
+    if (!nodeId) return next();
+    return forward(container, c, nodeId, `/chats/${chatId}/setup-changes/${encodeURIComponent(c.req.param('changeId'))}`);
+  });
   // A message sent while a reply runs is held where the reply runs. Its attachments were uploaded here: they are handed over first.
   app.post('/chats/:id/notes', chatRoute('notes', { syncFirst: true, handOver: true }));
   app.delete('/chats/:id/notes/:noteId', async (c, next) => {
@@ -1144,6 +1155,7 @@ export function forwardedApi(container: Container): Hono<ForwardedEnv> {
     c.json({ error: 'Run here only works on the machine this chat runs on.', kind: 'run_here_local_only' }, 403)
   );
   app.route('/', chatSendsRoutes(container));
+  app.route('/', setupChangesRoutes(container));
 
   // Files a paired machine's UI attached to a turn or message it is about to send here (attachment-handover.ts).
   app.route('/', attachmentHandoverRoutes(container));

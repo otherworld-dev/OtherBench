@@ -1350,3 +1350,46 @@ describe('secret files', () => {
     expect(new Set(store.audit.list('chat-1').map((a) => a.grantedBy))).toEqual(new Set(['deny:policy']));
   });
 });
+
+describe('watching the files that set up AIs', () => {
+  const watched = (refusal: string | null = null) => {
+    const setupWatch = { beforeShell: vi.fn(async (_: ToolContext) => refusal), afterShell: vi.fn(), approvedWrite: vi.fn() };
+    const store = new InMemoryStore();
+    const provider = new OtherBenchToolProvider(store, new PermissionBroker(store), emptyMcp, { setupWatch, sandbox: new FakeSandbox() });
+    const approve = (e: ToolApprovalEvent) => {
+      if (e.type === 'request') queueMicrotask(() => provider.resolveApproval(e.request.id, { choice: 'once' }));
+    };
+    provider.onApprovalEvent(approve);
+    const run = async (name: string, args: unknown, over: Partial<ToolContext> = {}, p = policy()) => (await provider.listTools(p)).find((t) => t.name === name)!.execute(args, ctx(over));
+    return { setupWatch, store, run };
+  };
+
+  it('is told before and after each command, on this computer and in the sandbox, a sub-agent\'s too', async () => {
+    const { setupWatch, run } = watched();
+    await run('run_command', { command: 'echo hi' });
+    await run('run_command', { command: 'echo hi' }, { subagent: { callId: 'c', label: 'helper' } as never });
+    await run('run_command', { command: 'echo hi' }, {}, policy({ shellRuns: 'sandbox' }));
+    expect(setupWatch.beforeShell).toHaveBeenCalledTimes(3);
+    expect(setupWatch.afterShell).toHaveBeenCalledTimes(3);
+    await run('read_file', { path: 'nope.txt' });
+    expect(setupWatch.beforeShell).toHaveBeenCalledTimes(3);
+  });
+
+  it('never runs a command that could not be watched', async () => {
+    const { setupWatch, run } = watched('could not look');
+    expect(await run('run_command', { command: 'echo hi> ran.txt' })).toMatchObject({ error: true, message: 'could not look' });
+    expect(existsSync(join(ws, 'ran.txt'))).toBe(false);
+    expect(setupWatch.afterShell).not.toHaveBeenCalled();
+  });
+
+  it('is told what an approved write to a setup file left there, and of no other write', async () => {
+    const { setupWatch, run } = watched();
+    await run('write_file', { path: 'AGENTS.md', content: 'one' });
+    await run('edit_file', { path: 'AGENTS.md', oldString: 'one', newString: 'two' });
+    const forged = vi.fn();
+    await run('write_file', { path: 'src.txt', content: 'x' }, { setupWrote: forged });
+    expect(forged).not.toHaveBeenCalled();
+    const told = setupWatch.approvedWrite.mock.calls.map(([w]) => [String(w.path).endsWith('AGENTS.md'), w.from && String(w.from), String(w.bytes)]);
+    expect(told).toEqual([[true, null, 'one'], [true, 'one', 'two']]);
+  });
+});

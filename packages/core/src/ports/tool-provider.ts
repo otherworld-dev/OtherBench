@@ -1,6 +1,7 @@
 import type { Grant, LiveCall } from './store.js';
 import type { ToolPolicy, ToolSource } from '../types/config.js';
 import type { ResolvedFolder } from '../types/workspace.js';
+import type { SetupWrite } from './setup-watch.js';
 import type { AskAnswerResult, AskInput, AskOutcome, AskReply, PlanGate, UserAsk } from '../types/thread.js';
 import type { MediaProgress } from './media.js';
 export type { AskAnswerResult, AskInput, AskOutcome, AskReply, PlanGate, UserAsk } from '../types/thread.js';
@@ -119,6 +120,8 @@ export interface ToolContext {
    * such a file once they open it.
    */
   setupApproved?: boolean;
+  /** Set with `setupApproved`, also only by `OtherBenchToolProvider`: the file tool says what it wrote, so the setup watch doesn't take it for a surprise. */
+  setupWrote?: (write: SetupWrite) => void;
   signal: AbortSignal;
   /** The model's id for this tool call, when the engine knows it. */
   toolCallId?: string;

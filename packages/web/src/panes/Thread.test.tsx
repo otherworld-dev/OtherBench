@@ -32,6 +32,7 @@ vi.mock('../state/api.js', () => ({
     attachments: { upload: vi.fn(), list: vi.fn(), delete: vi.fn(), contentUrl: (id: string) => id, previewable: () => false },
     approvals: { resolve: vi.fn() },
     asks: { answer: vi.fn() },
+    setupChanges: { forChat: vi.fn(async () => ({ changes: [] })), answer: vi.fn() },
   },
   ApiError: class ApiError extends Error {
     readonly status: number;
@@ -311,6 +312,21 @@ describe('Thread', () => {
     // The message box is still there to carry on with.
     expect(screen.getByRole('textbox', { name: /message/i })).toBeInTheDocument();
     logged.mockRestore();
+  });
+
+  it('shows a setup change under the reply that made it, and one from elsewhere at the end', async () => {
+    const change = (id: string, messageId: string) => ({ id, chatId: 'chat-1', messageId, folder: 'E:/app', checkedAll: true, createdAt: 1, files: [] });
+    vi.mocked(api.setupChanges.forChat).mockResolvedValueOnce({ changes: [change('s1', 'a1'), change('s2', 'gone')] });
+    useOtherBenchStore.setState({
+      chats: [makeChat({ headMessageId: 'u2' })],
+      messages: Object.fromEntries([makeMessage('u1', 'chat-1'), variantMessage('a1', 'u1'), makeMessage('u2', 'chat-1', { parentId: 'a1' })].map((m) => [m.id, m])),
+    });
+    render(<ThreadForChat chatId="chat-1" />);
+    const own = await screen.findByText('This reply changed files that set up your AIs');
+    const elsewhere = screen.getByText('A reply changed files that set up your AIs');
+    const next = screen.getByText('text of u2', { selector: '[data-message-body]' });
+    expect(own.compareDocumentPosition(next) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(elsewhere.compareDocumentPosition(next) & Node.DOCUMENT_POSITION_PRECEDING).toBeTruthy();
   });
 
   it('has Gwyn wave in a chat with no messages yet', () => {

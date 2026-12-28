@@ -20,6 +20,7 @@ import { artifactTool, liveToolRisks } from './artifact-tool.js';
 import { recallTool } from './recall-tool.js';
 import { chatsTool } from './chats-tool.js';
 import type { ChatMessenger } from '@otherbench/core/ports/chat-messenger.js';
+import type { ReplySetupWatch, SetupWrite } from '@otherbench/core/ports/setup-watch.js';
 import { cardLine } from '@otherbench/core/domain/card-text.js';
 import { COMPUTER_LIMITS, COMPUTER_OFF_REASON, COMPUTER_UNATTENDED_REASON, isUnattendedRun, screenContentError } from '@otherbench/core/domain/computer-apps.js';
 import { allowedWhilePlanning, asksInAutoMode, isDeferrableInAutoMode, PermissionBroker, type Decision } from '@otherbench/core/domain/permissions.js';
@@ -99,6 +100,8 @@ export interface OtherBenchToolProviderOptions {
   media?: MediaHost;
   /** Sending work to other chats (spec 2026-11-06-chat-to-chat-design): the server's ChatSendService. Without it, no profile gets `message_chats`. */
   chats?: ChatMessenger;
+  /** Notices setup files a command changed (docs/features/setup-changes.md). Without it, commands run unwatched. */
+  setupWatch?: ReplySetupWatch;
 }
 
 const BUILTIN_FS_TOOLS: ToolSpec[] = fsTools;
@@ -190,6 +193,7 @@ export class OtherBenchToolProvider implements ToolProvider {
   private readonly computer: ComputerDriver | null;
   private readonly media: MediaHost | null;
   private readonly chats: ChatMessenger | null;
+  private readonly setupWatch: ReplySetupWatch | undefined;
 
   constructor(
     private readonly store: Store,
@@ -216,6 +220,7 @@ export class OtherBenchToolProvider implements ToolProvider {
     this.computer = options.computer ?? null;
     this.media = options.media ?? null;
     this.chats = options.chats ?? null;
+    this.setupWatch = options.setupWatch;
   }
 
   onApprovalEvent(cb: (event: ToolApprovalEvent) => void): () => void {
@@ -591,6 +596,13 @@ export class OtherBenchToolProvider implements ToolProvider {
    * (and, for computer use, labelled) like any other, and is audited; every
    * other source's throw goes on to the caller as it always has.
    */
+  /** Said here for every file tool, so nothing an engine put in the context counts as that approval. */
+  private fileContext(ctx: ToolContext, setupApproved: boolean): ToolContext {
+    const { setupWrote: _none, ...rest } = ctx;
+    const watch = this.setupWatch;
+    return { ...rest, setupApproved, ...(setupApproved && watch ? { setupWrote: (write: SetupWrite) => watch.approvedWrite(write) } : {}) };
+  }
+
   private async runApproved(
     tool: ToolSpec,
     call: { args: unknown; grantedBy: string; decidedOnNode?: string; setup?: true },
@@ -603,15 +615,24 @@ export class OtherBenchToolProvider implements ToolProvider {
       this.auditCall(ctx, tool, call.args, stopped, this.now() - startedAt, gone.grantedBy, undefined, call.decidedOnNode);
       return stopped;
     }
+    const watched = tool.source === 'shell' || tool.source === 'sandbox' ? this.setupWatch : undefined;
+    const unwatched = watched ? await watched.beforeShell(ctx) : null;
+    if (unwatched !== null) {
+      const refused = deniedAuth(unwatched, false);
+      const result = refusalResult(refused);
+      this.auditCall(ctx, tool, call.args, result, this.now() - startedAt, refused.grantedBy, undefined, call.decidedOnNode);
+      return result;
+    }
     let result: unknown;
     try {
-      // Said here for every file tool, so nothing an engine put in the context counts as that approval.
-      result = await tool.execute(call.args, tool.source === 'fs' ? { ...ctx, setupApproved: call.setup === true } : ctx);
+      result = await tool.execute(call.args, tool.source === 'fs' ? this.fileContext(ctx, call.setup === true) : ctx);
     } catch (err) {
       if (!isScreenTool(tool.source)) throw err;
       // An engine error can quote the page: the browser's error carries the page's line, naming the site the call was approved for.
       const host = (call.args as { host?: unknown } | null)?.host;
       result = tool.source === 'computer' ? screenContentError('computer_failed', messageOf(err)) : pageFailure('browser_error', messageOf(err), typeof host === 'string' ? host : null);
+    } finally {
+      watched?.afterShell(ctx);
     }
     // A generation's prompt can be edited in its card after approval: the row keeps the one that was sent.
     const audited = tool.source === 'media' ? mediaAuditArgs(call.args, result) : call.args;

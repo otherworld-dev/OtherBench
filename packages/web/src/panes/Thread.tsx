@@ -25,6 +25,7 @@ import { VariantTabs } from '../components/VariantTabs.js';
 import { MESSAGE_CHANGED, NotSentError, REPLY_RUNNING } from '../components/sendFailure.js';
 import { isBackgroundRunning, useSwitchQuestion } from '../components/useSwitchQuestion.js';
 import { FactCards } from '../components/AppNoteCards.js';
+import { SetupChangeCard, useSetupChanges } from '../components/SetupChangeCard.js';
 import { WaitingNotes } from '../components/WaitingNotes.js';
 import { api, ApiError } from '../state/api.js';
 import { escapeStopsReply } from '../lib/escapeStopsReply.js';
@@ -247,6 +248,7 @@ const ThreadMessage = memo(function ThreadMessage({
  */
 export function Thread({ chat }: { chat: Chat | null }): JSX.Element {
   const chatMessages = useChatMessages(chat?.id ?? null);
+  const setupChanges = useSetupChanges(chat?.id ?? null);
   const extras = useChatExtras(chat?.id ?? null);
   const models = useOtherBenchStore((s) => s.models);
   const setHeadMessageId = useOtherBenchStore((s) => s.setHeadMessageId);
@@ -881,6 +883,7 @@ export function Thread({ chat }: { chat: Chat | null }): JSX.Element {
                     const isReopened = compare && siblings.length > 1 && m.parentId !== null && m.parentId === reopenedParentId;
                     // Under the last message the summary covers: everything from here up reaches the model as the summary.
                     const cutLine = summarised?.uptoMessageId === m.id ? <HistorySummaryLine text={summarised.text} /> : null;
+                    const setupCards = setupChanges.filter((c) => c.messageId === m.id).map((c) => <SetupChangeCard key={c.id} change={c} chatId={chat.id} />);
                     if (isReopened) {
                       return (
                         <Fragment key={`turn-${m.parentId}`}>
@@ -896,6 +899,7 @@ export function Thread({ chat }: { chat: Chat | null }): JSX.Element {
                           onResolveApproval={resolveApproval}
                           onAnswerAsk={answerAsk}
                         />
+                        {setupCards}
                         {cutLine}
                         </Fragment>
                       );
@@ -923,6 +927,7 @@ export function Thread({ chat }: { chat: Chat | null }): JSX.Element {
                         actions={messageActions}
                       />
                       </ErrorBoundary>
+                      {setupCards}
                       {cutLine}
                       </Fragment>
                     );
@@ -953,6 +958,12 @@ export function Thread({ chat }: { chat: Chat | null }): JSX.Element {
                   />
                 )}
 
+                {/* Its reply isn't drawn here: another chat's, an older branch's, or one that was deleted. */}
+                {setupChanges
+                  .filter((c) => !displayPath.slice(start, end ?? undefined).some((m) => m.id === c.messageId))
+                  .map((c) => (
+                    <SetupChangeCard key={c.id} change={c} chatId={chat.id} elsewhere />
+                  ))}
                 <WaitingNotes chatId={chat.id} />
                 <FactCards chatId={chat.id} />
               </div>

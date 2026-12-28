@@ -57,6 +57,7 @@ setup have their own pages (see Where to look).
 - [Chat agenda: topic and action points](features/chat-agenda.md)
 - [Chat notes: your own note on each chat](features/chat-notes.md)
 - [Incognito chats: a blank chat with no memory in or out](features/incognito-chat.md)
+- [Setup files a command changed: Keep or Undo, and Claude Code held until then](features/setup-changes.md)
 - [Job chats: unattended work under fixed rules](features/jobs.md)
 - [Add-ons installed beside the database](features/addons.md)
 - [Guided chats: an add-on's attended chat with only its own tools](features/guided-chats.md)

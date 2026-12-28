@@ -72,7 +72,7 @@ describe('toolContextFor', () => {
     const req = request({ profile: { id: 'profile-b' } as ResolvedProfile, folders, plan, unattended: true, autoMode: true, subagents: host, subagent });
     // `job` is left out too: it turns `unattendedAuto` off, so the two never come together (permissions-job.test.ts).
     // So is `guided`, for the same reason (its own test below), and `notesRoot`, which a sub-agent's call never has.
-    const expected: Required<Omit<ToolContext, 'live' | 'setupApproved' | 'shownSubagent' | 'job' | 'guided' | 'notesRoot'>> = {
+    const expected: Required<Omit<ToolContext, 'live' | 'setupApproved' | 'setupWrote' | 'shownSubagent' | 'job' | 'guided' | 'notesRoot'>> = {
       chatId: 'chat-1',
       messageId: 'reply-1',
       profileId: 'profile-a',

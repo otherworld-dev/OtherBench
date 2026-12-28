@@ -7,7 +7,7 @@ import { useOtherBenchStore } from '../state/store.js';
 /** Events after which the Overview may have changed; `peer-status` and `peers-changed` move its unreachable-machines list. */
 const REFETCH_ON: ReadonlySet<AppEvent['type']> = new Set<AppEvent['type']>([
   'overview-changed', 'chat-created', 'chat-updated', 'chat-deleted', 'turn-finished',
-  'approval-requested', 'approval-resolved', 'peer-activity', 'sync-applied', 'peer-status', 'peers-changed',
+  'approval-requested', 'approval-resolved', 'setup-changes-changed', 'peer-activity', 'sync-applied', 'peer-status', 'peers-changed',
 ]);
 
 const DEBOUNCE_MS = 500;

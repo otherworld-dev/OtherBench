@@ -111,6 +111,7 @@ export class TurnRunner {
   private readonly canonicalPath: (path: string) => string;
   private readonly saveToolImage?: SaveToolImage;
   private readonly claudeAccountFor?: (chatId: string, profile: ResolvedProfile) => ClaudeAccountRef | undefined;
+  private readonly settleSetup?: TurnRunnerOptions['settleSetup'];
   private readonly jobFolderFor?: (chatId: string) => string | null;
   private readonly jobAppContextFor?: (chatId: string) => boolean;
   private readonly guidedFor?: (chatId: string) => GuidedTurn | null;
@@ -145,6 +146,7 @@ export class TurnRunner {
     this.canonicalPath = options.canonicalPath ?? ((p) => p);
     this.saveToolImage = options.saveToolImage;
     this.claudeAccountFor = options.claudeAccountFor;
+    this.settleSetup = options.settleSetup;
     this.jobFolderFor = options.jobFolderFor;
     this.jobAppContextFor = options.jobAppContextFor;
     this.guidedFor = options.guidedFor;
@@ -1124,6 +1126,19 @@ export class TurnRunner {
     // usage, so the stored parts never keep a running sub-agent and every
     // `end` goes out before this reply's terminal status.
     if (subagents) await subagents.settled();
+
+    // Before the terminal status, so whoever acts on the reply's end finds its setup change waiting already.
+    const settling = this.settleSetup?.(messageId) ?? null;
+    if (settling) {
+      const text = await settling.catch((err: unknown) => {
+        console.error(`[TurnRunner] variant ${messageId} could not check its setup files:`, err);
+        return null;
+      });
+      if (text !== null) {
+        parts = [...parts, { type: 'notice', text }];
+        this.emit({ messageId, type: 'notice', text });
+      }
+    }
 
     // A helper the engine started and never said had finished (the reply was
     // stopped, or the engine went away) can't finish now: it ends here as

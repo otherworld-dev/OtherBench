@@ -542,6 +542,14 @@ describe('app-wide events (Task 34)', () => {
     expect(s().chatSendsVersion).toBe(before + 2);
   });
 
+  it("bumps the setup changes version on a change here, and on a paired machine's activity", () => {
+    const s = () => useOtherBenchStore.getState();
+    const before = s().setupChangesVersion;
+    s().applyAppEvent({ type: 'setup-changes-changed' });
+    s().applyAppEvent({ type: 'peer-activity', nodeId: 'node-pc' });
+    expect(s().setupChangesVersion).toBe(before + 2);
+  });
+
   it('bumps the schedules version on each schedule event, and opens and closes the Scheduled overlay', () => {
     const s = () => useOtherBenchStore.getState();
     expect(s().schedulesVersion).toBe(0);

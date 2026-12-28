@@ -68,6 +68,7 @@ import { MIGRATION_066_RELEASE_COMMAND_EMULATOR } from './066-release-command-em
 import { MIGRATION_067_APP_REMOTES } from './067-app-remotes.js';
 import { MIGRATION_068_CHAT_NOTES } from './068-chat-notes.js';
 import { MIGRATION_069_ENGINE_SESSIONS } from './069-engine-sessions.js';
+import { MIGRATION_070_SETUP_CHANGES } from './070-setup-changes.js';
 import { newestBackup } from '../backup.js';
 import type { Migration } from './types.js';
 
@@ -143,6 +144,7 @@ export const MIGRATIONS: Migration[] = [
   MIGRATION_067_APP_REMOTES,
   MIGRATION_068_CHAT_NOTES,
   MIGRATION_069_ENGINE_SESSIONS,
+  MIGRATION_070_SETUP_CHANGES,
 ];
 
 /** The schema version a fully migrated database has: compared between machines before syncing. */

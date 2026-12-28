@@ -99,6 +99,11 @@ export interface ProjectFiles {
 
 export interface TurnRunnerOptions {
   /**
+   * Called once a reply and its sub-agents have ended: looks again at the setup files its commands could have changed
+   * (docs/features/setup-changes.md). Null when it ran none; otherwise resolves to a notice for the reply, or null.
+   */
+  settleSetup?: (messageId: string) => Promise<string | null> | null;
+  /**
    * The job folder of a job chat, or null for any other chat
    * (docs/features/jobs.md). Read from the machine-local job table,
    * which only the job service writes. A chat it names runs every turn, however

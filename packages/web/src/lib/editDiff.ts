@@ -146,6 +146,11 @@ function build(path: string, lines: DiffLine[], isNewFile: boolean): EditDiffInf
   return info;
 }
 
+/** The diff between two versions of a file; null stands for no file. */
+export function textDiff(path: string, before: string | null, after: string | null): EditDiffInfo {
+  return build(path, lineDiff(before ?? '', after ?? ''), before === null);
+}
+
 /**
  * The diff a call to a file-edit tool asks for; null when it isn't one or its
  * arguments are malformed. Claude Code's `Edit`, `MultiEdit` and `Write` (bare

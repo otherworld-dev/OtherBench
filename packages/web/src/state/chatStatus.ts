@@ -7,8 +7,8 @@ import { useWindowFocused } from '../lib/useWindowFocused.js';
 import type { PaneState } from './panes.js';
 import { useOtherBenchStore } from './store.js';
 
-/** A pending card, by what it asks of the user; `waiting` when it's on a paired machine, which doesn't say. */
-export type CardStatus = 'approve' | 'answer' | 'plan' | 'generate' | 'browser' | 'waiting';
+/** A pending card, by what it asks of the user (`setup`: Keep or Undo on a setup change); `waiting` when it's on a paired machine, which doesn't say. */
+export type CardStatus = 'approve' | 'answer' | 'plan' | 'generate' | 'browser' | 'setup' | 'waiting';
 
 /**
  * What a chat wants or is doing, as the word on its row: a card waits on the user, a finished reply (`your-turn`,
@@ -116,19 +116,22 @@ export function useChatActivity(): ChatActivity {
   const waitingChats = useMemo(() => new Set(waitingOnChats), [waitingOnChats]);
   const heldChats = useOtherBenchStore((s) => s.heldChats);
   const held = useMemo(() => new Set(heldChats), [heldChats]);
+  const setupChats = useOtherBenchStore((s) => s.setupChats);
   const waiting = useMemo(() => {
     const cards = new Map<string, CardStatus>();
     for (const id of chatsWaitingElsewhere(machines)) cards.set(id, 'waiting');
     for (const p of Object.values(pending)) if (!cards.has(p.chatId) || cards.get(p.chatId) === 'waiting') cards.set(p.chatId, CARD_STATUS[p.kind ?? 'tool']);
+    for (const id of Object.keys(setupChats)) if (!cards.has(id) || cards.get(id) === 'waiting') cards.set(id, 'setup');
     return cards;
-  }, [pending, machines]);
+  }, [pending, machines, setupChats]);
   const working = useMemo(() => new Set([...Object.values(running), ...chatsWorkingElsewhere(machines)]), [running, machines]);
   const background = useMemo(() => new Set([...Object.keys(backgroundChats), ...chatsInBackgroundElsewhere(machines)]), [backgroundChats, machines]);
   const since = useMemo(() => {
     const first = new Map(waitingSinceElsewhere(machines));
     for (const p of Object.values(pending)) if (p.at !== undefined) first.set(p.chatId, Math.min(first.get(p.chatId) ?? p.at, p.at));
+    for (const [id, at] of Object.entries(setupChats)) first.set(id, Math.min(first.get(id) ?? at, at));
     return first;
-  }, [pending, machines]);
+  }, [pending, machines, setupChats]);
   return useMemo(() => ({ waiting, working, background, waitingChats, held, since }), [waiting, working, background, waitingChats, held, since]);
 }
 

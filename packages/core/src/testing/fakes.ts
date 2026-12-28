@@ -80,6 +80,10 @@ import type {
   GuidedChatStore,
   EngineSession,
   EngineSessionStore,
+  SetupChange,
+  SetupChangeState,
+  SetupChangeStore,
+  SetupFile,
   ReleaseCommandStore,
   NewChatSend,
   RemoteSession,
@@ -1079,6 +1083,40 @@ class InMemoryEngineSessionStore implements EngineSessionStore {
   /** Mirrors engine_session.chat_id's ON DELETE CASCADE. */
   chatDeleted(chatId: string): void {
     for (const [key, row] of this.rows) if (row.chatId === chatId) this.rows.delete(key);
+  }
+}
+
+class InMemorySetupChangeStore implements SetupChangeStore {
+  private readonly rows = new Map<string, SetupChange>();
+  create(change: Omit<SetupChange, 'state'>): void {
+    this.rows.set(change.id, structuredClone({ ...change, state: 'open' }));
+  }
+  get(id: string): SetupChange | null {
+    const row = this.rows.get(id);
+    return row ? structuredClone(row) : null;
+  }
+  list(states: readonly SetupChangeState[]): Omit<SetupChange, 'files'>[] {
+    return [...this.rows.values()].filter((r) => states.includes(r.state)).map(({ files: _files, ...rest }) => ({ ...rest }));
+  }
+  setBefore(id: string, file: Omit<SetupFile, 'afterHash'>): void {
+    const row = this.rows.get(id);
+    if (!row) return;
+    row.files = row.files.filter((f) => f.path !== file.path);
+    if (file.beforeHash !== null) row.files.push(structuredClone({ ...file, afterHash: null }));
+  }
+  finish(id: string, result: { files: SetupFile[]; checked: SetupChange['checked'] }): void {
+    const row = this.rows.get(id);
+    if (row) Object.assign(row, structuredClone(result), { state: 'waiting' });
+  }
+  answer(id: string, state: 'kept' | 'undone'): void {
+    const row = this.rows.get(id);
+    if (row) Object.assign(row, { state, files: [] });
+  }
+  remove(id: string): void {
+    this.rows.delete(id);
+  }
+  clearAnswered(): void {
+    for (const [id, row] of this.rows) if (row.state === 'kept' || row.state === 'undone') this.rows.delete(id);
   }
 }
 
@@ -2111,6 +2149,7 @@ export class InMemoryStore implements Store {
   readonly guidedChats: GuidedChatStore = new InMemoryGuidedChatStore();
   readonly releaseCommands: ReleaseCommandStore = new InMemoryReleaseCommandStore();
   readonly engineSessions: EngineSessionStore;
+  readonly setupChanges: SetupChangeStore = new InMemorySetupChangeStore();
 
   /** `selfNodeId` is this store's machine; two stores with different ids stand in for two machines. */
   constructor(selfNodeId = 'node-self') {

@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -131,6 +131,25 @@ describe("the Inspector's tool state for a chat that runs on another machine", (
     await expect.poll(() => told()).toContainEqual({ type: 'peer-tool-state', nodeId: pc.id, section: 'audit', chatId });
     expect((await pc.api('PATCH', `/api/mcp-servers/${pc.container.store.mcpServers.list()[0]!.id}`, { name: 'Renamed' })).status).toBe(200);
     await expect.poll(() => told()).toContainEqual({ type: 'peer-tool-state', nodeId: pc.id, section: 'mcp', chatId: null });
+  });
+});
+
+describe('a setup change in a chat that runs on another machine', () => {
+  it('is shown and answered from here, and its chat counts as waiting for the user here', async () => {
+    const { pc, laptop, chatId } = await setup();
+    const folder = mkdtempSync(join(tmpdir(), 'otherbench-setup-peer-'));
+    cleanup.push(() => rmSync(folder, { recursive: true, force: true }));
+    writeFileSync(join(folder, 'CLAUDE.md'), 'be kind');
+    const id = await pc.container.setupWatch!.begin({ chatId, messageId: 'm1', folder });
+    writeFileSync(join(folder, 'CLAUDE.md'), 'planted');
+    await pc.container.setupWatch!.end(id);
+
+    await expect.poll(() => laptop.container.peers!.waitingChats(pc.id)).toEqual([chatId]);
+    const { changes } = (await (await laptop.api('GET', `/api/chats/${chatId}/setup-changes`)).json()) as { changes: { id: string; files: { after: string }[] }[] };
+    expect(changes).toMatchObject([{ id, files: [{ path: 'CLAUDE.md', before: 'be kind', after: 'planted' }] }]);
+    expect((await laptop.api('POST', `/api/chats/${chatId}/setup-changes/${id}`, { keep: false })).status).toBe(204);
+    expect(readFileSync(join(folder, 'CLAUDE.md'), 'utf8')).toBe('be kind');
+    await expect.poll(() => laptop.container.peers!.waitingChats(pc.id)).toEqual([]);
   });
 });
 

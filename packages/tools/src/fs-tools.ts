@@ -1033,6 +1033,7 @@ export const writeFileTool: ToolSpec = {
         // Shrink last, so a crash mid-write leaves a longer file rather than
         // a moment where the file is empty.
         await handle.truncate(buf.length);
+        ctx.setupWrote?.({ path: resolved, from: null, bytes: buf });
         return { path: shown(ctx, at.root, resolved, resolved), bytesWritten: buf.length };
       } finally {
         await handle.close();
@@ -1099,6 +1100,7 @@ export const editFileTool: ToolSpec = {
         const updatedBuf = Buffer.from(updated, 'utf8');
         await handle.truncate(updatedBuf.length);
         await handle.write(updatedBuf, 0, updatedBuf.length, 0);
+        ctx.setupWrote?.({ path: resolved, from: buf, bytes: updatedBuf });
 
         return { path: shown(ctx, at.root, resolved, resolved), replaced: true };
       } finally {

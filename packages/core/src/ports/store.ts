@@ -20,6 +20,7 @@ import type { JobChatStore } from './store/job-chats.js';
 import type { GuidedChatStore } from './store/guided-chats.js';
 import type { ReleaseCommandStore } from './store/release-commands.js';
 import type { EngineSessionStore } from './store/engine-sessions.js';
+import type { SetupChangeStore } from './store/setup-changes.js';
 
 export type * from './store/config.js';
 export type * from './store/chats.js';
@@ -43,6 +44,7 @@ export type * from './store/job-chats.js';
 export type * from './store/guided-chats.js';
 export type * from './store/release-commands.js';
 export type * from './store/engine-sessions.js';
+export type * from './store/setup-changes.js';
 
 // --- store ----------------------------------------------------------------
 
@@ -87,6 +89,8 @@ export interface Store {
   releaseCommands: ReleaseCommandStore;
   /** Which replies each engine session holds (migration 069): local, never synced, deleted with the chat. */
   engineSessions: EngineSessionStore;
+  /** Setup files a reply's command changed, until the user answers (migration 070): local, never synced, kept when the chat goes. */
+  setupChanges: SetupChangeStore;
   /**
    * Runs `fn` as one unit: SQLite commits everything it writes together, or
    * rolls it all back when it throws (the error is rethrown). Inside an open
