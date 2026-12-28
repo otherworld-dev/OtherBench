@@ -3,7 +3,8 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { claudeProjectName } from '@otherbench/engine-claude-code/skill-folders.js';
-import { NOTES_INDEX_LIMIT, notesHome } from '../../src/shared/notes-home.js';
+import { NOTES_INDEX_LIMIT } from '@otherbench/core/domain/project-rules.js';
+import { notesHome } from '../../src/shared/notes-home.js';
 import { loadProjectFiles } from '../../src/shared/rules-loader.js';
 
 let tmp: string;
@@ -63,10 +64,10 @@ describe('notesHome', () => {
     expect(home()).toBe(own);
   });
 
-  it("honours a project's setting only inside the chat's folder or Claude Code's projects folder", () => {
+  it("honours a project's setting only inside the chat's folder", () => {
     const outside = folder(tmp, 'outside');
     const file = '.claude/settings.json';
-    for (const dir of [outside, tmp, ws, config, folder(config, 'skills'), folder(config, 'projects'), '\\\\127.0.0.1\\none\\x', '//127.0.0.1/none/x']) {
+    for (const dir of [outside, tmp, ws, config, folder(config, 'skills'), folder(config, 'projects'), folder(config, 'projects', 'other', 'memory'), folder(config, 'projects', 'other'), '\\\\127.0.0.1\\none\\x', '//127.0.0.1/none/x']) {
       setting(ws, file, dir);
       expect(home(), dir).toBeNull();
     }
@@ -78,9 +79,49 @@ describe('notesHome', () => {
       setting(ws, file, secret);
       expect(home(), secret).toBeNull();
     }
-    const project = folder(config, 'projects', 'team', 'memory');
-    setting(ws, file, project);
-    expect(home()).toBe(project);
+  });
+
+  it('refuses a folder where a note would be an agent-setup file', () => {
+    const file = '.claude/settings.json';
+    for (const dir of [folder(ws, '.claude', 'commands'), folder(ws, '.claude', 'agents'), folder(ws, '.claude', 'skills', 'x'), folder(ws, '.claude'), folder(ws, 'sub', '.claude', 'commands')]) {
+      setting(ws, file, dir);
+      expect(home(), dir).toBeNull();
+    }
+    // The setup folder is a link to a harmless-looking one, named either way.
+    symlinkSync(folder(ws, 'plain'), join(ws, '.claude', 'output-styles'), 'junction');
+    setting(ws, file, join(ws, '.claude', 'output-styles'));
+    expect(home()).toBeNull();
+    const memory = folder(ws, '.claude', 'memory');
+    setting(ws, file, memory);
+    expect(home()).toBe(memory);
+    expect(notesHome({ workspaceRoot: ws, configDir: join(tmp, 'none') })).toBe(memory);
+    const agents = folder(ws, '.agents', 'memory');
+    expect(home()).toBe(agents);
+  });
+
+  it("refuses an .agents/memory that is a link to the project's agent setup", () => {
+    folder(ws, '.agents');
+    symlinkSync(folder(ws, '.claude', 'commands'), join(ws, '.agents', 'memory'), 'junction');
+    expect(home()).toBeNull();
+  });
+
+  it("refuses the user's own setting too when it names an agent-setup folder, and keeps Claude Code's own", () => {
+    for (const dir of [folder(ws, '.claude', 'commands'), folder(config, 'commands'), folder(config, 'skills', 'x'), folder(tmp, 'elsewhere', '.claude', 'agents')]) {
+      setting(config, 'settings.json', dir);
+      expect(home(), dir).toBeNull();
+    }
+    for (const dir of [folder(config, 'projects', 'other', 'memory'), folder(tmp, 'elsewhere', '.claude', 'memory'), folder(tmp, 'elsewhere', '.agents', 'memory'), folder(tmp, 'SHORT~1', 'notes')]) {
+      setting(config, 'settings.json', dir);
+      expect(home(), dir).toBe(dir);
+    }
+    const own = folder(tmp, 'x', '.claude', 'projects', claudeProjectName(ws), 'memory');
+    expect(notesHome({ workspaceRoot: ws, configDir: join(tmp, 'x', '.claude') })).toBe(own);
+  });
+
+  it('keeps .agents/memory in a workspace that is itself under the config folder', () => {
+    const inside = folder(config, 'skills', 'mine');
+    const dir = folder(inside, '.agents', 'memory');
+    expect(notesHome({ workspaceRoot: inside, configDir: config })).toBe(dir);
   });
 
   it('ignores an .agents/memory that leads out of the folder', () => {
@@ -91,7 +132,7 @@ describe('notesHome', () => {
 });
 
 describe('the notes in the prompt', () => {
-  const load = () => loadProjectFiles({ workspaceRoot: ws, configDir: config, userRules: false, leaveOutAgentsMd: false });
+  const load = (readsFiles = true) => loadProjectFiles({ workspaceRoot: ws, configDir: config, userRules: false, leaveOutAgentsMd: false, readsFiles });
 
   it('holds the index and the folder, after the rules', () => {
     const dir = folder(ws, '.agents', 'memory');
@@ -103,6 +144,14 @@ describe('the notes in the prompt', () => {
     expect(r.prompt).toMatch(/^# Project rules\n[\s\S]*RULE\n\n# Project notes\n/);
     expect(r.prompt).toContain(dir);
     expect(r.prompt).toContain('- [A](a.md) — about a');
+  });
+
+  it('leaves out how to read a note for a profile with no file reading', () => {
+    put(folder(ws, '.agents', 'memory'), 'MEMORY.md', '- [A](a.md) — about a\n');
+    expect(load()!.prompt).toContain('read that note first');
+    const without = load(false)!.prompt;
+    expect(without).not.toContain('read that note first');
+    expect(without).toContain('- [A](a.md) — about a');
   });
 
   it('names the folder when there is no index yet', () => {

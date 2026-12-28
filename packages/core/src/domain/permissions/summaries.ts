@@ -29,9 +29,15 @@ export function cardSummary(store: Store, tool: ToolSpec, args: unknown, ctx: To
               : summarize(tool, args);
 }
 
-/** A `save_note` card's line: the note, the folder it goes in (the chat's own, never the model's word) and its index line's summary. */
+/**
+ * A `save_note` card's line: whether it replaces a note, its name, the folder
+ * it goes in (the chat's own, never the model's word), and its index line's
+ * title and summary. `replaces` and `title` are the tool's describeCall's,
+ * which drops any the model sent.
+ */
 function noteSummary(args: unknown, ctx: ToolContext): string {
-  return `Save the note ${cardLine(stringField(args, 'file'), 120) || '?'} in ${cardLine(ctx.notesRoot, 300)}: ${cardLine(stringField(args, 'summary'), 300)}`;
+  const title = stringField(args, 'title');
+  return `${rawField(args, 'replaces') === true ? 'Replace' : 'Save'} the note ${cardLine(stringField(args, 'file'), 120) || '?'} in ${cardLine(ctx.notesRoot, 300)}${title === null ? '' : ` as "${cardLine(title, 150)}"`}: ${cardLine(stringField(args, 'summary'), 300)}`;
 }
 
 /**

@@ -6,7 +6,8 @@ import { createPlanGate } from '../src/domain/thread-tools.js';
 import { InMemoryStore } from '../src/testing/fakes.js';
 
 const SAVE: ToolSpec = { name: 'save_note', description: '', parameters: {}, risk: 'mutate', source: 'note', execute: async () => null };
-const ARGS = { file: 'a.md', content: '# A', summary: 'about a' };
+/** As save_note's describeCall leaves them. */
+const ARGS = { file: 'a.md', content: '# A', summary: 'about a', title: 'A', replaces: false };
 const policy = (over: Partial<ToolPolicy> = {}): ToolPolicy => ({ fs: 'readwrite', shell: false, mcpServerIds: [], approvalMode: 'ask_on_mutate', ...over });
 const ctx = (over: Partial<ToolContext> = {}): ToolContext => ({ chatId: 'c', messageId: 'm', profileId: 'p', workspaceRoot: '/ws', notesRoot: '/notes', signal: new AbortController().signal, ...over });
 
@@ -18,12 +19,14 @@ describe('PermissionBroker and save_note', () => {
     broker = new PermissionBroker(store);
   });
 
-  it('asks in both approval modes, naming the note, its folder and its summary', () => {
+  it('asks in both approval modes, naming the note, its folder, its title and its summary', () => {
     for (const approvalMode of ['ask_on_mutate', 'always_ask'] as const) {
       const d = broker.decide(SAVE, ARGS, policy({ approvalMode }), ctx());
       if (d.kind !== 'ask') throw new Error(`expected ask, got ${d.kind}`);
-      expect(d.request.summary).toBe('Save the note a.md in /notes: about a');
+      expect(d.request.summary).toBe('Save the note a.md in /notes as "A": about a');
     }
+    const over = broker.decide(SAVE, { ...ARGS, replaces: true }, policy(), ctx());
+    expect(over).toMatchObject({ request: { summary: 'Replace the note a.md in /notes as "A": about a' } });
     // By source, so a tool declared read-risk gets no pass either.
     expect(broker.decide({ ...SAVE, risk: 'read' }, ARGS, policy(), ctx()).kind).toBe('ask');
   });

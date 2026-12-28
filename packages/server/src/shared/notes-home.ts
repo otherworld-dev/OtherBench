@@ -1,12 +1,9 @@
-import { statSync } from 'node:fs';
+import { existsSync, realpathSync, statSync } from 'node:fs';
 import { isAbsolute, join, relative } from 'node:path';
-import { hasShortNameSegment, isSecretAgentPath } from '@otherbench/core/domain/agent-tools.js';
+import { hasShortNameSegment, isProtectedAgentPath, isSecretAgentPath } from '@otherbench/core/domain/agent-tools.js';
 import { containPath } from '@otherbench/core/domain/paths.js';
 import { claudeProjectName } from '@otherbench/engine-claude-code/skill-folders.js';
 import { readRuleFile } from './rule-file.js';
-
-/** The most of the notes index (`MEMORY.md`) a prompt carries, apart from the rules' own limit. */
-export const NOTES_INDEX_LIMIT = 25_000;
 
 const SETTING = 'autoMemoryDirectory';
 
@@ -17,25 +14,31 @@ const SETTING = 'autoMemoryDirectory';
  * folder for the chat's folder. Null when none exists.
  *
  * A project may be someone else's, and what it names is read into the prompt
- * and written by `save_note`: its choice counts only inside the chat's folder
- * or the Claude config folder's `projects/`. The user's own may be anywhere.
+ * and written by `save_note`: its choice counts only inside the chat's folder,
+ * never in the Claude config folder's `projects/`, where other projects' notes
+ * and transcripts are. The user's own may be anywhere. A folder where a note
+ * would be a file an agent reads as its setup is refused, whoever chose it.
  */
 export function notesHome(i: { workspaceRoot: string; configDir: string }): string | null {
-  const projects = join(i.configDir, 'projects');
   const project = (file: string): string | null => {
     const dir = settingIn(i.workspaceRoot, file);
-    return dir === null ? null : (folderInside(i.workspaceRoot, dir) ?? folderInside(projects, dir));
+    const found = dir === null ? null : folderInside(i.workspaceRoot, dir);
+    return found === null || holdsSetup(found, i) ? null : found;
   };
   const user = (): string | null => {
     const dir = settingIn(i.configDir, 'settings.json');
-    return dir === null ? null : folder(dir);
+    return dir === null ? null : outsideSetup(dir);
+  };
+  const outsideSetup = (dir: string): string | null => {
+    const found = folder(dir);
+    return found === null || holdsSetup(found, i) ? null : found;
   };
   return (
     folderInside(i.workspaceRoot, join(i.workspaceRoot, '.agents', 'memory')) ??
     project('.claude/settings.local.json') ??
     project('.claude/settings.json') ??
     user() ??
-    folder(join(projects, claudeProjectName(i.workspaceRoot), 'memory'))
+    outsideSetup(join(i.configDir, 'projects', claudeProjectName(i.workspaceRoot), 'memory'))
   );
 }
 
@@ -62,7 +65,28 @@ function folder(dir: string): string | null {
   }
 }
 
-/** `folder`, only when it is inside `root` (and isn't `root` itself), as written and once links are resolved. */
+/**
+ * Whether a note in `dir` (links resolved) would be a file an agent reads as
+ * its setup: a command, an agent, a skill (`isProtectedAgentPath`). Judged from
+ * the chat's folder and from the config folder, whatever that one is called,
+ * when `dir` is in them, and by its whole path when it is in neither.
+ */
+function holdsSetup(dir: string, i: { workspaceRoot: string; configDir: string }): boolean {
+  const isSetup = (path: string): boolean => isProtectedAgentPath(join(path, 'x.md'));
+  try {
+    const workspace = containPath(i.workspaceRoot, '.');
+    const config = existsSync(i.configDir) ? containPath(i.configDir, '.') : null;
+    const inWorkspace = isWithin(workspace, dir);
+    if (inWorkspace && isSetup(relative(workspace, dir))) return true;
+    if (config !== null && isWithin(config, dir)) return isSetup(join('.claude', relative(config, dir)));
+    // Short names spelled out first; a `~` still there is only part of a name, not one that hides another.
+    return !inWorkspace && isSetup(realpathSync.native(dir).replaceAll('~', '-'));
+  } catch {
+    return true;
+  }
+}
+
+/** `folder`, only when it is inside `root` (and isn't `root` itself) and holds no agent setup there, as written and once links are resolved. */
 function folderInside(root: string, dir: string): string | null {
   // Judged on the text first: looking at a network path (`\\server\share`) already signs in to that server.
   if (/^[\\/]{2}/.test(dir) && !isWithin(root, dir)) return null;
@@ -70,7 +94,10 @@ function folderInside(root: string, dir: string): string | null {
     const realRoot = containPath(root, '.');
     const real = containPath(root, dir);
     // A short name (`CERTIF~1`) could be a secret folder's.
-    return isWithin(realRoot, real) && !hasShortNameSegment(relative(realRoot, real)) ? folder(real) : null;
+    if (!isWithin(realRoot, real) || hasShortNameSegment(relative(realRoot, real))) return null;
+    // As written too: `.claude/commands` may be a link to a folder with a harmless name.
+    if ([relative(realRoot, real), ...(isWithin(root, dir) ? [relative(root, dir)] : [])].some((path) => isProtectedAgentPath(join(path, 'x.md')))) return null;
+    return folder(real);
   } catch {
     return null;
   }

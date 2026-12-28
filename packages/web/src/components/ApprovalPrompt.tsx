@@ -268,6 +268,11 @@ function StandardApprovalPrompt({ request, onResolve }: ApprovalPromptProps): JS
           </>
         )}
       </div>
+      {request.source === 'note' && (
+        <p data-testid="approval-note-scope" className="text-xs text-[var(--text-muted)]">
+          &ldquo;Always allow&rdquo; covers the notes of every project under this profile, not just this one.
+        </p>
+      )}
       {unknownAgentTool && <p className="text-xs text-[var(--text-muted)]">OtherBench doesn&rsquo;t know this Claude Code tool, so it asks each time.</p>}
       <DesktopOnlyNote />
       {error && <p className="text-xs text-[var(--danger)]">{error}</p>}

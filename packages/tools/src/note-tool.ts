@@ -3,6 +3,7 @@ import { unlink, type FileHandle } from 'node:fs/promises';
 import { join } from 'node:path';
 import { cardLine } from '@otherbench/core/domain/card-text.js';
 import { containPath } from '@otherbench/core/domain/paths.js';
+import { NOTES_INDEX_LIMIT, tidyNotesIndex } from '@otherbench/core/domain/project-rules.js';
 import type { ToolContext, ToolSpec } from '@otherbench/core/ports/tool-provider.js';
 import { ArgsError, BinaryFileError, FileTooLargeError, MAX_READ_BYTES, openVerified, requireString, runTool, ToctouGuardError } from './fs-tools.js';
 
@@ -70,9 +71,11 @@ export const noteTool: ToolSpec = {
   risk: 'mutate',
   source: 'note',
   // Checked before the card, so nobody is asked about a call that can't run.
-  async describeCall(args: unknown) {
+  // `title` and `replaces` are for the card, worked out here: any the model sent are dropped.
+  async describeCall(args: unknown, ctx: ToolContext) {
     try {
-      return { args: { ...noteOf(args) }, risk: 'mutate' as const };
+      const note = noteOf(args);
+      return { args: { ...note, title: titleOf(note), replaces: isThere(ctx.notesRoot, note.file) }, risk: 'mutate' as const };
     } catch (err) {
       if (err instanceof ArgsError) return { refuse: err.message };
       throw err;
@@ -87,6 +90,17 @@ export const noteTool: ToolSpec = {
     });
   },
 };
+
+/** Whether the notes folder has something by that name. Anything but a plain "no such file" counts as yes. */
+function isThere(home: string | undefined, file: string): boolean {
+  if (home === undefined) return false;
+  try {
+    lstatSync(join(home, file));
+    return true;
+  } catch (err) {
+    return (err as NodeJS.ErrnoException).code !== 'ENOENT';
+  }
+}
 
 /** The last save asked for in each folder, so the next one waits for it: two at once would each write the index without the other's line. */
 const queues = new Map<string, Promise<unknown>>();
@@ -118,7 +132,7 @@ async function saveNote(home: string, note: Note): Promise<unknown> {
   try {
     const oldIndex = await readWhole(index);
     if (oldIndex.includes(0)) throw new BinaryFileError(`${INDEX} looks like a binary file, so the note was not saved.`);
-    const newIndex = withIndexLine(oldIndex, note.file, `- [${titleOf(note)}](${note.file}) — ${note.summary}`);
+    const newIndex = withIndexLine(oldIndex, note.file, indexLine(note));
     const target = await openIn(home, note.file);
     try {
       // Two names for one file would have been refused as a hard link or a link; this is that check on the files themselves.
@@ -134,7 +148,9 @@ async function saveNote(home: string, note: Note): Promise<unknown> {
         throw err;
       }
       saved = true;
-      return { path: target.path, index: index.path, replaced: target.existed };
+      const result = { path: target.path, index: index.path, replaced: target.existed };
+      if (tidyNotesIndex(newIndex.toString('utf8')).length <= NOTES_INDEX_LIMIT) return result;
+      return { ...result, warning: `Saved, but ${INDEX} is longer than ${NOTES_INDEX_LIMIT.toLocaleString('en-GB')} characters, so later chats won't see the end of it. Tell the user it needs shortening.` };
     } finally {
       await closeFile(target, saved);
     }
@@ -190,19 +206,27 @@ async function writeWhole(file: OpenFile, bytes: Buffer): Promise<void> {
   await file.handle.truncate(bytes.length);
 }
 
-/** The note's title for its index line: its first heading, else its front matter's name, else its file name, unable to end the link early. */
+/**
+ * The note's line for the index. The title can't end the link early, and the
+ * summary holds no link of its own: a line with a second link is never
+ * replaced (`isLineOf`), so each save would add another.
+ */
+function indexLine(note: Note): string {
+  return `- [${titleOf(note).replace(/[\\[\]<]/g, '\\$&')}](${note.file}) — ${note.summary.replaceAll('](', ']\\(')}`;
+}
+
+/** The note's title for its index line: its first heading, else its front matter's name, else its file name. */
 function titleOf(note: Note): string {
   const lines = note.content.replace(/^\uFEFF/, '').split(/\r\n|\n|\r/);
   const end = lines[0]?.trimEnd() === '---' ? lines.findIndex((l, i) => i > 0 && l.trimEnd() === '---') : -1;
   const heading = lines.slice(end + 1).find((l) => /^ {0,3}#{1,6}\s+\S/.test(l));
   const name = lines.slice(0, end + 1).find((l) => l.startsWith('name:'));
   const plain = (text: string | undefined): string => cardLine((text ?? '').replace(/`/g, ''), MAX_TITLE);
-  const title = plain(heading?.trim().replace(/^#+/, '').replace(/\s#+$/, '')) || plain(name?.slice('name:'.length).trim().replace(/^(["'])(.*)\1$/, '$2')) || note.file.slice(0, -'.md'.length);
-  return title.replace(/[\\[\]<]/g, '\\$&');
+  return plain(heading?.trim().replace(/^#+/, '').replace(/\s#+$/, '')) || plain(name?.slice('name:'.length).trim().replace(/^(["'])(.*)\1$/, '$2')) || note.file.slice(0, -'.md'.length);
 }
 
 /**
- * The index with `line` in place of the first line that links to `file`, or
+ * The index with `line` in place of the first line that is `file`'s, or
  * added at the end. Every other line keeps its exact bytes: the text is
  * handled one byte to a character, and only a copy of a line is decoded.
  */
@@ -210,11 +234,7 @@ function withIndexLine(index: Buffer, file: string, line: string): Buffer {
   const lines: string[] = index.toString('latin1').match(/[^\r\n]*(?:\r\n|\n|\r)|[^\r\n]+$/g) ?? [];
   const bytes = Buffer.from(line, 'utf8').toString('latin1');
   const ending = (l: string): string => /[\r\n]*$/.exec(l)![0];
-  const at = lines.findIndex((l) => {
-    // An escaped bracket is part of the title, not its end.
-    const target = /^\uFEFF?\s*[-*+]\s+\[(?:\\.|[^\\])*?\]\((?:\.\/)?([^()\s]+)\)/.exec(Buffer.from(l, 'latin1').toString('utf8'))?.[1];
-    return target !== undefined && sameName(target, file);
-  });
+  const at = lines.findIndex((l) => isLineOf(Buffer.from(l, 'latin1').toString('utf8'), file));
   if (at !== -1) {
     const old = lines[at]!;
     lines[at] = `${old.startsWith(BOM) ? BOM : ''}${bytes}${ending(old)}`;
@@ -226,6 +246,31 @@ function withIndexLine(index: Buffer, file: string, line: string): Buffer {
     lines.push(bytes, eol);
   }
   return Buffer.from(lines.join(''), 'latin1');
+}
+
+/**
+ * Whether an index line is `file`'s own: a list item that starts with a link
+ * to it and links to no other file. Another note's line may mention this one,
+ * and must be kept. The title is walked a character at a time, once: it may
+ * hold escaped characters and balanced brackets, but no link.
+ */
+function isLineOf(line: string, file: string): boolean {
+  const start = /^\uFEFF?\s*[-*+]\s+\[/.exec(line)?.[0].length;
+  if (start === undefined) return false;
+  let at = start;
+  for (let depth = 1; depth > 0; at++) {
+    if (at >= line.length) return false;
+    const ch = line[at];
+    if (ch === '\\') at++;
+    else if (ch === '[') depth++;
+    else if (ch === ']' && --depth > 0 && line[at + 1] === '(') return false;
+  }
+  const link = /^\((?:\.\/)?([^()\s]+)\)/.exec(line.slice(at));
+  if (!link || !sameName(link[1]!, file)) return false;
+  for (const other of line.slice(at + link[0].length).matchAll(/\\.|\]\((?:\.\/)?([^()\s]*)/g)) {
+    if (other[1] !== undefined && !sameName(other[1], file)) return false;
+  }
+  return true;
 }
 
 /** A UTF-8 byte-order mark, one byte to a character. */

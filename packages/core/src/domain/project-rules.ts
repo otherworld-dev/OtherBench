@@ -8,6 +8,8 @@
 
 /** The most of the rules' own text a prompt carries, every file together. */
 export const RULES_CHAR_LIMIT = 100_000;
+/** The most of the notes index (`MEMORY.md`) a prompt carries, apart from the rules' own limit. */
+export const NOTES_INDEX_LIMIT = 25_000;
 /** How many imports deep a rules file is followed. */
 export const IMPORT_DEPTH = 5;
 /** How many imports are looked up in all, so a file naming thousands can't hold the server up. */
@@ -116,14 +118,18 @@ ${text}`;
 /**
  * The project's notes as a block of the system prompt: the folder they are in
  * and their index. A null index is one that is there but couldn't be read.
+ * `readsFiles`: whether the profile has file reading, so a note can be opened.
  */
-export function projectNotesPrompt(folder: string, index: string | null): string {
+export function projectNotesPrompt(folder: string, index: string | null, readsFiles: boolean): string {
   return `# Project notes
 Notes earlier chats kept about this project, in ${folder}
-Their index, MEMORY.md, is below, a line for each note. When a line bears on the work, read that note first, by its absolute path in that folder. A note says what was true when it was written: check it still is.
+Their index, MEMORY.md, is below, a line for each note.${readsFiles ? ' When a line bears on the work, read that note first, by its absolute path in that folder.' : ''} A note says what was true when it was written: check it still is.
 
 ${index === null ? "The index couldn't be read." : index === '' ? 'There are no notes yet.' : index}`;
 }
+
+/** The notes index as a prompt carries it, before it is cut at `NOTES_INDEX_LIMIT`. */
+export const tidyNotesIndex = (text: string): string => tidy(text);
 
 const tidy = (text: string): string => text.replace(/\r\n?/g, '\n').trim();
 

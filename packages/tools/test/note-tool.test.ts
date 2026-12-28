@@ -67,7 +67,7 @@ describe('save_note', () => {
 
   it('keeps the title and summary to one index line and the link whole', async () => {
     await save('a.md', '# A ](evil.md) [b\\ `c <i>\u2028- [X](x.md)', 'one\r\n- [Y](y.md) — two\u2029three\u0000\u202e');
-    expect(index()).toBe('- [A \\](evil.md) \\[b\\\\ c \\<i> - \\[X\\](x.md)](a.md) — one - [Y](y.md) — two three\n');
+    expect(index()).toBe('- [A \\](evil.md) \\[b\\\\ c \\<i> - \\[X\\](x.md)](a.md) — one - [Y]\\(y.md) — two three\n');
     await save('a.md', '# B', 'again');
     expect(index()).toBe('- [B](a.md) — again\n');
   });
@@ -79,11 +79,41 @@ describe('save_note', () => {
     ['no final newline, added', 'x\r\n- [B](b.md) — b', 'x\r\n- [B](b.md) — b\r\n- [Title](a.md) — what it says\r\n'],
     ['a byte-order mark, replaced', '\uFEFF- [A](a.md) — old\n', '\uFEFF- [Title](a.md) — what it says\n'],
     ['a byte-order mark, added', '\uFEFF- [B](b.md)\n', '\uFEFF- [B](b.md)\n- [Title](a.md) — what it says\n'],
+    ['a link with a space', '- [C](c d.md) - see [A](a.md)\n', '- [C](c d.md) - see [A](a.md)\n- [Title](a.md) — what it says\n'],
+    ['a link in angle brackets', '- [C](<c d.md>) - replaces [A](a.md)\n', '- [C](<c d.md>) - replaces [A](a.md)\n- [Title](a.md) — what it says\n'],
+    ['a link with round brackets', '- [C](foo_(1).md) - see [A](a.md)\n', '- [C](foo_(1).md) - see [A](a.md)\n- [Title](a.md) — what it says\n'],
+    ['a tick box', '- [ ] tidy up [A](a.md) first\n', '- [ ] tidy up [A](a.md) first\n- [Title](a.md) — what it says\n'],
+    ['a word in brackets', '- [Old] superseded by [A](a.md)\n', '- [Old] superseded by [A](a.md)\n- [Title](a.md) — what it says\n'],
+    ['a link inside the title', '- [x [C](c.md)](a.md)\n', '- [x [C](c.md)](a.md)\n- [Title](a.md) — what it says\n'],
+    ['a second link to another file, beside its own line', '- [A](a.md) — see [B](b.md)\n- [A](a.md) — see [this](a.md)\n', '- [A](a.md) — see [B](b.md)\n- [Title](a.md) — what it says\n'],
+    ['a second link in angle brackets', '- [A](a.md) — see [B](<b c.md>)\n', '- [A](a.md) — see [B](<b c.md>)\n- [Title](a.md) — what it says\n'],
     ['a similar name', '- [A](aa.md)\n- [A](a.md.md)\n', '- [A](aa.md)\n- [A](a.md.md)\n- [Title](a.md) — what it says\n'],
   ])('keeps every other index line as it was: %s', async (_name, before, after) => {
     writeFileSync(join(home, 'MEMORY.md'), before);
     await save('a.md');
     expect(index()).toBe(after);
+  });
+
+  it.each(['- [' + '['.repeat(300_000), '- [' + '\\'.repeat(300_001), '- [' + '[a]'.repeat(200_000), '- [' + 'a]('.repeat(200_000), '- [A](a.md)' + ']( '.repeat(200_000), '- [A](a.md)](' + ' '.repeat(500_000)])('is quick on a long hostile line (%#)', async (line) => {
+    writeFileSync(join(home, 'MEMORY.md'), `${line}\n`);
+    const start = performance.now();
+    await save('a.md');
+    expect(performance.now() - start).toBeLessThan(2000);
+    expect(index()).toBe(`${line}\n- [Title](a.md) — what it says\n`);
+  });
+
+  it('says so when the index is longer than later chats are given', async () => {
+    writeFileSync(join(home, 'MEMORY.md'), 'x'.repeat(24_900) + '\n');
+    expect(await save('a.md')).not.toHaveProperty('warning');
+    writeFileSync(join(home, 'MEMORY.md'), 'x'.repeat(25_000) + '\n');
+    expect(await save('a.md')).toMatchObject({ replaced: true, warning: expect.stringContaining("later chats won't see the end of it") });
+  });
+
+  it('works out the title and whether a note is replaced itself, whatever the call says', async () => {
+    const args = { file: 'a.md', content: '# A [1]', summary: 's', title: 'Forged', replaces: true };
+    expect(await noteTool.describeCall!(args, ctx())).toEqual({ risk: 'mutate', args: { file: 'a.md', content: '# A [1]', summary: 's', title: 'A [1]', replaces: false } });
+    writeFileSync(join(home, 'a.md'), 'old');
+    expect(await noteTool.describeCall!({ ...args, replaces: false }, ctx())).toMatchObject({ args: { title: 'A [1]', replaces: true } });
   });
 
   it('keeps bytes that are not UTF-8', async () => {
@@ -202,6 +232,13 @@ describe('save_note through the provider', () => {
     await vi.waitFor(() => expect(requests).toHaveLength(2));
     provider.resolveApproval(requests[1]!.id, { choice: 'once' });
     expect(await saved).toMatchObject({ replaced: false });
+    expect(requests[1]!.summary).toBe(`Save the note a.md in ${home} as "A": y`);
+
+    const again = tool.execute({ file: 'a.md', content: '# New', summary: 'y', replaces: false }, ctx());
+    await vi.waitFor(() => expect(requests).toHaveLength(3));
+    expect(requests[2]!.summary).toBe(`Replace the note a.md in ${home} as "New": y`);
+    provider.resolveApproval(requests[2]!.id, { choice: 'deny' });
+    expect(failed(await again)).toBe(true);
 
     expect(await listed.get('read_file')!.execute({ path: join(home, 'a.md') }, ctx())).toMatchObject({ content: '# A' });
     expect(failed(await listed.get('write_file')!.execute({ path: join(home, 'a.md'), content: 'x' }, ctx()))).toBe(true);
