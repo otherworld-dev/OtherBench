@@ -228,13 +228,13 @@ describe('Composer', () => {
       mockedSetHead.mockResolvedValue(makeChat());
       mockedCreate.mockRejectedValueOnce(refusal());
       const user = userEvent.setup();
-      render(<Composer chat={makeChat()} />);
+      const { rerender } = render(<Composer chat={makeChat()} />);
       await user.upload(screen.getByTestId('composer-file-input'), new File(['x'], 'photo.png', { type: 'image/png' }));
       await screen.findByText('photo.png');
       await user.type(screen.getByRole('textbox', { name: /message/i }), 'carry on');
       await user.click(screen.getByRole('button', { name: 'Send' }));
       const dialog = await screen.findByRole('alertdialog', { name: 'Claude is still working' });
-      return { user, dialog };
+      return { user, dialog, rerender };
     }
     const stillInTheBox = () => {
       expect(screen.getByRole('textbox', { name: /message/i })).toHaveValue('carry on');
@@ -272,6 +272,41 @@ describe('Composer', () => {
       expect(useOtherBenchStore.getState().messages['u1']).toBeDefined();
       await user.keyboard('x');
       expect(screen.getByRole('textbox', { name: /message/i })).toHaveValue('x');
+    });
+
+    it('goes after a reply Claude wrote by itself while the question was open', async () => {
+      const { user, dialog, rerender } = await refused();
+      rerender(<Composer chat={makeChat()} parentId="c2" />);
+      mockedCreate.mockResolvedValueOnce({ userMessageId: 'u1', assistantMessageIds: ['a1'] });
+      await user.click(within(dialog).getByRole('button', { name: 'Stop it and send' }));
+      expect(mockedCreate).toHaveBeenLastCalledWith('chat-1', { ...body, parentId: 'c2', stopBackground: true });
+      await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument());
+      expect(useOtherBenchStore.getState().messages['u1']).toMatchObject({ parentId: 'c2' });
+      expect(screen.getByRole('textbox', { name: /message/i })).toHaveValue('');
+    });
+
+    it('waits, as any message does, for a reply Claude has started meanwhile', async () => {
+      const { user, dialog, rerender } = await refused();
+      act(() => useOtherBenchStore.getState().registerMessage(streamingMessage('c2')));
+      rerender(<Composer chat={makeChat()} parentId="c2" />);
+      mockedNoteSend.mockResolvedValueOnce({ id: 'n1', chatId: 'chat-1', text: 'carry on', attachments: [], parentId: 'c2', profileIds: ['p1'], clientId: CLIENT_ID, createdAt: 1 } as unknown as ReplyNote);
+      await user.click(within(dialog).getByRole('button', { name: 'Stop it and send' }));
+      expect(mockedNoteSend).toHaveBeenCalledWith('chat-1', { text: 'carry on', attachments: [{ attachmentId: 'att-1' }], parentId: 'c2', profileIds: ['p1'], clientId: CLIENT_ID });
+      expect(mockedCreate).toHaveBeenCalledTimes(1);
+      await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument());
+      expect(screen.getByRole('textbox', { name: /message/i })).toHaveValue('');
+      expect(screen.queryByText('photo.png')).not.toBeInTheDocument();
+    });
+
+    it('is a turn after all, stopping the work, when that reply ended just before the click', async () => {
+      const { user, dialog, rerender } = await refused();
+      act(() => useOtherBenchStore.getState().registerMessage(streamingMessage('c2')));
+      rerender(<Composer chat={makeChat()} parentId="c2" />);
+      mockedNoteSend.mockRejectedValueOnce(new ApiError(409, 'idle', 'idle'));
+      mockedCreate.mockResolvedValueOnce({ userMessageId: 'u1', assistantMessageIds: ['a1'] });
+      await user.click(within(dialog).getByRole('button', { name: 'Stop it and send' }));
+      expect(mockedNoteSend).toHaveBeenCalledTimes(1);
+      expect(mockedCreate).toHaveBeenLastCalledWith('chat-1', { ...body, parentId: 'c2', stopBackground: true });
     });
 
     it("says so when the work couldn't be stopped, and the message stays in the box", async () => {

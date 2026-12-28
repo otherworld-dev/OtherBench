@@ -71,7 +71,13 @@
   waiting messages go back to the box. While a chat is being switched, and
   once another engine has replied after Claude's reply on the chat's branch,
   a turn Claude Code starts by itself is declined (its session is then
-  unsafe) and any messages it carried go back to the box.
+  unsafe) and any messages it carried go back to the box. That holds for one
+  that comes while the tasks are being stopped even if the stop then fails:
+  that turn is lost, though the message wasn't sent either.
+  The question can stay open while the work ends and Claude replies by
+  itself, so a confirmed send goes by the chat as it is on the click: after
+  that reply, or as a waiting message while it is being written (quick chat,
+  Regenerate and Edit say to try again once it has finished).
 - Claude Code executes its own tools; OtherBench gates them. A PreToolUse hook
   (matcher `*`) sends every call through `OtherBenchToolProvider.requestApproval`
   -> `PermissionBroker` (`source: 'agent'`), ahead of any allow-rules in the

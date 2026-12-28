@@ -1,4 +1,4 @@
-import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Chat } from '@otherbench/core/ports/store.js';
@@ -10,7 +10,11 @@ vi.mock('../state/api.js', () => ({
     chats: { create: vi.fn(), patch: vi.fn(), stop: vi.fn(async () => ({ stopped: [] })) },
     turns: { create: vi.fn(), cancel: vi.fn(async () => {}) },
   },
-  ApiError: class ApiError extends Error {},
+  ApiError: class ApiError extends Error {
+    constructor(readonly status: number, message: string, readonly kind?: string) {
+      super(message);
+    }
+  },
 }));
 vi.mock('../state/useChatSync.js', () => ({ useChatSync: () => {} }));
 vi.mock('../desktop/useUpdateActivity.js', () => ({ useUpdateActivity: vi.fn() }));
@@ -52,12 +56,12 @@ afterEach(() => {
 });
 
 describe('QuickChat', () => {
-  it('asks before a follow-up on another engine while Claude works in the background, keeping the text until it goes', async () => {
+  /** A chat whose follow-up "and then" was refused because Claude works in the background: the question is open. */
+  async function refusedFollowUp() {
     vi.mocked(api.turns.create).mockReset();
     vi.mocked(api.turns.create)
       .mockResolvedValueOnce({ userMessageId: 'u1', assistantMessageIds: ['a1'] })
-      .mockRejectedValueOnce(Object.assign(new ApiError(409, 'Claude is still working.'), { status: 409, kind: 'background-running' }))
-      .mockResolvedValueOnce({ userMessageId: 'u2', assistantMessageIds: ['a2'] });
+      .mockRejectedValueOnce(new ApiError(409, 'Claude is still working.', 'background-running'));
     const user = userEvent.setup();
     render(<QuickChat />);
     await screen.findByText(/Quick chat · Profile p-default/);
@@ -66,10 +70,42 @@ describe('QuickChat', () => {
     await waitFor(() => expect(box).toHaveValue(''));
     act(() => useOtherBenchStore.setState((s) => ({ messages: { ...s.messages, a1: { ...s.messages['a1']!, status: 'complete', createdAt: s.messages['u1']!.createdAt + 1 } } })));
     await user.type(box, 'and then{Enter}');
-    await user.click(await screen.findByRole('button', { name: 'Stop it and send' }));
+    return { user, box, go: await screen.findByRole('button', { name: 'Stop it and send' }) };
+  }
+  /** Claude starts a reply by itself under a1, or it finishes. */
+  const ownReply = (status: 'streaming' | 'complete') =>
+    act(() => useOtherBenchStore.setState((s) => ({ messages: { ...s.messages, c2: { ...s.messages['a1']!, id: 'c2', parentId: 'a1', status, createdAt: s.messages['a1']!.createdAt + 1 } } })));
+
+  it('asks before a follow-up on another engine while Claude works in the background, keeping the text until it goes', async () => {
+    const { user, box, go } = await refusedFollowUp();
+    expect(box).toHaveValue('and then');
+    vi.mocked(api.turns.create).mockResolvedValueOnce({ userMessageId: 'u2', assistantMessageIds: ['a2'] });
+    await user.click(go);
     expect(api.turns.create).toHaveBeenLastCalledWith('q1', expect.objectContaining({ stopBackground: true, parts: [{ type: 'text', text: 'and then' }] }));
     await waitFor(() => expect(box).toHaveValue(''));
     expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
+  });
+
+  it('sends a confirmed follow-up after a reply Claude wrote by itself meanwhile, and not while it is being written', async () => {
+    const { user, box, go } = await refusedFollowUp();
+    ownReply('streaming');
+    await user.click(go);
+    expect(await within(screen.getByRole('alertdialog')).findByRole('alert')).toHaveTextContent('A reply is being written in this chat now. Try again when it has finished.');
+    expect(api.turns.create).toHaveBeenCalledTimes(2);
+    expect(box).toHaveValue('and then');
+
+    ownReply('complete');
+    vi.mocked(api.turns.create).mockResolvedValueOnce({ userMessageId: 'u2', assistantMessageIds: ['a2'] });
+    await user.click(go);
+    expect(api.turns.create).toHaveBeenLastCalledWith('q1', { parentId: 'c2', parts: [{ type: 'text', text: 'and then' }], profileIds: ['p-default'], stopBackground: true });
+    await waitFor(() => expect(box).toHaveValue(''));
+  });
+
+  it("says why a confirmed follow-up didn't go in the words the message box uses", async () => {
+    const { user, go } = await refusedFollowUp();
+    vi.mocked(api.turns.create).mockRejectedValueOnce(new TypeError('Failed to fetch'));
+    await user.click(go);
+    expect(await within(screen.getByRole('alertdialog')).findByRole('alert')).toHaveTextContent("Couldn't reach OtherBench's server.");
   });
 
   it('tells the updater when it is used and while it holds unsent text', async () => {

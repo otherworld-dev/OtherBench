@@ -483,6 +483,24 @@ describe('Thread', () => {
     expect(useOtherBenchStore.getState().messages['failing']?.status).toBe('streaming');
   });
 
+  it('a confirmed Retry leaves a reply alone that another window has retried meanwhile', async () => {
+    const root = makeMessage('root', 'chat-1', { role: 'user' });
+    const failing = variantMessage('failing', 'root', { createdAt: 1, status: 'error', error: { kind: 'rate_limit', message: 'boom', retryable: true } });
+    useOtherBenchStore.getState().loadMessages('chat-1', [root, failing, variantMessage('other', 'root', { createdAt: 2 })], null);
+    mockedRetry.mockRejectedValueOnce(new ApiError(409, 'Claude is still working in the background in this chat.', 'background-running'));
+    const user = userEvent.setup();
+    render(<Thread chat={makeChat({ headMessageId: 'root' })} />);
+    await user.click(screen.getByTestId('variant-tab-failing'));
+    await user.click(screen.getByRole('button', { name: /retry profile failing/i }));
+    const dialog = await screen.findByRole('alertdialog');
+    const answered = { ...failing, status: 'complete' as const, error: null, parts: [{ type: 'text' as const, text: 'here it is' }] };
+    act(() => useOtherBenchStore.setState((s) => ({ messages: { ...s.messages, failing: answered } })));
+    await user.click(within(dialog).getByRole('button', { name: 'Stop it and send' }));
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent('That message has changed since. Cancel, and look at it again.');
+    expect(mockedRetry).toHaveBeenCalledTimes(1);
+    expect(useOtherBenchStore.getState().messages['failing']).toEqual(answered);
+  });
+
   it('Retry calls the retry endpoint for that variant only and resets it locally, leaving its sibling untouched', async () => {
     const root = makeMessage('root', 'chat-1', { role: 'user' });
     const failing = variantMessage('failing', 'root', {
@@ -1032,6 +1050,78 @@ describe('Thread regenerate, edit and branch switching', () => {
     await user.click(await screen.findByRole('button', { name: 'Stop it and send' }));
     expect(mockedRegenerate).toHaveBeenLastCalledWith('chat-1', 'a1', { stopBackground: true });
     await waitFor(() => expect(useOtherBenchStore.getState().chats[0]?.headMessageId).toBe('a2'));
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
+  });
+
+  const refusal = () => new ApiError(409, 'Claude is still working in the background in this chat.', 'background-running');
+  const streamingOwnReply = () => asst('c2', 'a1', 3, { status: 'streaming', parts: [] });
+
+  it('a confirmed Regenerate waits, as its button does, for a reply Claude has started meanwhile', async () => {
+    load(usr('u1', null, 1), asst('a1', 'u1', 2));
+    mockedRegenerate.mockRejectedValueOnce(refusal()).mockResolvedValueOnce({ userMessageId: 'u1', assistantMessageId: 'a2' });
+    mount('u1');
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: 'Regenerate' }));
+    const dialog = await screen.findByRole('alertdialog');
+    act(() => useOtherBenchStore.getState().registerMessage(streamingOwnReply()));
+    await user.click(within(dialog).getByRole('button', { name: 'Stop it and send' }));
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent('A reply is being written in this chat now. Try again when it has finished.');
+    expect(mockedRegenerate).toHaveBeenCalledTimes(1);
+
+    act(() => useOtherBenchStore.getState().applyTurnEvent({ messageId: 'c2', type: 'status', status: 'complete' }));
+    await user.click(within(dialog).getByRole('button', { name: 'Stop it and send' }));
+    expect(mockedRegenerate).toHaveBeenLastCalledWith('chat-1', 'a1', { stopBackground: true });
+  });
+
+  it('a confirmed edit waits the same way, and stays open', async () => {
+    seedProfile();
+    load(usr('u1', null, 1, 'first'), asst('a1', 'u1', 2));
+    mockedCreate.mockRejectedValueOnce(refusal());
+    mount('u1');
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: 'Edit' }));
+    await user.click(screen.getByRole('button', { name: 'Save and send' }));
+    const dialog = await screen.findByRole('alertdialog');
+    act(() => useOtherBenchStore.getState().registerMessage(streamingOwnReply()));
+    await user.click(within(dialog).getByRole('button', { name: 'Stop it and send' }));
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent('A reply is being written in this chat now.');
+    expect(mockedCreate).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole('textbox', { name: 'Edit message' })).toHaveValue('first');
+  });
+
+  it("says why a confirmed Regenerate didn't go in the words the message box uses", async () => {
+    load(usr('u1', null, 1), asst('a1', 'u1', 2));
+    mockedRegenerate.mockRejectedValueOnce(refusal()).mockRejectedValueOnce(new TypeError('Failed to fetch'));
+    mount('u1');
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: 'Regenerate' }));
+    const dialog = await screen.findByRole('alertdialog');
+    await user.click(within(dialog).getByRole('button', { name: 'Stop it and send' }));
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent("Couldn't reach OtherBench's server.");
+  });
+
+  it('the question belongs to its chat: gone when the pane shows another, and not back with the first', async () => {
+    load(usr('u1', null, 1), asst('a1', 'u1', 2));
+    const first = makeChat({ headMessageId: 'u1' });
+    mockedRegenerate.mockRejectedValueOnce(refusal());
+    const { rerender } = render(<Thread chat={first} />);
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: 'Regenerate' }));
+    await screen.findByRole('alertdialog');
+    rerender(<Thread chat={makeChat({ id: 'chat-2' })} />);
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
+    rerender(<Thread chat={first} />);
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
+  });
+
+  it("a refusal that arrives after the pane has moved to another chat asks nothing there", async () => {
+    load(usr('u1', null, 1), asst('a1', 'u1', 2));
+    let refuse!: (err: unknown) => void;
+    mockedRegenerate.mockReturnValueOnce(new Promise((_, reject) => (refuse = reject)));
+    const { rerender } = render(<Thread chat={makeChat({ headMessageId: 'u1' })} />);
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Regenerate' }));
+    rerender(<Thread chat={makeChat({ id: 'chat-2' })} />);
+    await act(async () => refuse(refusal()));
     expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
   });
 
