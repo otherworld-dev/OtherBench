@@ -90,13 +90,13 @@ test('switching in the picker, which lists the profiles by AI, draws the line ab
   await send(page, '#slow second question');
   // From the start of the reply, not only once it is done.
   await expect(page.getByLabel('streaming')).toHaveCount(1);
-  await expect(line(page)).toHaveText('Local took over from here');
+  await expect(line(page)).toHaveText('A local model took over from here');
   await expect(page.getByLabel('streaming')).toHaveCount(0, { timeout: 20_000 });
 
   // The same after a reload, between the question and its reply, and nothing more for the next reply by the same AI.
   await page.reload();
   await page.getByTestId(`chat-row-${s.chatId}`).locator('[data-row-main]').click();
-  await expect(line(page)).toHaveText('Local took over from here');
+  await expect(line(page)).toHaveText('A local model took over from here');
   await send(page, 'third question');
   await expect(replies(page)).toHaveCount(3);
   await expect(page.getByLabel('streaming')).toHaveCount(0, { timeout: 15_000 });
@@ -127,7 +127,7 @@ test('a failed reply is carried on with another AI', async ({ page, request }) =
 
     await expect(replies(page)).toHaveCount(2);
     await expect(replies(page).nth(1).locator('.markdown-body')).toContainText('Here is a mock reply', { timeout: 15_000 });
-    await expect(line(page)).toHaveText('Local took over from here');
+    await expect(line(page)).toHaveText('A local model took over from here');
     await expect(page.getByRole('button', { name: 'Carry on with...' })).toHaveCount(0);
     // The chat has moved: the next message goes to the same one.
     await expect(page.getByRole('button', { name: `${s.local} · mock-standard` })).toBeVisible();

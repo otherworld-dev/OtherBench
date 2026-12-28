@@ -8,8 +8,8 @@ import { isAskTool, isPlanTool } from './thread-tools.js';
  * A chat's history as a block of text, for an engine that joins the chat or
  * comes back to it: text verbatim, tool calls as one-liners, reasoning and
  * system prompts dropped. Where another engine also worked, commands show how
- * they ended and the reader is told that files may have changed. No Node
- * imports.
+ * they ended, the reader is told that files may have changed, and a reply's
+ * lines that look like the block's own are marked. No Node imports.
  */
 
 /**
@@ -82,6 +82,8 @@ function askedQuestions(args: unknown): string {
 
 /** Every character that starts a new line somewhere. */
 const LINE_END = /\r\n|[\n\r\v\f\u0085\u2028\u2029]/;
+/** The same, kept by `split`. */
+const LINE_ENDS = new RegExp(`(${LINE_END.source})`);
 /** Terminal escape sequences: OSC (title and link), CSI (colour and cursor), then any other. */
 // eslint-disable-next-line no-control-regex -- matching control characters is the point
 const ANSI = /(?:\x1b\]|\x9d)[^\x07\x1b\x9c\n\r]*(?:\x07|\x1b\\|\x9c)?|(?:\x1b\[|\x9b)[0-?]*[ -/]*[@-~]|\x1b[ -/]*[0-~]/g;
@@ -133,10 +135,29 @@ export function toolLine(call: { name: string; args: unknown }, seen: ToolOutcom
   return detail && isCommand && failed ? `${line}${outputTail(seen?.result)}` : line;
 }
 
-function renderParts(parts: Part[], results: Map<string, ToolOutcome>, detail: boolean): string {
+/** The start of a line this block writes itself: someone speaking, or a tool call (`toolLine`). */
+const BLOCK_LINE = /^\[\s*(?:user\s*\]|assistant|tool|asked|plan\s*->)/i;
+/** What can stand before it unseen: white space, control characters and invisible ones. */
+const UNSEEN = /^[\s\p{Cc}\p{Cf}]+/u;
+
+/** One line of a reply, marked when it could be read as one of the block's own. */
+function markLine(line: string): string {
+  return BLOCK_LINE.test(line.replace(ANSI, '').replace(UNSEEN, '')) ? `| ${line}` : line;
+}
+
+/** A reply's text with those lines marked, so that a model can't write words for the user, or a call it never made. */
+function markLines(text: string): string {
+  // Split with the line ends kept, at the odd places.
+  return text
+    .split(LINE_ENDS)
+    .map((part, i) => (i % 2 === 0 ? markLine(part) : part))
+    .join('');
+}
+
+function renderParts(parts: Part[], results: Map<string, ToolOutcome>, detail: boolean, reply: boolean): string {
   const lines: string[] = [];
   for (const p of parts) {
-    if (p.type === 'text') lines.push(p.text);
+    if (p.type === 'text') lines.push(detail && reply ? markLines(p.text) : p.text);
     else if (p.type === 'tool-call') lines.push(toolLine(p, results.get(p.id), detail));
     else if (p.type === 'image' || p.type === 'file') lines.push('[attachment]');
   }
@@ -159,7 +180,7 @@ function renderMessage(m: CanonMessage, detail: boolean): string {
   const out: string[] = [];
   let run: Part[] = [];
   const flush = () => {
-    if (run.length > 0) out.push(`${who} ${renderParts(run, results, detail)}`);
+    if (run.length > 0) out.push(`${who} ${renderParts(run, results, detail, m.role === 'assistant')}`);
     run = [];
   };
   for (const p of m.parts) {
@@ -174,15 +195,15 @@ function renderMessage(m: CanonMessage, detail: boolean): string {
   return fenced(out.join('\n\n'));
 }
 
-/** The newest of `blocks` that fit in `limit`, whole; the end of the newest alone when it doesn't fit by itself. */
-function newestThatFit(blocks: string[], limit: number): string {
+/** The newest of `blocks` that fit in `limit`, whole; the end of the newest alone when it doesn't fit by itself. `detail`: another engine worked here, so where that cut falls is marked too. */
+function newestThatFit(blocks: string[], limit: number, detail: boolean): string {
   const kept: string[] = [];
   let size = 0;
   for (let i = blocks.length - 1; i >= 0; i--) {
     const block = blocks[i]!;
     const add = block.length + (kept.length > 0 ? 2 : 0);
     if (size + add > limit) {
-      if (kept.length === 0) kept.push(tail(block, limit));
+      if (kept.length === 0) kept.push(detail ? markLine(tail(block, limit)) : tail(block, limit));
       break;
     }
     kept.unshift(block);
@@ -220,7 +241,7 @@ export function historyBlock(i: HistoryBlockInput): string {
     // It covers the chat's start, which is what was left out.
     const summary = i.summary?.() ?? null;
     const before = summary && messages.some((m) => m.id === summary.uptoMessageId) ? `${fenced(historySummaryBlock(clip(summary.text, SUMMARY_MAX_CHARS)))}\n\n` : '';
-    body = `[earlier messages omitted]\n${before}${newestThatFit(blocks, HISTORY_CHAR_LIMIT - before.length)}`;
+    body = `[earlier messages omitted]\n${before}${newestThatFit(blocks, HISTORY_CHAR_LIMIT - before.length, note !== '')}`;
   }
   return wrap('The conversation so far in OtherBench, before you joined it:', note, body);
 }

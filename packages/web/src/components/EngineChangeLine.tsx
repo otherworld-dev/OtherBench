@@ -23,12 +23,15 @@ export function takeovers(path: CanonMessage[], connections: Connection[]): Map<
   return found;
 }
 
+/** Local and Other are no one AI's name. */
+const WHO: Record<EngineGroup, string> = { ...ENGINE_GROUP_NAMES, local: 'A local model', other: 'Another AI' };
+
 /** The thin line above the first reply of another AI (docs/features/switching-engines.md). */
 export function EngineChangeLine({ group }: { group: EngineGroup }): JSX.Element {
   return (
     <div data-engine-change className="my-2 flex items-center gap-2 text-xs text-[var(--text-muted)]">
       <span aria-hidden="true" className="h-px flex-1 bg-[var(--border)]" />
-      <span>{ENGINE_GROUP_NAMES[group]} took over from here</span>
+      <span>{WHO[group]} took over from here</span>
       <span aria-hidden="true" className="h-px flex-1 bg-[var(--border)]" />
     </div>
   );

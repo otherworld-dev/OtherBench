@@ -84,6 +84,15 @@ describe('the line in the thread', () => {
     expect(line.compareDocumentPosition(within(screen.getByTestId('thread-scroll')).getByText('ask u1')) & Node.DOCUMENT_POSITION_PRECEDING).toBeTruthy();
   });
 
+  it.each([
+    ['oll', 'A local model took over from here'],
+    ['cc-far', 'Another AI took over from here'],
+    ['cc', 'Claude took over from here'],
+  ])('names who took over: %s', (connection, words) => {
+    show(branch('oai', connection), 'a1');
+    expect(shown()).toEqual([words]);
+  });
+
   it('is there as soon as the reply starts, and still when it has finished or failed', () => {
     const [u0, a0, u1, a1] = branch('cc', 'goo');
     show([u0!, a0!, u1!, { ...a1!, status: 'streaming', parts: [] }], 'u1');

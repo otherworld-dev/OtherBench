@@ -201,5 +201,5 @@ export function carryOnTargets(i: {
 
 /** The message that carries a failed reply on as another profile; `from` and `to` are profile names. */
 export function carryOnPrompt(from: string, to: string): string {
-  return `[OtherBench] Carry on from where this stopped. The last reply, by ${from}, was cut off, and you're now answering as ${to}. Don't start over: check what's already been done (files changed, commands run) first.`;
+  return `[OtherBench] Carry on from where this stopped. The last reply, by ${from}, stopped before it was finished, and you're now answering as ${to}. Don't start over: check what's already been done (files changed, commands run) first.`;
 }

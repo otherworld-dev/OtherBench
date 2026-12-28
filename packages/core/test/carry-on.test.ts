@@ -99,6 +99,6 @@ describe('a reply the model declined', () => {
 
 it('says what to carry on from, and as whom', () => {
   expect(carryOnPrompt('Claude', 'Gemini Pro')).toBe(
-    "[OtherBench] Carry on from where this stopped. The last reply, by Claude, was cut off, and you're now answering as Gemini Pro. Don't start over: check what's already been done (files changed, commands run) first."
+    "[OtherBench] Carry on from where this stopped. The last reply, by Claude, stopped before it was finished, and you're now answering as Gemini Pro. Don't start over: check what's already been done (files changed, commands run) first."
   );
 });
