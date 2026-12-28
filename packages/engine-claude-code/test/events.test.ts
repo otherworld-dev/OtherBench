@@ -299,6 +299,23 @@ describe('SdkEventMapper on synthetic messages', () => {
     other.map(assistant('refusal', 'toolu_1'));
     expect(other.map(failed(null))).toEqual([{ type: 'result-error', text: 'No.' }]);
   });
+  it("finishes a refused result that isn't an error with the refusal, whichever message says so, and never for a helper's", () => {
+    const assistant = (stop: string | null, parent: string | null = null) =>
+      ({ type: 'assistant', message: { stop_reason: stop, content: [] }, parent_tool_use_id: parent, uuid: 'u', session_id: 's' }) as unknown as SDKMessage;
+    const ended = (stop: string | null) => ({ type: 'result', subtype: 'success', is_error: false, stop_reason: stop, result: '', usage: {} }) as unknown as SDKMessage;
+    const reason = (m: SdkEventMapper, stop: string | null) => m.map(ended(stop)).map((e) => (e.type === 'finish' ? e.finishReason : e.type));
+    expect(reason(new SdkEventMapper(), 'refusal')).toEqual(['refusal']);
+    const m = new SdkEventMapper();
+    m.map(assistant('refusal'));
+    expect(reason(m, null)).toEqual(['refusal']);
+    // Neither the next turn, nor one that went on after the refusal.
+    expect(reason(m, 'end_turn')).toEqual(['end_turn']);
+    m.map(assistant('refusal'));
+    m.map(assistant('end_turn'));
+    expect(reason(m, 'end_turn')).toEqual(['end_turn']);
+    m.map(assistant('refusal', 'toolu_1'));
+    expect(reason(m, 'end_turn')).toEqual(['end_turn']);
+  });
   it("maps an assistant message Claude Code marks as rate limited, which carries no reset time", () => {
     const m = new SdkEventMapper();
     const limited = (content: object[]) => ({ type: 'assistant', error: 'rate_limit', message: { content }, parent_tool_use_id: null, uuid: 'u', session_id: 's' }) as unknown as SDKMessage;

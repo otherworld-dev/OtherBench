@@ -113,6 +113,30 @@ describe('POST /api/chats/:id/carry-on', () => {
     await refused(press(), 409, state());
   });
 
+  it('carries on a reply the model declined, which is stored as complete, end to end', async () => {
+    addProfile('gem2', 'google');
+    store.chats.create({ id: CHAT, title: 'T', profileId: 'gem', headMessageId: null, workspaceRoot: null, pinned: false, archivedAt: null });
+    engine = new FakeChatEngine([{ type: 'text-delta', text: 'Half done' }, { ...FINISH, finishReason: 'content-filter' }]);
+    const first = new TurnRunner(store, engine);
+    const { resolveProfile } = await import('../src/profile-resolution.js');
+    const { assistantMessageIds } = await first.run({ chatId: CHAT, parentId: null, userParts: [{ type: 'text', text: 'Do it' }], profiles: [await resolveProfile(container, 'gem')] });
+    const id = assistantMessageIds[0]!;
+    await vi.waitFor(() => expect(store.messages.get(id)!.status).toBe('complete'));
+    await refused(press({ messageId: id, profileId: 'gem2' }), 409, state());
+
+    expect((await press({ messageId: id })).status).toBe(202);
+    const sent = (container.engine as FakeChatEngine).requests.at(-1)!.messages;
+    expect(sent.map((m) => m.role)).toEqual(['user', 'assistant', 'user']);
+    expect(sent[1]!.parts.filter((p) => p.type === 'text')).toEqual([{ type: 'text', text: 'Half done' }]);
+    expect(sent[2]!.parts).toEqual([{ type: 'text', text: carryOnPrompt('gem name', 'gpt name') }]);
+  });
+
+  it('refuses a failed compact', async () => {
+    failedChat();
+    store.messages.updateParts('u1', [{ type: 'context', kind: 'compact' }]);
+    expect(await refused(press(), 409, state())).toMatchObject({ kind: 'compact' });
+  });
+
   it('refuses what is missing or unknown, and a reply of another chat', async () => {
     failedChat();
     const before = state();
@@ -254,6 +278,22 @@ describe('while Claude works in the background', () => {
     expect(await refused(press({ stopBackground: true }), 409, state())).toMatchObject({ kind: 'background-running' });
     helpers();
     expect((await press()).status).toBe(202);
+  });
+
+  it.each([
+    ['archived', () => store.profiles.update('gpt', { archivedAt: 5 })],
+    ['moved to the AI that failed', () => store.connections.update('conn-gpt', { kind: 'claude_code' })],
+  ])('looks at the profile again once the work has stopped: one %s meanwhile is refused', async (_what, change) => {
+    failedChat();
+    helpers('k1');
+    engine.stopHelper = async () => {
+      change();
+      setTimeout(() => helpers(), 5);
+      return true;
+    };
+    expect((await press({ stopBackground: true })).status).toBe(409);
+    expect(below('a1')).toEqual([]);
+    expect(store.chats.get(CHAT)!.profileId).toBe('cc');
   });
 
   it('looks at the reply again once the work has stopped', async () => {

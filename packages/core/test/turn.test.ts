@@ -3200,6 +3200,15 @@ describe('TurnRunner and a reply that stopped early', () => {
     expect((parts.at(-1) as { text: string }).text).not.toMatch(/[–—]/);
   });
 
+  // The AI SDK's spelling of a refusal, and Claude Code's.
+  it.each(['content-filter', 'refusal'])('keeps a reply that finished with "%s" complete, and marks it as declined, stored and live', async (finishReason) => {
+    const { parts, status, events } = await replyEndingWith(finishReason);
+    const declined = { type: 'notice', text: 'The model declined to go on with this.', refused: true };
+    expect(status).toBe('complete');
+    expect(parts).toEqual([{ type: 'text', text: 'Working on it.' }, declined]);
+    expect(events.find((e) => e.type === 'notice')).toMatchObject(declined);
+  });
+
   it.each(['stop', 'end_turn', 'tool_use', 'other'])('adds nothing to a reply that finished with "%s"', async (finishReason) => {
     const { parts, events } = await replyEndingWith(finishReason);
 

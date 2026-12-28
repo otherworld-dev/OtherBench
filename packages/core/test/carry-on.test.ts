@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { CARRY_ON_KINDS, carryOnPrompt, carryOnTargets, engineProfiles } from '../src/domain/engine-traits.js';
+import { canCarryOn, CARRY_ON_KINDS, carryOnPrompt, carryOnTargets, engineProfiles } from '../src/domain/engine-traits.js';
+import { historyBlock } from '../src/domain/history-block.js';
 import type { Connection, ConnectionKind, Profile } from '../src/types/config.js';
 import type { CanonMessage } from '../src/types/messages.js';
 
@@ -67,6 +68,33 @@ describe('engineProfiles', () => {
 
 it('carries on after a limit, a sign-in problem, service trouble or a refusal', () => {
   expect([...CARRY_ON_KINDS]).toEqual(['rate_limit', 'auth', 'transient', 'content_filter']);
+});
+
+describe('a reply the model declined', () => {
+  const declined = { type: 'notice' as const, text: 'The model declined to go on with this.', refused: true as const };
+  const complete = (parts: CanonMessage['parts']): CanonMessage => failedOn('cc', { status: 'complete', error: null, parts });
+
+  it('can be carried on, unlike any other complete reply', () => {
+    expect(canCarryOn(complete([{ type: 'text', text: 'Half.' }, declined]))).toBe(true);
+    expect(canCarryOn(complete([{ type: 'text', text: 'All of it.' }]))).toBe(false);
+    // Its words alone are not the mark.
+    expect(canCarryOn(complete([{ type: 'notice', text: declined.text }]))).toBe(false);
+    expect(canCarryOn({ ...complete([declined]), status: 'streaming' })).toBe(false);
+    expect(canCarryOn({ ...complete([declined]), role: 'user' })).toBe(false);
+  });
+
+  it("is not one whose sub-agent's model declined", () => {
+    const card = { type: 'subagent' as const, callId: 't', label: 'H', prompt: 'p', profileId: '', profileName: 'P', modelId: 'm', status: 'complete' as const, parts: [declined] };
+    expect(canCarryOn(complete([card, { type: 'text', text: 'Done.' }]))).toBe(false);
+  });
+
+  it('reads in the history as what it wrote, without the note', () => {
+    const user: CanonMessage = { ...failedOn('cc'), id: 'u1', parentId: null, role: 'user', parts: [{ type: 'text', text: 'Do it' }], status: 'complete', error: null, producedBy: null };
+    const block = historyBlock({ messages: [user, complete([{ type: 'text', text: 'Half.' }, declined])], reader: 'claude_code', engineOf: () => 'api' });
+    expect(block).toContain('[user] Do it');
+    expect(block).toContain('[assistant: P · m] Half.');
+    expect(block).not.toContain('declined');
+  });
 });
 
 it('says what to carry on from, and as whom', () => {

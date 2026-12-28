@@ -11,6 +11,11 @@ describe('withEvent (a kept copy of a reply running on another machine)', () => 
     expect(parts).toEqual([{ type: 'subagent', callId: 'c1', label: 'Helper', prompt: 'p', profileId: 'pid', profileName: 'P', modelId: 'm', status: 'running', parts: [{ type: 'text', text: 'hi' }] }]);
   });
 
+  it("withEvent keeps the mark of a reply the model declined, and only a real one", () => {
+    expect(withEvent([], { type: 'notice', text: 'No.', refused: true })).toEqual([{ type: 'notice', text: 'No.', refused: true }]);
+    expect(withEvent([], { type: 'notice', text: 'No.', refused: 'yes' })).toEqual([{ type: 'notice', text: 'No.' }]);
+  });
+
   it('withEvent keeps a user-note part, so a relayed reply cut off keeps its note in place', () => {
     const note = { type: 'user-note', noteId: 'n1', text: 'and the tests', attachments: [{ attachmentId: 'a1', mime: 'image/png', filename: 'shot.png' }] };
     let parts: Part[] = [];

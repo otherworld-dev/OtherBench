@@ -66,7 +66,7 @@ const ZERO_USAGE: Usage = { tokensIn: 0, tokensOut: 0, tokensCached: 0, tokensRe
 /**
  * What to say under a reply whose engine finished it early, or null for one
  * that finished by itself. Without it such a reply is stored `complete` and
- * looks like a full answer. Two reasons are known:
+ * looks like a full answer. Three reasons are known:
  *
  *   - `tool-calls`: the AI SDK's reason when the LAST step was tool calls, which
  *     only happens when the engine's step cap stopped the loop before the model
@@ -74,6 +74,8 @@ const ZERO_USAGE: Usage = { tokensIn: 0, tokensOut: 0, tokensCached: 0, tokensRe
  *     Claude Code's own `tool_use` is not this: it has no step cap of ours.
  *   - `length` / `max_tokens`: the model's output limit, as the AI SDK and as
  *     Claude Code spell it.
+ *   - `content-filter` / `refusal`: the model declined, spelled the same two
+ *     ways. This note is also marked `refused` (see `Part`).
  *
  * Kept as a `notice` part: it says what OtherBench did, shows under the reply,
  * and is never replayed to a model.
@@ -81,8 +83,11 @@ const ZERO_USAGE: Usage = { tokensIn: 0, tokensOut: 0, tokensCached: 0, tokensRe
 export function stoppedEarlyNotice(finishReason: string): string | null {
   if (finishReason === 'tool-calls') return 'This reply stopped at its limit of tool steps before it finished. Send a message to carry on.';
   if (finishReason === 'length' || finishReason === 'max_tokens') return "This reply was cut off at the model's length limit. Send a message to carry on.";
+  if (isRefusal(finishReason)) return 'The model declined to go on with this.';
   return null;
 }
+
+const isRefusal = (finishReason: string): boolean => finishReason === 'content-filter' || finishReason === 'refusal';
 
 /**
  * Runs the lifecycle of one user turn: persists the user message, fans it
@@ -1049,12 +1054,13 @@ export class TurnRunner {
             break;
           case 'finish': {
             usage = out.usage;
-            // A reply the step cap or the length limit ended says so, stored and live like any other notice.
+            // A reply the step cap, the length limit or the model's refusal ended says so, stored and live like any other notice.
             const early = stoppedEarlyNotice(out.finishReason);
             if (early !== null) {
-              parts = [...parts, { type: 'notice', text: early }];
+              const note = { type: 'notice' as const, text: early, ...(isRefusal(out.finishReason) ? { refused: true as const } : {}) };
+              parts = [...parts, note];
               checkpoint(true);
-              this.emit({ messageId, type: 'notice', text: early });
+              this.emit({ messageId, ...note });
             }
             break;
           }

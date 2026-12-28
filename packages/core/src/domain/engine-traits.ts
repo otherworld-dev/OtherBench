@@ -168,6 +168,18 @@ export function engineProfiles(i: { profiles: Profile[]; connections: Connection
 /** The failures "Carry on with..." is offered for: a limit, a sign-in problem, service trouble, a refusal. */
 export const CARRY_ON_KINDS: readonly ErrorKind[] = ['rate_limit', 'auth', 'transient', 'content_filter'];
 
+/** Whether the reply's own model declined to go on: the mark TurnRunner puts on its note. */
+export function wasRefused(m: CanonMessage): boolean {
+  return m.parts.some((p) => p.type === 'notice' && p.refused === true);
+}
+
+/** Whether a reply ended in a way "Carry on with..." is offered for: a failure of `CARRY_ON_KINDS`, or a refusal, which most engines finish as `complete`. */
+export function canCarryOn(m: CanonMessage): boolean {
+  if (m.role !== 'assistant') return false;
+  if (m.status === 'error') return m.error !== null && CARRY_ON_KINDS.includes(m.error.kind);
+  return m.status === 'complete' && wasRefused(m);
+}
+
 /**
  * Who a failed reply can be carried on with: one profile for each group but
  * its own. That is the default set for the group, or its first profile when

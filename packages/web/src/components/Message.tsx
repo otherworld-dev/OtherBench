@@ -18,6 +18,7 @@ import { AttachmentChip } from './AttachmentChip.js';
 import { CarryOnWith } from './CarryOnWith.js';
 import { ContinueOnAccount } from './ContinueOnAccount.js';
 import { HandoverCard } from './HandoverCard.js';
+import { canCarryOn } from '@otherbench/core/domain/engine-traits.js';
 import { isHandoverRequest } from '@otherbench/core/domain/handover.js';
 import { useOtherBenchStore } from '../state/store.js';
 import { ContextLine } from './ContextLine.js';
@@ -1110,7 +1111,7 @@ export const Message = memo(function Message({
       {message.status === 'error' && message.error && (
         <p className="text-xs text-[var(--danger)]">{message.error.message}</p>
       )}
-      {message.status === 'error' && (
+      {(message.status === 'error' || canCarryOn(message)) && (
         <div className="flex flex-wrap gap-2 empty:hidden">
           <ContinueOnAccount message={message} />
           <CarryOnWith message={message} />

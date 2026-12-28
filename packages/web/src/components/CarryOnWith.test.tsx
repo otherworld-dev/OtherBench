@@ -1,4 +1,4 @@
-import { cleanup, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { CanonMessage } from '@otherbench/core/types/messages.js';
@@ -65,6 +65,16 @@ describe('Carry on with...', () => {
     expect(button()).toBeInTheDocument();
   });
 
+  it('shows for a reply the model declined, though it is stored as complete, and for no other complete reply', () => {
+    const text = 'The model declined to go on with this.';
+    const { unmount } = render(<Message message={failed({ status: 'complete', error: null, parts: [{ type: 'notice', text, refused: true }] })} />);
+    expect(screen.getByText(text)).toBeInTheDocument();
+    expect(button()).toBeInTheDocument();
+    unmount();
+    render(<Message message={failed({ status: 'complete', error: null, parts: [{ type: 'notice', text }] })} />);
+    expect(button()).toBeNull();
+  });
+
   it('is absent for any other failure, and for a reply that did not fail', () => {
     for (const m of [failed({ error: { kind: 'context_overflow', message: 'x', retryable: false } }), failed({ status: 'cancelled' }), failed({ status: 'complete', error: null })]) {
       const { unmount } = render(<Message message={m} />);
@@ -96,6 +106,12 @@ describe('Carry on with...', () => {
     expect(button()).toBeNull();
   });
 
+  it('is absent on a failed compact', () => {
+    setup({}, [{ ...failed(), id: 'u1', parentId: null, role: 'user', parts: [{ type: 'context', kind: 'compact' }], status: 'complete', error: null, producedBy: null }]);
+    render(<Message message={failed()} />);
+    expect(button()).toBeNull();
+  });
+
   it('is absent with no other AI to offer', () => {
     useOtherBenchStore.setState((s) => ({ profiles: s.profiles.filter((p) => p.id === 'cc') }));
     render(<Message message={failed()} />);
@@ -113,6 +129,32 @@ describe('Carry on with...', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Stop it and send' }));
     expect(carryOn).toHaveBeenLastCalledWith('c1', { messageId: 'm1', profileId: 'flash', stopBackground: true });
     await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+  });
+
+  it("keeps the question open when Claude replies by itself meanwhile, and shows the server's refusal in it", async () => {
+    carryOn.mockRejectedValueOnce(RUNNING).mockRejectedValueOnce(new ApiError(409, 'That reply has been carried on already.'));
+    render(<Message message={failed()} />);
+    await userEvent.click(button()!);
+    await userEvent.click(screen.getByRole('menuitem', { name: 'Gemini · Flash' }));
+    await screen.findByRole('alertdialog');
+    act(() => useOtherBenchStore.setState({ messages: { m9: { ...failed(), id: 'm9', parentId: 'm1' } } }));
+    expect(button()).toBeNull();
+    await userEvent.click(screen.getByRole('button', { name: 'Stop it and send' }));
+    await waitFor(() => expect(screen.getByRole('alertdialog')).toHaveTextContent('That reply has been carried on already.'));
+    await userEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+  });
+
+  it("keeps the question's answer when Claude replies while the send is under way", async () => {
+    let refuse!: (err: Error) => void;
+    carryOn.mockRejectedValueOnce(RUNNING).mockReturnValueOnce(new Promise((_, reject) => { refuse = reject; }));
+    render(<Message message={failed()} />);
+    await userEvent.click(button()!);
+    await userEvent.click(screen.getByRole('menuitem', { name: 'Gemini · Flash' }));
+    await userEvent.click(await screen.findByRole('button', { name: 'Stop it and send' }));
+    act(() => useOtherBenchStore.setState({ messages: { m9: { ...failed(), id: 'm9', parentId: 'm1' } } }));
+    act(() => refuse(new ApiError(409, 'That reply has been carried on already.')));
+    await waitFor(() => expect(screen.getByRole('alertdialog')).toHaveTextContent('That reply has been carried on already.'));
   });
 
   it('says why it was refused', async () => {

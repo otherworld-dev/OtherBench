@@ -58,8 +58,13 @@ export type Part =
    * rather than replayed into any provider -- it describes what OtherBench did,
    * not something the model said, so forwarding it as conversation history
    * would misattribute it as assistant output.
+   *
+   * `refused` marks the note a reply ends with when its model declined to go
+   * on (`wasRefused` in domain/engine-traits.ts). Such a reply is stored as
+   * `complete`; the mark is what "Carry on with..." goes by. Only ever `true`,
+   * and only on a reply's own parts, never in a sub-agent's.
    */
-  | { type: 'notice'; text: string }
+  | { type: 'notice'; text: string; refused?: true }
   /** A user message that is a context command (`/clear`, `/compact`), not text for a model. */
   | { type: 'context'; kind: 'clear' | 'compact'; focus?: string }
   /** The summary a compact reply carries; it stands in for everything above the compact line. */

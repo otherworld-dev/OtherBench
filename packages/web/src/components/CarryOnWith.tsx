@@ -1,6 +1,7 @@
 import { useMemo, useRef, useState, type JSX } from 'react';
 import { chatLockOf } from '@otherbench/core/domain/chat-lock.js';
-import { CARRY_ON_KINDS, carryOnTargets, ENGINE_GROUP_NAMES } from '@otherbench/core/domain/engine-traits.js';
+import { canCarryOn, carryOnTargets, ENGINE_GROUP_NAMES } from '@otherbench/core/domain/engine-traits.js';
+import { contextLineOf } from '@otherbench/core/domain/context-lines.js';
 import { isHandoverRequest } from '@otherbench/core/domain/handover.js';
 import type { Chat } from '@otherbench/core/ports/store.js';
 import type { Profile } from '@otherbench/core/types/config.js';
@@ -22,12 +23,12 @@ function staysOnItsProfile(chat: Chat): boolean {
  * "Carry on with..." under a reply that stopped on a limit, a sign-in
  * problem, service trouble or a refusal: a list of the other AIs, and the one
  * chosen carries on from there. Not in a job or guided chat, on a handover
- * summary, in a chat another machine runs, or once something follows the
+ * summary or a compact, in a chat another machine runs, or once something follows the
  * reply. The server checks all of it again.
  */
 export function CarryOnWith({ message }: { message: CanonMessage }): JSX.Element | null {
   const chat = useOtherBenchStore((s) => s.chats.find((c) => c.id === message.chatId));
-  if (message.role !== 'assistant' || message.status !== 'error' || !message.error || !CARRY_ON_KINDS.includes(message.error.kind)) return null;
+  if (!canCarryOn(message)) return null;
   if (!chat || staysOnItsProfile(chat)) return null;
   return <CarryOnButton message={message} runsOn={chat.runsOn} />;
 }
@@ -39,9 +40,9 @@ function CarryOnButton({ message, runsOn }: { message: CanonMessage; runsOn: str
   // Until the machines have loaded, the chat is taken to run here; the server refuses it if not.
   const selfNodeId = useOtherBenchStore((s) => s.machines?.self.id ?? runsOn);
   const goneOn = useOtherBenchStore((s) => Object.values(s.messages).some((m) => m.parentId === messageId));
-  const handover = useOtherBenchStore((s) => {
+  const handoverOrCompact = useOtherBenchStore((s) => {
     const parent = parentId !== null ? s.messages[parentId] : undefined;
-    return parent !== undefined && isHandoverRequest(parent);
+    return parent !== undefined && (isHandoverRequest(parent) || contextLineOf(parent)?.kind === 'compact');
   });
   const defaults = useFeatures((f) => f.engineDefaults);
   const targets = useMemo(() => carryOnTargets({ failed: message, profiles, connections, defaults, selfNodeId }), [message, profiles, connections, defaults, selfNodeId]);
@@ -73,28 +74,31 @@ function CarryOnButton({ message, runsOn }: { message: CanonMessage; runsOn: str
     }
   }
 
-  if (selfNodeId !== runsOn || goneOn || handover || targets.length === 0) return null;
+  const offered = selfNodeId === runsOn && !goneOn && !handoverOrCompact && targets.length > 0;
+  // An open question outlives the button (Claude may reply by itself meanwhile), and keeps its place here, so the server's answer to it is seen.
   return (
     <>
-      <button
-        ref={buttonRef}
-        type="button"
-        disabled={busy}
-        aria-haspopup="menu"
-        aria-expanded={menu !== null}
-        // The menu closes on a press outside it, this button included: kept from it, so a second press closes rather than reopens.
-        onPointerDown={(e) => {
-          if (menu !== null) e.nativeEvent.stopImmediatePropagation();
-        }}
-        onClick={(e) => {
-          const at = e.currentTarget.getBoundingClientRect();
-          setMenu(menu === null ? { x: at.left, y: at.bottom + 4 } : null);
-        }}
-        className="btn px-2 py-0.5 text-xs"
-      >
-        Carry on with...
-      </button>
-      {menu !== null && (
+      {offered && (
+        <button
+          ref={buttonRef}
+          type="button"
+          disabled={busy}
+          aria-haspopup="menu"
+          aria-expanded={menu !== null}
+          // The menu closes on a press outside it, this button included: kept from it, so a second press closes rather than reopens.
+          onPointerDown={(e) => {
+            if (menu !== null) e.nativeEvent.stopImmediatePropagation();
+          }}
+          onClick={(e) => {
+            const at = e.currentTarget.getBoundingClientRect();
+            setMenu(menu === null ? { x: at.left, y: at.bottom + 4 } : null);
+          }}
+          className="btn px-2 py-0.5 text-xs"
+        >
+          Carry on with...
+        </button>
+      )}
+      {offered && menu !== null && (
         <Menu
           label="Carry on with"
           position={menu}

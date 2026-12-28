@@ -353,7 +353,11 @@ export class SdkEventMapper {
     return [{ type: 'thinking', since: null }];
   }
 
-  /** A turn's result: its usage when it succeeded, else its error. */
+  /**
+   * A turn's result: its usage when it succeeded, else its error. A refusal may come as either.
+   * The stop reasons say it. Claude Code's `model_refusal_no_fallback` system message says it too, but
+   * doesn't name the agent it is about, so a helper's refusal could be taken for the reply's.
+   */
   private result(m: Record<string, unknown>): MappedEvent[] {
     const refused = this.refused || m['stop_reason'] === 'refusal';
     this.refused = false;
@@ -370,7 +374,7 @@ export class SdkEventMapper {
     const written = num(u['cache_creation_input_tokens']);
     return [{
       type: 'finish',
-      finishReason: typeof m['stop_reason'] === 'string' ? (m['stop_reason']) : 'stop',
+      finishReason: refused ? 'refusal' : typeof m['stop_reason'] === 'string' ? (m['stop_reason']) : 'stop',
       usage: {
         tokensIn: num(u['input_tokens']) + cached + written,
         tokensOut: num(u['output_tokens']),

@@ -288,7 +288,7 @@ function isUserNotePart(v: unknown): v is UserNotePart {
 export function withEvent(parts: Part[], e: Record<string, unknown>): Part[] {
   switch (e['type']) {
     case 'notice':
-      return isString(e['text']) ? [...parts, { type: 'notice', text: e['text'] }] : parts;
+      return isString(e['text']) ? [...parts, { type: 'notice', text: e['text'], ...(e['refused'] === true ? { refused: true } : {}) }] : parts;
     case 'text-delta':
       return isString(e['text']) ? appendDelta(parts, 'text', e['text']) : parts;
     case 'reasoning-delta':

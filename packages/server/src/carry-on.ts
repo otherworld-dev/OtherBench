@@ -1,5 +1,6 @@
 import { chatLockOf } from '@otherbench/core/domain/chat-lock.js';
-import { CARRY_ON_KINDS, carryOnPrompt, chatEngineGroup, ENGINE_GROUP_NAMES, engineGroupOfReply } from '@otherbench/core/domain/engine-traits.js';
+import { canCarryOn, carryOnPrompt, chatEngineGroup, ENGINE_GROUP_NAMES, engineGroupOfReply } from '@otherbench/core/domain/engine-traits.js';
+import { contextLineOf } from '@otherbench/core/domain/context-lines.js';
 import { isHandoverRequest } from '@otherbench/core/domain/handover.js';
 import { workspaceUnresolvedMessage } from '@otherbench/core/domain/turn.js';
 import type { CanonMessage } from '@otherbench/core/types/messages.js';
@@ -28,7 +29,7 @@ export const ALREADY_CARRIED_ON = 'That reply has been carried on already.';
 
 type Produced = CanonMessage & { producedBy: NonNullable<CanonMessage['producedBy']> };
 
-/** The failed reply, when it can be carried on as things stand now; throws a `CarryOnError` when not. */
+/** The failed (or refused) reply, when it can be carried on as things stand now; throws a `CarryOnError` when not. */
 function failedReply(container: Container, chatId: string, messageId: string): Produced {
   const { store } = container;
   const chat = store.chats.get(chatId);
@@ -45,11 +46,13 @@ function failedReply(container: Container, chatId: string, messageId: string): P
   const message = store.messages.get(messageId);
   if (!message) throw new CarryOnError(404, `Message "${messageId}" not found.`);
   if (message.chatId !== chatId) throw new CarryOnError(409, `Message "${messageId}" belongs to another chat.`);
-  if (message.role !== 'assistant' || !message.producedBy || message.status !== 'error' || !message.error || !CARRY_ON_KINDS.includes(message.error.kind)) {
+  if (!message.producedBy || !canCarryOn(message)) {
     throw new CarryOnError(409, "Only a reply that stopped on a limit, a sign-in problem, service trouble or a refusal can be carried on.");
   }
   const parent = message.parentId ? store.messages.get(message.parentId) : null;
   if (parent && isHandoverRequest(parent)) throw new CarryOnError(409, "A handover summary can't be carried on with another AI. Use Start fresh chat again.", { kind: 'handover' });
+  // A compact's reply only ever holds a summary, and the next AI would be told to carry that on.
+  if (parent && contextLineOf(parent)?.kind === 'compact') throw new CarryOnError(409, "A compact can't be carried on with another AI. Send /compact again.", { kind: 'compact' });
   // Also what says so after a restart, which forgets `continued`.
   if (store.messages.children(messageId).length > 0) throw new CarryOnError(409, ALREADY_CARRIED_ON);
 
@@ -94,8 +97,9 @@ export async function carryOn(container: Container, i: { chatId: string; message
   try {
     const profile = await resolveProfile(container, i.profileId);
     return await stopThenStart(container, { chatId: i.chatId, profiles: [profile], stopBackground: i.stopBackground }, async () => {
-      // Looked at again, in the step that writes the message: the reply may have been retried or answered meanwhile.
+      // Looked at again, in the step that writes the message: the reply may have been retried or answered meanwhile, or the profile changed.
       const now = failedReply(container, i.chatId, i.messageId);
+      assertAnotherAi(container, now, i.profileId);
       const { userMessageId, assistantMessageIds } = await startTurn(container, {
         chatId: i.chatId,
         parentId: now.id,
