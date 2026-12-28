@@ -1,0 +1,163 @@
+/**
+ * A project's own rules (`AGENTS.md`, `CLAUDE.md` and what they import), for
+ * the engines that don't read them themselves (`engineTraits(...).readsProjectFiles`).
+ * Which files, in what order and how much of them is decided here; reading
+ * them, and refusing what may not be read, is the caller's (server
+ * shared/rules-loader.ts). Pure, and browser-safe.
+ */
+
+/** The most of the rules' own text a prompt carries, every file together. */
+export const RULES_CHAR_LIMIT = 100_000;
+/** How many imports deep a rules file is followed. */
+export const IMPORT_DEPTH = 5;
+/** How many imports are looked up in all, so a file naming thousands can't hold the server up. */
+const IMPORT_LOOKUPS = 500;
+
+/** Reads a file by its path in the chat's folder. Null: not there, not text, or not allowed. */
+export type RuleReader = (relPath: string) => string | null;
+
+export interface ProjectRules {
+  text: string;
+  /** The project's files the text came from, in order. */
+  files: string[];
+  /** Whether the text stopped at `RULES_CHAR_LIMIT`. */
+  cut: boolean;
+  /** Imports left out for where they are: too deep, or outside the chat's folder. What `read` refused is the caller's to know. */
+  skipped: string[];
+}
+
+const AGENTS_MD = 'AGENTS.md';
+/** The first of these with any text is the project's rules. */
+const MAIN_FILES = [AGENTS_MD, 'CLAUDE.md', '.claude/CLAUDE.md'];
+const LOCAL_FILE = 'CLAUDE.local.md';
+
+/**
+ * The rules for a chat's folder: the user's global ones, the project's main
+ * file, then `CLAUDE.local.md`, each file followed by what it imports.
+ * `leaveOutAgentsMd` is for an engine that reads `AGENTS.md` itself.
+ */
+export function collectRules(i: { read: RuleReader; globalRules: string | null; leaveOutAgentsMd: boolean }): ProjectRules {
+  const parts: string[] = [];
+  const files: string[] = [];
+  const skipped = new Set<string>();
+  const included = new Set<string>();
+  /** The fewest imports deep each file was met at: met again nearer the top, its own imports get another go. */
+  const metAt = new Map<string, number>();
+  let size = 0;
+  let cut = false;
+  let lookups = 0;
+
+  /** Adds a text under its heading, unless the same text is there already. True when it was added. */
+  const include = (heading: string, body: string): boolean => {
+    if (body === '' || included.has(body)) return false;
+    included.add(body);
+    const room = RULES_CHAR_LIMIT - size;
+    if (body.length > room) cut = true;
+    if (room <= 0) return false;
+    const kept = cutText(body, room);
+    size += kept.length;
+    parts.push(`### ${heading}\n\n${kept}`);
+    return true;
+  };
+
+  const add = (path: string, from: string | null, depth: number): void => {
+    if (cut || (metAt.get(path) ?? Infinity) <= depth) return;
+    if (from !== null && ++lookups > IMPORT_LOOKUPS) {
+      skipped.add(`imports after the first ${IMPORT_LOOKUPS}`);
+      return;
+    }
+    const text = i.read(path);
+    if (text === null) {
+      metAt.set(path, 0);
+      return;
+    }
+    if (depth > IMPORT_DEPTH) {
+      skipped.add(path);
+      return;
+    }
+    metAt.set(path, depth);
+    const body = tidy(text);
+    if (include(`${path}${from === null ? '' : ` (imported by ${from})`}`, body)) files.push(path);
+    for (const imported of importsOf(body)) {
+      const resolved = resolveImport(path, imported);
+      if (resolved !== null) add(resolved, path, depth + 1);
+      else if (looksLikeDocument(imported)) skipped.add(imported);
+    }
+  };
+
+  if (i.globalRules !== null) {
+    const body = tidy(i.globalRules);
+    include("The user's own rules, for every project", body);
+    // Its imports are named against the user's config folder, which `read` doesn't reach.
+    for (const imported of importsOf(body)) if (looksLikeDocument(imported)) skipped.add(`~/.claude: ${imported}`);
+  }
+  const main = MAIN_FILES.find((path) => tidy(i.read(path) ?? '') !== '');
+  if (main === AGENTS_MD && i.leaveOutAgentsMd) metAt.set(AGENTS_MD, 0);
+  else if (main !== undefined) add(main, null, 0);
+  add(LOCAL_FILE, null, 0);
+
+  return { text: parts.join('\n\n'), files, cut, skipped: [...skipped].filter((path) => !files.includes(path)) };
+}
+
+/** The rules as a block of the system prompt. */
+export function projectRulesPrompt(text: string): string {
+  return `# Project rules
+The rules kept with this chat's folder. Follow them unless the user says otherwise in this chat.
+A subfolder may have its own AGENTS.md or CLAUDE.md: read it before working there.
+
+${text}`;
+}
+
+const tidy = (text: string): string => text.replace(/\r\n?/g, '\n').trim();
+
+/** The first `max` characters, never ending in half of a character stored as two. */
+function cutText(text: string, max: number): string {
+  if (text.length <= max) return text;
+  return text.slice(0, /[\uD800-\uDBFF]/.test(text.charAt(max - 1)) ? max - 1 : max);
+}
+
+/** An import worth saying was left out, not a mention in prose (`@adam`, `@/lib/x.ts`). */
+const looksLikeDocument = (imported: string): boolean => /\.(md|mdx|markdown|txt)$/i.test(imported);
+
+/** The `@path` imports in a CLAUDE.md, outside fenced code and inline code, as Claude Code reads them. */
+export function importsOf(text: string): string[] {
+  const out: string[] = [];
+  let fenced = false;
+  for (const line of text.split(/\r?\n/)) {
+    if (/^\s*(```|~~~)/.test(line)) {
+      fenced = !fenced;
+      continue;
+    }
+    if (fenced) continue;
+    const plain = line.replace(/`[^`]*`/g, '');
+    for (const m of plain.matchAll(/(?:^|\s)@([^\s`]+)/g)) {
+      // Punctuation after it, cut by hand: a regex anchored at the end is slow on a long run of dots.
+      const word = m[1] ?? '';
+      let end = word.length;
+      while (end > 0 && '),.;:'.includes(word.charAt(end - 1))) end--;
+      if (end > 0) out.push(word.slice(0, end));
+    }
+  }
+  return out;
+}
+
+/**
+ * An import's path in the repository, relative to the importing file's folder,
+ * or null when it points outside the repository (home, absolute, `..` past the
+ * top) or isn't a plain path.
+ */
+export function resolveImport(from: string, imported: string): string | null {
+  if (imported.startsWith('~') || imported.startsWith('/') || /^[A-Za-z]:/.test(imported) || imported.includes('\\') || imported.includes(':')) return null;
+  const segments = from.split('/').slice(0, -1);
+  for (const s of imported.split('/')) {
+    if (s === '' || s === '.') continue;
+    if (s === '..') {
+      if (segments.length === 0) return null;
+      segments.pop();
+      continue;
+    }
+    segments.push(s);
+  }
+  const path = segments.join('/');
+  return path === '' ? null : path;
+}

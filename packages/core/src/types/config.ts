@@ -122,10 +122,11 @@ export interface ToolPolicy {
   /** Claude Code profiles only: MCP tools from the user's Claude config allowed. Absent = allowed. */
   agentMcp?: boolean;
   /**
-   * Claude Code profiles only: a folder chat also loads the user's own Claude
+   * Claude Code: a folder chat also loads the user's own Claude
    * Code settings (~/.claude: their CLAUDE.md, skills, plugins, hooks and MCP
    * servers), about 17K tokens a session for a well-used setup. Absent = off:
-   * the folder's own project and local settings only.
+   * the folder's own project and local settings only. On another engine it adds
+   * their CLAUDE.md alone to the project's rules (project-rules.ts).
    */
   agentUserSettings?: boolean;
   /** Artifacts (Deck #896): the `artifact` tool, for both engines. Absent = on. */

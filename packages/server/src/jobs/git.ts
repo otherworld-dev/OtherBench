@@ -4,9 +4,12 @@ import { basename, dirname, join } from 'node:path';
 import { withoutServerSecrets } from '@otherbench/core/domain/child-env.js';
 import { isCiConfigPath, jobGitProblem, plantedCommandInFolder, plantedCommandReason } from '@otherbench/core/domain/job.js';
 import { appRepoGitArgs, hardenedGitArgs, UNSAFE_GIT_ENV } from '@otherbench/core/domain/hardened-git.js';
+import { importsOf, resolveImport } from '@otherbench/core/domain/project-rules.js';
 import { ExecutableNotFoundError, resolveExecutable } from '@otherbench/tools/mcp/spawn.js';
 import { runProcess, type RunResult } from '../code/process.js';
 import { RepoReader } from './repo-reader.js';
+
+export { importsOf, resolveImport };
 
 /**
  * Git on this machine for job folders (docs/features/jobs.md).
@@ -798,46 +801,6 @@ export class JobGit {
 
 /** The most of the repository's own rules a job's message carries. */
 export const RULES_MAX = 16_000;
-
-/** The `@path` imports in a CLAUDE.md, outside fenced code and inline code, as Claude Code reads them. */
-export function importsOf(text: string): string[] {
-  const out: string[] = [];
-  let fenced = false;
-  for (const line of text.split(/\r?\n/)) {
-    if (/^\s*(```|~~~)/.test(line)) {
-      fenced = !fenced;
-      continue;
-    }
-    if (fenced) continue;
-    const plain = line.replace(/`[^`]*`/g, '');
-    for (const m of plain.matchAll(/(?:^|\s)@([^\s`]+)/g)) {
-      const path = (m[1] ?? '').replace(/[),.;:]+$/, '');
-      if (path) out.push(path);
-    }
-  }
-  return out;
-}
-
-/**
- * An import's path in the repository, relative to the importing file's folder,
- * or null when it points outside the repository (home, absolute, `..` past the
- * top) or isn't a plain path.
- */
-export function resolveImport(from: string, imported: string): string | null {
-  if (imported.startsWith('~') || imported.startsWith('/') || /^[A-Za-z]:/.test(imported) || imported.includes('\\') || imported.includes(':')) return null;
-  const segments = from.split('/').slice(0, -1);
-  for (const s of imported.split('/')) {
-    if (s === '' || s === '.') continue;
-    if (s === '..') {
-      if (segments.length === 0) return null;
-      segments.pop();
-      continue;
-    }
-    segments.push(s);
-  }
-  const path = segments.join('/');
-  return path === '' ? null : path;
-}
 
 /** A URL's user and password, as git can print them in an error (`https://user:token@host/…`), masked. */
 export function scrubCredentials(text: string): string {

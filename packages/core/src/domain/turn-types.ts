@@ -4,6 +4,7 @@ import type { GuidedChat } from './guided.js';
 import type { MediaProgress } from '../ports/media.js';
 import type { MessageStatus, Part, UserNotePart } from '../types/messages.js';
 import type { ResolvedProfile } from '../types/config.js';
+import type { Chat } from '../ports/store.js';
 import type { ClaudeAccountRef } from '../types/claude-accounts.js';
 import type { SubagentEvent } from './parts.js';
 import type { SaveToolImage } from './tool-images.js';
@@ -86,6 +87,12 @@ export interface TurnResult {
 export interface GuidedTurn {
   chat: GuidedChat;
   tools: ToolSpec[];
+}
+
+/** What `projectFiles` gives: a block for the system prompt ('' for none), and a line for the chat. */
+export interface ProjectFiles {
+  prompt: string;
+  notice: string | null;
 }
 
 export interface TurnRunnerOptions {
@@ -183,4 +190,12 @@ export interface TurnRunnerOptions {
    * before the engine is called. Unset, every turn runs on main.
    */
   claudeAccountFor?: (chatId: string, profile: ResolvedProfile) => ClaudeAccountRef | undefined;
+  /**
+   * The project's own files (its rules) for a turn's system prompt, read
+   * afresh each turn, and what to say in the chat when something was cut or
+   * left out; null when there is nothing. Asked only for a chat with a folder
+   * on an engine that doesn't read them itself, and never for a job, guided or
+   * incognito chat. When it fails the turn goes on without them.
+   */
+  projectFiles?: (i: { chat: Chat; profile: ResolvedProfile; workspaceRoot: string }) => Promise<ProjectFiles | null>;
 }

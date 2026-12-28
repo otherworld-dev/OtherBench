@@ -1,6 +1,7 @@
 import { existsSync, lstatSync, realpathSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { isAbsolute, join, resolve } from 'node:path';
+import { join, resolve } from 'node:path';
+import { claudeConfigDir } from '@otherbench/core/domain/claude-config-dir.js';
 import { containPath } from '@otherbench/core/domain/paths.js';
 import type { ResolvedFolder } from '@otherbench/core/types/workspace.js';
 
@@ -82,12 +83,6 @@ export function claudeProjectName(cwd: string): string {
   let hash = 0;
   for (let i = 0; i < real.length; i++) hash = ((hash << 5) - hash + real.charCodeAt(i)) | 0;
   return `${name.slice(0, MAX_PROJECT_NAME)}-${Math.abs(hash).toString(36)}`;
-}
-
-function claudeConfigDir(env: NodeJS.ProcessEnv, home: string): string {
-  // A relative CLAUDE_CONFIG_DIR would resolve against the server's working folder, not Claude Code's: ignored.
-  const set = env['CLAUDE_CONFIG_DIR']?.trim();
-  return set && isAbsolute(set) ? set : join(home, '.claude');
 }
 
 function inside(workspaceRoot: string, root: string): boolean {

@@ -6,6 +6,7 @@ import { mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { query } from '@anthropic-ai/claude-agent-sdk';
+import { claudeConfigDir } from '@otherbench/core/domain/claude-config-dir.js';
 import { runArtifactCommand } from '@otherbench/core/domain/artifacts.js';
 import { CHAT_STATUS_OFFERED } from '@otherbench/core/domain/chat-status-tool.js';
 import { runRecallCommand } from '@otherbench/core/domain/recall.js';
@@ -94,6 +95,7 @@ import { CodeRouteError } from './code/route-errors.js';
 import { OverviewService } from './overview/service.js';
 import { githubOf } from './routes/apps.js';
 import { toolImageSaver } from './tool-images.js';
+import { loadProjectFiles } from './shared/rules-loader.js';
 import { killTree } from './terminal/kill-tree.js';
 import { killTerminalsOfGoneApps, TerminalManager } from './terminal/manager.js';
 import { loadNodePty } from './terminal/node-pty.js';
@@ -717,6 +719,9 @@ async function openContainer(options: ContainerOptions, onStoreClosed: () => voi
     saveToolImage: toolImageSaver(store, blobStore),
     // A chat's Claude Code turns run on its account, moving off a limited main.
     claudeAccountFor: (chatId) => accounts.resolveForTurn(chatId),
+    // An engine that doesn't read the folder's AGENTS.md or CLAUDE.md itself gets them in its prompt.
+    projectFiles: async ({ profile, workspaceRoot }) =>
+      loadProjectFiles({ workspaceRoot, configDir: claudeConfigDir(process.env), userRules: profile.toolPolicy.agentUserSettings === true, leaveOutAgentsMd: false }),
   });
   const streamRegistry = new StreamRegistry(turnRunner, store);
   events.attach(turnRunner, store);

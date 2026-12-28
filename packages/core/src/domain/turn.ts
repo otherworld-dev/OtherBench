@@ -5,7 +5,7 @@ import { jobProfile } from './job.js';
 import { guidedEndedReason, guidedProfile } from './guided.js';
 import { chatLockOf, isIncognito, lockedTurnProblem } from './chat-lock.js';
 import type { ChatEngine, EngineEvent, EngineRequest, ToolImageLoader, ToolImageSizer } from '../ports/chat-engine.js';
-import type { Store } from '../ports/store.js';
+import type { Chat, Store } from '../ports/store.js';
 import type { ToolProvider } from '../ports/tool-provider.js';
 import type { CanonMessage, MessageStatus, Part, SerializedError, UserNotePart } from '../types/messages.js';
 import type { ResolvedProfile } from '../types/config.js';
@@ -32,14 +32,14 @@ import { TurnPromptBuilder } from './turn-prompt.js';
 import { cutAtContextLine } from './context-lines.js';
 import { openHistoryView, retryOnOverflow, sessionHistory } from './turn-history.js';
 import type { HistorySummaryPart } from './history-summary.js';
-import type { GuidedTurn, TurnEvent, TurnInput, TurnResult, TurnRunnerOptions } from './turn-types.js';
+import type { GuidedTurn, ProjectFiles, TurnEvent, TurnInput, TurnResult, TurnRunnerOptions } from './turn-types.js';
 import { engineOfMessage, engineTraits, usesClaudeLogin } from './engine-traits.js';
 import { foreignToolsAsNotes, withOthersWorkedHere } from './engine-switch.js';
 
 // `appendDelta` lives in parts.ts now (the web folds with it too); kept exported here for peer/forward.ts.
 export { appendDelta } from './parts.js';
 // The turn's types, errors and attached-file text live beside it; exported here too, where callers import them from.
-export type { GuidedTurn, TurnEvent, TurnInput, TurnResult, TurnRunnerOptions } from './turn-types.js';
+export type { GuidedTurn, ProjectFiles, TurnEvent, TurnInput, TurnResult, TurnRunnerOptions } from './turn-types.js';
 export { ClaudeAccountUnavailableError, InvalidAttachmentReferenceError, RegenerateError, type RegenerateErrorCode, workspaceUnresolvedMessage } from './turn-errors.js';
 export { fencedFileText } from './turn-attachments.js';
 
@@ -113,6 +113,7 @@ export class TurnRunner {
   private readonly jobFolderFor?: (chatId: string) => string | null;
   private readonly jobAppContextFor?: (chatId: string) => boolean;
   private readonly guidedFor?: (chatId: string) => GuidedTurn | null;
+  private readonly projectFiles?: TurnRunnerOptions['projectFiles'];
   private readonly listeners = new Set<(e: TurnEvent) => void>();
   private readonly controllers = new Map<string, AbortController>();
   /** messageId -> the notice `cancel` was given, for the reply to end with (a scheduled run's time limit). */
@@ -146,6 +147,7 @@ export class TurnRunner {
     this.jobFolderFor = options.jobFolderFor;
     this.jobAppContextFor = options.jobAppContextFor;
     this.guidedFor = options.guidedFor;
+    this.projectFiles = options.projectFiles;
     this.prompts = new TurnPromptBuilder(store, this.now, this.canonicalPath);
     this.toolProvider?.onApprovalEvent((event) => {
       switch (event.type) {
@@ -208,6 +210,17 @@ export class TurnRunner {
     } catch (err) {
       console.error(`[TurnRunner] could not tell whether chat ${chatId} is a guided chat:`, err);
       return 'failed';
+    }
+  }
+
+  /** The project's own rules for this turn, or null when there are none. A load that fails never stops the turn: it goes on without them, and says so. */
+  private async projectFilesOf(chat: Chat, profile: ResolvedProfile, workspaceRoot: string): Promise<ProjectFiles | null> {
+    if (!this.projectFiles) return null;
+    try {
+      return await this.projectFiles({ chat, profile, workspaceRoot });
+    } catch (err) {
+      console.error(`[TurnRunner] could not read the project rules for chat ${chat.id}:`, err);
+      return { prompt: '', notice: "The project rules couldn't be read, so this reply was written without them." };
     }
   }
 
@@ -757,12 +770,16 @@ export class TurnRunner {
       // its linked project's instructions and memory: they are the user's own, and a job's brief is untrusted. Only a
       // job chat made with its app's knowledge gets them (the job profile still keeps global memory out).
       const promptChat = job && !this.jobAppContextOf(chatId) ? null : chat;
+      // Claude Code reads the folder's rules itself. A job gets its repository's own from the job service, never the
+      // user's; a guided or incognito chat has no folder, and gets none however it came by one.
+      const wantsRules = chat !== null && workspaceRoot !== null && !job && !isGuided && !incognito && !engineTraits(profile.connection).readsProjectFiles;
+      const projectFiles = wantsRules ? await this.projectFilesOf(chat, profile, workspaceRoot) : null;
       // A guided chat's prompt is the guided one alone (core guided.ts): nothing of the user's own (no global memory or
       // About you, no app notes, project instructions or memory), only the note naming its tools an API model gets.
       const promptProfile = isGuided
         ? prompts.withTools(profile, tools)
         : prompts.withRecall(
-        prompts.withArtifacts(prompts.withTools(prompts.withSandbox(prompts.withFolders(prompts.withAppNotes(prompts.withProjectMemory(prompts.withProjectInstructions(prompts.withGlobalMemory(profile, promptChat, canRecall), promptChat), promptChat), promptChat), folders), workspaceRoot, folders), tools), tools),
+        prompts.withArtifacts(prompts.withTools(prompts.withSandbox(prompts.withFolders(prompts.withProjectRules(prompts.withAppNotes(prompts.withProjectMemory(prompts.withProjectInstructions(prompts.withGlobalMemory(profile, promptChat, canRecall), promptChat), promptChat), promptChat), projectFiles?.prompt ?? ''), folders), workspaceRoot, folders), tools), tools),
         canRecall
       );
       // A model API is sent the real history, so it is told when another engine worked here, and that engine's
@@ -839,6 +856,9 @@ export class TurnRunner {
       const seededNow = seeded.filter((f) => f.messageId === userMessageId);
       const cutNow = cut.filter((f) => f.messageId === userMessageId);
       const unreadNow = unread.filter((f) => f.messageId === userMessageId);
+      // The rules go with every turn, so what was left out of them is said once on a branch, and again when it changes.
+      const rulesNotice = projectFiles?.notice ?? null;
+      const rulesNoticeNow = rulesNotice !== null && !branch.some((m) => m.parts.some((p) => p.type === 'notice' && p.text.includes(rulesNotice)));
       // The LIVE emit of this notice is deliberately deferred to inside the
       // loop below (its first iteration), NOT fired here -- see the comment
       // at that call site for why emitting it this early loses a real race
@@ -854,6 +874,7 @@ export class TurnRunner {
         ...(unreadNow.length > 0 ? [unreadFilesNotice(unreadNow, profile.modelId)] : []),
         ...(seededNow.length > 0 ? [seededNotice(seededNow, profile.modelId)] : []),
         ...(cutNow.length > 0 ? [cutFilesNotice(cutNow, profile.modelId)] : []),
+        ...(rulesNoticeNow ? [rulesNotice] : []),
       ];
       if (notices.length > 0) {
         // One notice holds both sentences when both apply.
