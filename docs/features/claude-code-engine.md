@@ -226,14 +226,24 @@
   that is safe: `engine_session` (local, never synced) lists the replies each
   session holds, and all of them must be on the branch, the last one being
   that reply, with the session not marked unsafe (a reply it holds was
-  retried, or a turn in it was never shown). Anything else (retry, edit,
-  compare siblings, a session with no row, a block over 60,000 characters)
-  starts a fresh session seeded with the branch's own history. There is no fork: a fork
-  copies the whole session, including other branches' turns (R12). See
+  retried, a failed reply it was told about was retried before that was
+  recorded, a reply was told to it while still being written, or a turn in it
+  was never shown). Nor is it returned to while a missed reply is still being
+  written, or a turn Claude Code began by itself waits to be run or declined.
+  Anything else (retry, edit, compare siblings, a session with no row, a block
+  over 60,000 characters) starts a fresh session seeded with the branch's own
+  history. A session once sent such a block is flagged (`caught_up`): from
+  then on it is continued in place only from the last reply recorded for it,
+  as a reply stopped before Claude Code's init names no session though its
+  message is in there. There is no fork: a fork copies the whole session,
+  including other branches' turns (R12). See
   `packages/engine-claude-code/src/session.ts`.
 
 Known gaps:
 
+- Which replies a session holds is recorded per machine. Retrying a failed
+  reply in place on a paired machine marks sessions unsafe only there, so this
+  one could return to a session that still holds the reply's old text.
 - The workspace's own Claude Code project config -- `.claude/settings.json`
   and `settings.local.json` (hooks, permissions), `.claude/skills`, commands
   and agents, `.mcp.json`, CLAUDE.md -- applies with no trust prompt, as

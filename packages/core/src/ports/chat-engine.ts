@@ -94,6 +94,13 @@ export interface EngineRequest {
    */
   branchIds?: () => ReadonlySet<string>;
   /**
+   * Whether a failed reply on this path is no longer as it was when this
+   * request was made (a retry rewrites one in place), so an engine that told
+   * its session about it knows the session has the old one. Set by
+   * `TurnRunner`, only for an engine that keeps sessions.
+   */
+  failedRepliesChanged?: () => boolean;
+  /**
    * The newest stored summary of this path's start that still matches the
    * stored messages it covers, never one from above a /clear or /compact line;
    * for a history block. Set by `TurnRunner`, only for an engine that keeps

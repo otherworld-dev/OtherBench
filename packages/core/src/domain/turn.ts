@@ -898,9 +898,11 @@ export class TurnRunner {
       if (view) keepSummary(await view.fitWindow());
 
       // An engine with its own session may be seeded from the history, where a stored summary stands in for what doesn't fit.
-      const trusted = engineTraits(profile.connection).keepsSessions
-        ? trustedHistorySummary(cutAtContextLine(this.store.messages.pathToRoot(userMessageId)))
-        : null;
+      const keepsSessions = engineTraits(profile.connection).keepsSessions;
+      const trusted = keepsSessions ? trustedHistorySummary(cutAtContextLine(this.store.messages.pathToRoot(userMessageId))) : null;
+      // What is compared is the words, not only the status: a retry may have failed again by the time it is asked.
+      const failedReplies = (): string => JSON.stringify(this.store.messages.pathToRoot(userMessageId).flatMap((m) => (m.role === 'assistant' && m.status === 'error' ? [[m.id, m.parts, m.error]] : [])));
+      const failedNow = keepsSessions ? failedReplies() : null;
 
       const buildRequest = (): EngineRequest => ({
         ...(view ? view.request() : { profile: requestProfile, messages: requestMessages }),
@@ -932,6 +934,7 @@ export class TurnRunner {
         latestMessageForSession: (sessionId: string) => this.store.messages.latestBySession(chatId, sessionId)?.id ?? null,
         engineOf: (m) => engineOfMessage(m, (id) => this.store.connections.get(id)?.kind ?? null),
         branchIds: () => new Set(this.store.messages.pathToRoot(userMessageId).map((m) => m.id)),
+        ...(failedNow !== null ? { failedRepliesChanged: () => failedReplies() !== failedNow } : {}),
         ...(trusted ? { historySummary: { uptoMessageId: trusted.part.uptoMessageId, text: trusted.part.text } } : {}),
       });
       const request = buildRequest();

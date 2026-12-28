@@ -38,6 +38,8 @@ export interface ReturnContext {
   /** Every message from the root to the new one, not cut at a context line. */
   branchIds: () => ReadonlySet<string>;
   engineOf?: (m: CanonMessage) => EngineId | null;
+  /** Whether a turn the session's Claude Code began by itself has yet to be run or declined (`SessionRecord.undecided`). */
+  undecided?: (sessionId: string) => boolean;
 }
 
 export interface SessionInput {
@@ -56,8 +58,10 @@ export interface SessionInput {
  * doesn't (switchable-engines design, 6.2): its row is this chat's and not
  * marked unsafe, every reply it holds is on the branch, and that reply is both
  * the last one recorded and the newest one naming the session. The last two
- * also catch a reply whose recording was lost. An older Claude reply is never
- * looked at: its session would miss the newer one's work.
+ * also catch a reply whose recording was lost. A turn it began by itself that
+ * nobody has taken up yet, or a missed reply still being written, also rules
+ * it out. An older Claude reply is never looked at: its session would miss
+ * the newer one's work.
  */
 export function returnTo(input: SessionInput): { sessionId: string; missed: CanonMessage[] } | null {
   const { returning } = input;
@@ -71,6 +75,7 @@ export function returnTo(input: SessionInput): { sessionId: string; missed: Cano
   const missed = turns.slice(at + 1, -1);
   // With no other engine's reply in between this isn't a switch: such a chat starts fresh, as it always has.
   if (!missed.some((m) => m.role === 'assistant' && returning.engineOf?.(m) !== 'claude_code')) return null;
+  if (missed.some((m) => m.status === 'streaming') || returning.undecided?.(meta.sessionId)) return null;
   const row = returning.sessions.get('claude_code', meta.sessionId);
   if (!row || row.unsafe || row.chatId !== returning.chatId || row.messageIds.at(-1) !== reply.id) return null;
   if (input.latestMessageForSession(meta.sessionId) !== reply.id) return null;
@@ -82,7 +87,10 @@ export function returnTo(input: SessionInput): { sessionId: string; missed: Cano
  * Chooses how this turn's Claude Code session starts (spec §2, as amended by R12):
  *  - the message directly above the new user message is a Claude Code reply:
  *    same backend + workspace, and that reply is the session's tip and not
- *    claimed by an in-flight turn -> continue in place;
+ *    claimed by an in-flight turn -> continue in place, unless the session was
+ *    sent a catch-up and its last recorded reply is another one: a reply
+ *    stopped before its init names no session, but its message, and the other
+ *    engine's work told with it, are in there;
  *  - another engine replied since Claude Code's last reply -> continue that
  *    reply's session with a catch-up block, when it is safe to (`returnTo`),
  *    unclaimed, and the block fits;
@@ -108,15 +116,21 @@ export function pickSession(input: SessionInput & { claims: SessionClaims }): Se
   }
   if (meta.backend !== input.backend || !samePath(meta.cwd, input.cwd)) return { mode: 'fresh' };
   const isTip = input.latestMessageForSession(meta.sessionId) === previous.id;
+  const row = input.returning?.sessions.get('claude_code', meta.sessionId);
+  if (row?.caughtUp && row.messageIds.at(-1) !== previous.id) return { mode: 'fresh' };
   if (isTip && input.claims.tryClaim(meta.sessionId)) return { mode: 'continue', sessionId: meta.sessionId };
   return { mode: 'fresh' };
 }
 
-/** The reply being recorded; `told`: the messages its prompt gives the session as text. */
+/**
+ * The reply being recorded. `told`: the messages its prompt gives the session
+ * as text; `toldChanged`: whether a failed one was rewritten since they were read.
+ */
 export interface RecordedReply {
   chatId: string;
   messageId: string;
   told?: CanonMessage[];
+  toldChanged?: (() => boolean) | undefined;
 }
 
 /**
@@ -125,7 +139,24 @@ export interface RecordedReply {
  * marked unsafe instead, so it is never returned to after a switch.
  */
 export class SessionRecord {
+  /** Turns Claude Code began by itself that are neither run nor declined yet, and their session. */
+  private readonly selfStarts = new Map<string, string>();
+
   constructor(private readonly sessions: EngineSessionStore | undefined) {}
+
+  /** Claude Code began turn `turnId` by itself in the session: it holds something no reply shows, until `decided`. */
+  selfStarted(turnId: string, sessionId: string | null): void {
+    if (sessionId !== null) this.selfStarts.set(turnId, sessionId);
+  }
+
+  /** The turn is being run as a reply (held as one) or was declined (which makes the session unsafe). */
+  decided(turnId: string): void {
+    this.selfStarts.delete(turnId);
+  }
+
+  undecided(sessionId: string): boolean {
+    return [...this.selfStarts.values()].includes(sessionId);
+  }
 
   /** The reply starts the new session `sessionId`. */
   began(sessionId: string, reply: RecordedReply): void {
@@ -133,14 +164,15 @@ export class SessionRecord {
   }
 
   /**
-   * The reply carries on the existing session `sessionId`. One with no row
+   * The reply carries on the existing session `sessionId`; with `told`, after
+   * a catch-up, which the row then says (`pickSession`). One with no row
    * began before sessions were recorded: what else it holds isn't known, so
    * its new row is unsafe from the start.
    */
   continued(sessionId: string, reply: RecordedReply): void {
     this.attempt(sessionId, (sessions) => {
       const known = sessions.get('claude_code', sessionId) !== null;
-      this.hold(sessions, sessionId, reply);
+      this.hold(sessions, sessionId, reply, reply.told !== undefined);
       if (!known) sessions.markUnsafe('claude_code', sessionId);
     });
   }
@@ -155,10 +187,15 @@ export class SessionRecord {
     }
   }
 
-  /** The failed replies it was told about are held too: a retry rewrites one in place, and the session would keep the old one. */
-  private hold(sessions: EngineSessionStore, sessionId: string, { chatId, messageId, told = [] }: RecordedReply): void {
+  /**
+   * The failed replies it was told about are held too: a retry rewrites one in
+   * place, and the session would keep the old one. One already rewritten, or a
+   * reply told while it was still being written, makes the session unsafe now.
+   */
+  private hold(sessions: EngineSessionStore, sessionId: string, { chatId, messageId, told = [], toldChanged }: RecordedReply, caughtUp = false): void {
     const failed = told.filter((m) => m.role === 'assistant' && m.status === 'error').map((m) => m.id);
-    for (const id of [...failed, messageId]) sessions.hold({ chatId, engine: 'claude_code', sessionId, messageId: id });
+    for (const id of [...failed, messageId]) sessions.hold({ chatId, engine: 'claude_code', sessionId, messageId: id, caughtUp });
+    if (told.some((m) => m.status === 'streaming') || (failed.length > 0 && toldChanged?.())) sessions.markUnsafe('claude_code', sessionId);
   }
 
   private attempt(sessionId: string, write: (sessions: EngineSessionStore) => void): void {

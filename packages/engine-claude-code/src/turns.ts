@@ -146,6 +146,7 @@ export class ReplyTurns {
       run: (req) => {
         if (taken) throw new Error('A self-started turn runs once.');
         taken = true;
+        this.record.decided(placeholder);
         live.background?.renameCurrent(placeholder, req.messageId);
         if (live.sessionId !== null) this.record.continued(live.sessionId, { chatId: req.chatId, messageId: req.messageId });
         return this.runSelfStarted(live, req, iterator);
@@ -153,9 +154,12 @@ export class ReplyTurns {
       decline: () => {
         if (taken) return;
         taken = true;
+        this.record.decided(placeholder);
         void drain();
       },
     };
+    // The turn may end before the server takes it up: the process then looks idle, though its session holds the turn.
+    this.record.selfStarted(placeholder, live.sessionId);
     this.backgroundHandler({ type: 'self-start', start });
   }
 
@@ -368,7 +372,7 @@ export class ReplyTurns {
               return 'done';
             }
             // A session carried on was recorded before the message was sent; one that came back under another id has unknown contents.
-            if (plan.mode === 'fresh') this.record.began(event.sessionId, { chatId: req.chatId, messageId: req.messageId, told: req.messages.slice(0, -1) });
+            if (plan.mode === 'fresh') this.record.began(event.sessionId, { chatId: req.chatId, messageId: req.messageId, told: req.messages.slice(0, -1), toldChanged: req.failedRepliesChanged });
             else if (event.sessionId !== plan.sessionId) {
               this.record.began(event.sessionId, { chatId: req.chatId, messageId: req.messageId });
               this.record.unsafe(event.sessionId);

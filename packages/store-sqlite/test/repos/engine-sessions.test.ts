@@ -33,7 +33,7 @@ describe.each([
     hold(store, 'a');
     hold(store, 'b');
     hold(store, 'b');
-    expect(store.engineSessions.get('claude_code', 'S')).toEqual({ chatId: 'c', engine: 'claude_code', sessionId: 'S', messageIds: ['a', 'b'], unsafe: false });
+    expect(store.engineSessions.get('claude_code', 'S')).toEqual({ chatId: 'c', engine: 'claude_code', sessionId: 'S', messageIds: ['a', 'b'], unsafe: false, caughtUp: false });
     store.engineSessions.markUnsafeHolding('a');
     expect(store.engineSessions.get('claude_code', 'S')?.unsafe).toBe(true);
     expect(store.engineSessions.get('claude_code', 'other')).toBeNull();
@@ -43,6 +43,15 @@ describe.each([
     const store = make();
     for (const id of ['a', 'b', 'a']) hold(store, id);
     expect(store.engineSessions.get('claude_code', 'S')?.messageIds).toEqual(['a', 'b', 'a']);
+  });
+
+  it('remembers that a session was sent a catch-up, whatever it holds after', () => {
+    const store = make();
+    hold(store, 'a');
+    store.engineSessions.hold({ chatId: 'c', engine: 'claude_code', sessionId: 'S', messageId: 'b', caughtUp: true });
+    expect(store.engineSessions.get('claude_code', 'S')).toMatchObject({ messageIds: ['a', 'b'], caughtUp: true });
+    hold(store, 'd');
+    expect(store.engineSessions.get('claude_code', 'S')).toMatchObject({ messageIds: ['a', 'b', 'd'], caughtUp: true });
   });
 
   it('marks every session holding the reply, and no other', () => {
@@ -130,6 +139,15 @@ describe('SqliteEngineSessionStore.hold', () => {
     expect(() => hold(store, 'a')).toThrow(/disk full/);
     expect(store.engineSessions.get('claude_code', 'S')).toBeNull();
     expect(db.isTransaction).toBe(false);
+  });
+
+  it("takes back both rows inside a caller's transaction, and leaves that open", () => {
+    const { db, store } = failing();
+    db.exec('BEGIN');
+    expect(() => hold(store, 'a')).toThrow(/disk full/);
+    expect(store.engineSessions.get('claude_code', 'S')).toBeNull();
+    expect(db.isTransaction).toBe(true);
+    db.exec('COMMIT');
   });
 
   it("joins a transaction that is already open, and leaves ending it to its owner", () => {

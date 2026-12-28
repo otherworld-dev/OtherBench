@@ -240,7 +240,7 @@ export class ClaudeCodeChatEngine implements ChatEngine {
       backend,
       cwd,
       latestMessageForSession: req.latestMessageForSession,
-      ...(sessions && req.branchIds ? { returning: { chatId: req.chatId, sessions, branchIds: req.branchIds, ...(req.engineOf ? { engineOf: req.engineOf } : {}) } } : {}),
+      ...(sessions && req.branchIds ? { returning: { chatId: req.chatId, sessions, branchIds: req.branchIds, undecided: (id) => this.record.undecided(id), ...(req.engineOf ? { engineOf: req.engineOf } : {}) } } : {}),
     };
   }
 
@@ -320,7 +320,7 @@ export class ClaudeCodeChatEngine implements ChatEngine {
       return 'done';
     }
     // Before the message is sent: a crash after it must not leave a session holding a reply its list doesn't name.
-    if (plan.mode === 'continue') this.record.continued(plan.sessionId, { chatId: req.chatId, messageId: req.messageId, ...(plan.catchUp !== undefined ? { told: req.messages.slice(0, -1) } : {}) });
+    if (plan.mode === 'continue') this.record.continued(plan.sessionId, { chatId: req.chatId, messageId: req.messageId, ...(plan.catchUp !== undefined ? { told: req.messages.slice(0, -1), toldChanged: req.failedRepliesChanged } : {}) });
     live.binding = binding;
     live.last = { chatId: req.chatId, messageId: req.messageId, profileId: profile.id, policy: profile.toolPolicy, ctx: gateCtx, autoMode, unattended: req.unattended === true };
     return yield* this.turns.runReplyTurn(req, plan, backend, notice, cwd, live, reused, content, autoMode, helpers, tickets, binding.results, compaction);

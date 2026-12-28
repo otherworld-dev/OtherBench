@@ -1053,15 +1053,16 @@ class InMemoryEngineSessionStore implements EngineSessionStore {
     const row = this.rows.get(this.key(engine, sessionId));
     return row ? structuredClone(row) : null;
   }
-  hold({ chatId, engine, sessionId, messageId }: { chatId: string; engine: EngineId; sessionId: string; messageId: string }): void {
+  hold({ chatId, engine, sessionId, messageId, caughtUp }: { chatId: string; engine: EngineId; sessionId: string; messageId: string; caughtUp?: boolean }): void {
     const key = this.key(engine, sessionId);
     let row = this.rows.get(key);
     if (!row) {
       // Like the table's foreign key: a session needs its chat.
       if (!this.chatExists(chatId)) throw new Error('FOREIGN KEY constraint failed');
-      row = { chatId, engine, sessionId, messageIds: [], unsafe: false };
+      row = { chatId, engine, sessionId, messageIds: [], unsafe: false, caughtUp: false };
       this.rows.set(key, row);
     }
+    if (caughtUp) row.caughtUp = true;
     if (row.messageIds.at(-1) !== messageId) row.messageIds.push(messageId);
   }
   markUnsafe(engine: EngineId, sessionId: string): void {
