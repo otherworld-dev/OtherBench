@@ -33,6 +33,7 @@ setup have their own pages (see Where to look).
 - [Projects](features/projects.md)
 - [Project memory](features/project-memory.md)
 - [Claude Code engine](features/claude-code-engine.md)
+- [Switching a chat between AIs](features/switching-engines.md)
 - [Clean chats, relayed MCP and the Claude Desktop import](features/clean-chats-relayed-mcp.md)
 - [The sandbox (spec 2026-10-12-sandbox-design)](features/sandbox.md)
 - [Sign-in for HTTP MCP servers](features/mcp-sign-in.md)

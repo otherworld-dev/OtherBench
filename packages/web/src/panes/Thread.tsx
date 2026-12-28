@@ -8,6 +8,7 @@ import type { Chat } from '@otherbench/core/ports/store.js';
 import type { CanonMessage, Part } from '@otherbench/core/types/messages.js';
 import { GitBar } from '../code/GitBar.js';
 import { Composer } from '../components/Composer.js';
+import { EngineChangeLine, takeovers } from '../components/EngineChangeLine.js';
 import { ErrorBoundary } from '../components/ErrorBoundary.js';
 import { FindBar } from '../components/FindBar.js';
 import { Gwyn } from '../components/Gwyn.js';
@@ -252,6 +253,7 @@ export function Thread({ chat }: { chat: Chat | null }): JSX.Element {
   const markKept = useOtherBenchStore((s) => s.markKept);
   const registerMessage = useOtherBenchStore((s) => s.registerMessage);
   const profiles = useOtherBenchStore((s) => s.profiles);
+  const connections = useOtherBenchStore((s) => s.connections);
   // The chat's running replies, for Escape (the section's onKeyDown) as well as the composer's Stop.
   const replies = useStopReply(chat?.id ?? null);
   const resetMessageForRetry = useOtherBenchStore((s) => s.resetMessageForRetry);
@@ -310,6 +312,7 @@ export function Thread({ chat }: { chat: Chat | null }): JSX.Element {
   const tailId = displayPath.at(-1)?.id ?? null;
   // Where a model API's request is cut on this branch, if it is: the newest summary a reply on it carries.
   const summarised = useMemo(() => currentHistorySummary(displayPath)?.part ?? null, [displayPath]);
+  const takenOver = useMemo(() => takeovers(displayPath, connections), [displayPath, connections]);
 
   // Which messages are drawn (lib/threadWindow.ts). Where they start is fixed once a chat is drawn, so a message
   // arriving at the end doesn't take one off the top under a reader who has scrolled up, and moved earlier only as
@@ -897,8 +900,10 @@ export function Thread({ chat }: { chat: Chat | null }): JSX.Element {
                         </Fragment>
                       );
                     }
+                    const newGroup = takenOver.get(m.id);
                     return (
                       <Fragment key={m.id}>
+                      {newGroup && <EngineChangeLine group={newGroup} />}
                       {/* One message that can't be drawn (a part from a newer paired machine) takes out only itself. */}
                       <ErrorBoundary what="this message" variant="inline" raw={m}>
                       <ThreadMessage

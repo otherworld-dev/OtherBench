@@ -456,6 +456,7 @@ export function Composer({ chat, parentId, continuesFrom = null, onPrimaryProfil
 
           <ComparePicker
             profiles={profiles}
+            connections={connections}
             comparedProfiles={comparedProfiles}
             selectedProfileIds={selectedProfileIds}
             comparePickerOpen={comparePickerOpen}

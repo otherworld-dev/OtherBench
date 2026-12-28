@@ -144,7 +144,7 @@ export function engineOfMessage(m: CanonMessage, kindOf: (connectionId: string) 
 }
 
 /** The groups in the order the UI lists them. */
-const ENGINE_GROUPS = Object.keys(ENGINE_GROUP_NAMES) as EngineGroup[];
+export const ENGINE_GROUPS = Object.keys(ENGINE_GROUP_NAMES) as EngineGroup[];
 
 /** The group a connection's chats belong to; null when it can't chat (image and video generators, a kind this build doesn't know). */
 export function chatEngineGroup(c: Pick<Connection, 'kind' | 'baseUrl'>): EngineGroup | null {

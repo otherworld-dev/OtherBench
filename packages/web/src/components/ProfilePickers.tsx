@@ -1,12 +1,37 @@
-import { useEffect, useRef } from 'react';
-import type { Dispatch, JSX, RefObject, SetStateAction } from 'react';
+import { useEffect, useId, useRef } from 'react';
+import type { Dispatch, JSX, ReactNode, RefObject, SetStateAction } from 'react';
 import type { Connection, Profile } from '@otherbench/core/types/config.js';
-import { engineTraits } from '@otherbench/core/domain/engine-traits.js';
+import { ENGINE_GROUP_NAMES, ENGINE_GROUPS, engineGroup, engineTraits, type EngineGroup } from '@otherbench/core/domain/engine-traits.js';
 
 /** True when the profile runs through Claude Code (its own tools, needs a workspace) rather than OtherBench's tool layer. */
 export function isClaudeCodeProfile(profile: Profile, connections: Connection[]): boolean {
   const connection = connections.find((c) => c.id === profile.connectionId);
   return !!connection && engineTraits(connection).runsOwnTools;
+}
+
+/** The profiles by who runs them, in the order given; a group with none is left out. One whose connection is gone is still listed, under Other. */
+export function groupProfiles(profiles: Profile[], connections: Connection[]): { group: EngineGroup; profiles: Profile[] }[] {
+  const groupOf = new Map(connections.map((c) => [c.id, engineGroup(c)]));
+  return ENGINE_GROUPS.map((group) => ({ group, profiles: profiles.filter((p) => (groupOf.get(p.connectionId) ?? 'other') === group) })).filter((g) => g.profiles.length > 0);
+}
+
+/** A list's rows under a heading for each group, or just the rows when there is only one. */
+function GroupedRows({ profiles, connections, row }: { profiles: Profile[]; connections: Connection[]; row: (profile: Profile) => ReactNode }): JSX.Element {
+  const id = useId();
+  const groups = groupProfiles(profiles, connections);
+  if (groups.length < 2) return <>{profiles.map(row)}</>;
+  return (
+    <>
+      {groups.map(({ group, profiles: members }) => (
+        <li key={group} role="group" aria-labelledby={`${id}-${group}`}>
+          <div id={`${id}-${group}`} className="label-caps px-3 pt-2 pb-0.5 text-[0.6875rem] text-[var(--text-faint)]">
+            {ENGINE_GROUP_NAMES[group]}
+          </div>
+          <ul role="presentation">{members.map(row)}</ul>
+        </li>
+      ))}
+    </>
+  );
 }
 
 /** Closes an open list on a press anywhere outside `ref`, which wraps the list and the button that opens it. */
@@ -53,21 +78,25 @@ export function ProfilePicker({ profiles, connections, primaryProfile, selectedP
         {primaryProfile ? `${primaryProfile.name} · ${primaryProfile.modelId}` : 'Choose a profile'}
       </button>
       {pickerOpen && (
-        <ul role="listbox" aria-label="Profile" className="absolute bottom-full z-10 mb-1 w-56 rounded border border-[var(--border)] bg-[var(--bg-raised)] py-1 shadow-lg">
-          {profiles.map((p) => (
-            <li key={p.id}>
-              <button
-                type="button"
-                role="option"
-                aria-selected={p.id === selectedProfileIds[0]}
-                onClick={() => void choosePrimaryProfile(p.id)}
-                className="block w-full px-3 py-1.5 text-left text-sm hover:bg-[var(--bg-sunken)]"
-              >
-                {p.name} <span className="text-[var(--text-muted)]">· {p.modelId}</span>
-                <span className="label-caps ml-1 text-[0.6875rem] text-[var(--text-faint)]">{isClaudeCodeProfile(p, connections) ? 'CC tools' : 'OtherBench tools'}</span>
-              </button>
-            </li>
-          ))}
+        <ul role="listbox" aria-label="Profile" className="absolute bottom-full z-10 mb-1 max-h-[60vh] w-56 overflow-y-auto rounded border border-[var(--border)] bg-[var(--bg-raised)] py-1 shadow-lg">
+          <GroupedRows
+            profiles={profiles}
+            connections={connections}
+            row={(p) => (
+              <li key={p.id}>
+                <button
+                  type="button"
+                  role="option"
+                  aria-selected={p.id === selectedProfileIds[0]}
+                  onClick={() => void choosePrimaryProfile(p.id)}
+                  className="block w-full px-3 py-1.5 text-left text-sm hover:bg-[var(--bg-sunken)]"
+                >
+                  {p.name} <span className="text-[var(--text-muted)]">· {p.modelId}</span>
+                  <span className="label-caps ml-1 text-[0.6875rem] text-[var(--text-faint)]">{isClaudeCodeProfile(p, connections) ? 'CC tools' : 'OtherBench tools'}</span>
+                </button>
+              </li>
+            )}
+          />
         </ul>
       )}
     </div>
@@ -76,6 +105,7 @@ export function ProfilePicker({ profiles, connections, primaryProfile, selectedP
 
 export interface ComparePickerProps {
   profiles: Profile[];
+  connections: Connection[];
   comparedProfiles: Profile[];
   selectedProfileIds: string[];
   comparePickerOpen: boolean;
@@ -84,7 +114,7 @@ export interface ComparePickerProps {
 }
 
 /** The profiles the next message is compared against, as chips, and the `+` list that picks them. */
-export function ComparePicker({ profiles, comparedProfiles, selectedProfileIds, comparePickerOpen, setComparePickerOpen, togglePickerProfile }: ComparePickerProps): JSX.Element {
+export function ComparePicker({ profiles, connections, comparedProfiles, selectedProfileIds, comparePickerOpen, setComparePickerOpen, togglePickerProfile }: ComparePickerProps): JSX.Element {
   const rootRef = useCloseOnOutsidePress(comparePickerOpen, setComparePickerOpen);
   return (
     <>
@@ -107,17 +137,19 @@ export function ComparePicker({ profiles, comparedProfiles, selectedProfileIds, 
           +
         </button>
         {comparePickerOpen && (
-          <ul role="listbox" aria-label="Compare profiles" aria-multiselectable="true" className="absolute bottom-full z-10 mb-1 w-56 rounded border border-[var(--border)] bg-[var(--bg-raised)] py-1 shadow-lg">
-            {profiles
-              .filter((p) => p.id !== selectedProfileIds[0])
-              .map((p) => (
+          <ul role="listbox" aria-label="Compare profiles" aria-multiselectable="true" className="absolute bottom-full z-10 mb-1 max-h-[60vh] w-56 overflow-y-auto rounded border border-[var(--border)] bg-[var(--bg-raised)] py-1 shadow-lg">
+            <GroupedRows
+              profiles={profiles.filter((p) => p.id !== selectedProfileIds[0])}
+              connections={connections}
+              row={(p) => (
                 <li key={p.id}>
                   <label className="flex items-center gap-2 px-3 py-1.5 text-sm hover:bg-[var(--bg-sunken)]">
                     <input type="checkbox" checked={selectedProfileIds.includes(p.id)} onChange={() => togglePickerProfile(p.id)} />
                     {p.name}
                   </label>
                 </li>
-              ))}
+              )}
+            />
           </ul>
         )}
       </div>
