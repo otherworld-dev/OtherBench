@@ -9,6 +9,7 @@ import { resolveProfile } from '../profile-resolution.js';
 import { requireNonEmptyString, readJsonBody } from '../validation.js';
 import { engineCommands } from './commands.js';
 import { contextCommandOf, getChatOrThrow, isPlainObject, parseProfileIds, workspaceRefusal } from './turns.js';
+import { engineTraits } from '@otherbench/core/domain/engine-traits.js';
 
 interface NoteBody {
   text?: unknown;
@@ -62,7 +63,7 @@ function parseAttachments(container: Container, chatId: string, value: unknown):
  */
 async function isCommandNote(container: Container, chatId: string, text: string, profiles: ResolvedProfile[]): Promise<boolean> {
   if (contextCommandOf([{ type: 'text', text }], profiles)) return true;
-  const claudeCode = profiles.find((p) => p.connection.kind === 'claude_code');
+  const claudeCode = profiles.find((p) => engineTraits(p.connection).runsOwnTools);
   if (!claudeCode || commandNameOf(text) === null) return false;
   let rows: readonly CommandRow[] = [];
   try {

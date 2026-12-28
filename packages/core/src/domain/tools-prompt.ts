@@ -1,4 +1,5 @@
 import type { ConnectionKind } from '../types/config.js';
+import { engineTraits } from './engine-traits.js';
 
 /**
  * The system-prompt block naming the tools a turn can use right now. A chat's
@@ -13,5 +14,5 @@ export function availableToolsPrompt(names: readonly string[]): string {
 
 /** Whether a turn's system prompt names its tools: not for Claude Code, which runs its own tools, not OtherBench's. */
 export function namesItsTools(kind: ConnectionKind): boolean {
-  return kind !== 'claude_code';
+  return !engineTraits({ kind }).runsOwnTools;
 }

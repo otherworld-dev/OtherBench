@@ -8,6 +8,7 @@ import type {
   EngineRequest,
 } from '../ports/chat-engine.js';
 import type { Connection } from '../types/config.js';
+import type { EngineId } from '../domain/engine-traits.js';
 import type { SecretStore } from '../ports/secret-store.js';
 import type {
   ApprovalChoice,
@@ -41,6 +42,7 @@ import type {
   McpServer,
   McpServerRepo,
   MemoryAuthor,
+  MessageOrigin,
   MessageOutline,
   MessageRepo,
   ModelRepo,
@@ -76,6 +78,8 @@ import type {
   ChatSendRepo,
   JobChatStore,
   GuidedChatStore,
+  EngineSession,
+  EngineSessionStore,
   ReleaseCommandStore,
   NewChatSend,
   RemoteSession,
@@ -110,6 +114,7 @@ import { auditGrantedBy, isDeferrableInAutoMode, PermissionBroker, UNATTENDED_RE
 import type { MediaWorkflow } from '../domain/media-workflows.js';
 import { compareApps, compareAppFolders } from '../domain/apps.js';
 import { parseAppRemotes } from '../domain/app-remotes.js';
+import { descendantIds } from '../domain/tree.js';
 import { compareProjects } from '../domain/projects.js';
 import { MEMORY_VERSIONS_KEPT } from '../domain/memory.js';
 import { APP_NOTES_VERSIONS_KEPT } from '../domain/app-notes.js';
@@ -1040,6 +1045,41 @@ class InMemoryJobChatStore implements JobChatStore {
   }
 }
 
+class InMemoryEngineSessionStore implements EngineSessionStore {
+  private readonly rows = new Map<string, EngineSession>();
+  constructor(private readonly chatExists: (chatId: string) => boolean) {}
+  private key(engine: EngineId, sessionId: string): string {
+    return JSON.stringify([engine, sessionId]);
+  }
+  get(engine: EngineId, sessionId: string): EngineSession | null {
+    const row = this.rows.get(this.key(engine, sessionId));
+    return row ? structuredClone(row) : null;
+  }
+  hold({ chatId, engine, sessionId, messageId, caughtUp }: { chatId: string; engine: EngineId; sessionId: string; messageId: string; caughtUp?: boolean }): void {
+    const key = this.key(engine, sessionId);
+    let row = this.rows.get(key);
+    if (!row) {
+      // Like the table's foreign key: a session needs its chat.
+      if (!this.chatExists(chatId)) throw new Error('FOREIGN KEY constraint failed');
+      row = { chatId, engine, sessionId, messageIds: [], unsafe: false, caughtUp: false };
+      this.rows.set(key, row);
+    }
+    if (caughtUp) row.caughtUp = true;
+    if (row.messageIds.at(-1) !== messageId) row.messageIds.push(messageId);
+  }
+  markUnsafe(engine: EngineId, sessionId: string): void {
+    const row = this.rows.get(this.key(engine, sessionId));
+    if (row) row.unsafe = true;
+  }
+  markUnsafeHolding(messageId: string): void {
+    for (const row of this.rows.values()) if (row.messageIds.includes(messageId)) row.unsafe = true;
+  }
+  /** Mirrors engine_session.chat_id's ON DELETE CASCADE. */
+  chatDeleted(chatId: string): void {
+    for (const [key, row] of this.rows) if (row.chatId === chatId) this.rows.delete(key);
+  }
+}
+
 class InMemoryChatSendRepo implements ChatSendRepo {
   private readonly rows = new Map<string, ChatSend>();
   private order = 0;
@@ -1595,6 +1635,12 @@ class InMemoryMessageRepo implements MessageRepo {
     return path.reverse();
   }
 
+  pathIds(messageId: string): string[] {
+    const path: string[] = [];
+    for (let m = this.byId.get(messageId); m && path.length <= MAX_PATH_DEPTH; m = m.parentId === null ? undefined : this.byId.get(m.parentId)) path.push(m.id);
+    return path.reverse();
+  }
+
   updateParts(id: string, parts: Part[]): void {
     const m = this.byId.get(id);
     if (!m) {
@@ -1671,6 +1717,23 @@ class InMemoryMessageRepo implements MessageRepo {
       .filter((m) => m.chatId === chatId)
       .sort((a, b) => a.createdAt - b.createdAt || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
       .map((m) => ({ id: m.id, parentId: m.parentId, role: m.role }));
+  }
+
+  originsFrom(messageId: string): MessageOrigin[] {
+    const all = [...this.byId.values()];
+    const below = new Set(this.byId.has(messageId) ? [messageId, ...descendantIds(all, messageId)] : []);
+    return all
+      .filter((m) => below.has(m.id))
+      .sort((a, b) => a.createdAt - b.createdAt || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
+      .map((m) => ({
+        id: m.id,
+        parentId: m.parentId,
+        role: m.role,
+        producedBy: structuredClone(m.producedBy),
+        createdAt: m.createdAt,
+        ...(m.keptAt !== undefined ? { keptAt: m.keptAt } : {}),
+        ...(m.engineMeta ? { engineMeta: { engine: m.engineMeta.engine } } : {}),
+      }));
   }
 
   chatTree(chatId: string): CanonMessage[] {
@@ -2045,6 +2108,7 @@ export class InMemoryStore implements Store {
   readonly jobChats: JobChatStore = new InMemoryJobChatStore();
   readonly guidedChats: GuidedChatStore = new InMemoryGuidedChatStore();
   readonly releaseCommands: ReleaseCommandStore = new InMemoryReleaseCommandStore();
+  readonly engineSessions: EngineSessionStore;
 
   /** `selfNodeId` is this store's machine; two stores with different ids stand in for two machines. */
   constructor(selfNodeId = 'node-self') {
@@ -2058,7 +2122,10 @@ export class InMemoryStore implements Store {
     this.schedules = schedules;
     const artifacts = new InMemoryArtifactRepo((id) => this.chats.get(id) !== null);
     this.artifacts = artifacts;
+    const engineSessions = new InMemoryEngineSessionStore((id) => this.chats.get(id) !== null);
+    this.engineSessions = engineSessions;
     const chats = new InMemoryChatRepo(selfNodeId, (id) => {
+      engineSessions.chatDeleted(id);
       schedules.chatDeleted(id);
       artifacts.chatDeleted(id);
     });

@@ -135,6 +135,15 @@ describe('classifyClaudeCodeFailure: structure before wording', () => {
   });
 });
 
+describe('a refusal', () => {
+  it("is content_filter, in Claude Code's own words, whatever else the words mention", () => {
+    const text = 'API Error: Claude Code is unable to respond to this request, which appears to violate our Usage Policy. Run /model to switch.';
+    expect(classifyClaudeCodeFailure(text, { backend: 'claude', modelId: 'sonnet', refused: true })).toEqual({ kind: 'content_filter', retryable: false, message: text });
+    expect(classifyClaudeCodeFailure('success', { backend: 'claude', modelId: 'sonnet', refused: true })).toMatchObject({ kind: 'content_filter' });
+    expect(classifyClaudeCodeFailure(text, { backend: 'claude', modelId: 'sonnet' }).kind).toBe('unknown');
+  });
+});
+
 describe('auto mode unavailable', () => {
   it.each([
     'Auto mode is not available for this model',

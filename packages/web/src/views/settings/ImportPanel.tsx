@@ -5,6 +5,7 @@ import type { Connection, Profile } from '@otherbench/core/types/config.js';
 import { isDesktop, pickFolder } from '../../desktop/bridge.js';
 import { ApiError, api } from '../../state/api.js';
 import { useOtherBenchStore } from '../../state/store.js';
+import { engineTraits } from '@otherbench/core/domain/engine-traits.js';
 
 const HEADING = 'text-sm font-semibold';
 const HINT = 'text-xs text-[var(--text-muted)]';
@@ -61,8 +62,11 @@ function RefreshList({ rows, done, testId }: { rows: ChatRefresh[]; done: boolea
 /** The profile imported chats start on: a Claude one (Claude Code or the Anthropic API) if there is one, else the default, else the first. */
 export function defaultImportProfileId(profiles: Profile[], connections: Connection[]): string {
   const live = profiles.filter((p) => p.archivedAt === null);
-  const kindOf = (p: Profile) => connections.find((c) => c.id === p.connectionId)?.kind;
-  const claude = live.find((p) => kindOf(p) === 'claude_code' || kindOf(p) === 'anthropic');
+  const onClaude = (p: Profile): boolean => {
+    const connection = connections.find((c) => c.id === p.connectionId);
+    return !!connection && (engineTraits(connection).engine === 'claude_code' || connection.kind === 'anthropic');
+  };
+  const claude = live.find(onClaude);
   return (claude ?? live.find((p) => p.isDefault) ?? live[0])?.id ?? '';
 }
 

@@ -19,11 +19,13 @@ import type { Container } from '../container.js';
 import { contentDisposition } from './attachments.js';
 import { recordBackgroundUsage } from '../background-usage.js';
 import { chatTip, collectMessageTree } from '../chat-read.js';
+import { carryOn, CarryOnError } from '../carry-on.js';
 import { continueOnAccount, NOT_HERE } from '../claude-accounts/switcher.js';
 import { HandoverError } from '../handover/service.js';
 import { appDefaultProfileId, resolveProfile } from '../profile-resolution.js';
 import { optionalBoolean, requireNonEmptyString, readJsonBody } from '../validation.js';
 import { chatView, chatViews, parseFoldersBody, parseWorkspaceBody } from '../workspace-view.js';
+import { engineTraits } from '@otherbench/core/domain/engine-traits.js';
 
 interface ChatBody {
   title?: unknown;
@@ -430,6 +432,19 @@ export function chatsRoutes(container: Container): Hono {
     return c.json(result, 202);
   });
 
+  // "Carry on with...": carries a failed reply on with another AI (carry-on.ts).
+  app.post('/:id/carry-on', async (c) => {
+    const body = (await readJsonBody(c)) as { messageId?: unknown; profileId?: unknown; stopBackground?: unknown };
+    const messageId = requireNonEmptyString(body.messageId, 'messageId');
+    const profileId = requireNonEmptyString(body.profileId, 'profileId');
+    try {
+      return c.json(await carryOn(container, { chatId: c.req.param('id'), messageId, profileId, stopBackground: body.stopBackground === true }), 202);
+    } catch (err) {
+      if (err instanceof CarryOnError) return c.json({ error: err.message, ...err.extras }, err.status);
+      throw err;
+    }
+  });
+
   // "Start fresh chat" on the fresh chat card (spec 2026-11-06-fresh-chat-handover-design): the summary
   // turn starts now and the rest runs on the server, so the answer is the summary turn's ids.
   app.post('/:id/handover', async (c) => {
@@ -625,7 +640,7 @@ async function applyAutoTitle(container: Container, chatId: string, assistantMes
     // concept) keeps the fallback decision below correct by construction
     // even if this function ever grows another abort source.
     let timedOut = false;
-    const budgetMs = profile.connection.kind === 'claude_code' ? CLAUDE_CODE_TITLE_GENERATION_TIMEOUT_MS : TITLE_GENERATION_TIMEOUT_MS;
+    const budgetMs = engineTraits(profile.connection).engine === 'claude_code' ? CLAUDE_CODE_TITLE_GENERATION_TIMEOUT_MS : TITLE_GENERATION_TIMEOUT_MS;
     const timer = setTimeout(() => {
       timedOut = true;
       controller.abort();

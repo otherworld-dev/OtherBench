@@ -1,5 +1,6 @@
 import type { CanonMessage, EngineMeta, NoteAttachment, SerializedError } from '../types/messages.js';
 import type { CommandRow } from '../domain/context-lines.js';
+import type { EngineId } from '../domain/engine-traits.js';
 import type { SubagentEvent } from '../domain/parts.js';
 import type { BackgroundHelper } from '../types/background.js';
 export type { BackgroundHelper } from '../types/background.js';
@@ -85,6 +86,29 @@ export interface EngineRequest {
    * the message it continues from is still that session's tip.
    */
   latestMessageForSession?: (sessionId: string) => string | null;
+  /** The engine a reply ran on (`engineOfMessage`), so a history block can tell another engine's work from the reader's. Set by `TurnRunner`. */
+  engineOf?: (m: CanonMessage) => EngineId | null;
+  /**
+   * The id of every message from the root to the new user message, not cut at
+   * a /clear or /compact line as `messages` is. Set by `TurnRunner`.
+   */
+  branchIds?: () => ReadonlySet<string>;
+  /**
+   * Whether a failed reply on this path is no longer as it was when this
+   * request was made (a retry rewrites one in place), so an engine that told
+   * its session about it knows the session has the old one. Set by
+   * `TurnRunner`, only for an engine that keeps sessions, and never on a turn
+   * the engine started by itself. Holds no message, so it may be kept.
+   */
+  failedRepliesChanged?: () => boolean;
+  /**
+   * The newest stored summary of this path's start that still matches the
+   * stored messages it covers, never one from above a /clear or /compact line;
+   * for a history block that has to leave something out. Reads the whole
+   * history again, so asked only then. Set by `TurnRunner` as
+   * `failedRepliesChanged` is, and only when the path has a stored summary.
+   */
+  historySummary?: () => { uptoMessageId: string; text: string } | null;
   /**
    * The chat's Auto toggle (`Chat.autoMode`), read fresh for every turn, so a
    * change applies from the next turn and never mid-turn. Only the Claude Code

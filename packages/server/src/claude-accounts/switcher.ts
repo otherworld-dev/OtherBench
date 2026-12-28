@@ -7,6 +7,7 @@ import type { CanonMessage, SerializedError } from '@otherbench/core/types/messa
 import type { Container } from '../container.js';
 import { resolveProfile } from '../profile-resolution.js';
 import { lineAfter, startTurn } from '../turn-start.js';
+import { usesClaudeLogin } from '@otherbench/core/domain/engine-traits.js';
 
 /** How long an account is held when its limit error doesn't say when it resets: the length of the 5-hour window. */
 const UNKNOWN_RESET_HOLD_MS = 5 * 3600_000;
@@ -15,13 +16,13 @@ const UNKNOWN_RESET_HOLD_MS = 5 * 3600_000;
 export const NOT_HERE = 'This chat runs on another machine.';
 
 /**
- * The replies already carried on to another account, per container, whether
- * the switcher did it or the user asked: one Set for both, so a cut-off reply
- * is never continued twice. In memory only; a restart forgets it.
+ * The replies already carried on to another account or another AI
+ * (carry-on.ts), per container, whether the switcher did it or the user asked:
+ * one Set for all, so a cut-off reply is never continued twice. In memory only; a restart forgets it.
  */
 const continuedReplies = new WeakMap<object, Set<string>>();
 
-function continued(container: Container): Set<string> {
+export function continued(container: Container): Set<string> {
   let set = continuedReplies.get(container);
   if (!set) {
     set = new Set();
@@ -39,7 +40,7 @@ function cutOffByLimit(message: CanonMessage): boolean {
 function ranOnClaudeLogin(store: Store, message: CanonMessage): boolean {
   if (message.engineMeta) return isClaudeLogin(message.engineMeta.backend);
   const connection = message.producedBy ? store.connections.get(message.producedBy.connectionId) : null;
-  return connection?.kind === 'claude_code' && !connection.baseUrl;
+  return !!connection && usesClaudeLogin(connection);
 }
 
 /**

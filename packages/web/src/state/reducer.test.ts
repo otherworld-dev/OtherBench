@@ -87,6 +87,11 @@ describe('applyEventToMessage', () => {
     ]);
   });
 
+  it('keeps the mark of a reply the model declined', () => {
+    const { message } = applyEventToMessage(baseMessage(), emptyExtras, { messageId: 'm1', type: 'notice', text: 'No.', refused: true });
+    expect(message.parts).toEqual([{ type: 'notice', text: 'No.', refused: true }]);
+  });
+
   it('an approval-request adds to pendingApprovals without touching parts/status', () => {
     const request = { id: 'req-1', chatId: 'c1', messageId: 'm1', toolName: 'write_file', risk: 'mutate' as const, source: 'fs' as const, args: { path: 'a.txt' }, summary: 'write_file(a.txt)' };
     const { message, extras } = applyEventToMessage(baseMessage(), emptyExtras, { messageId: 'm1', type: 'approval-request', request });

@@ -10,8 +10,9 @@ export type MappedEvent =
   /**
    * A turn's failed result. `status` is the HTTP status the SDK gave for a failed API call, and `apiError` its own
    * error type from the reply's last assistant message (`SDKAssistantMessageError`): each present only when the SDK said.
+   * `refused`: the model refused, by the stop reason of the result or of that message.
    */
-  | { type: 'result-error'; text: string; status?: number; apiError?: string }
+  | { type: 'result-error'; text: string; status?: number; apiError?: string; refused?: true }
   | { type: 'rate-limited'; resetsAt: number | null }
   /** Claude Code swapped the conversation for a summary: on /compact (manual) or by itself near the context limit (auto). */
   | { type: 'compacted'; trigger: 'manual' | 'auto'; preTokens: number; postTokens: number | null }
@@ -136,6 +137,8 @@ export class SdkEventMapper {
   private sawDelta = false;
   /** The SDK's error type on the reply's latest own assistant message, kept for the result that follows. */
   private apiError: string | null = null;
+  /** Whether that message ended in the model's refusal. */
+  private refused = false;
   private readonly renames: ReadonlyMap<string, string>;
   /** Helpers started and not finished yet, and those running in the background. */
   private readonly openHelpers = new Set<string>();
@@ -291,6 +294,7 @@ export class SdkEventMapper {
         }
         if (isMain) this.sawDelta = false;
         if (isMain) this.apiError = typeof m['error'] === 'string' ? m['error'] : null;
+        if (isMain) this.refused = (m['message'] as { stop_reason?: unknown } | undefined)?.stop_reason === 'refusal';
         // Claude Code's own limit message ("You've hit your limit"): the account is limited, with no reset time given.
         if (m['error'] === 'rate_limit') out.push({ type: 'rate-limited', resetsAt: null });
         return out;
@@ -349,22 +353,28 @@ export class SdkEventMapper {
     return [{ type: 'thinking', since: null }];
   }
 
-  /** A turn's result: its usage when it succeeded, else its error. */
+  /**
+   * A turn's result: its usage when it succeeded, else its error. A refusal may come as either.
+   * The stop reasons say it. Claude Code's `model_refusal_no_fallback` system message says it too, but
+   * doesn't name the agent it is about, so a helper's refusal could be taken for the reply's.
+   */
   private result(m: Record<string, unknown>): MappedEvent[] {
+    const refused = this.refused || m['stop_reason'] === 'refusal';
+    this.refused = false;
     if (m['subtype'] !== 'success' || m['is_error'] === true) {
       const errors = (m['errors'] as string[] | undefined) ?? [];
       const text = errors.join('\n') || String(m['result'] ?? m['subtype'] ?? 'Claude Code reported an error.');
       const status = m['api_error_status'];
       const apiError = this.apiError;
       this.apiError = null;
-      return [{ type: 'result-error', text, ...(typeof status === 'number' ? { status } : {}), ...(apiError !== null ? { apiError } : {}) }];
+      return [{ type: 'result-error', text, ...(typeof status === 'number' ? { status } : {}), ...(apiError !== null ? { apiError } : {}), ...(refused ? { refused } : {}) }];
     }
     const u = (m['usage'] ?? {}) as Record<string, unknown>;
     const cached = num(u['cache_read_input_tokens']);
     const written = num(u['cache_creation_input_tokens']);
     return [{
       type: 'finish',
-      finishReason: typeof m['stop_reason'] === 'string' ? (m['stop_reason']) : 'stop',
+      finishReason: refused ? 'refusal' : typeof m['stop_reason'] === 'string' ? (m['stop_reason']) : 'stop',
       usage: {
         tokensIn: num(u['input_tokens']) + cached + written,
         tokensOut: num(u['output_tokens']),

@@ -70,7 +70,7 @@ function reconstructEvents(message: CanonMessage): TurnEvent[] {
         // buffer that already aged out of StreamRegistry's live retention --
         // would silently lose the disclosure, which is worse than never
         // having sent it.
-        events.push({ messageId: message.id, type: 'notice', text: part.text });
+        events.push({ messageId: message.id, type: 'notice', text: part.text, ...(part.refused ? { refused: part.refused } : {}) });
         break;
       case 'subagent':
         // A sub-agent card is rebuilt from the same events that built it live,

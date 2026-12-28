@@ -29,9 +29,12 @@ import { seedLongAttachments } from './attachment-artifacts.js';
 import { branchOf } from './artifacts.js';
 import { ClaudeAccountUnavailableError, InvalidAttachmentReferenceError, RegenerateError, WorkspaceUnresolvedError } from './turn-errors.js';
 import { TurnPromptBuilder } from './turn-prompt.js';
-import { openHistoryView, retryOnOverflow } from './turn-history.js';
+import { cutAtContextLine } from './context-lines.js';
+import { openHistoryView, retryOnOverflow, sessionHistory } from './turn-history.js';
 import type { HistorySummaryPart } from './history-summary.js';
 import type { GuidedTurn, TurnEvent, TurnInput, TurnResult, TurnRunnerOptions } from './turn-types.js';
+import { engineOfMessage, engineTraits, usesClaudeLogin } from './engine-traits.js';
+import { foreignToolsAsNotes, withOthersWorkedHere } from './engine-switch.js';
 
 // `appendDelta` lives in parts.ts now (the web folds with it too); kept exported here for peer/forward.ts.
 export { appendDelta } from './parts.js';
@@ -63,7 +66,7 @@ const ZERO_USAGE: Usage = { tokensIn: 0, tokensOut: 0, tokensCached: 0, tokensRe
 /**
  * What to say under a reply whose engine finished it early, or null for one
  * that finished by itself. Without it such a reply is stored `complete` and
- * looks like a full answer. Two reasons are known:
+ * looks like a full answer. Three reasons are known:
  *
  *   - `tool-calls`: the AI SDK's reason when the LAST step was tool calls, which
  *     only happens when the engine's step cap stopped the loop before the model
@@ -71,6 +74,8 @@ const ZERO_USAGE: Usage = { tokensIn: 0, tokensOut: 0, tokensCached: 0, tokensRe
  *     Claude Code's own `tool_use` is not this: it has no step cap of ours.
  *   - `length` / `max_tokens`: the model's output limit, as the AI SDK and as
  *     Claude Code spell it.
+ *   - `content-filter` / `refusal`: the model declined, spelled the same two
+ *     ways. This note is also marked `refused` (see `Part`).
  *
  * Kept as a `notice` part: it says what OtherBench did, shows under the reply,
  * and is never replayed to a model.
@@ -78,8 +83,11 @@ const ZERO_USAGE: Usage = { tokensIn: 0, tokensOut: 0, tokensCached: 0, tokensRe
 export function stoppedEarlyNotice(finishReason: string): string | null {
   if (finishReason === 'tool-calls') return 'This reply stopped at its limit of tool steps before it finished. Send a message to carry on.';
   if (finishReason === 'length' || finishReason === 'max_tokens') return "This reply was cut off at the model's length limit. Send a message to carry on.";
+  if (isRefusal(finishReason)) return 'The model declined to go on with this.';
   return null;
 }
+
+const isRefusal = (finishReason: string): boolean => finishReason === 'content-filter' || finishReason === 'refusal';
 
 /**
  * Runs the lifecycle of one user turn: persists the user message, fans it
@@ -422,6 +430,8 @@ export class TurnRunner {
     for (const stranded of this.store.attachments.list(chatId)) {
       if (stranded.messageId === messageId) this.store.attachments.delete(stranded.id);
     }
+    // The retry reuses this row, maybe under a new session: any session holding the old reply no longer matches it.
+    this.store.engineSessions.markUnsafeHolding(messageId);
     this.store.messages.updateParts(messageId, []);
     this.store.messages.updateStatus(messageId, 'streaming'); // omitting `error` clears it -- see MessageRepo.updateStatus's doc.
     this.emit({ messageId, type: 'status', status: 'streaming' });
@@ -685,7 +695,7 @@ export class TurnRunner {
       // A self-started or follow-on reply streams from a process already running,
       // on that process's own account: it is never asked, so it can't pin the chat.
       let claudeAccount: ClaudeAccountRef | undefined;
-      if (profile.connection.kind === 'claude_code' && !profile.connection.baseUrl && !variant.stream && this.claudeAccountFor) {
+      if (usesClaudeLogin(profile.connection) && !variant.stream && this.claudeAccountFor) {
         try {
           claudeAccount = this.claudeAccountFor(chatId, profile);
         } catch (err) {
@@ -731,7 +741,7 @@ export class TurnRunner {
           ? listed.filter((t) => t.source !== 'artifact' && t.source !== 'recall' && t.source !== 'thread' && t.source !== 'subagent' && t.source !== 'chats' && t.source !== 'addon')
           : listed;
       // Claude Code runs its own sub-agents (Task/Agent); OtherBench's tool is for API profiles only.
-      const ownAgents = profile.connection.kind === 'claude_code' ? usable.filter((t) => t.source !== 'subagent') : usable;
+      const ownAgents = engineTraits(profile.connection).runsOwnTools ? usable.filter((t) => t.source !== 'subagent') : usable;
       // And in case a tool provider lists them anyway (the profile above has both off).
       const offered = incognito ? ownAgents.filter((t) => t.source !== 'recall' && t.source !== 'chats') : ownAgents;
       // propose_plan only while the chat's Plan mode is on (spec 2026-10-12-thread-cards-design §4).
@@ -749,16 +759,26 @@ export class TurnRunner {
       const promptChat = job && !this.jobAppContextOf(chatId) ? null : chat;
       // A guided chat's prompt is the guided one alone (core guided.ts): nothing of the user's own (no global memory or
       // About you, no app notes, project instructions or memory), only the note naming its tools an API model gets.
-      const requestProfile = isGuided
+      const promptProfile = isGuided
         ? prompts.withTools(profile, tools)
         : prompts.withRecall(
         prompts.withArtifacts(prompts.withTools(prompts.withSandbox(prompts.withFolders(prompts.withAppNotes(prompts.withProjectMemory(prompts.withProjectInstructions(prompts.withGlobalMemory(profile, promptChat, canRecall), promptChat), promptChat), promptChat), folders), workspaceRoot, folders), tools), tools),
         canRecall
       );
+      // A model API is sent the real history, so it is told when another engine worked here, and that engine's
+      // calls to tools it isn't offered go as text. An engine that keeps sessions gets the history block instead.
+      const { engine: reader, keepsSessions } = engineTraits(profile.connection);
+      const engineOf = (m: CanonMessage) => engineOfMessage(m, (id) => this.store.connections.get(id)?.kind ?? null);
+      // Read once for all that is made from it: in a long chat each read holds the server up for over 100 ms.
+      const branch = cutAtContextLine(this.store.messages.pathToRoot(userMessageId));
+      // A turn the engine started by itself tells its session nothing.
+      const told = keepsSessions && !variant.stream ? sessionHistory(this.store, userMessageId, branch) : {};
+      const requestProfile = keepsSessions ? promptProfile : withOthersWorkedHere(promptProfile, branch, reader, engineOf);
       // Other machines' folder paths in tool calls and results, as they are
       // on this machine (spec §6); the stored messages are untouched.
+      const local = translateForNode(prompts.buildRequestMessages(branch, requestProfile), selfNodeId, locationPaths);
       const translated = prompts.withNotes(
-        translateForNode(prompts.buildRequestMessages(userMessageId, requestProfile), selfNodeId, locationPaths),
+        keepsSessions ? local : foreignToolsAsNotes(local, new Set(tools.map((t) => t.name)), reader, engineOf),
         [...prompts.artifactsListNotes(tools, chatId, userMessageId), ...(plan !== undefined ? [PLAN_MODE_NOTE] : [])],
         userMessageId,
         profile
@@ -811,7 +831,8 @@ export class TurnRunner {
       const { messages: requestMessages, unread, seeded, cut } = filesForModel(
         this.store,
         visionMessages,
-        profile.connection.kind !== 'claude_code',
+        // Only the AI SDK engine sends a PDF as a document.
+        engineTraits(profile.connection).engine === 'api',
         tools.some((t) => t.source === 'artifact') ? { chatId, onBranch: branchOf(this.store, userMessageId) } : undefined
       );
       // Said once, on the reply to the message that carried the file.
@@ -879,7 +900,7 @@ export class TurnRunner {
       // (docs/features/history-summary.md). Claude Code compacts for itself, and a handover or a reply
       // the engine started is its own session's business: none of them is touched.
       const view =
-        profile.connection.kind !== 'claude_code' && !variant.stream && !handover
+        !engineTraits(profile.connection).compactsItself && !variant.stream && !handover
           ? openHistoryView(this.store, this.engine, this.now, this.generateId, { chatId, messageId, userMessageId, profile, requestProfile, messages: requestMessages, tools, signal: controller.signal })
           : null;
       // The summary is kept as a part of this reply: the next turn on this path finds it there, and the thread draws its line from it.
@@ -920,6 +941,9 @@ export class TurnRunner {
         ...(handover ? { handover: true } : {}),
         ...(agenda ? { agenda: true } : {}),
         latestMessageForSession: (sessionId: string) => this.store.messages.latestBySession(chatId, sessionId)?.id ?? null,
+        engineOf,
+        branchIds: () => new Set(this.store.messages.pathIds(userMessageId)),
+        ...told,
       });
       const request = buildRequest();
       const firstStream = variant.stream ? variant.stream(request) : this.engine.stream(request);
@@ -1027,12 +1051,13 @@ export class TurnRunner {
             break;
           case 'finish': {
             usage = out.usage;
-            // A reply the step cap or the length limit ended says so, stored and live like any other notice.
+            // A reply the step cap, the length limit or the model's refusal ended says so, stored and live like any other notice.
             const early = stoppedEarlyNotice(out.finishReason);
             if (early !== null) {
-              parts = [...parts, { type: 'notice', text: early }];
+              const note = { type: 'notice' as const, text: early, ...(isRefusal(out.finishReason) ? { refused: true as const } : {}) };
+              parts = [...parts, note];
               checkpoint(true);
-              this.emit({ messageId, type: 'notice', text: early });
+              this.emit({ messageId, ...note });
             }
             break;
           }

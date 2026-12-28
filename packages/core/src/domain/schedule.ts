@@ -7,6 +7,7 @@
  */
 import { runsShellInSandbox, type ConnectionKind, type ToolPolicy } from '../types/config.js';
 import { cronMatchesDate, cronMinutesOfDay, normaliseCron, parseCron } from './cron.js';
+import { engineTraits } from './engine-traits.js';
 
 export const SCHEDULE_NAME_MAX = 80;
 export const SCHEDULE_PROMPT_MAX = 20_000;
@@ -500,8 +501,8 @@ function hostShell(policy: ToolPolicy): boolean {
  * and computer use.
  */
 export function unattendedWarnings(policy: ToolPolicy, connectionKind: ConnectionKind, hasFolder: boolean, autoMode = false): string[] {
-  const claudeCode = connectionKind === 'claude_code';
-  if (claudeCode && autoMode) {
+  const { offersAuto, runsOwnTools } = engineTraits({ kind: connectionKind });
+  if (offersAuto && autoMode) {
     const lines = ["Auto mode decides Claude Code's tool calls. One it blocks is refused, and so is one it would still ask you about."];
     if (runsShellInSandbox(policy) && hasFolder) lines.push(SANDBOX_HOSTS_WARNING);
     if (policy.computer === true) lines.push(COMPUTER_WARNING);
@@ -509,18 +510,18 @@ export function unattendedWarnings(policy: ToolPolicy, connectionKind: Connectio
   }
   if (policy.approvalMode === 'always_ask') return ['This profile asks before every tool call, so every tool call will be refused.'];
   const lines: string[] = [];
-  if (!claudeCode && hostShell(policy)) lines.push('Shell commands on this machine need approval. Run the shell in the sandbox to use it unattended.');
-  if (policy.fs === 'readwrite' && (!claudeCode || hasFolder)) lines.push('File changes need approval unless an Always grant covers them.');
-  if (claudeCode && hasFolder && hostShell(policy)) lines.push("Claude Code's shell commands need approval.");
+  if (!runsOwnTools && hostShell(policy)) lines.push('Shell commands on this machine need approval. Run the shell in the sandbox to use it unattended.');
+  if (policy.fs === 'readwrite' && (!runsOwnTools || hasFolder)) lines.push('File changes need approval unless an Always grant covers them.');
+  if (runsOwnTools && hasFolder && hostShell(policy)) lines.push("Claude Code's shell commands need approval.");
   // A sandboxed command needs no card under "Ask on changes", but a host off its list is a card (never automatic).
   // Claude Code with no folder gets no sandboxed run_command at all.
-  if (runsShellInSandbox(policy) && (!claudeCode || hasFolder)) lines.push(SANDBOX_HOSTS_WARNING);
+  if (runsShellInSandbox(policy) && (!runsOwnTools || hasFolder)) lines.push(SANDBOX_HOSTS_WARNING);
   if (policy.mcpServerIds.length > 0) lines.push('MCP tools not marked read-only need approval.');
   if (policy.recall !== false) lines.push('Searching past chats asks first in each chat, so it will be refused.');
   // The browser asks once per website (never automatic), for both engines, with or without a folder.
   if (policy.browser === true) lines.push("The browser asks before each new website, so using a site is refused unless the profile's site list or a grant already covers it (an Always grant, or one for the schedule's own chat).");
   // Sub-agents are for API profiles. One run as another profile is held to both policies, the stricter approval mode included.
-  if (!claudeCode && policy.subagents === true) lines.push('A sub-agent run as a profile that asks before every tool call will have every tool call refused.');
+  if (!runsOwnTools && policy.subagents === true) lines.push('A sub-agent run as a profile that asks before every tool call will have every tool call refused.');
   // Computer use (spec 2026-10-12-computer-use-design) never runs unattended, whatever grants there are, for both
   // engines: every action is refused, a screenshot included, before the desktop app is asked anything.
   if (policy.computer === true) lines.push(COMPUTER_WARNING);

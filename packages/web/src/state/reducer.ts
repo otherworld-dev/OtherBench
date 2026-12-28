@@ -96,7 +96,7 @@ export function applyEventToMessage(
       // TurnRunner.runVariant persists server-side, so a client that only
       // hydrates from GET .../messages later reconstructs an identical
       // parts array.
-      return { message: { ...message, parts: [...message.parts, { type: 'notice', text: event.text }] }, extras };
+      return { message: { ...message, parts: [...message.parts, { type: 'notice', text: event.text, ...('refused' in event && event.refused === true ? { refused: true } : {}) }] }, extras };
     case 'context-summary': {
       // Same part TurnRunner stores, so a later reload reconstructs it identically.
       const part: Part = {

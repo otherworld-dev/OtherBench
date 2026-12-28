@@ -151,7 +151,7 @@ describe('/api/settings', () => {
   });
 
   it('the Nextcloud parts and the notes copy start on; PATCH turns each off, tells every window, and refuses a non-boolean', async () => {
-    expect(container.store.settings.get()).toMatchObject({ nextcloudDeck: true, nextcloudWiki: true, nextcloudLinks: true, appNotesToCollectives: true });
+    expect(container.store.settings.get()).toMatchObject({ nextcloudDeck: true, nextcloudWiki: true, nextcloudLinks: true, appNotesToCollectives: true, engineDefaults: {} });
     const seen: string[] = [];
     container.events!.subscribe((e) => seen.push(e.type));
     for (const key of ['nextcloudDeck', 'nextcloudWiki', 'nextcloudLinks', 'appNotesToCollectives']) {
@@ -174,7 +174,7 @@ describe('/api/settings', () => {
     container.events!.subscribe((e) => seen.push(e.type));
     const res = await send('PATCH', '/api/settings', { githubEnabled: false, nextcloudEnabled: false });
     expect(res.status).toBe(200);
-    expect(await res.json()).toEqual({ memoryProfileId: null, githubEnabled: false, nextcloudEnabled: false, peerComputerControl: false, peerScheduleControl: false, peerChatSends: false, remoteAccess: false, remoteAccessPort: 4747, remoteAccessAddress: null, handoverEnabled: true, handoverThresholdTokens: 300_000, deckStartCommand: '', issueStartCommand: '', chatAgenda: false, chatNotes: false, nextcloudDeck: true, nextcloudWiki: true, nextcloudLinks: true, appNotesToCollectives: true });
+    expect(await res.json()).toEqual({ memoryProfileId: null, githubEnabled: false, nextcloudEnabled: false, peerComputerControl: false, peerScheduleControl: false, peerChatSends: false, remoteAccess: false, remoteAccessPort: 4747, remoteAccessAddress: null, handoverEnabled: true, handoverThresholdTokens: 300_000, deckStartCommand: '', issueStartCommand: '', chatAgenda: false, chatNotes: false, nextcloudDeck: true, nextcloudWiki: true, nextcloudLinks: true, appNotesToCollectives: true, engineDefaults: {} });
     expect(seen).toEqual(['settings-changed']);
     await send('PATCH', '/api/settings', { githubEnabled: false });
     expect(seen).toEqual(['settings-changed']);
@@ -332,5 +332,30 @@ describe('/api/settings', () => {
     container.store.settings.update({ memoryProfileId: 'profile-big' });
     expect((await send('DELETE', '/api/profiles/profile-big')).status).toBe(204);
     expect(container.store.settings.get().memoryProfileId).toBeNull();
+  });
+
+  it('PATCH keeps a default profile for each AI and tells every window; a profile of another AI, archived or unknown is refused', async () => {
+    container.store.connections.create({ id: 'conn-g', name: 'G', kind: 'google', baseUrl: null, secretRef: null, extraHeaders: {}, status: 'unknown', statusMessage: null, checkedAt: null });
+    container.store.profiles.create(makeProfile({ id: 'profile-g', name: 'Gemini', connectionId: 'conn-g' }));
+    const seen: string[] = [];
+    container.events!.subscribe((e) => seen.push(e.type));
+    const engineDefaults = { gemini: 'profile-g', other: 'profile-big' };
+    expect(await (await send('PATCH', '/api/settings', { engineDefaults })).json()).toMatchObject({ engineDefaults });
+    expect(seen).toEqual(['settings-changed']);
+    await send('PATCH', '/api/settings', { engineDefaults });
+    expect(seen).toHaveLength(1);
+    for (const bad of [null, 'x', [], { gemini: 4 }, { gemini: 'nope' }, { other: 'profile-old' }, { gemini: 'profile-big' }, { nonsense: 'profile-g' }, { constructor: 'profile-g' }]) {
+      expect((await send('PATCH', '/api/settings', { engineDefaults: bad })).status).toBe(400);
+    }
+    expect(container.store.settings.get().engineDefaults).toEqual(engineDefaults);
+    expect(await (await send('PATCH', '/api/settings', { engineDefaults: {} })).json()).toMatchObject({ engineDefaults: {} });
+  });
+
+  it('archiving or deleting a profile clears it from the defaults for each AI, and no other', async () => {
+    container.store.settings.update({ engineDefaults: { claude: 'profile-cheap', other: 'profile-big' } });
+    await send('PATCH', '/api/profiles/profile-cheap', { archivedAt: 5 });
+    expect(container.store.settings.get().engineDefaults).toEqual({ other: 'profile-big' });
+    expect((await send('DELETE', '/api/profiles/profile-big')).status).toBe(204);
+    expect(container.store.settings.get().engineDefaults).toEqual({});
   });
 });

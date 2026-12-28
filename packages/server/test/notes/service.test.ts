@@ -419,6 +419,15 @@ describe('NotesService', () => {
       ctx.store.messages.create({ id: 'line', chatId: 'chat-1', parentId: r, role: 'user', parts: [{ type: 'context', kind: 'clear' }], status: 'complete', error: null, producedBy: null });
       ctx.store.chats.update('chat-1', { headMessageId: 'line' });
     }],
+    ['another engine replied while its profile resolved', (ctx, r) => {
+      ctx.resolveProfile.mockImplementation(async (id) => {
+        ctx.store.messages.create({ id: 'u-api', chatId: 'chat-1', parentId: r, role: 'user', parts: [], status: 'complete', error: null, producedBy: null });
+        ctx.store.connections.create({ id: 'api', name: 'API', kind: 'mock', baseUrl: null, secretRef: null, extraHeaders: {}, status: 'unknown', statusMessage: null, checkedAt: null });
+        ctx.store.messages.create({ id: 'g-api', chatId: 'chat-1', parentId: 'u-api', role: 'assistant', parts: [], status: 'complete', error: null, producedBy: { profileId: 'api', profileName: 'API', connectionId: 'api', modelId: 'm' } });
+        ctx.store.chats.update('chat-1', { headMessageId: 'g-api' });
+        return profile(id);
+      });
+    }],
     ["the profile can't be resolved", (ctx) => {
       ctx.resolveProfile.mockRejectedValue(new Error('gone'));
     }],

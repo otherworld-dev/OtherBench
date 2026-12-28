@@ -360,6 +360,12 @@ export interface OtherBenchState {
   /** The chat's handed-over text, removed from the store, or null when there is none. */
   takeComposerPrefill(chatId: string): string | null;
   /**
+   * The profile a chat was just carried on with ("Carry on with..."), a fresh object each time: that chat's open
+   * composer, which keeps its own choice, takes it. Nothing waits for one that isn't open; it starts from the chat's.
+   */
+  composerProfilePick: { chatId: string; profileId: string } | null;
+  pickComposerProfile(chatId: string, profileId: string): void;
+  /**
    * The chat whose box should take the cursor when it shows: one just made
    * with "+" or started from a start box, so typing can begin at once. Taken
    * by the composer like a prefill. Not persisted.

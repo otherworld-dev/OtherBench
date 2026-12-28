@@ -7,6 +7,7 @@ import { sniffToolImageMime } from '@otherbench/core/domain/tool-images.js';
 import type { EngineRequest } from '@otherbench/core/ports/chat-engine.js';
 import type { CanonMessage, NoteAttachment, Part } from '@otherbench/core/types/messages.js';
 import { renderHistory } from './history.js';
+import type { SessionPlan } from './session.js';
 
 export type ContentBlock ={ type: 'text'; text: string } | { type: 'image'; source: { type: 'base64'; media_type: string; data: string } };
 
@@ -122,24 +123,27 @@ export async function newImages(req: EngineRequest): Promise<{ blocks: ContentBl
   return { blocks, omitted };
 }
 
+/** What goes with the new message: the history for a fresh session, what a session returned to has missed, or '' for one carrying straight on. */
+export function leadOf(req: EngineRequest, plan: SessionPlan): string {
+  return plan.mode === 'fresh' ? renderHistory(req.messages, req.engineOf, req.historySummary) : (plan.catchUp ?? '');
+}
+
 /**
- * The new user message as content blocks: seeded history for a fresh
- * session, text, then its images (see `newImages`). A /compact is the
+ * The new user message as content blocks: `lead` (see `leadOf`), text, then its images (see `newImages`). A /compact is the
  * command alone. A message starting with any other slash command sends only
  * that first text part (later ones, such as the artifacts note, would become
- * its arguments), with a fresh session's history after it: the command still
- * runs and the model sees the history (live probe, test/fixtures/README.md).
+ * its arguments), with the lead after it: the command still
+ * runs and the model sees the lead (live probe, test/fixtures/README.md).
  */
-export function userContent(req: EngineRequest, fresh: boolean, images: ContentBlock[]): ContentBlock[] {
+export function userContent(req: EngineRequest, lead: string, images: ContentBlock[]): ContentBlock[] {
   const focus = compactFocus(req);
   if (focus !== null) return [{ type: 'text', text: focus ? `/compact ${focus}` : '/compact' }];
   if (req.handover === true) return [{ type: 'text', text: HANDOVER_PROMPT }];
   const last = req.messages[req.messages.length - 1];
-  const history = fresh ? renderHistory(req.messages) : '';
   const first = last?.parts.find((p) => p.type === 'text');
-  if (first?.type === 'text' && COMMAND.test(first.text)) return [{ type: 'text', text: history ? `${first.text}\n\n${history}` : first.text }, ...images];
+  if (first?.type === 'text' && COMMAND.test(first.text)) return [{ type: 'text', text: lead ? `${first.text}\n\n${lead}` : first.text }, ...images];
   const skipped = skippedFiles(last);
   const note = skipped.length > 0 ? `\n\n(Attached files not sent, because Claude Code turns in OtherBench only receive images: ${skipped.join(', ')}.)` : '';
-  const text = [history, textOf(last)].filter((s) => s.length > 0).join('\n\n') + note;
+  const text = [lead, textOf(last)].filter((s) => s.length > 0).join('\n\n') + note;
   return [{ type: 'text', text }, ...images];
 }

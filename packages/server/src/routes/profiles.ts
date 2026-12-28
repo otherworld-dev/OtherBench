@@ -10,7 +10,7 @@ import type { Container } from '../container.js';
 import { optionalBoolean, optionalNullableString, optionalStringArray, parseSandboxHosts, requireNonEmptyString, readJsonBody } from '../validation.js';
 import { clearAppDefaultProfile } from './apps.js';
 import { clearProjectDefaultProfile } from './projects.js';
-import { clearMemoryProfile } from './settings.js';
+import { clearEngineDefault, clearMemoryProfile } from './settings.js';
 
 const DEFAULT_TOOL_POLICY: ToolPolicy = { fs: 'off', shell: false, mcpServerIds: [], approvalMode: 'always_ask' };
 
@@ -270,6 +270,7 @@ export function profilesRoutes(container: Container): Hono {
       clearProjectDefaultProfile(container.store, id);
       clearAppDefaultProfile(container.store, id);
       clearMemoryProfile(container.store, id);
+      clearEngineDefault(container.store, id);
     }
     return c.json(updated);
   });
@@ -281,6 +282,7 @@ export function profilesRoutes(container: Container): Hono {
     const chatIds = container.store.chats.list().filter((chat) => chat.profileId === id).map((chat) => chat.id);
     container.store.profiles.delete(id);
     clearMemoryProfile(container.store, id);
+    clearEngineDefault(container.store, id);
     // Best effort, and before the sweep below, which can fail the request on purpose.
     for (const chatId of chatIds) {
       await container.sandbox?.release(chatId).catch((err: unknown) => console.error(`[otherbench-server] couldn't release the sandbox of chat ${chatId}:`, err));

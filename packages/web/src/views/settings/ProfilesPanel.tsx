@@ -7,8 +7,10 @@ import { machineName } from '../../state/machines.js';
 import { useChanged } from '../../lib/useChanged.js';
 import { useComputerUseAvailable } from '../../lib/computerUse.js';
 import { isGenerationKind } from '@otherbench/core/domain/media.js';
+import { EngineDefaultsSection } from './EngineDefaultsSection.js';
 import { GenerationSection, generationProblem, type GenerationState } from './GenerationSection.js';
 import { schedulesDeletedLine, useProfileScheduleCount } from '../schedules/useScheduleCount.js';
+import { engineTraits } from '@otherbench/core/domain/engine-traits.js';
 
 const HEX_COLOUR_RE = /^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/;
 
@@ -152,7 +154,8 @@ function ProfileForm({ profile, mcpServers, mcpServersFailed, onSaved, onDeleted
   const [error, setError] = useState<string | null>(null);
   const [deleting, setDeleting] = useState(false);
 
-  const isClaudeCode = connections.find((c) => c.id === connectionId)?.kind === 'claude_code';
+  const connection = connections.find((c) => c.id === connectionId);
+  const isClaudeCode = !!connection && engineTraits(connection).runsOwnTools;
   const modelsForConnection = models.filter((m) => m.connectionId === connectionId);
 
   function handleConnectionChange(newConnectionId: string): void {
@@ -908,7 +911,10 @@ export function ProfilesPanel(): JSX.Element {
             onCancel={() => setEditingId(null)}
           />
         ) : (
-          <p className="text-sm text-[var(--text-faint)]">Select a profile to edit, or create a new one.</p>
+          <div className="space-y-8">
+            <p className="text-sm text-[var(--text-faint)]">Select a profile to edit, or create a new one.</p>
+            <EngineDefaultsSection />
+          </div>
         )}
       </div>
     </div>

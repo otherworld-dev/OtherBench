@@ -10,12 +10,20 @@ export interface MessageOutline {
   role: Role;
 }
 
+/** Who wrote a message and its place in the tree, without its content: what `MessageRepo.originsFrom` lists. */
+export interface MessageOrigin extends MessageOutline, Pick<CanonMessage, 'producedBy' | 'createdAt' | 'keptAt'> {
+  /** Its session's engine. The rest of `EngineMeta` isn't read. */
+  engineMeta?: Pick<EngineMeta, 'engine'>;
+}
+
 export interface MessageRepo {
   create(m: Omit<CanonMessage, 'createdAt'> & { createdAt?: number }): CanonMessage;
   get(id: string): CanonMessage | null;
   children(parentId: string): CanonMessage[];
   roots(chatId: string): CanonMessage[];
   pathToRoot(messageId: string): CanonMessage[];   // ordered root -> leaf
+  /** The ids of `pathToRoot`'s messages, in its order. Parses none of them, so it takes next to no time in a long chat. */
+  pathIds(messageId: string): string[];
   /** A streaming reply's checkpoint: not a change paired machines are sent (the reply is sent once it finishes). */
   updateParts(id: string, parts: Part[]): void;
   /**
@@ -73,6 +81,13 @@ export interface MessageRepo {
    * this without reading every message's parts.
    */
   outline(chatId: string): MessageOutline[];
+  /**
+   * `messageId` and every message under it, on any branch, oldest first (by
+   * createdAt, then id), as who wrote each: whether another engine has replied
+   * since is asked of a chat of any length, without parsing a message. [] for
+   * an unknown id.
+   */
+  originsFrom(messageId: string): MessageOrigin[];
   /**
    * Every message in `chatId`, whole, oldest first (by createdAt, then id): the chat's tree in one read, for a
    * caller that needs all of it (`children` per message is one query each).

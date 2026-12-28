@@ -6,6 +6,7 @@ import type { AppEvent } from '@otherbench/core/types/events.js';
 import { formatReset } from '../components/PlanUsageMeter.js';
 import { toast } from '../lib/toasts.js';
 import { api } from './api.js';
+import { usesClaudeLogin } from '@otherbench/core/domain/engine-traits.js';
 
 interface ClaudeAccountsState {
   /** Main first. Empty until the first `load`. */
@@ -73,5 +74,5 @@ export function showsAccountPicker(accounts: AccountView[], chosen: string | nul
 export function isClaudeLoginChat(chat: Pick<Chat, 'profileId'> | undefined, profiles: Profile[], connections: Connection[]): boolean {
   const profile = profiles.find((p) => p.id === chat?.profileId);
   const connection = connections.find((c) => c.id === profile?.connectionId);
-  return connection?.kind === 'claude_code' && !connection.baseUrl;
+  return !!connection && usesClaudeLogin(connection);
 }

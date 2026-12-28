@@ -4,6 +4,7 @@ import { ApiError, api, type CreateConnectionBody } from '../../state/api.js';
 import { useOtherBenchStore } from '../../state/store.js';
 import { isGenerationKind } from '@otherbench/core/domain/media.js';
 import { WorkflowsSection } from './WorkflowsSection.js';
+import { engineTraits } from '@otherbench/core/domain/engine-traits.js';
 
 const CONNECTION_KINDS: readonly ConnectionKind[] = ['anthropic', 'openai', 'openai_compatible', 'google', 'ollama', 'lmstudio', 'claude_code', 'mock', 'comfyui', 'a1111', 'openai_images'];
 
@@ -311,7 +312,7 @@ function ConnectionForm({ connection, onSaved, onDeleted, onCancel }: Connection
             model&rsquo;s vision, tools and context from LM Studio.
           </p>
         )}
-        {kind === 'claude_code' && (
+        {engineTraits({ kind }).engine === 'claude_code' && (
           <p className="mt-1 text-xs text-[var(--text-muted)]">
             Runs turns through your local Claude Code. Empty uses your Claude login (no API key). An Anthropic-compatible endpoint such as
             Ollama&rsquo;s (http://localhost:11434) or LM Studio&rsquo;s (http://localhost:1234) runs local models through Claude Code instead.

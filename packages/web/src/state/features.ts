@@ -6,7 +6,8 @@ import { api } from './api.js';
 /**
  * GitHub and Nextcloud on or off on this machine (Settings, Features). Off hides every part of the UI that uses it.
  * Also the fresh chat card's switch and threshold (Settings, Claude accounts), which the card reads on every render, and
- * the start commands the Deck and Issues tabs' Chat buttons send (Settings, Features).
+ * the start commands the Deck and Issues tabs' Chat buttons send (Settings, Features). And the profile each AI's line of
+ * "Carry on with..." uses (Settings, Profiles).
  */
 export interface Features {
   github: boolean;
@@ -25,11 +26,16 @@ export interface Features {
   links: boolean;
   /** Copy each app's notes to its Collectives page (Settings, Features). On by default. */
   notesToCollectives: boolean;
+  /** The profile "Carry on with..." offers for each AI, by id; one left out uses that AI's first profile. */
+  engineDefaults: AppSettings['engineDefaults'];
 }
 
 /** The last answer, so a window opens with the right tabs rather than flashing the ones that are off. */
 const STORAGE_KEY = 'otherbench.features';
-const ALL_ON: Features = { github: true, nextcloud: true, handoverEnabled: true, handoverThresholdTokens: DEFAULT_HANDOVER_THRESHOLD, deckStartCommand: '', issueStartCommand: '', chatAgenda: false, chatNotes: false, deck: true, wiki: true, links: true, notesToCollectives: true };
+const ALL_ON: Features = { github: true, nextcloud: true, handoverEnabled: true, handoverThresholdTokens: DEFAULT_HANDOVER_THRESHOLD, deckStartCommand: '', issueStartCommand: '', chatAgenda: false, chatNotes: false, deck: true, wiki: true, links: true, notesToCollectives: true, engineDefaults: {} };
+
+/** Whatever a server or an old saved answer holds, as a map. */
+const asDefaults = (value: unknown): AppSettings['engineDefaults'] => (typeof value === 'object' && value !== null ? value : {});
 
 function loadFeatures(): Features {
   try {
@@ -47,6 +53,7 @@ function loadFeatures(): Features {
       wiki: raw?.wiki !== false,
       links: raw?.links !== false,
       notesToCollectives: raw?.notesToCollectives !== false,
+      engineDefaults: asDefaults(raw?.engineDefaults),
     };
   } catch {
     return ALL_ON;
@@ -56,7 +63,7 @@ function loadFeatures(): Features {
 export const useFeatures = create<Features>(() => loadFeatures());
 
 /** Takes the switches from settings the server sent. */
-export function applyFeatures(settings: Pick<AppSettings, 'githubEnabled' | 'nextcloudEnabled'> & Partial<Pick<AppSettings, 'handoverEnabled' | 'handoverThresholdTokens' | 'deckStartCommand' | 'issueStartCommand' | 'chatAgenda' | 'chatNotes' | 'nextcloudDeck' | 'nextcloudWiki' | 'nextcloudLinks' | 'appNotesToCollectives'>>): void {
+export function applyFeatures(settings: Pick<AppSettings, 'githubEnabled' | 'nextcloudEnabled'> & Partial<Pick<AppSettings, 'handoverEnabled' | 'handoverThresholdTokens' | 'deckStartCommand' | 'issueStartCommand' | 'chatAgenda' | 'chatNotes' | 'nextcloudDeck' | 'nextcloudWiki' | 'nextcloudLinks' | 'appNotesToCollectives' | 'engineDefaults'>>): void {
   const features: Features = {
     github: settings.githubEnabled !== false,
     nextcloud: settings.nextcloudEnabled !== false,
@@ -70,6 +77,7 @@ export function applyFeatures(settings: Pick<AppSettings, 'githubEnabled' | 'nex
     wiki: settings.nextcloudWiki !== false,
     links: settings.nextcloudLinks !== false,
     notesToCollectives: settings.appNotesToCollectives !== false,
+    engineDefaults: asDefaults(settings.engineDefaults),
   };
   useFeatures.setState(features);
   try {

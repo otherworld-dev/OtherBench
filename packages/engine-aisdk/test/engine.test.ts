@@ -125,6 +125,20 @@ function recordedWaits(): { wait: (ms: number) => Promise<void>; waits: number[]
 // ---------------------------------------------------------------------------
 
 describe('AiSdkChatEngine.stream', () => {
+  it("finishes a reply the model declined with content-filter, and no error", async () => {
+    const model = new MockLanguageModelV3({
+      doStream: async () => ({
+        stream: streamOf([
+          { type: 'stream-start', warnings: [] },
+          { type: 'finish', finishReason: { unified: 'content-filter', raw: 'refusal' }, usage: ZERO_USAGE },
+        ]),
+      }),
+    });
+    const events = await drain(new AiSdkChatEngine(resolverFor(model)).stream(makeRequest()));
+    expect(events.at(-1)).toMatchObject({ type: 'finish', finishReason: 'content-filter' });
+    expect(events.some((e) => e.type === 'error')).toBe(false);
+  });
+
   it('maps text-delta chunks through to text-delta EngineEvents, then finish', async () => {
     const model = new MockLanguageModelV3({
       doStream: async () => ({

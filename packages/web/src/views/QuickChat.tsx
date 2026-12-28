@@ -1,8 +1,11 @@
 import { useEffect, useEffectEvent, useMemo, useRef, useState, type JSX } from 'react';
 import type { Chat } from '@otherbench/core/ports/store.js';
-import type { Part } from '@otherbench/core/types/messages.js';
+import type { Profile } from '@otherbench/core/types/config.js';
+import type { CanonMessage, Part } from '@otherbench/core/types/messages.js';
 import { ErrorBoundary } from '../components/ErrorBoundary.js';
 import { Message } from '../components/Message.js';
+import { NotSentError, REPLY_RUNNING } from '../components/sendFailure.js';
+import { isBackgroundRunning, useSwitchQuestion } from '../components/useSwitchQuestion.js';
 import { hideQuick, onDesktopEvent, openChatInMain } from '../desktop/bridge.js';
 import { useUpdateActivity } from '../desktop/useUpdateActivity.js';
 import { useWindowFocused } from '../lib/useWindowFocused.js';
@@ -10,10 +13,16 @@ import { ApiError, api } from '../state/api.js';
 import { StartChatError, startChat } from '../state/startChat.js';
 import { buildAssistantStub, buildUserStub } from '../state/stubs.js';
 import { useOtherBenchStore } from '../state/store.js';
-import { useChatMessages } from '../state/chatMessages.js';
+import { chatMessagesOf, useChatMessages } from '../state/chatMessages.js';
 import { useChatSync } from '../state/useChatSync.js';
 import { useStopReply } from '../state/useStopReply.js';
 import { useUnsentText } from '../state/unsent.js';
+
+/** A chat's messages in the order they are shown, and followed on from. */
+function inOrder(messages: CanonMessage[]): CanonMessage[] {
+  // A copy: the array is the store's own.
+  return [...messages].sort((a, b) => a.createdAt - b.createdAt || (a.role === 'user' ? -1 : 1));
+}
 
 /**
  * The quick-chat window (v2 plan, Task 37), opened by the global hotkey: a
@@ -34,6 +43,7 @@ export function QuickChat(): JSX.Element {
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
+  const switchQuestion = useSwitchQuestion(chat?.id ?? null);
 
   useChatSync(chat?.id ?? null);
   // Esc stops a running reply first; with nothing running it hides the window. The key listener reads the latest through an effect event.
@@ -79,12 +89,7 @@ export function QuickChat(): JSX.Element {
     };
   }, []);
 
-  const thread = useMemo(
-    () =>
-      // A copy: the array is the store's own.
-      [...messages].sort((a, b) => a.createdAt - b.createdAt || (a.role === 'user' ? -1 : 1)),
-    [messages]
-  );
+  const thread = useMemo(() => inOrder(messages), [messages]);
   const streaming = thread.some((m) => m.status === 'streaming');
   const profile = profiles.find((p) => p.isDefault && p.archivedAt === null) ?? profiles.find((p) => p.archivedAt === null) ?? null;
 
@@ -105,29 +110,40 @@ export function QuickChat(): JSX.Element {
     setSending(true);
     setError(null);
     try {
-      const parentId = thread.at(-1)?.id ?? null;
-      if (parentId === null) {
-        // The first message: the same create-and-send as a project page's start box.
-        try {
-          setChat(await startChat({ profileId: profile.id, ...(chat ? { chat } : {}), text: body }));
-        } catch (err) {
-          if (!(err instanceof StartChatError)) throw err;
-          setChat(err.chat); // a retry sends into this chat rather than making another
-          throw err.cause;
-        }
-      } else if (chat) {
-        const parts: Part[] = [{ type: 'text', text: body }];
-        const result = await api.turns.create(chat.id, { parentId, parts, profileIds: [profile.id] });
-        registerMessage(buildUserStub(chat, result.userMessageId, parentId, result.userParts ?? parts));
-        for (const id of result.assistantMessageIds) registerMessage(buildAssistantStub(chat, id, result.userMessageId, profile));
-      }
-      setText('');
+      await deliver(body, profile);
     } catch (err) {
+      if (isBackgroundRunning(err)) {
+        switchQuestion.ask({ to: profile.name, send: () => deliver(body, profile, true) });
+        return;
+      }
       console.error('[otherbench-web] quick chat failed to send:', err);
-      setError(err instanceof ApiError ? err.message : "Couldn't send that. Please try again.");
+      setError(err instanceof ApiError || err instanceof NotSentError ? err.message : "Couldn't send that. Please try again.");
     } finally {
       setSending(false);
     }
+  }
+
+  async function deliver(body: string, profile: Profile, stopBackground = false): Promise<void> {
+    // The chat as it is now: this may run from the question, asked before Claude replied by itself.
+    const now = inOrder(chatMessagesOf(useOtherBenchStore.getState().messages, chat?.id ?? null));
+    if (now.some((m) => m.status === 'streaming')) throw new NotSentError(REPLY_RUNNING);
+    const parentId = now.at(-1)?.id ?? null;
+    if (parentId === null) {
+      // The first message: the same create-and-send as a project page's start box.
+      try {
+        setChat(await startChat({ profileId: profile.id, ...(chat ? { chat } : {}), text: body }));
+      } catch (err) {
+        if (!(err instanceof StartChatError)) throw err;
+        setChat(err.chat); // a retry sends into this chat rather than making another
+        throw err.cause;
+      }
+    } else if (chat) {
+      const parts: Part[] = [{ type: 'text', text: body }];
+      const result = await api.turns.create(chat.id, { parentId, parts, profileIds: [profile.id], ...(stopBackground ? { stopBackground } : {}) });
+      registerMessage(buildUserStub(chat, result.userMessageId, parentId, result.userParts ?? parts));
+      for (const id of result.assistantMessageIds) registerMessage(buildAssistantStub(chat, id, result.userMessageId, profile));
+    }
+    setText('');
   }
 
   function expand(): void {
@@ -158,6 +174,7 @@ export function QuickChat(): JSX.Element {
           ))}
         </div>
       )}
+      {switchQuestion.dialog}
       {error && (
         <p role="alert" className="text-xs text-[var(--danger)]">
           {error}

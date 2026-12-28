@@ -13,11 +13,11 @@ import { FeaturesPanel } from './FeaturesPanel.js';
 
 const mockedGet = vi.mocked(api.settings.get);
 const mockedPatch = vi.mocked(api.settings.patch);
-const settings = (githubEnabled: boolean, nextcloudEnabled: boolean) => ({ memoryProfileId: null, githubEnabled, nextcloudEnabled, peerComputerControl: true, peerScheduleControl: false, peerChatSends: false, remoteAccess: false, remoteAccessPort: 4747, remoteAccessAddress: null, handoverEnabled: true, handoverThresholdTokens: 300_000, deckStartCommand: '', issueStartCommand: '', chatAgenda: false, chatNotes: false, nextcloudDeck: true, nextcloudWiki: true, nextcloudLinks: true, appNotesToCollectives: true });
+const settings = (githubEnabled: boolean, nextcloudEnabled: boolean) => ({ memoryProfileId: null, githubEnabled, nextcloudEnabled, peerComputerControl: true, peerScheduleControl: false, peerChatSends: false, remoteAccess: false, remoteAccessPort: 4747, remoteAccessAddress: null, handoverEnabled: true, handoverThresholdTokens: 300_000, deckStartCommand: '', issueStartCommand: '', chatAgenda: false, chatNotes: false, nextcloudDeck: true, nextcloudWiki: true, nextcloudLinks: true, appNotesToCollectives: true, engineDefaults: {} });
 
 beforeEach(() => {
   window.localStorage.clear();
-  useFeatures.setState({ github: true, nextcloud: true, deck: true, wiki: true, links: true, notesToCollectives: true });
+  useFeatures.setState({ github: true, nextcloud: true, deck: true, wiki: true, links: true, notesToCollectives: true, engineDefaults: {} });
   mockedGet.mockReset().mockResolvedValue(settings(true, true));
   mockedPatch.mockReset();
 });
@@ -38,7 +38,7 @@ describe('FeaturesPanel', () => {
     expect(mockedPatch).toHaveBeenCalledWith({ githubEnabled: false });
     await waitFor(() => expect(useFeatures.getState().github).toBe(false));
     expect(screen.getByTestId('feature-githubEnabled')).not.toBeChecked();
-    expect(JSON.parse(window.localStorage.getItem('otherbench.features') ?? '{}')).toEqual({ github: false, nextcloud: true, handoverEnabled: true, handoverThresholdTokens: 300_000, deckStartCommand: '', issueStartCommand: '', chatAgenda: false, chatNotes: false, deck: true, wiki: true, links: true, notesToCollectives: true });
+    expect(JSON.parse(window.localStorage.getItem('otherbench.features') ?? '{}')).toEqual({ github: false, nextcloud: true, handoverEnabled: true, handoverThresholdTokens: 300_000, deckStartCommand: '', issueStartCommand: '', chatAgenda: false, chatNotes: false, deck: true, wiki: true, links: true, notesToCollectives: true, engineDefaults: {} });
   });
 
   it('lists the Nextcloud parts and the notes copy under Nextcloud, saves each, and greys them out while Nextcloud is off', async () => {

@@ -853,6 +853,35 @@ export function runStoreContract(
         ]);
       });
 
+      it('originsFrom lists a message and all under it, oldest first, by time then id, with who wrote each and no content', () => {
+        const chatId = seedChat(store, 'chat-a').chat.id;
+        const producedBy = { profileId: 'p', profileName: 'P', connectionId: 'c', modelId: 'm', regenerated: true };
+        expect(store.messages.originsFrom('no-such-message')).toEqual([]);
+        store.messages.create(makeMessageInput({ id: 'm0', chatId, role: 'user', createdAt: 5 }));
+        store.messages.create(makeMessageInput({ id: 'm1', chatId, parentId: 'm0', role: 'user', createdAt: 10, producedBy: null }));
+        store.messages.create(makeMessageInput({ id: 'x1', chatId, parentId: 'm0', role: 'user', createdAt: 10 }));
+        store.messages.create(makeMessageInput({ id: 'm3', chatId, parentId: 'm1', role: 'assistant', createdAt: 20, producedBy, keptAt: 25 }));
+        store.messages.create(makeMessageInput({ id: 'm2', chatId, parentId: 'm1', role: 'assistant', createdAt: 20, producedBy: null, engineMeta: { engine: 'claude_code', sessionId: 's', backend: 'claude', cwd: '/w', tools: ['Bash'], mcpServers: [] } }));
+        store.messages.create(makeMessageInput({ id: 'm4', chatId, parentId: 'm3', role: 'user', createdAt: 30, producedBy: null }));
+        expect(store.messages.originsFrom('m1')).toEqual([
+          { id: 'm1', parentId: 'm0', role: 'user', producedBy: null, createdAt: 10 },
+          { id: 'm2', parentId: 'm1', role: 'assistant', producedBy: null, createdAt: 20, engineMeta: { engine: 'claude_code' } },
+          { id: 'm3', parentId: 'm1', role: 'assistant', producedBy, createdAt: 20, keptAt: 25 },
+          { id: 'm4', parentId: 'm3', role: 'user', producedBy: null, createdAt: 30 },
+        ]);
+      });
+
+      it("pathIds gives the ids of a message's path, root first, and none for an unknown id", () => {
+        const chatId = seedChat(store, 'chat-a').chat.id;
+        store.messages.create(makeMessageInput({ id: 'm1', chatId, role: 'user' }));
+        store.messages.create(makeMessageInput({ id: 'm2', chatId, parentId: 'm1', role: 'assistant' }));
+        store.messages.create(makeMessageInput({ id: 'm3', chatId, parentId: 'm1', role: 'assistant' }));
+        store.messages.create(makeMessageInput({ id: 'm4', chatId, parentId: 'm3', role: 'user' }));
+        expect(store.messages.pathIds('m4')).toEqual(['m1', 'm3', 'm4']);
+        expect(store.messages.pathIds('m4')).toEqual(store.messages.pathToRoot('m4').map((m) => m.id));
+        expect(store.messages.pathIds('no-such-message')).toEqual([]);
+      });
+
       it("chatTree lists a chat's messages whole, oldest first, by time then id", () => {
         const chatId = seedChat(store, 'chat-a').chat.id;
         const otherId = seedChat(store, 'chat-b').chat.id;

@@ -254,6 +254,14 @@ Memory v2` } });
     expect(events.at(-1)).toMatchObject({ type: 'error', error: { kind: 'capability' } });
   });
 
+  it('fails a refused turn as content_filter', async () => {
+    const { query } = fakeQuery(async function* () {
+      yield init();
+      yield { type: 'result', subtype: 'success', is_error: true, stop_reason: 'refusal', result: 'Claude Code is unable to respond to this request.', usage: {} } as unknown as SDKMessage;
+    });
+    expect((await collect(engine(query).stream(req()))).at(-1)).toEqual({ type: 'error', error: { kind: 'content_filter', retryable: false, message: 'Claude Code is unable to respond to this request.' } });
+  });
+
   it("marks a usage limit Claude Code reports with no reset time, even when the result's text is vague", async () => {
     const { query } = fakeQuery(async function* () {
       yield init();
@@ -4018,6 +4026,228 @@ describe('ClaudeCodeChatEngine on a Claude account', () => {
       rmSync(config, { recursive: true, force: true });
     }
     expect(decision).toMatchObject({ hookSpecificOutput: { permissionDecision: 'allow' } });
+  });
+});
+
+describe('ClaudeCodeChatEngine coming back after another engine replied', () => {
+  const c1 = (sessionId = 'S'): CanonMessage => ({ ...user('c1 text'), id: 'c1', role: 'assistant', engineMeta: { engine: 'claude_code', sessionId, backend: 'claude', cwd: ws } });
+  const g1: CanonMessage = { ...user('g1 text'), id: 'g1', role: 'assistant' };
+  const branch = (last = 'and now?'): CanonMessage[] => [user('q1'), c1(), { ...user('q2'), id: 'u2' }, g1, { ...user(last), id: 'u3' }];
+  /** A store in which session S holds `held`, an engine recording in it, and the request that returns to S. */
+  function setup(query: QueryFn, held: string[] = ['c1']) {
+    const store = new InMemoryStore();
+    store.chats.create({ id: 'chat', title: 't', profileId: 'p', headMessageId: null, workspaceRoot: ws, pinned: false, archivedAt: null });
+    const sessions = store.engineSessions;
+    for (const messageId of held) sessions.hold({ chatId: 'chat', engine: 'claude_code', sessionId: 'S', messageId });
+    const e = new ClaudeCodeChatEngine({ query, approvals, sessions, listEndpointModels: async () => [], baseEnv: { PATH: '/bin' } });
+    const back = (o: Partial<EngineRequest> = {}): EngineRequest => {
+      const messages = o.messages ?? branch();
+      return req({ messages, messageId: 'c2', latestMessageForSession: () => 'c1', branchIds: () => new Set(messages.map((m) => m.id)), engineOf: (m) => (m.role === 'assistant' ? (m.engineMeta?.engine ?? 'api') : null), ...o });
+    };
+    return { e, sessions, back, row: (id = 'S') => sessions.get('claude_code', id) };
+  }
+  const textOf = (p: SDKUserMessage): string => (p.message as { content: { text?: string }[] }).content[0]!.text ?? '';
+  const missing = (): SDKMessage => ({ type: 'result', subtype: 'error_during_execution', is_error: true, errors: ['No conversation found with session ID: S'], usage: {} }) as unknown as SDKMessage;
+  const tick = () => new Promise((r) => setTimeout(r, 0));
+
+  it('sends the catch-up before the message and resumes', async () => {
+    const { query, calls } = fakeQuery(async function* () { yield init('S'); yield success(); });
+    const { e, back, row } = setup(query);
+    const events = await collect(e.stream(back()));
+    expect(calls).toHaveLength(1);
+    expect(calls[0]!.options.resume).toBe('S');
+    const text = textOf(calls[0]!.prompt);
+    expect(text.startsWith('<otherbench-history>')).toBe(true);
+    expect(text.endsWith('\n\nand now?')).toBe(true);
+    expect(text).toContain('g1 text');
+    expect(text).not.toContain('c1 text');
+    expect(events.map((ev) => ev.type)).toEqual(['engine-meta', 'finish']);
+    expect(row()).toMatchObject({ messageIds: ['c1', 'c2'], unsafe: false });
+  });
+
+  it('keeps a slash command first, with the catch-up after it', async () => {
+    const { query, calls } = fakeQuery(async function* () { yield init('S'); yield success(); });
+    const { e, back } = setup(query);
+    await collect(e.stream(back({ messages: branch('/echo-args hi') })));
+    expect(calls[0]!.options.resume).toBe('S');
+    expect(textOf(calls[0]!.prompt).startsWith('/echo-args hi\n\n<otherbench-history>')).toBe(true);
+  });
+
+  it('records the reply before the message is sent', async () => {
+    let atSend: string[] | undefined;
+    const { query } = fakeQuery(async function* () { atSend = row()?.messageIds; yield init('S'); yield success(); });
+    const { e, back, row } = setup(query);
+    await collect(e.stream(back()));
+    expect(atSend).toEqual(['c1', 'c2']);
+  });
+
+  it('records a new session at its init, and each reply in a row after it', async () => {
+    const { query, starts } = liveQuery(async function* () { yield init('S'); yield success(); });
+    const { e, row } = setup(query, []);
+    await collect(e.stream(req({ messageId: 'c1' })));
+    expect(row()).toMatchObject({ chatId: 'chat', messageIds: ['c1'], unsafe: false });
+    await collect(e.stream(req({ messages: [user('q1'), c1(), { ...user('q2'), id: 'u2' }], latestMessageForSession: () => 'c1', messageId: 'c2' })));
+    expect(starts).toHaveLength(1);
+    expect(row()).toMatchObject({ messageIds: ['c1', 'c2'], unsafe: false });
+    e.dispose();
+  });
+
+  it('goes on in a row with a session from before this record, but never returns to it after a switch', async () => {
+    const { query, calls } = fakeQuery(async function* () { yield init('S'); yield success(); });
+    const { e, row } = setup(query, []);
+    await collect(e.stream(req({ messages: [user('q1'), c1(), { ...user('q2'), id: 'u2' }], latestMessageForSession: () => 'c1', messageId: 'c2' })));
+    expect(calls[0]!.options.resume).toBe('S');
+    expect(row()).toMatchObject({ messageIds: ['c2'], unsafe: true });
+  });
+
+  it('returns to a process still waiting on the session, with the catch-up', async () => {
+    const { query, starts } = liveQuery(async function* () { yield init('S'); yield success(); });
+    const { e, back, row } = setup(query, []);
+    await collect(e.stream(req({ messageId: 'c1' })));
+    await collect(e.stream(back()));
+    expect(starts).toHaveLength(1);
+    expect(textOf(starts[0]!.prompts[1]!)).toMatch(/^<otherbench-history>[\s\S]*g1 text[\s\S]*and now\?$/);
+    expect(row()).toMatchObject({ messageIds: ['c1', 'c2'], unsafe: false });
+    e.dispose();
+  });
+
+  it('starts fresh without an error or a notice when S is gone', async () => {
+    let n = 0;
+    const { query, calls } = fakeQuery(async function* () { if (n++ === 0) { yield missing(); return; } yield init('S2'); yield success(); });
+    const { e, back, row } = setup(query);
+    const events = await collect(e.stream(back()));
+    expect(calls.map((c) => c.options.resume)).toEqual(['S', undefined]);
+    expect(events.map((ev) => ev.type)).toEqual(['engine-meta', 'finish']);
+    // The whole history now, not only what S missed.
+    expect(textOf(calls[1]!.prompt)).toContain('c1 text');
+    expect(textOf(calls[1]!.prompt)).toContain('g1 text');
+    expect(row('S2')).toMatchObject({ messageIds: ['c2'], unsafe: false });
+  });
+
+  it('marks the new id unsafe when a resumed session comes back under another id', async () => {
+    const { query } = fakeQuery(async function* () { yield init('S9'); yield success(); });
+    const { e, back, row } = setup(query);
+    await collect(e.stream(back()));
+    expect(row('S9')).toMatchObject({ messageIds: ['c2'], unsafe: true });
+  });
+
+  it('refuses /compact and a handover, which need a session that holds the whole chat', async () => {
+    const { query, calls } = fakeQuery(async function* () { yield init('S'); yield success(); });
+    const { e, back, row } = setup(query);
+    const ending = (parts: CanonMessage['parts']) => [...branch().slice(0, -1), { ...user(''), id: 'u3', parts }];
+    expect(await collect(e.stream(back({ messages: ending([{ type: 'context', kind: 'compact' }]) })))).toEqual([{ type: 'error', error: { kind: 'unknown', retryable: false, message: NOTHING_TO_COMPACT } }]);
+    expect(await collect(e.stream(back({ messages: ending([{ type: 'handover-request' }]), handover: true })))).toEqual([{ type: 'error', error: { kind: 'unknown', retryable: false, message: NOTHING_TO_HAND_OVER } }]);
+    expect(calls).toHaveLength(0);
+    expect(row()).toMatchObject({ messageIds: ['c1'], unsafe: false });
+  });
+
+  it('a reply still goes through when nothing can be recorded', async () => {
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      const { query } = fakeQuery(async function* () { yield init('S'); yield success(); });
+      const { e, back, sessions, row } = setup(query);
+      vi.spyOn(sessions, 'hold').mockImplementation(() => { throw new Error('FOREIGN KEY constraint failed'); });
+      expect((await collect(e.stream(back()))).at(-1)).toMatchObject({ type: 'finish' });
+      expect(row()?.unsafe).toBe(true);
+    } finally {
+      log.mockRestore();
+    }
+  });
+
+  describe('and a turn Claude Code starts by itself', () => {
+    const selfResult = { type: 'result', subtype: 'success', is_error: false, stop_reason: 'end_turn', usage: {}, user_message_uuids: [], origin: { kind: 'task-notification' } };
+    /** The first reply c1 done in session S, its process waiting, and a turn begun in it by Claude Code. */
+    async function selfStarted(setPermissionMode?: () => Promise<void>) {
+      // Too late to cancel: a note sent to it has always been started.
+      const q = noteQuery({ cancelled: false });
+      const starts: Options[] = [];
+      const s = setup(({ prompt, options }) => {
+        starts.push(options);
+        if (starts.length === 1) return Object.assign(q.query({ prompt, options }), { setPermissionMode });
+        return fakeQuery(async function* () { yield init('S2', options.permissionMode); yield success(); }).query({ prompt, options });
+      }, []);
+      const seen: EngineBackgroundEvent[] = [];
+      s.e.onBackground((ev) => seen.push(ev));
+      q.emit(init('S'));
+      q.emit(success());
+      await collect(s.e.stream(req({ messageId: 'c1' })));
+      const begin = async () => {
+        q.emit(delta('carrying on'));
+        await vi.waitFor(() => expect(seen.some((ev) => ev.type === 'self-start')).toBe(true));
+        return seen.flatMap((ev) => (ev.type === 'self-start' ? [ev.start] : []))[0]!;
+      };
+      return { ...s, q, starts, begin };
+    }
+
+    it('marks a session unsafe when its self-started turn is declined', async () => {
+      const { e, begin, row } = await selfStarted();
+      const start = await begin();
+      expect(row()).toMatchObject({ messageIds: ['c1'], unsafe: false });
+      start.decline();
+      expect(row()?.unsafe).toBe(true);
+      e.dispose();
+    });
+
+    it('holds its reply when the turn is run', async () => {
+      const { e, q, begin, row } = await selfStarted();
+      const events = (await begin()).run(req({ messageId: 'self' }));
+      expect(row()).toMatchObject({ messageIds: ['c1', 'self'], unsafe: false });
+      q.emit(selfResult);
+      await collect(events);
+      e.dispose();
+    });
+
+    it.each(['declined', 'run'])('starts fresh when the turn began while the message waited for the process, and was %s', async (how) => {
+      const { e, q, starts, begin, back } = await selfStarted();
+      const start = await begin();
+      const reply = collect(e.stream(back()));
+      await tick();
+      const own = how === 'run' ? collect(start.run(req({ messageId: 'self' }))) : start.decline();
+      q.emit(selfResult);
+      const events = await reply;
+      await own;
+      expect(starts.map((o) => o.resume)).toEqual([undefined, undefined]);
+      expect(events.map((ev) => ev.type)).toEqual(['engine-meta', 'finish']);
+      // The process went back to the pool, not closed: its session may have helpers running.
+      expect(starts[0]!.abortController!.signal.aborted).toBe(false);
+      e.dispose();
+    });
+
+    it.each(['not yet taken up', 'run'])('starts fresh when the turn began while Auto was being switched, and was %s', async (how) => {
+      let switched!: () => void;
+      const switching = vi.fn(() => new Promise<void>((resolve) => (switched = resolve)));
+      const { e, q, starts, begin, back } = await selfStarted(switching);
+      const reply = collect(e.stream(back({ autoMode: true })));
+      await vi.waitFor(() => expect(switching).toHaveBeenCalled());
+      const start = await begin();
+      const own = how === 'run' ? collect(start.run(req({ messageId: 'self' }))) : null;
+      await tick();
+      switched();
+      expect((await reply).map((ev) => ev.type)).toEqual(['engine-meta', 'finish']);
+      expect(starts.map((o) => o.resume)).toEqual([undefined, undefined]);
+      if (own) {
+        // The turn still answers to its own reply's gate.
+        const call = await starts[0]!.canUseTool!('Bash', { command: 'ls' }, { signal: new AbortController().signal, toolUseID: 't' } as never);
+        expect(call).toMatchObject({ behavior: 'allow' });
+      } else start.decline();
+      q.emit(selfResult);
+      await own;
+      e.dispose();
+    });
+
+    it('marks the session unsafe when a note it read was never shown', async () => {
+      const { e, q, back, row } = await selfStarted();
+      q.emit({ ...(init('S') as object), capabilities: NOTE_CAPABILITIES });
+      const ac = new AbortController();
+      const events = collect(e.stream(back({ signal: ac.signal })));
+      await vi.waitFor(async () => expect(await e.sendToReply('c2', { id: 'n1', text: 'note', attachments: [] })).toBe(true));
+      ac.abort();
+      await events;
+      expect(row()).toMatchObject({ messageIds: ['c1', 'c2'], unsafe: false });
+      q.emit({ type: 'command_lifecycle', command_uuid: 'n1', state: 'started' });
+      await vi.waitFor(() => expect(row()?.unsafe).toBe(true));
+      e.dispose();
+    });
   });
 });
 

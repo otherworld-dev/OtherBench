@@ -60,6 +60,24 @@
   chat on the stream (`backgroundApprovals`) and shown under the helper.
   Any other call with no reply running is refused ("No OtherBench reply is
   waiting on this tool call.").
+- Switching engine while that work runs (`server/src/background-switch.ts`).
+  A turn, retry or regenerate on a profile of another engine (a compare
+  holding one too) is a 409 `background-running` with nothing written. The
+  app then asks (`components/useSwitchQuestion.tsx`) and sends again with
+  `stopBackground: true`: the chat's tasks are stopped first, and if one
+  can't be, or any is left after 10 s, it is the same 409 and the message
+  stays in the box. `startTurn` checks again in the step that writes the
+  message, for every starter: a scheduled run is recorded as not started,
+  waiting messages go back to the box. While a chat is being switched, and
+  once another engine has replied after Claude's reply on the chat's branch,
+  a turn Claude Code starts by itself is declined (its session is then
+  unsafe) and any messages it carried go back to the box. That holds for one
+  that comes while the tasks are being stopped even if the stop then fails:
+  that turn is lost, though the message wasn't sent either.
+  The question can stay open while the work ends and Claude replies by
+  itself, so a confirmed send goes by the chat as it is on the click: after
+  that reply, or as a waiting message while it is being written (quick chat,
+  Regenerate and Edit say to try again once it has finished).
 - Claude Code executes its own tools; OtherBench gates them. A PreToolUse hook
   (matcher `*`) sends every call through `OtherBenchToolProvider.requestApproval`
   -> `PermissionBroker` (`source: 'agent'`), ahead of any allow-rules in the
@@ -220,14 +238,30 @@
   Claude backend, and `CLAUDECODE`/`CLAUDE_CODE_ENTRYPOINT`/
   `CLAUDE_CODE_SSE_PORT` removed for every backend (any case).
 - Session ids live in `message.engine_meta`. A turn continues the session in
-  place only when the message above it is still that session's tip; anything
-  else (retry, edit, compare siblings, another model's turn) starts a fresh
-  session seeded with the branch's own history. There is no fork: a fork
-  copies the whole session, including other branches' turns (R12). See
+  place only when the message above it is still that session's tip. After
+  another engine replied, it returns to the session of Claude Code's newest
+  reply on the branch, with a block of what it missed before the message, when
+  that is safe: `engine_session` (local, never synced) lists the replies each
+  session holds, and all of them must be on the branch, the last one being
+  that reply, with the session not marked unsafe (a reply it holds was
+  retried, a failed reply it was told about was retried before that was
+  recorded, a reply was told to it while still being written, or a turn in it
+  was never shown). Nor is it returned to while a missed reply is still being
+  written, or a turn Claude Code began by itself waits to be run or declined.
+  Anything else (retry, edit, compare siblings, a session with no row, a block
+  over 60,000 characters) starts a fresh session seeded with the branch's own
+  history. A session once sent such a block is flagged (`caught_up`): from
+  then on it is continued in place only from the last reply recorded for it,
+  as a reply stopped before Claude Code's init names no session though its
+  message is in there. There is no fork: a fork copies the whole session,
+  including other branches' turns (R12). See
   `packages/engine-claude-code/src/session.ts`.
 
 Known gaps:
 
+- Which replies a session holds is recorded per machine. Retrying a failed
+  reply in place on a paired machine marks sessions unsafe only there, so this
+  one could return to a session that still holds the reply's old text.
 - The workspace's own Claude Code project config -- `.claude/settings.json`
   and `settings.local.json` (hooks, permissions), `.claude/skills`, commands
   and agents, `.mcp.json`, CLAUDE.md -- applies with no trust prompt, as

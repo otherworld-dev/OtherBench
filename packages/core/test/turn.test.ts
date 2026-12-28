@@ -1658,6 +1658,53 @@ describe('TurnRunner.retry', () => {
     expect(usageRows[0]).toMatchObject({ tokensIn: 2, tokensOut: 2 });
   });
 
+  it('marks the session unsafe before a retry clears the reply', async () => {
+    const store = new InMemoryStore();
+    store.chats.create({ id: 'chat-1', title: 'Test', profileId: 'profile-a', headMessageId: null, workspaceRoot: null, pinned: false, archivedAt: null });
+    store.messages.create({ id: 'u1', chatId: 'chat-1', parentId: null, role: 'user', status: 'complete', error: null, producedBy: null, parts: [{ type: 'text', text: 'Hi' }] });
+    store.messages.create({ id: 'a1', chatId: 'chat-1', parentId: 'u1', role: 'assistant', status: 'error', error: { kind: 'unknown', message: 'x', retryable: true }, producedBy: null, parts: [{ type: 'text', text: 'half' }] });
+    store.engineSessions.hold({ chatId: 'chat-1', engine: 'claude_code', sessionId: 'S', messageId: 'a1' });
+    const unsafeAtClear: (boolean | undefined)[] = [];
+    const updateParts = store.messages.updateParts.bind(store.messages);
+    vi.spyOn(store.messages, 'updateParts').mockImplementation((id, parts) => {
+      if (parts.length === 0) unsafeAtClear.push(store.engineSessions.get('claude_code', 'S')?.unsafe);
+      updateParts(id, parts);
+    });
+    const engine = new FakeChatEngine([{ type: 'finish', usage: { tokensIn: 0, tokensOut: 0, tokensCached: 0, tokensReasoning: 0 }, finishReason: 'stop' }]);
+
+    await new TurnRunner(store, engine).retry('chat-1', 'a1', makeResolvedProfile());
+
+    expect(unsafeAtClear[0]).toBe(true);
+    expect(store.engineSessions.get('claude_code', 'S')?.unsafe).toBe(true);
+  });
+
+  it('tells an engine with its own session when a failed reply above changed after the request was made', async () => {
+    const store = new InMemoryStore();
+    store.chats.create({ id: 'chat-1', title: 'Test', profileId: 'profile-a', headMessageId: null, workspaceRoot: null, pinned: false, archivedAt: null });
+    const failed = { kind: 'unknown', message: 'x', retryable: true } as const;
+    store.messages.create({ id: 'u1', chatId: 'chat-1', parentId: null, role: 'user', status: 'complete', error: null, producedBy: null, parts: [{ type: 'text', text: 'Hi' }] });
+    store.messages.create({ id: 'g1', chatId: 'chat-1', parentId: 'u1', role: 'assistant', status: 'error', error: failed, producedBy: null, parts: [{ type: 'text', text: 'half' }] });
+    store.messages.create({ id: 'u2', chatId: 'chat-1', parentId: 'g1', role: 'user', status: 'complete', error: null, producedBy: null, parts: [{ type: 'text', text: 'go on' }] });
+    store.messages.create({ id: 'c1', chatId: 'chat-1', parentId: 'u2', role: 'assistant', status: 'error', error: failed, producedBy: null, parts: [] });
+    const seen: (boolean | undefined)[] = [];
+    const engine = new FakeChatEngine([]);
+    vi.spyOn(engine, 'stream').mockImplementation(async function* (request) {
+      const changed = () => seen.push(request.failedRepliesChanged?.());
+      changed();
+      store.messages.updateParts('g1', []);
+      store.messages.updateStatus('g1', 'streaming');
+      changed();
+      // Failed again, in other words: its status alone would not show it.
+      store.messages.updateParts('g1', [{ type: 'text', text: 'other half' }]);
+      store.messages.updateStatus('g1', 'error', failed);
+      changed();
+      yield { type: 'finish', usage: { tokensIn: 0, tokensOut: 0, tokensCached: 0, tokensReasoning: 0 }, finishReason: 'stop' };
+    });
+    const profile = makeResolvedProfile();
+    await new TurnRunner(store, engine).retry('chat-1', 'c1', { ...profile, connection: { ...profile.connection, kind: 'claude_code' } });
+    expect(seen).toEqual([false, true, true]);
+  });
+
   it('rejects retrying an unknown message id', async () => {
     const store = new InMemoryStore();
     const { engine } = manualEngine();
@@ -3151,6 +3198,15 @@ describe('TurnRunner and a reply that stopped early', () => {
     expect(types.indexOf('notice')).toBeLessThan(types.indexOf('status'));
     // Plain wording: no dashes standing in for punctuation.
     expect((parts.at(-1) as { text: string }).text).not.toMatch(/[–—]/);
+  });
+
+  // The AI SDK's spelling of a refusal, and Claude Code's.
+  it.each(['content-filter', 'refusal'])('keeps a reply that finished with "%s" complete, and marks it as declined, stored and live', async (finishReason) => {
+    const { parts, status, events } = await replyEndingWith(finishReason);
+    const declined = { type: 'notice', text: 'The model declined to go on with this.', refused: true };
+    expect(status).toBe('complete');
+    expect(parts).toEqual([{ type: 'text', text: 'Working on it.' }, declined]);
+    expect(events.find((e) => e.type === 'notice')).toMatchObject(declined);
   });
 
   it.each(['stop', 'end_turn', 'tool_use', 'other'])('adds nothing to a reply that finished with "%s"', async (finishReason) => {

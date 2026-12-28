@@ -15,6 +15,7 @@ import { ARTIFACTS_GUIDANCE, artifactsListNote, artifactsOnBranch, branchOf } fr
 import { sandboxPrompt } from './sandbox-paths.js';
 import { LIVE_ARTIFACTS_GUIDANCE } from './live-artifacts.js';
 import { canReachFolders, extraFoldersPrompt } from './workspace.js';
+import { engineTraits } from './engine-traits.js';
 
 /** How long a chat must be quiet before its global memory block is rebuilt (see `globalMemoryBlock`). */
 const GLOBAL_BLOCK_STEADY_MS = MEMORY_QUIET_MS;
@@ -63,15 +64,15 @@ export class TurnPromptBuilder {
   ) {}
 
   /**
-   * The conversation this variant sees: every ancestor of the user message
-   * down to (and including) it, with the profile's system prompt prepended
-   * as a synthetic (unpersisted) system message when set. `Store.messages`
+   * The conversation this variant sees: `history`, every ancestor of the user
+   * message down to (and including) it, cut at its context line, with the
+   * profile's system prompt prepended as a synthetic (unpersisted) system
+   * message when set. `Store.messages`
    * has no notion of a system message row -- the system prompt lives on
    * `Profile`, not in the tree -- so this is assembled fresh per variant
    * rather than read back from the store.
    */
-  buildRequestMessages(userMessageId: string, profile: ResolvedProfile): CanonMessage[] {
-    const history = cutAtContextLine(this.store.messages.pathToRoot(userMessageId));
+  buildRequestMessages(history: CanonMessage[], profile: ResolvedProfile): CanonMessage[] {
     if (!profile.systemPrompt) return history;
 
     const systemMessage: CanonMessage = {
@@ -336,7 +337,7 @@ export class TurnPromptBuilder {
     for (const [key, kept] of this.sentNotes) if (now - kept.at >= GLOBAL_BLOCK_STEADY_MS) this.sentNotes.delete(key);
     const keyOf = (messageId: string): string => `${messageId}\u0000${profile.id}`;
     this.sentNotes.set(keyOf(userMessageId), { notes, at: now });
-    const replay = profile.connection.kind !== 'claude_code';
+    const replay = !engineTraits(profile.connection).keepsSessions;
     const append = (m: CanonMessage, texts: string[]): CanonMessage => (texts.length === 0 ? m : { ...m, parts: [...m.parts, ...texts.map((text) => ({ type: 'text' as const, text }))] });
     return messages.map((m) => {
       if (m.id === userMessageId) return append(m, notes);

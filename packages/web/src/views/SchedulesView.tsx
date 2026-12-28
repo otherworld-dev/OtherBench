@@ -11,6 +11,7 @@ import { PeerSchedulesSection } from './schedules/PeerSchedules.js';
 import { ScheduleEditor } from './schedules/ScheduleEditor.js';
 import { ScheduleHistory } from './schedules/ScheduleHistory.js';
 import { filesSuffix, nextRunText, STATUS_LABEL, timeLimitSuffix } from './schedules/rowText.js';
+import { engineTraits } from '@otherbench/core/domain/engine-traits.js';
 
 /** How often the open overlay re-reads the list, on top of every schedule event. */
 export const SCHEDULES_POLL_MS = 30_000;
@@ -64,7 +65,8 @@ export function SchedulesView({ prefill, onClose }: SchedulesViewProps): JSX.Ele
   // As the run decides it: the schedule's Auto counts only on a Claude Code profile.
   const runsInAuto = (s: ScheduleView): boolean => {
     const connectionId = profiles.find((p) => p.id === s.profileId)?.connectionId;
-    return s.autoMode && connections.find((c) => c.id === connectionId)?.kind === 'claude_code';
+    const connection = connections.find((c) => c.id === connectionId);
+    return s.autoMode && !!connection && engineTraits(connection).offersAuto;
   };
   const clearRunError = (id: string): void =>
     setRunErrors((prev) => {

@@ -10,7 +10,7 @@ import type { HelperRegistry } from './helpers.js';
 import { NOTE_PICKED, SELF_TURN_PREFIX, type LivePool, type LiveProcess, type NotePickedMessage } from './live.js';
 import { prepareReply, replyMapper } from './reply-binding.js';
 import { cancelNotes, stopTurn } from './turn-stop.js';
-import type { SessionPlan } from './session.js';
+import type { SessionPlan, SessionRecord } from './session.js';
 import type { ApprovalTickets } from './tickets.js';
 import { userMessage, type ContentBlock } from './user-content.js';
 
@@ -62,6 +62,7 @@ export class ReplyTurns {
 
   constructor(
     private readonly deps: ClaudeCodeEngineDeps,
+    private readonly record: SessionRecord,
     private readonly pool: LivePool,
     private readonly processes: Set<LiveProcess>,
     private readonly running: Map<string, { live: LiveProcess; req: EngineRequest }>,
@@ -97,6 +98,8 @@ export class ReplyTurns {
     try {
       const chatId = live.background?.chatId ?? live.last?.chatId;
       if (dropped.length === 0 || chatId === undefined) return;
+      // Claude Code may have read them into its session, and no reply shows them.
+      this.record.unsafe(live.sessionId);
       this.backgroundHandler?.({ type: 'notes-dropped', chatId, noteIds: dropped });
     } catch (err) {
       console.error('[engine-claude-code] could not report the notes a closed process never read:', err);
@@ -122,7 +125,11 @@ export class ReplyTurns {
     const iterator = feed[Symbol.asyncIterator]();
     let taken = false;
     // Nobody shows this turn: it's read to its end, and a note picked in it reported dropped.
-    const drain = (): Promise<boolean> => this.readUnshown(live, iterator);
+    const drain = (): Promise<boolean> => {
+      // The session holds a turn the chat never will.
+      this.record.unsafe(live.sessionId);
+      return this.readUnshown(live, iterator);
+    };
     const last = live.last;
     if (!last || !this.backgroundHandler) {
       void drain();
@@ -139,15 +146,20 @@ export class ReplyTurns {
       run: (req) => {
         if (taken) throw new Error('A self-started turn runs once.');
         taken = true;
+        this.record.decided(placeholder);
         live.background?.renameCurrent(placeholder, req.messageId);
+        if (live.sessionId !== null) this.record.continued(live.sessionId, { chatId: req.chatId, messageId: req.messageId });
         return this.runSelfStarted(live, req, iterator);
       },
       decline: () => {
         if (taken) return;
         taken = true;
+        this.record.decided(placeholder);
         void drain();
       },
     };
+    // The turn may end before the server takes it up: the process then looks idle, though its session holds the turn.
+    this.record.selfStarted(placeholder, live.sessionId);
     this.backgroundHandler({ type: 'self-start', start });
   }
 
@@ -233,7 +245,7 @@ export class ReplyTurns {
             continue;
           }
           if (event.type === 'result-error') {
-            if (!req.signal.aborted) yield { type: 'error', error: classifyClaudeCodeFailure(event.text, { backend, modelId: req.profile.modelId, rateLimitResetsAt, rateLimited, apiStatus: event.status, apiError: event.apiError }) };
+            if (!req.signal.aborted) yield { type: 'error', error: classifyClaudeCodeFailure(event.text, { backend, modelId: req.profile.modelId, rateLimitResetsAt, rateLimited, apiStatus: event.status, apiError: event.apiError, refused: event.refused }) };
             continue;
           }
           if (event.type === 'finish') finished = true;
@@ -359,6 +371,12 @@ export class ReplyTurns {
               yield { type: 'error', error: autoModeUnavailable() };
               return 'done';
             }
+            // A session carried on was recorded before the message was sent; one that came back under another id has unknown contents.
+            if (plan.mode === 'fresh') this.record.began(event.sessionId, { chatId: req.chatId, messageId: req.messageId, told: req.messages.slice(0, -1), toldChanged: req.failedRepliesChanged });
+            else if (event.sessionId !== plan.sessionId) {
+              this.record.began(event.sessionId, { chatId: req.chatId, messageId: req.messageId });
+              this.record.unsafe(event.sessionId);
+            }
             yield { type: 'engine-meta', meta: { engine: 'claude_code', sessionId: event.sessionId, backend, ...accountMeta(loginAccount(req)), cwd, tools: event.tools, mcpServers: event.mcpServers } };
             yield* flushNotice();
           } else if (event.type === 'rate-limited') {
@@ -376,7 +394,7 @@ export class ReplyTurns {
             live.close();
             if (!sawInit && !reused && plan.mode !== 'fresh' && isMissingSessionError(event.text)) return 'missing-session';
             yield* flushNotice();
-            yield { type: 'error', error: classifyClaudeCodeFailure(event.text, { backend, modelId: profile.modelId, rateLimitResetsAt, rateLimited, autoMode, apiStatus: event.status, apiError: event.apiError }) };
+            yield { type: 'error', error: classifyClaudeCodeFailure(event.text, { backend, modelId: profile.modelId, rateLimitResetsAt, rateLimited, autoMode, apiStatus: event.status, apiError: event.apiError, refused: event.refused }) };
             return 'done';
           } else {
             if (event.type === 'finish') {

@@ -193,6 +193,18 @@ describe("ScheduleService: the schedule's Auto", () => {
 });
 
 describe('ScheduleService: when runs start', () => {
+  it("records a run on another engine as not started while Claude works in the background in its chat, writing nothing there", async () => {
+    addSchedule('s1');
+    turnDeps.streamRegistry.setHelpers('chat-1', [{ taskId: 'k1', callId: null, kind: 'local_agent', label: 'review', startedAt: 1, lastActivity: null }]);
+    service.start();
+    clock.advance(HOUR);
+    await settle();
+    expect(store.schedules.runs('s1')).toHaveLength(1);
+    expect(store.schedules.runs('s1')[0]).toMatchObject({ status: 'not_started', detail: 'Claude is still working in the background in this chat.' });
+    expect(collectMessageTree(store, 'chat-1')).toEqual([]);
+    expect(engine.requests).toHaveLength(0);
+  });
+
   it('runs a schedule at its time, unattended, with the bracketed first paragraph, and records it', async () => {
     addSchedule('s1');
     service.start();

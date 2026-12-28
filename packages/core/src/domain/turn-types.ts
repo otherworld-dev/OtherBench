@@ -41,8 +41,10 @@ export type TurnEvent = { messageId: string } & (
    * the live event) still sees it -- this event exists purely so a client
    * that IS watching the live stream sees the disclosure immediately, before
    * the first token, rather than only after its next full reload.
+   *
+   * Other notes are sent the same way. `refused` is the part's own mark.
    */
-  | { type: 'notice'; text: string }
+  | { type: 'notice'; text: string; refused?: true }
   /** A sub-agent's progress (spec 2026-10-12-api-subagents-design), folded into the reply's parts with `applySubagentEvent`. */
   | { type: 'subagent'; callId: string; event: SubagentEvent }
   /** A note the user sent mid-reply, folded into the reply at the point Claude read it (replaces the engine's `note-picked`). */

@@ -1,6 +1,7 @@
 import type { ClaudeAccountRef } from '@otherbench/core/types/claude-accounts.js';
 import type { PlanUsage } from '@otherbench/core/types/usage.js';
 import type { Container } from './container.js';
+import { usesClaudeLogin } from '@otherbench/core/domain/engine-traits.js';
 
 /** How long a plan-usage reading is served before a request reads it again (Deck #825). */
 export const PLAN_USAGE_MAX_AGE_MS = 5 * 60_000;
@@ -46,7 +47,7 @@ export class PlanUsageCache {
 
 /** The plan usage of one of this machine's Claude logins, read through a Claude Code connection that uses the login; null when there's none. */
 export function readPlanUsage(container: Pick<Container, 'store' | 'engine'>, account: ClaudeAccountRef): Promise<PlanUsage | null> {
-  const conn = container.store.connections.list().find((c) => c.kind === 'claude_code' && !c.baseUrl);
+  const conn = container.store.connections.list().find(usesClaudeLogin);
   if (!conn || !container.engine.planUsage) return Promise.resolve(null);
   return container.engine.planUsage(conn, account);
 }

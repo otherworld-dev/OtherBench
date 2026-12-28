@@ -1,7 +1,7 @@
 import type { DatabaseSync } from 'node:sqlite';
 import { agentStatusOf, STATUS_TOOL } from '@otherbench/core/domain/chat-status-tool.js';
 import { asksUser, QUESTION_TAIL } from '@otherbench/core/domain/overview.js';
-import type { MessageOutline, MessageRepo } from '@otherbench/core/ports/store.js';
+import type { MessageOrigin, MessageOutline, MessageRepo } from '@otherbench/core/ports/store.js';
 import type { ChatHead } from '@otherbench/core/types/overview.js';
 import type {
   CanonMessage,
@@ -219,6 +219,20 @@ export class SqliteMessageRepo implements MessageRepo {
     return rows.map(fromRow);
   }
 
+  pathIds(messageId: string): string[] {
+    const rows = this.db
+      .prepare(
+        `WITH RECURSIVE ancestry(id, parent_id, depth) AS (
+           SELECT id, parent_id, 0 FROM message WHERE id = ?
+           UNION ALL
+           SELECT m.id, m.parent_id, a.depth + 1 FROM ancestry a JOIN message m ON m.id = a.parent_id WHERE a.depth < ${MAX_PATH_DEPTH}
+         )
+         SELECT id FROM ancestry ORDER BY depth DESC`
+      )
+      .all(messageId) as { id: string }[];
+    return rows.map((r) => r.id);
+  }
+
   updateParts(id: string, parts: Part[]): void {
     const result = this.db
       .prepare(`UPDATE message SET parts = ?, search_text = ? WHERE id = ?`)
@@ -398,6 +412,30 @@ export class SqliteMessageRepo implements MessageRepo {
   outline(chatId: string): MessageOutline[] {
     const rows = this.db.prepare('SELECT id, parent_id, role FROM message WHERE chat_id = ? ORDER BY created_at ASC, id ASC').all(chatId) as { id: string; parent_id: string | null; role: Role }[];
     return rows.map((r) => ({ id: r.id, parentId: r.parent_id, role: r.role }));
+  }
+
+  // UNION, not UNION ALL: a parent cycle ends.
+  originsFrom(messageId: string): MessageOrigin[] {
+    const rows = this.db
+      .prepare(
+        `WITH RECURSIVE below(id) AS (
+           SELECT id FROM message WHERE id = ?
+           UNION
+           SELECT m.id FROM below b JOIN message m ON m.parent_id = b.id
+         )
+         SELECT m.id, m.parent_id, m.role, m.produced_by, m.created_at, m.kept_at, json_extract(m.engine_meta, '$.engine') AS engine
+           FROM below b JOIN message m ON m.id = b.id ORDER BY m.created_at ASC, m.id ASC`
+      )
+      .all(messageId) as { id: string; parent_id: string | null; role: Role; produced_by: string | null; created_at: number; kept_at: number | null; engine: EngineMeta['engine'] | null }[];
+    return rows.map((r) => ({
+      id: r.id,
+      parentId: r.parent_id,
+      role: r.role,
+      producedBy: fromJsonNullable<ProducedBy>(r.produced_by),
+      createdAt: r.created_at,
+      ...(r.kept_at !== null ? { keptAt: r.kept_at } : {}),
+      ...(r.engine !== null ? { engineMeta: { engine: r.engine } } : {}),
+    }));
   }
 
   chatTree(chatId: string): CanonMessage[] {

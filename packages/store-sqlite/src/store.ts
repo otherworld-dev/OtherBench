@@ -1,6 +1,6 @@
 import type { DatabaseSync } from 'node:sqlite';
 import { SqliteArtifactRepo } from './repos/artifacts.js';
-import type { AttachmentRepo, AuditRepo, ChatRepo, ConnectionRepo, GrantRepo, LocationRepo, McpServerRepo, MessageRepo, PeerRepo, SyncRepo, ModelRepo, ProfileRepo, ProjectMemoryRepo, GlobalMemoryRepo, AppNotesRepo, ProjectRepo, AppRepo, AppFolderRepo, IssueTickRepo, MediaWorkflowRepo, SettingsRepo, Store, UsageRepo, ArtifactRepo, ScheduleRepo, RemoteSessionRepo, PushSubscriptionRepo, ChatSendRepo, JobChatStore, GuidedChatStore } from '@otherbench/core/ports/store.js';
+import type { AttachmentRepo, AuditRepo, ChatRepo, ConnectionRepo, GrantRepo, LocationRepo, McpServerRepo, MessageRepo, PeerRepo, SyncRepo, ModelRepo, ProfileRepo, ProjectMemoryRepo, GlobalMemoryRepo, AppNotesRepo, ProjectRepo, AppRepo, AppFolderRepo, IssueTickRepo, MediaWorkflowRepo, SettingsRepo, Store, UsageRepo, ArtifactRepo, ScheduleRepo, RemoteSessionRepo, PushSubscriptionRepo, ChatSendRepo, JobChatStore, GuidedChatStore, EngineSessionStore } from '@otherbench/core/ports/store.js';
 import { SqliteAttachmentRepo } from './repos/attachments.js';
 import { SqliteAuditRepo } from './repos/audit.js';
 import { SqliteChatRepo } from './repos/chats.js';
@@ -29,6 +29,7 @@ import { SqliteChatSendRepo } from './repos/chat-sends.js';
 import { SqliteJobChatStore } from './repos/job-chats.js';
 import { SqliteGuidedChatStore } from './repos/guided-chats.js';
 import { SqliteReleaseCommandStore } from './repos/release-commands.js';
+import { SqliteEngineSessionStore } from './repos/engine-sessions.js';
 import { SqliteScheduleRepo } from './repos/schedules.js';
 import { SqliteSettingsRepo } from './repos/settings.js';
 import { SqliteUsageRepo } from './repos/usage.js';
@@ -73,6 +74,7 @@ export class SqliteStore implements Store {
   readonly jobChats: JobChatStore;
   readonly guidedChats: GuidedChatStore;
   readonly releaseCommands: SqliteReleaseCommandStore;
+  readonly engineSessions: EngineSessionStore;
 
   /** `options.now`: the wall clock row stamps are read from, `Date.now` unless a test fixes it. */
   constructor(
@@ -113,6 +115,7 @@ export class SqliteStore implements Store {
     this.jobChats = new SqliteJobChatStore(db);
     this.guidedChats = new SqliteGuidedChatStore(db);
     this.releaseCommands = new SqliteReleaseCommandStore(db);
+    this.engineSessions = new SqliteEngineSessionStore(db);
   }
 
   transaction<T>(fn: () => T): T {

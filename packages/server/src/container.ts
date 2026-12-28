@@ -71,6 +71,7 @@ import { serverTimeZone } from './routes/schedules.js';
 import { AppEventBus, announceMcpChanges, markUnreadOnFinish, withStoreEvents } from './stream/events.js';
 import { StreamRegistry } from './stream/registry.js';
 import type { StreamTimings } from './stream/sse.js';
+import { backgroundBlocksSwitch } from './background-switch.js';
 import { startTurn } from './turn-start.js';
 import { TurnGate } from './turn-gate.js';
 import { ChatSendService } from './chat-sends/service.js';
@@ -621,6 +622,8 @@ async function openContainer(options: ContainerOptions, onStoreClosed: () => voi
     query: query,
     approvals: toolProvider,
     listEndpointModels: endpointModelLister(aisdkEngine),
+    // Which replies each Claude Code session holds, so a chat can come back to one after another engine replied.
+    sessions: store.engineSessions,
     // Artifacts (Deck #896) and recall: the same executors as the API engines' tools.
     // A live declaration may name only the profile's read-only MCP tools (relayed names are normalised).
     artifactTool: async (ctx, args) =>
@@ -1018,6 +1021,7 @@ async function openContainer(options: ContainerOptions, onStoreClosed: () => voi
     resolveWorkspace: (ws) => workspaceResolver(container)(ws),
     gate: turnGate,
     hasWaitingNotes: (chatId) => notesService.hasWaiting(chatId),
+    backgroundBlocks: (chatId, profile) => backgroundBlocksSwitch(container, chatId, [profile]),
     emit: (e) => events.emit(e),
   });
   // What paired machines are told of this machine's schedules, told again whenever a row they show could have

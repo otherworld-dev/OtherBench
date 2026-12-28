@@ -413,6 +413,14 @@ describe('StreamRegistry', () => {
     expect(notice?.text).toContain('does not support image input');
   });
 
+  it("keeps the mark of a reply the model declined when it is rebuilt from the store", () => {
+    const store = new InMemoryStore();
+    store.chats.create({ id: 'chat-1', title: 'Test', profileId: 'profile-a', headMessageId: null, workspaceRoot: null, pinned: false, archivedAt: null });
+    store.messages.create({ id: 'a1', chatId: 'chat-1', parentId: null, role: 'assistant', parts: [{ type: 'notice', text: 'No.', refused: true }], status: 'streaming', error: null, producedBy: null });
+    const registry = new StreamRegistry(new TurnRunner(store, manualEngine().engine), store);
+    expect(registry.snapshot('chat-1')[0]!.events[0]).toEqual({ messageId: 'a1', type: 'notice', text: 'No.', refused: true });
+  });
+
   it('rebuilds a stored context-summary part into a context-summary event', () => {
     const store = new InMemoryStore();
     store.chats.create({ id: 'chat-1', title: 'Test', profileId: 'profile-a', headMessageId: null, workspaceRoot: null, pinned: false, archivedAt: null });

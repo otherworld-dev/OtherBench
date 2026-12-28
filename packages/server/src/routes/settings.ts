@@ -11,6 +11,7 @@ import {
   peerComputerControlNotConfirmedReason,
   START_COMMAND_MAX,
 } from '@otherbench/core/domain/settings.js';
+import { chatEngineGroup, ENGINE_GROUP_NAMES, type EngineGroup } from '@otherbench/core/domain/engine-traits.js';
 import type { AppSettings, Store } from '@otherbench/core/ports/store.js';
 import { fromTheDesktopApp } from '../computer/desktop-only.js';
 import type { Container } from '../container.js';
@@ -33,6 +34,7 @@ interface SettingsBody {
   appNotesToCollectives?: unknown;
   deckStartCommand?: unknown;
   issueStartCommand?: unknown;
+  engineDefaults?: unknown;
 }
 
 const FEATURES = ['githubEnabled', 'nextcloudEnabled'] as const;
@@ -48,6 +50,30 @@ export const HANDOVER_THRESHOLD_MAX = 2_000_000;
 /** Sets the Memory model back to "Project default" when `profileId` was it -- for a profile just archived or deleted. */
 export function clearMemoryProfile(store: Store, profileId: string): void {
   if (store.settings.get().memoryProfileId === profileId) store.settings.update({ memoryProfileId: null });
+}
+
+/** Takes `profileId` out of the profiles "Carry on with..." offers -- for a profile just archived or deleted. */
+export function clearEngineDefault(store: Store, profileId: string): void {
+  const kept = Object.entries(store.settings.get().engineDefaults ?? {}).filter(([, id]) => id !== profileId);
+  if (kept.length < Object.keys(store.settings.get().engineDefaults ?? {}).length) store.settings.update({ engineDefaults: Object.fromEntries(kept) });
+}
+
+/** The body's `engineDefaults`, the whole map: each a live profile of the group it is given for. */
+function parseEngineDefaults(store: Store, value: unknown): AppSettings['engineDefaults'] {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) throw new HTTPException(400, { message: '"engineDefaults" must be an object of profile ids.' });
+  const defaults: AppSettings['engineDefaults'] = {};
+  for (const [group, id] of Object.entries(value)) {
+    const where = `"engineDefaults.${group}"`;
+    if (!Object.hasOwn(ENGINE_GROUP_NAMES, group)) throw new HTTPException(400, { message: `${where} isn't an AI this version knows.` });
+    if (typeof id !== 'string') throw new HTTPException(400, { message: `${where} must be a profile id.` });
+    const profile = store.profiles.get(id);
+    if (!profile) throw new HTTPException(400, { message: `${where}: profile "${id}" not found.` });
+    if (profile.archivedAt !== null) throw new HTTPException(400, { message: `${where}: profile "${profile.name}" is archived.` });
+    const connection = store.connections.get(profile.connectionId);
+    if (!connection || chatEngineGroup(connection) !== group) throw new HTTPException(400, { message: `${where}: profile "${profile.name}" isn't on ${ENGINE_GROUP_NAMES[group as EngineGroup]}.` });
+    defaults[group] = id;
+  }
+  return defaults;
 }
 
 /**
@@ -115,6 +141,7 @@ export function settingsRoutes(container: Container, desktopOrigins: readonly st
       if (command.length > START_COMMAND_MAX) throw new HTTPException(400, { message: `"${key}" must be at most ${START_COMMAND_MAX} characters.` });
       patch[key] = command;
     }
+    if (body.engineDefaults !== undefined) patch.engineDefaults = parseEngineDefaults(container.store, body.engineDefaults);
     // Whether paired machines may start and approve computer use here (peer/forward.ts reads it on every call).
     if (body.peerComputerControl !== undefined) {
       if (typeof body.peerComputerControl !== 'boolean') throw new HTTPException(400, { message: '"peerComputerControl" must be true or false.' });
@@ -163,6 +190,7 @@ export function settingsRoutes(container: Container, desktopOrigins: readonly st
     const handoverChanged =
       before.handoverEnabled !== after.handoverEnabled || before.handoverThresholdTokens !== after.handoverThresholdTokens || before.chatAgenda !== after.chatAgenda || before.chatNotes !== after.chatNotes;
     const startCommandsChanged = START_COMMANDS.some((key) => before[key] !== after[key]);
+    const engineDefaultsChanged = JSON.stringify(before.engineDefaults) !== JSON.stringify(after.engineDefaults);
     const partsChanged = NEXTCLOUD_PARTS.some((key) => before[key] !== after[key]);
     // Notes saved while the copy was off go to Collectives now rather than at the next 10-minute sweep.
     if (!before.appNotesToCollectives && after.appNotesToCollectives) {
@@ -172,7 +200,7 @@ export function settingsRoutes(container: Container, desktopOrigins: readonly st
       before.peerComputerControl !== after.peerComputerControl || before.peerScheduleControl !== after.peerScheduleControl || before.peerChatSends !== after.peerChatSends;
     // Paired machines are told whether they may send here (PeerService.activity), so their list says so.
     if (before.peerChatSends !== after.peerChatSends) container.peers?.announceActivity();
-    if ((peerControlChanged || handoverChanged || startCommandsChanged || partsChanged) && !FEATURES.some((key) => before[key] !== after[key])) {
+    if ((peerControlChanged || handoverChanged || startCommandsChanged || engineDefaultsChanged || partsChanged) && !FEATURES.some((key) => before[key] !== after[key])) {
       container.events?.emit({ type: 'settings-changed' });
     }
     if (FEATURES.some((key) => before[key] !== after[key])) {
