@@ -621,6 +621,8 @@ async function openContainer(options: ContainerOptions, onStoreClosed: () => voi
       query: query,
       approvals: toolProvider,
       listEndpointModels: endpointModelLister(aisdkEngine),
+      // Which replies each Claude Code session holds, so a chat can come back to one after another engine replied.
+      sessions: store.engineSessions,
       // Artifacts (Deck #896) and recall: the same executors as the API engines' tools.
       // A live declaration may name only the profile's read-only MCP tools (relayed names are normalised).
       artifactTool: async (ctx, args) =>

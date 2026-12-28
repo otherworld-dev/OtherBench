@@ -13,7 +13,20 @@ export class SqliteEngineSessionStore implements EngineSessionStore {
     return { chatId: row.chat_id, engine, sessionId, messageIds: replies.map((r) => r.message_id), unsafe: row.unsafe === 1 };
   }
 
-  hold({ chatId, engine, sessionId, messageId }: { chatId: string; engine: EngineId; sessionId: string; messageId: string }): void {
+  /** In its own transaction, unless the caller already opened one: a session is never left without the reply that made it. */
+  hold(input: { chatId: string; engine: EngineId; sessionId: string; messageId: string }): void {
+    if (this.db.isTransaction) return this.write(input);
+    this.db.exec('BEGIN');
+    try {
+      this.write(input);
+      this.db.exec('COMMIT');
+    } catch (err) {
+      if (this.db.isTransaction) this.db.exec('ROLLBACK');
+      throw err;
+    }
+  }
+
+  private write({ chatId, engine, sessionId, messageId }: { chatId: string; engine: EngineId; sessionId: string; messageId: string }): void {
     this.db
       .prepare(
         `INSERT INTO engine_session (engine, session_id, chat_id, unsafe, updated_at) VALUES (?, ?, ?, 0, ?)

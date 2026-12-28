@@ -116,3 +116,30 @@ describe('the engine session tables', () => {
     }
   });
 });
+
+describe('SqliteEngineSessionStore.hold', () => {
+  const failing = () => {
+    const db = freshDb();
+    seedChatChain(db, { connectionId: 'conn', modelId: 'm', profileId: 'p', chatId: 'c' });
+    db.exec("CREATE TRIGGER no_reply BEFORE INSERT ON engine_session_reply BEGIN SELECT RAISE(ABORT, 'disk full'); END");
+    return { db, store: new SqliteStore(db) };
+  };
+
+  it('writes both rows or neither', () => {
+    const { db, store } = failing();
+    expect(() => hold(store, 'a')).toThrow(/disk full/);
+    expect(store.engineSessions.get('claude_code', 'S')).toBeNull();
+    expect(db.isTransaction).toBe(false);
+  });
+
+  it("joins a transaction that is already open, and leaves ending it to its owner", () => {
+    const db = freshDb();
+    seedChatChain(db, { connectionId: 'conn', modelId: 'm', profileId: 'p', chatId: 'c' });
+    const store = new SqliteStore(db);
+    db.exec('BEGIN');
+    hold(store, 'a');
+    expect(db.isTransaction).toBe(true);
+    db.exec('ROLLBACK');
+    expect(store.engineSessions.get('claude_code', 'S')).toBeNull();
+  });
+});

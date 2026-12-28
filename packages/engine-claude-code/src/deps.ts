@@ -1,5 +1,6 @@
 import type { McpServerConfig, Options, SDKMessage, SDKUserMessage, SlashCommand } from '@anthropic-ai/claude-agent-sdk';
 import type { DiscoveredModel } from '@otherbench/core/ports/chat-engine.js';
+import type { EngineSessionStore } from '@otherbench/core/ports/store.js';
 import type { ToolProvider, ToolSpec } from '@otherbench/core/ports/tool-provider.js';
 import type { Connection, ToolPolicy } from '@otherbench/core/types/config.js';
 import type { OtherBenchServerTool } from './otherbench-server.js';
@@ -35,6 +36,8 @@ export interface ClaudeCodeEngineDeps {
   chatSettings?: (chatId: string, profileId: string) => { autoMode: boolean; planMode: boolean; policy: ToolPolicy } | null;
   /** Model listing for an endpoint backend (e.g. Ollama), supplied by the server. */
   listEndpointModels: (conn: Connection, token: string | null) => Promise<DiscoveredModel[]>;
+  /** Which replies each Claude Code session holds. Without it, a chat that comes back from another engine always starts a fresh session. */
+  sessions?: EngineSessionStore;
   /** Defaults to `process.env`. */
   baseEnv?: NodeJS.ProcessEnv;
   /** How long a model-list / connection-test probe may take. Defaults to 20 s. */

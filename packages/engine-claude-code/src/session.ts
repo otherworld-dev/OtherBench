@@ -1,6 +1,10 @@
+import type { EngineId } from '@otherbench/core/domain/engine-traits.js';
+import { catchUpBlock } from '@otherbench/core/domain/history-block.js';
+import type { EngineSessionStore } from '@otherbench/core/ports/store.js';
 import type { CanonMessage } from '@otherbench/core/types/messages.js';
 
-export type SessionPlan = { mode: 'continue'; sessionId: string } | { mode: 'fresh' };
+/** `catchUp`: another engine replied since the session's last reply, and this block tells the session what it missed. */
+export type SessionPlan = { mode: 'continue'; sessionId: string; catchUp?: string } | { mode: 'fresh' };
 
 /**
  * In-process claims on "continue session X in place". Compare siblings or a
@@ -27,11 +31,61 @@ export function samePath(a: string, b: string): boolean {
   return norm(a) === norm(b);
 }
 
+/** What decides whether a session can be returned to after another engine replied. Absent: it never is. */
+export interface ReturnContext {
+  chatId: string;
+  sessions: Pick<EngineSessionStore, 'get'>;
+  /** Every message from the root to the new one, not cut at a context line. */
+  branchIds: () => ReadonlySet<string>;
+  engineOf?: (m: CanonMessage) => EngineId | null;
+}
+
+export interface SessionInput {
+  /** The branch from its latest context line to the new user message. */
+  history: CanonMessage[];
+  backend: string;
+  cwd: string;
+  latestMessageForSession?: (sessionId: string) => string | null;
+  returning?: ReturnContext;
+}
+
 /**
- * Chooses how this turn's Claude Code session starts, from the assistant
- * message directly above the new user message (spec §2, as amended by R12):
- *  - same backend + workspace, and that message is the session's tip and not
+ * The session to return to after another engine replied, and the messages it
+ * missed, or null. It is the newest Claude Code reply's, on the same backend
+ * and folder, and only while nothing suggests it holds anything the branch
+ * doesn't (switchable-engines design, 6.2): its row is this chat's and not
+ * marked unsafe, every reply it holds is on the branch, and that reply is both
+ * the last one recorded and the newest one naming the session. The last two
+ * also catch a reply whose recording was lost. An older Claude reply is never
+ * looked at: its session would miss the newer one's work.
+ */
+export function returnTo(input: SessionInput): { sessionId: string; missed: CanonMessage[] } | null {
+  const { returning } = input;
+  if (!returning || !input.latestMessageForSession) return null;
+  const turns = input.history.filter((m) => m.role !== 'system');
+  const at = turns.findLastIndex((m) => m.role === 'assistant' && m.engineMeta?.engine === 'claude_code');
+  const reply = turns[at];
+  const meta = reply?.engineMeta;
+  if (!reply || !meta || reply.status === 'streaming') return null;
+  if (meta.backend !== input.backend || !samePath(meta.cwd, input.cwd)) return null;
+  const missed = turns.slice(at + 1, -1);
+  // With no other engine's reply in between this isn't a switch: such a chat starts fresh, as it always has.
+  if (!missed.some((m) => m.role === 'assistant' && returning.engineOf?.(m) !== 'claude_code')) return null;
+  const row = returning.sessions.get('claude_code', meta.sessionId);
+  if (!row || row.unsafe || row.chatId !== returning.chatId || row.messageIds.at(-1) !== reply.id) return null;
+  if (input.latestMessageForSession(meta.sessionId) !== reply.id) return null;
+  const branch = returning.branchIds();
+  return row.messageIds.every((id) => branch.has(id)) ? { sessionId: meta.sessionId, missed } : null;
+}
+
+/**
+ * Chooses how this turn's Claude Code session starts (spec §2, as amended by R12):
+ *  - the message directly above the new user message is a Claude Code reply:
+ *    same backend + workspace, and that reply is the session's tip and not
  *    claimed by an in-flight turn -> continue in place;
+ *  - another engine replied since Claude Code's last reply -> continue that
+ *    reply's session with a catch-up block, when it is safe to (`returnTo`),
+ *    unclaimed, and the block fits;
  *  - anything else -> a fresh session seeded with OtherBench's history.
  *
  * There is deliberately no "resume with fork" mode. Sessions are continued in
@@ -41,19 +95,79 @@ export function samePath(a: string, b: string): boolean {
  * so a fork would hand the model that other branch's history. A fresh session
  * seeded from OtherBench's own branch history is always correct.
  */
-export function pickSession(input: {
-  history: CanonMessage[];
-  backend: string;
-  cwd: string;
-  latestMessageForSession?: (sessionId: string) => string | null;
-  claims: SessionClaims;
-}): SessionPlan {
+export function pickSession(input: SessionInput & { claims: SessionClaims }): SessionPlan {
   const turns = input.history.filter((m) => m.role !== 'system');
   const previous = turns.length >= 2 ? turns[turns.length - 2] : undefined;
   const meta = previous?.role === 'assistant' ? previous.engineMeta : undefined;
-  if (!previous || !meta || meta.engine !== 'claude_code' || !input.latestMessageForSession) return { mode: 'fresh' };
+  if (!previous || !input.latestMessageForSession) return { mode: 'fresh' };
+  if (!meta || meta.engine !== 'claude_code') {
+    const back = returnTo(input);
+    const engineOf = input.returning?.engineOf ?? (() => null);
+    const catchUp = back ? catchUpBlock({ messages: back.missed, reader: 'claude_code', engineOf }) : null;
+    return back && catchUp !== null && input.claims.tryClaim(back.sessionId) ? { mode: 'continue', sessionId: back.sessionId, catchUp } : { mode: 'fresh' };
+  }
   if (meta.backend !== input.backend || !samePath(meta.cwd, input.cwd)) return { mode: 'fresh' };
   const isTip = input.latestMessageForSession(meta.sessionId) === previous.id;
   if (isTip && input.claims.tryClaim(meta.sessionId)) return { mode: 'continue', sessionId: meta.sessionId };
   return { mode: 'fresh' };
+}
+
+/** The reply being recorded; `told`: the messages its prompt gives the session as text. */
+export interface RecordedReply {
+  chatId: string;
+  messageId: string;
+  told?: CanonMessage[];
+}
+
+/**
+ * Records which replies each session holds, for `returnTo`. Never throws: a
+ * reply doesn't fail because this did. A session that couldn't be recorded is
+ * marked unsafe instead, so it is never returned to after a switch.
+ */
+export class SessionRecord {
+  constructor(private readonly sessions: EngineSessionStore | undefined) {}
+
+  /** The reply starts the new session `sessionId`. */
+  began(sessionId: string, reply: RecordedReply): void {
+    this.attempt(sessionId, (sessions) => this.hold(sessions, sessionId, reply));
+  }
+
+  /**
+   * The reply carries on the existing session `sessionId`. One with no row
+   * began before sessions were recorded: what else it holds isn't known, so
+   * its new row is unsafe from the start.
+   */
+  continued(sessionId: string, reply: RecordedReply): void {
+    this.attempt(sessionId, (sessions) => {
+      const known = sessions.get('claude_code', sessionId) !== null;
+      this.hold(sessions, sessionId, reply);
+      if (!known) sessions.markUnsafe('claude_code', sessionId);
+    });
+  }
+
+  /** The session holds, or may hold, something the stored messages don't. */
+  unsafe(sessionId: string | null): void {
+    if (sessionId === null) return;
+    try {
+      this.sessions?.markUnsafe('claude_code', sessionId);
+    } catch (err) {
+      console.error(`[engine-claude-code] could not mark session ${sessionId} unsafe:`, err);
+    }
+  }
+
+  /** The failed replies it was told about are held too: a retry rewrites one in place, and the session would keep the old one. */
+  private hold(sessions: EngineSessionStore, sessionId: string, { chatId, messageId, told = [] }: RecordedReply): void {
+    const failed = told.filter((m) => m.role === 'assistant' && m.status === 'error').map((m) => m.id);
+    for (const id of [...failed, messageId]) sessions.hold({ chatId, engine: 'claude_code', sessionId, messageId: id });
+  }
+
+  private attempt(sessionId: string, write: (sessions: EngineSessionStore) => void): void {
+    if (!this.sessions) return;
+    try {
+      write(this.sessions);
+    } catch (err) {
+      console.error(`[engine-claude-code] could not record a reply of session ${sessionId}:`, err);
+      this.unsafe(sessionId);
+    }
+  }
 }

@@ -220,9 +220,15 @@
   Claude backend, and `CLAUDECODE`/`CLAUDE_CODE_ENTRYPOINT`/
   `CLAUDE_CODE_SSE_PORT` removed for every backend (any case).
 - Session ids live in `message.engine_meta`. A turn continues the session in
-  place only when the message above it is still that session's tip; anything
-  else (retry, edit, compare siblings, another model's turn) starts a fresh
-  session seeded with the branch's own history. There is no fork: a fork
+  place only when the message above it is still that session's tip. After
+  another engine replied, it returns to the session of Claude Code's newest
+  reply on the branch, with a block of what it missed before the message, when
+  that is safe: `engine_session` (local, never synced) lists the replies each
+  session holds, and all of them must be on the branch, the last one being
+  that reply, with the session not marked unsafe (a reply it holds was
+  retried, or a turn in it was never shown). Anything else (retry, edit,
+  compare siblings, a session with no row, a block over 60,000 characters)
+  starts a fresh session seeded with the branch's own history. There is no fork: a fork
   copies the whole session, including other branches' turns (R12). See
   `packages/engine-claude-code/src/session.ts`.
 

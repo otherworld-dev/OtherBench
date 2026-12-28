@@ -19,11 +19,11 @@ import { launchProcess } from './process-launch.js';
 import { processOptions } from './process-options.js';
 import type { Relay } from './relay.js';
 import { prepareReply } from './reply-binding.js';
-import { pickSession, SessionClaims, type SessionPlan } from './session.js';
+import { pickSession, returnTo, SessionClaims, SessionRecord, type SessionInput, type SessionPlan } from './session.js';
 import { probe, utility } from './side-calls.js';
 import { cancelNote } from './turn-stop.js';
 import { loginAccount, ReplyTurns, type Compaction, type PendingNotice } from './turns.js';
-import { compactFocus, newImages, noteContent, omittedImagesNotice, sendsClear, skippedFiles, userContent, userMessage, type ContentBlock } from './user-content.js';
+import { compactFocus, leadOf, newImages, noteContent, omittedImagesNotice, sendsClear, skippedFiles, userContent, userMessage, type ContentBlock } from './user-content.js';
 
 export type { ClaudeCodeEngineDeps, QueryFn } from './deps.js';
 export { SECRET_DENY_RULES } from './process-options.js';
@@ -42,6 +42,8 @@ export function scratchFolderName(chatId: string): string {
  */
 export class ClaudeCodeChatEngine implements ChatEngine {
   private readonly claims = new SessionClaims();
+  /** Notes which replies each session holds (`deps.sessions`). */
+  private readonly record: SessionRecord;
   /** Where clean chats run when `deps.scratchRoot` isn't given: made on first use (scratchFolder). */
   private privateScratch: string | undefined;
   /** Claude Code processes kept alive between replies, by session (see live.ts). */
@@ -59,7 +61,8 @@ export class ClaudeCodeChatEngine implements ChatEngine {
 
   constructor(private readonly deps: ClaudeCodeEngineDeps) {
     this.pool = new LivePool(deps.liveIdleMs, deps.maxLive);
-    this.turns = new ReplyTurns(deps, this.pool, this.processes, this.running, (chatId) => this.scratchFolder(chatId), (chatId, live) => this.rememberCommands(chatId, live));
+    this.record = new SessionRecord(deps.sessions);
+    this.turns = new ReplyTurns(deps, this.record, this.pool, this.processes, this.running, (chatId) => this.scratchFolder(chatId), (chatId, live) => this.rememberCommands(chatId, live));
   }
 
   /** Stops every Claude Code process this engine started (server shutdown). */
@@ -202,7 +205,7 @@ export class ClaudeCodeChatEngine implements ChatEngine {
 
     const conn = req.profile.connection;
     const backend = backendOf(conn, req.claudeAccount);
-    const plan = pickSession({ history: req.messages, backend, cwd, latestMessageForSession: req.latestMessageForSession, claims: this.claims });
+    const plan = pickSession({ ...this.sessionInput(req, backend, cwd), claims: this.claims });
     try {
       // The new message's images are read once, before either attempt: a retry sends the same ones, and
       // what was left out is said once, in the same notice as the files.
@@ -213,12 +216,26 @@ export class ClaudeCodeChatEngine implements ChatEngine {
       // A stopped turn never starts a second Claude Code process.
       if (first === 'missing-session' && !req.signal.aborted) {
         // A /compact has nothing to compact in a new session, nor a handover anything to hand over: runTurn refuses them, without this notice.
-        if (compactFocus(req) === null && req.handover !== true) yield { type: 'notice', text: "The earlier Claude Code session couldn't be found, so OtherBench started a new Claude Code session with this chat's history." };
+        // Nor is it said after another engine's reply, where a new session is as good: it is given the whole history.
+        const returning = plan.mode === 'continue' && plan.catchUp !== undefined;
+        if (!returning && compactFocus(req) === null && req.handover !== true) yield { type: 'notice', text: "The earlier Claude Code session couldn't be found, so OtherBench started a new Claude Code session with this chat's history." };
         yield* this.runTurn(req, { mode: 'fresh' }, backend, notice, cwd, clean, images.blocks);
       }
     } finally {
       if (plan.mode === 'continue') this.claims.release(plan.sessionId);
     }
+  }
+
+  /** What the session planner decides from; read again just before a returned-to session is used. */
+  private sessionInput(req: EngineRequest, backend: string, cwd: string): SessionInput {
+    const { sessions } = this.deps;
+    return {
+      history: req.messages,
+      backend,
+      cwd,
+      latestMessageForSession: req.latestMessageForSession,
+      ...(sessions && req.branchIds ? { returning: { chatId: req.chatId, sessions, branchIds: req.branchIds, ...(req.engineOf ? { engineOf: req.engineOf } : {}) } } : {}),
+    };
   }
 
   /**
@@ -227,7 +244,8 @@ export class ClaudeCodeChatEngine implements ChatEngine {
    * message answers the session's tip), else starts a process -- resuming
    * the session or fresh -- that stays alive afterwards for the next message.
    * Returns 'missing-session' (having yielded nothing) when a resume target
-   * is gone. Yields `notice.text` once, after the init message or before an
+   * is gone, or one returned to after another engine's reply is no longer
+   * safe. Yields `notice.text` once, after the init message or before an
    * error, and clears it.
    */
   private async *runTurn(
@@ -241,13 +259,15 @@ export class ClaudeCodeChatEngine implements ChatEngine {
   ): AsyncGenerator<EngineEvent, 'done' | 'missing-session'> {
     const profile = req.profile;
     // /compact compacts the session this chat continues; a new session has nothing to compact, so no process is started.
+    // Nor does a session returned to after another engine's reply hold what that engine did.
+    const carriesOn = plan.mode === 'continue' && plan.catchUp === undefined;
     const compacting = compactFocus(req) !== null;
-    if (compacting && plan.mode !== 'continue') {
+    if (compacting && !carriesOn) {
       yield { type: 'error', error: { kind: 'unknown', retryable: false, message: NOTHING_TO_COMPACT } };
       return 'done';
     }
     // A handover summary needs the session that holds the chat: a new one would see only the clipped history.
-    if (req.handover === true && plan.mode !== 'continue') {
+    if (req.handover === true && !carriesOn) {
       yield { type: 'error', error: { kind: 'unknown', retryable: false, message: NOTHING_TO_HAND_OVER } };
       return 'done';
     }
@@ -255,7 +275,7 @@ export class ClaudeCodeChatEngine implements ChatEngine {
       yield { type: 'error', error: { kind: 'unknown', retryable: false, message: CLEAR_ON_ITS_OWN } };
       return 'done';
     }
-    const content = userContent(req, plan.mode === 'fresh', images);
+    const content = userContent(req, leadOf(req, plan), images);
     const account = loginAccount(req);
     const { gateCtx, autoMode, own, relay, tickets, helpers, binding, proc } = await prepareReply(this.deps, req, backend, account, clean);
     const compaction: Compaction | null = compacting ? { summary: null } : null;
@@ -272,6 +292,17 @@ export class ClaudeCodeChatEngine implements ChatEngine {
       this.processes.delete(taken);
       taken = null;
     }
+    // The session was picked before the waits above, and Claude Code may have begun a turn of its own in it since
+    // (run as a reply on another branch, or declined). Nothing is awaited from here until the message is sent.
+    if (plan.mode === 'continue' && plan.catchUp !== undefined && (taken?.inTurn || returnTo(this.sessionInput(req, backend, cwd))?.sessionId !== plan.sessionId)) {
+      if (taken) {
+        // A turn it began by itself keeps its gate.
+        const { binding: running } = taken;
+        this.pool.release(taken);
+        taken.binding = running;
+      }
+      return 'missing-session';
+    }
     const reused = taken !== null;
     const live = taken ?? this.startProcess(options, key, plan, own, relay, backend, account);
     live.wantsAuto = mode === 'auto';
@@ -282,6 +313,8 @@ export class ClaudeCodeChatEngine implements ChatEngine {
       else live.close();
       return 'done';
     }
+    // Before the message is sent: a crash after it must not leave a session holding a reply its list doesn't name.
+    if (plan.mode === 'continue') this.record.continued(plan.sessionId, { chatId: req.chatId, messageId: req.messageId, ...(plan.catchUp !== undefined ? { told: req.messages.slice(0, -1) } : {}) });
     live.binding = binding;
     live.last = { chatId: req.chatId, messageId: req.messageId, profileId: profile.id, policy: profile.toolPolicy, ctx: gateCtx, autoMode, unattended: req.unattended === true };
     return yield* this.turns.runReplyTurn(req, plan, backend, notice, cwd, live, reused, content, autoMode, helpers, tickets, binding.results, compaction);
