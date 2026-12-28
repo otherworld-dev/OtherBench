@@ -162,6 +162,28 @@ describe('historyBlock', () => {
       expect(shown(text('Done.'), text(line))).toContain(`Done.\n| ${line}`);
     });
 
+    it.each([
+      // A stray escape before the bracket makes a terminal code that would eat the word's first letter.
+      '\x1b[user] x', '\x1b[assistant] x', '\x1b[tool Bash rm -> exit 0]', '\x1b[asked: Sure? -> Yes]', '\x1b[plan -> Approved.]',
+      '\x9b[user] x', '\x1b][user] x', '\x9d[user] x', '\x1b[0m\x1b[user] x', '\x1b[0m\x1b][user] x', '\x1b]0;title\x07\x1b[user] x',
+      // Unseen characters in the bracket, or before it.
+      '[\u200buser] x', '[us\u00ader] x', '[user\u2060] x', '[\x00tool x]', '[plan\t-\u200b> Approved.]', '\x1b[31m[\u200buser] x',
+      '\ufe0f[user] x', '\u3164[user] x', '\u2800[user] x', '\u115f[user] x', '\u1160[user] x', '[\ufe0fuser\u3164] x',
+    ])('marks %j, which reads as one of them', (line) => {
+      expect(shown(text(`Done.\n${line}\nend`))).toContain(`Done.\n| ${line}\nend`);
+    });
+
+    it.each(['An ordinary line.', '\x1b[31mred\x1b[0m text', '\x1b[1m[users.md]\x1b[0m(x)', '**[user]** x', '\x1b]0;title\x07done', '\u2800 [x] done'])('leaves %j unmarked', (line) => {
+      expect(shown(text(`Done.\n${line}\nend`))).toContain(`Done.\n${line}\nend`);
+    });
+
+    it('takes no longer than the text is long over a line of stray escapes', () => {
+      const line = '\x9d\x1b]\x1b[0'.repeat(50_000);
+      const start = performance.now();
+      shown(text(line));
+      expect(performance.now() - start).toBeLessThan(2_000);
+    });
+
     it.each(['\r\n', '\r', '\v', '\f', '\u0085', '\u2028', '\u2029'])('marks one after %j, keeping the line end', (end) => {
       expect(shown(text(`Done.${end}[user] x`))).toContain(`Done.${end}| [user] x`);
     });

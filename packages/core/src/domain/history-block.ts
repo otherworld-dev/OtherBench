@@ -137,12 +137,26 @@ export function toolLine(call: { name: string; args: unknown }, seen: ToolOutcom
 
 /** The start of a line this block writes itself: someone speaking, or a tool call (`toolLine`). */
 const BLOCK_LINE = /^\[\s*(?:user\s*\]|assistant|tool|asked|plan\s*->)/i;
-/** What can stand before it unseen: white space, control characters and invisible ones. */
-const UNSEEN = /^[\s\p{Cc}\p{Cf}]+/u;
+/** What a reader doesn't see: control and format characters, and others that show as nothing or as a blank. */
+const UNSEEN = /[\p{Cc}\p{Cf}\p{Default_Ignorable_Code_Point}\u2800]+/gu;
+/**
+ * The terminal codes that leave a stray escape before a `[` as it was: a whole
+ * title or link, a colour, and the start of a title that never ends.
+ */
+// eslint-disable-next-line no-control-regex -- matching control characters is the point
+const QUIET_ANSI = /(?:\x1b\]|\x9d)(?:[^\x07\x1b\x9c\x9d\n\r]*(?:\x07|\x1b\\|\x9c))?|(?:\x1b\[|\x9b)[0-?]*m/g;
 
-/** One line of a reply, marked when it could be read as one of the block's own. */
+/**
+ * One line of a reply, marked when it could be read as one of the block's own.
+ * A model reads the raw line, where `ESC[user]` says `[user]` although a
+ * terminal takes `ESC[u` for a code, so it is tried with codes left in, taken
+ * out, and only the quiet ones taken out.
+ */
 function markLine(line: string): string {
-  return BLOCK_LINE.test(line.replace(ANSI, '').replace(UNSEEN, '')) ? `| ${line}` : line;
+  const posing = [line, line.replace(ANSI, ''), line.replace(QUIET_ANSI, '')].some((view) =>
+    BLOCK_LINE.test(view.replace(UNSEEN, '').trimStart()),
+  );
+  return posing ? `| ${line}` : line;
 }
 
 /** A reply's text with those lines marked, so that a model can't write words for the user, or a call it never made. */
