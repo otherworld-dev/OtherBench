@@ -6,6 +6,9 @@ import type { CanonMessage } from '../types/messages.js';
 // into memory (e.g. rendering the active branch, or a compare-turn's
 // sibling set).
 
+/** What choosing where a branch ends looks at: a whole message, or the store's `originsFrom` row of one. */
+export type TreeMessage = Pick<CanonMessage, 'id' | 'parentId' | 'role' | 'producedBy' | 'createdAt' | 'keptAt'>;
+
 /**
  * The chain of messages from the chat's root down to `headId`, in
  * root -> head order. Because one user turn can have several assistant
@@ -63,7 +66,7 @@ export function siblingsOf(messages: CanonMessage[], messageId: string): CanonMe
  * this never throws: "no children yet" is the ordinary case for whatever is
  * currently the last message in a branch, not a data-consistency problem.
  */
-export function childrenOf(messages: CanonMessage[], parentId: string): CanonMessage[] {
+export function childrenOf<M extends TreeMessage>(messages: M[], parentId: string): M[] {
   return messages.filter((m) => m.parentId === parentId).sort((a, b) => a.createdAt - b.createdAt);
 }
 
@@ -105,7 +108,7 @@ export function extendForward(messages: CanonMessage[], tailId: string): CanonMe
  * siblings (edits), so those sets are browsed with the branch switcher and
  * only a real compare set gets the tab UI.
  */
-export function isCompareSet(siblings: CanonMessage[]): boolean {
+export function isCompareSet(siblings: TreeMessage[]): boolean {
   return siblings.filter((m) => m.role === 'assistant' && !m.producedBy?.regenerated).length >= 2;
 }
 
@@ -118,14 +121,14 @@ export function isCompareSet(siblings: CanonMessage[]): boolean {
  * is walked through the variant used last. Used to find the tip to move the
  * head to when switching branches, and to display a branch down to its end.
  */
-export function extendToTip(messages: CanonMessage[], tailId: string): CanonMessage[] {
-  const extension: CanonMessage[] = [];
+export function extendToTip<M extends TreeMessage>(messages: M[], tailId: string): M[] {
+  const extension: M[] = [];
   let currentId = tailId;
   const seen = new Set<string>([tailId]);
   for (;;) {
     const children = childrenOf(messages, currentId);
     if (children.length === 0) break;
-    let next: CanonMessage | undefined;
+    let next: M | undefined;
     if (isCompareSet(children)) {
       // A compare turn the user already resolved: follow the variant used
       // last -- the later of when it was kept (`keptAt`) and the newest
@@ -160,8 +163,8 @@ export function extendToTip(messages: CanonMessage[], tailId: string): CanonMess
  * out an abandoned branch. Returns an empty set for a leaf, or for an id
  * with no children in `messages` (including one not present at all).
  */
-export function descendantIds(messages: CanonMessage[], messageId: string): Set<string> {
-  const childrenOf = new Map<string, CanonMessage[]>();
+export function descendantIds(messages: Pick<CanonMessage, 'id' | 'parentId'>[], messageId: string): Set<string> {
+  const childrenOf = new Map<string, Pick<CanonMessage, 'id' | 'parentId'>[]>();
   for (const m of messages) {
     if (m.parentId === null) continue;
     const siblings = childrenOf.get(m.parentId);

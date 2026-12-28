@@ -21,7 +21,7 @@ describe('the history a fresh Claude Code session is given', () => {
 
   it("puts the request's summary back in a history that was trimmed", () => {
     const long = [m('u0', 'user', [{ type: 'text', text: 'x'.repeat(70_000) }]), ...messages];
-    const req = { messages: long, historySummary: { uptoMessageId: 'u0', text: 'SUMMARY TEXT' } } as EngineRequest;
+    const req = { messages: long, historySummary: () => ({ uptoMessageId: 'u0', text: 'SUMMARY TEXT' }) } as EngineRequest;
     const [block] = userContent(req, leadOf(req, { mode: 'fresh' }), []);
     expect(block?.type === 'text' ? block.text : '').toContain('SUMMARY TEXT');
   });

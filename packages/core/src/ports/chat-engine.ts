@@ -97,16 +97,18 @@ export interface EngineRequest {
    * Whether a failed reply on this path is no longer as it was when this
    * request was made (a retry rewrites one in place), so an engine that told
    * its session about it knows the session has the old one. Set by
-   * `TurnRunner`, only for an engine that keeps sessions.
+   * `TurnRunner`, only for an engine that keeps sessions, and never on a turn
+   * the engine started by itself. Holds no message, so it may be kept.
    */
   failedRepliesChanged?: () => boolean;
   /**
    * The newest stored summary of this path's start that still matches the
    * stored messages it covers, never one from above a /clear or /compact line;
-   * for a history block. Set by `TurnRunner`, only for an engine that keeps
-   * sessions.
+   * for a history block that has to leave something out. Reads the whole
+   * history again, so asked only then. Set by `TurnRunner` as
+   * `failedRepliesChanged` is, and only when the path has a stored summary.
    */
-  historySummary?: { uptoMessageId: string; text: string };
+  historySummary?: () => { uptoMessageId: string; text: string } | null;
   /**
    * The chat's Auto toggle (`Chat.autoMode`), read fresh for every turn, so a
    * change applies from the next turn and never mid-turn. Only the Claude Code

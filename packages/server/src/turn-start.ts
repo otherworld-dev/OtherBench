@@ -93,7 +93,7 @@ async function startHeld(container: TurnStartDeps, input: TurnInput): Promise<Tu
 export async function startSelfStartedTurn(container: TurnStartDeps & { resolveProfile: (id: string) => Promise<ResolvedProfile> }, start: SelfStart): Promise<void> {
   const chat = container.store.chats.get(start.chatId);
   const after = container.store.messages.get(start.afterMessageId);
-  if (!chat || !after || after.chatId !== chat.id || lineAfter(container, chat.headMessageId, after.id) || movedToAnotherEngine(container.store, chat.id, after.id)) {
+  if (!chat || !after || after.chatId !== chat.id || lineAfter(container, chat.headMessageId, after.id)) {
     start.decline();
     return;
   }
@@ -104,7 +104,8 @@ export async function startSelfStartedTurn(container: TurnStartDeps & { resolveP
     start.decline();
     return;
   }
-  // Checked again: a /clear, another engine's reply, or the chat deleted, while the profile resolved (a secret read) puts it aside too.
+  // Checked again: a /clear or the chat deleted while the profile resolved (a secret read) puts it aside too. So does
+  // another engine's reply, looked for only here: `handleBackground` did just before, and nothing has started since.
   const now = container.store.chats.get(chat.id);
   if (!now || lineAfter(container, now.headMessageId, after.id) || movedToAnotherEngine(container.store, chat.id, after.id)) {
     start.decline();

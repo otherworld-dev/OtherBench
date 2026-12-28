@@ -309,6 +309,22 @@ describe('anotherEngineRepliedAfter', () => {
     expect(after('c1')).toBe(true);
   });
 
+  it("does not count a reply nobody can say the engine of: its connection is gone and it never had a session", () => {
+    message('u2', 'c1', 'user');
+    message('c2', 'u2', 'cc', { status: 'error', error: { kind: 'auth', message: 'x', retryable: false }, producedBy: { profileId: 'old', profileName: 'Old', connectionId: 'gone', modelId: 'm' } });
+    head('c2');
+    expect(after('c1')).toBe(false);
+  });
+
+  it('reads no message whole', () => {
+    message('u2', 'c1', 'user');
+    message('g1', 'u2', 'api');
+    head('u2');
+    const whole = (['get', 'children', 'pathToRoot', 'chatTree'] as const).map((name) => vi.spyOn(store.messages, name));
+    expect(after('c1')).toBe(true);
+    for (const read of whole) expect(read).not.toHaveBeenCalled();
+  });
+
   it('in a compare nobody has picked from, counts for an earlier reply and not for the one beside it', () => {
     message('u2', 'c1', 'user');
     message('c2', 'u2', 'cc');

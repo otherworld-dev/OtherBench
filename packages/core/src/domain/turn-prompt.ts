@@ -64,15 +64,15 @@ export class TurnPromptBuilder {
   ) {}
 
   /**
-   * The conversation this variant sees: every ancestor of the user message
-   * down to (and including) it, with the profile's system prompt prepended
-   * as a synthetic (unpersisted) system message when set. `Store.messages`
+   * The conversation this variant sees: `history`, every ancestor of the user
+   * message down to (and including) it, cut at its context line, with the
+   * profile's system prompt prepended as a synthetic (unpersisted) system
+   * message when set. `Store.messages`
    * has no notion of a system message row -- the system prompt lives on
    * `Profile`, not in the tree -- so this is assembled fresh per variant
    * rather than read back from the store.
    */
-  buildRequestMessages(userMessageId: string, profile: ResolvedProfile): CanonMessage[] {
-    const history = cutAtContextLine(this.store.messages.pathToRoot(userMessageId));
+  buildRequestMessages(history: CanonMessage[], profile: ResolvedProfile): CanonMessage[] {
     if (!profile.systemPrompt) return history;
 
     const systemMessage: CanonMessage = {

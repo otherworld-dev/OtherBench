@@ -30,7 +30,7 @@ import { branchOf } from './artifacts.js';
 import { ClaudeAccountUnavailableError, InvalidAttachmentReferenceError, RegenerateError, WorkspaceUnresolvedError } from './turn-errors.js';
 import { TurnPromptBuilder } from './turn-prompt.js';
 import { cutAtContextLine } from './context-lines.js';
-import { openHistoryView, retryOnOverflow, trustedHistorySummary } from './turn-history.js';
+import { openHistoryView, retryOnOverflow, sessionHistory } from './turn-history.js';
 import type { HistorySummaryPart } from './history-summary.js';
 import type { GuidedTurn, TurnEvent, TurnInput, TurnResult, TurnRunnerOptions } from './turn-types.js';
 import { engineOfMessage, engineTraits, usesClaudeLogin } from './engine-traits.js';
@@ -769,10 +769,14 @@ export class TurnRunner {
       // calls to tools it isn't offered go as text. An engine that keeps sessions gets the history block instead.
       const { engine: reader, keepsSessions } = engineTraits(profile.connection);
       const engineOf = (m: CanonMessage) => engineOfMessage(m, (id) => this.store.connections.get(id)?.kind ?? null);
-      const requestProfile = keepsSessions ? promptProfile : withOthersWorkedHere(promptProfile, cutAtContextLine(this.store.messages.pathToRoot(userMessageId)), reader, engineOf);
+      // Read once for all that is made from it: in a long chat each read holds the server up for over 100 ms.
+      const branch = cutAtContextLine(this.store.messages.pathToRoot(userMessageId));
+      // A turn the engine started by itself tells its session nothing.
+      const told = keepsSessions && !variant.stream ? sessionHistory(this.store, userMessageId, branch) : {};
+      const requestProfile = keepsSessions ? promptProfile : withOthersWorkedHere(promptProfile, branch, reader, engineOf);
       // Other machines' folder paths in tool calls and results, as they are
       // on this machine (spec §6); the stored messages are untouched.
-      const local = translateForNode(prompts.buildRequestMessages(userMessageId, requestProfile), selfNodeId, locationPaths);
+      const local = translateForNode(prompts.buildRequestMessages(branch, requestProfile), selfNodeId, locationPaths);
       const translated = prompts.withNotes(
         keepsSessions ? local : foreignToolsAsNotes(local, new Set(tools.map((t) => t.name)), reader, engineOf),
         [...prompts.artifactsListNotes(tools, chatId, userMessageId), ...(plan !== undefined ? [PLAN_MODE_NOTE] : [])],
@@ -909,12 +913,6 @@ export class TurnRunner {
       };
       if (view) keepSummary(await view.fitWindow());
 
-      // An engine with its own session may be seeded from the history, where a stored summary stands in for what doesn't fit.
-      const trusted = keepsSessions ? trustedHistorySummary(cutAtContextLine(this.store.messages.pathToRoot(userMessageId))) : null;
-      // What is compared is the words, not only the status: a retry may have failed again by the time it is asked.
-      const failedReplies = (): string => JSON.stringify(this.store.messages.pathToRoot(userMessageId).flatMap((m) => (m.role === 'assistant' && m.status === 'error' ? [[m.id, m.parts, m.error]] : [])));
-      const failedNow = keepsSessions ? failedReplies() : null;
-
       const buildRequest = (): EngineRequest => ({
         ...(view ? view.request() : { profile: requestProfile, messages: requestMessages }),
         tools,
@@ -944,9 +942,8 @@ export class TurnRunner {
         ...(agenda ? { agenda: true } : {}),
         latestMessageForSession: (sessionId: string) => this.store.messages.latestBySession(chatId, sessionId)?.id ?? null,
         engineOf,
-        branchIds: () => new Set(this.store.messages.pathToRoot(userMessageId).map((m) => m.id)),
-        ...(failedNow !== null ? { failedRepliesChanged: () => failedReplies() !== failedNow } : {}),
-        ...(trusted ? { historySummary: { uptoMessageId: trusted.part.uptoMessageId, text: trusted.part.text } } : {}),
+        branchIds: () => new Set(this.store.messages.pathIds(userMessageId)),
+        ...told,
       });
       const request = buildRequest();
       const firstStream = variant.stream ? variant.stream(request) : this.engine.stream(request);

@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { EngineId } from '../src/domain/engine-traits.js';
 import { historySummaryBlock } from '../src/domain/history-summary.js';
 import { FAILED_OUTPUT_CHARS, HISTORY_CHAR_LIMIT, OTHERS_WORKED_HERE, catchUpBlock, historyBlock, toolLine } from '../src/domain/history-block.js';
@@ -46,7 +46,7 @@ const user = (t: string, id = 'u1') => msg(id, 'user', [text(t)]);
 /** Far over the limit, with TurnRunner's trusted summary of its start. */
 const longWithSummary = (upto: string, t = 'SUMMARY TEXT') => ({
   ...claude([...manyTurns, user('more', 'uz'), apiReply([text('NEWEST')], 'az')]),
-  summary: { uptoMessageId: upto, text: t },
+  summary: () => ({ uptoMessageId: upto, text: t }),
 });
 
 describe('historyBlock', () => {
@@ -124,8 +124,10 @@ describe('historyBlock', () => {
     expect(historyBlock(longWithSummary('elsewhere'))).not.toContain('SUMMARY TEXT');
   });
 
-  it('leaves the summary out when nothing was dropped', () => {
-    expect(historyBlock({ ...claude([user('go'), apiReply([text('hi')])]), summary: { uptoMessageId: 'u1', text: 'SUMMARY TEXT' } })).not.toContain('SUMMARY TEXT');
+  it('neither shows nor asks for the summary when nothing was dropped', () => {
+    const summary = vi.fn(() => ({ uptoMessageId: 'u1', text: 'SUMMARY TEXT' }));
+    expect(historyBlock({ ...claude([user('go'), apiReply([text('hi')])]), summary })).not.toContain('SUMMARY TEXT');
+    expect(summary).not.toHaveBeenCalled();
   });
 
   it("can't be closed early by anything stored in it", () => {

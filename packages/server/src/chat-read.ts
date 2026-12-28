@@ -28,21 +28,6 @@ export function collectMessageTree(store: Store, chatId: string): CanonMessage[]
   return result;
 }
 
-/** The head and everything below it, in the order the whole tree would list them: all `extendToTip` looks at. */
-export function headAndBelow(store: Store, head: CanonMessage): CanonMessage[] {
-  const below = [head];
-  const seen = new Set([head.id]);
-  for (let i = 0; i < below.length; i++) {
-    for (const child of store.messages.children(below[i]!.id)) {
-      // A row can't be its own ancestor, but a loop here would never end if one were.
-      if (seen.has(child.id)) continue;
-      seen.add(child.id);
-      below.push(child);
-    }
-  }
-  return below;
-}
-
 /**
  * The end of a chat's active branch (`extendToTip` from its head), which a new turn continues from: a finished reply,
  * or null for an empty chat. Throws, saying what to do, when the chat ends anywhere a turn can't follow on from.
@@ -54,7 +39,18 @@ export function chatTip(store: Store, chatId: string, headId: string | null): st
   if (headId === null) throw new Error('This chat has messages but no current one to continue from. Open it and pick a reply.');
   const head = store.messages.get(headId);
   if (!head || head.chatId !== chatId) throw new Error("This chat's current message is missing. Open it and pick a reply.");
-  const tip = extendToTip(headAndBelow(store, head), headId).at(-1) ?? head;
+  // The head and everything below it, in the order the whole tree would list them: all `extendToTip` looks at.
+  const below = [head];
+  const seen = new Set([head.id]);
+  for (let i = 0; i < below.length; i++) {
+    for (const child of store.messages.children(below[i]!.id)) {
+      // A row can't be its own ancestor, but a loop here would never end if one were.
+      if (seen.has(child.id)) continue;
+      seen.add(child.id);
+      below.push(child);
+    }
+  }
+  const tip = extendToTip(below, headId).at(-1) ?? head;
   if (tip.role !== 'assistant') {
     throw new Error('This chat ends in a message with no reply kept (an unpicked compare, or a message with no answer). Pick a reply in the chat first.');
   }

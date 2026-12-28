@@ -6,7 +6,7 @@
 import type { AppSettings } from '../ports/store.js';
 import { isClaudeLogin } from '../types/claude-accounts.js';
 import type { Connection, ConnectionKind, Profile } from '../types/config.js';
-import type { CanonMessage, ErrorKind } from '../types/messages.js';
+import type { CanonMessage, EngineMeta, ErrorKind } from '../types/messages.js';
 import { availableOn } from './availability.js';
 import { isPublicAddress, normaliseHost } from './browser-hosts.js';
 import { isGenerationKind } from './media.js';
@@ -136,7 +136,7 @@ export const ENGINE_GROUP_NAMES: Record<EngineGroup, string> = {
  * started, its connection's. Null for a message that isn't a reply, or whose
  * connection is gone.
  */
-export function engineOfMessage(m: CanonMessage, kindOf: (connectionId: string) => ConnectionKind | null): EngineId | null {
+export function engineOfMessage(m: Pick<CanonMessage, 'role' | 'producedBy'> & { engineMeta?: Pick<EngineMeta, 'engine'> }, kindOf: (connectionId: string) => ConnectionKind | null): EngineId | null {
   if (m.role !== 'assistant') return null;
   if (m.engineMeta) return m.engineMeta.engine;
   const kind = m.producedBy ? kindOf(m.producedBy.connectionId) : null;

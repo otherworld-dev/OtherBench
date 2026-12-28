@@ -42,6 +42,7 @@ import type {
   McpServer,
   McpServerRepo,
   MemoryAuthor,
+  MessageOrigin,
   MessageOutline,
   MessageRepo,
   ModelRepo,
@@ -113,6 +114,7 @@ import { auditGrantedBy, isDeferrableInAutoMode, PermissionBroker, UNATTENDED_RE
 import type { MediaWorkflow } from '../domain/media-workflows.js';
 import { compareApps, compareAppFolders } from '../domain/apps.js';
 import { parseAppRemotes } from '../domain/app-remotes.js';
+import { descendantIds } from '../domain/tree.js';
 import { compareProjects } from '../domain/projects.js';
 import { MEMORY_VERSIONS_KEPT } from '../domain/memory.js';
 import { APP_NOTES_VERSIONS_KEPT } from '../domain/app-notes.js';
@@ -1633,6 +1635,12 @@ class InMemoryMessageRepo implements MessageRepo {
     return path.reverse();
   }
 
+  pathIds(messageId: string): string[] {
+    const path: string[] = [];
+    for (let m = this.byId.get(messageId); m && path.length <= MAX_PATH_DEPTH; m = m.parentId === null ? undefined : this.byId.get(m.parentId)) path.push(m.id);
+    return path.reverse();
+  }
+
   updateParts(id: string, parts: Part[]): void {
     const m = this.byId.get(id);
     if (!m) {
@@ -1709,6 +1717,23 @@ class InMemoryMessageRepo implements MessageRepo {
       .filter((m) => m.chatId === chatId)
       .sort((a, b) => a.createdAt - b.createdAt || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
       .map((m) => ({ id: m.id, parentId: m.parentId, role: m.role }));
+  }
+
+  originsFrom(messageId: string): MessageOrigin[] {
+    const all = [...this.byId.values()];
+    const below = new Set(this.byId.has(messageId) ? [messageId, ...descendantIds(all, messageId)] : []);
+    return all
+      .filter((m) => below.has(m.id))
+      .sort((a, b) => a.createdAt - b.createdAt || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
+      .map((m) => ({
+        id: m.id,
+        parentId: m.parentId,
+        role: m.role,
+        producedBy: structuredClone(m.producedBy),
+        createdAt: m.createdAt,
+        ...(m.keptAt !== undefined ? { keptAt: m.keptAt } : {}),
+        ...(m.engineMeta ? { engineMeta: { engine: m.engineMeta.engine } } : {}),
+      }));
   }
 
   chatTree(chatId: string): CanonMessage[] {

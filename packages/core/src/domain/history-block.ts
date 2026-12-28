@@ -35,9 +35,9 @@ export interface HistoryBlockInput {
   /**
    * The stored summary of the chat's start (docs/features/history-summary.md),
    * already checked against the messages it covers (`trustedHistorySummary`).
-   * Shown only when a message it covers is left out.
+   * Asked for only when messages are left out, and shown when it covers one of these.
    */
-  summary?: { uptoMessageId: string; text: string };
+  summary?: () => { uptoMessageId: string; text: string } | null;
 }
 
 export interface ToolOutcome {
@@ -218,8 +218,8 @@ export function historyBlock(i: HistoryBlockInput): string {
   let body = blocks.join('\n\n');
   if (body.length > HISTORY_CHAR_LIMIT) {
     // It covers the chat's start, which is what was left out.
-    const summary = i.summary && messages.some((m) => m.id === i.summary!.uptoMessageId) ? i.summary.text : null;
-    const before = summary === null ? '' : `${fenced(historySummaryBlock(clip(summary, SUMMARY_MAX_CHARS)))}\n\n`;
+    const summary = i.summary?.() ?? null;
+    const before = summary && messages.some((m) => m.id === summary.uptoMessageId) ? `${fenced(historySummaryBlock(clip(summary.text, SUMMARY_MAX_CHARS)))}\n\n` : '';
     body = `[earlier messages omitted]\n${before}${newestThatFit(blocks, HISTORY_CHAR_LIMIT - before.length)}`;
   }
   return wrap('The conversation so far in OtherBench, before you joined it:', note, body);

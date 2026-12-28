@@ -1,5 +1,7 @@
+import { setFlagsFromString } from 'node:v8';
+import { runInNewContext } from 'node:vm';
 import { describe, expect, it, vi } from 'vitest';
-import type { ChatEngine, EngineRequest } from '../src/ports/chat-engine.js';
+import type { ChatEngine, EngineEvent, EngineRequest } from '../src/ports/chat-engine.js';
 import { TurnRunner } from '../src/domain/turn.js';
 import { coveredHash } from '../src/domain/turn-history.js';
 import { InMemoryStore } from '../src/testing/fakes.js';
@@ -82,11 +84,11 @@ async function requestAfterSummary(kind: ConnectionKind, options: { change?: boo
 
 describe('the stored summary a turn hands its engine', () => {
   it('is the one that still matches the stored messages it covers', async () => {
-    expect((await requestAfterSummary('claude_code')).historySummary).toEqual({ uptoMessageId: 'a1', text: 'SUMMARY' });
+    expect((await requestAfterSummary('claude_code')).historySummary?.()).toEqual({ uptoMessageId: 'a1', text: 'SUMMARY' });
   });
 
   it('is left out once a message it covers has changed', async () => {
-    expect((await requestAfterSummary('claude_code', { change: true })).historySummary).toBeUndefined();
+    expect((await requestAfterSummary('claude_code', { change: true })).historySummary?.()).toBeNull();
   });
 
   it('is never one from above a /clear line', async () => {
@@ -95,5 +97,106 @@ describe('the stored summary a turn hands its engine', () => {
 
   it('is not worked out for an engine that keeps no session', async () => {
     expect((await requestAfterSummary('mock')).historySummary).toBeUndefined();
+  });
+});
+
+describe('what a turn works out from the one read of its history', () => {
+  const FAILED = { kind: 'unknown', message: 'x', retryable: true } as const;
+  const FINISH = { type: 'finish', usage: { tokensIn: 0, tokensOut: 0, tokensCached: 0, tokensReasoning: 0 }, finishReason: 'stop' } as const;
+
+  /** Question, a failed reply, and the profile to go on with. */
+  function chat(): { store: InMemoryStore; profile: ResolvedProfile } {
+    const store = new InMemoryStore();
+    const connection = store.connections.create({ id: 'conn', name: 'C', kind: 'claude_code', baseUrl: null, secretRef: null, extraHeaders: {}, status: 'unknown', statusMessage: null, checkedAt: null });
+    store.chats.create({ id: 'chat', title: 't', profileId: 'p', headMessageId: null, workspaceRoot: null, pinned: false, archivedAt: null });
+    store.messages.create({ id: 'u1', chatId: 'chat', parentId: null, role: 'user', parts: [{ type: 'text', text: 'one' }], status: 'complete', error: null, producedBy: null });
+    store.messages.create({ id: 'g1', chatId: 'chat', parentId: 'u1', role: 'assistant', parts: [{ type: 'text', text: 'half' }], status: 'error', error: FAILED, producedBy: null });
+    const profile: ResolvedProfile = {
+      id: 'p', name: 'P', description: null, colour: null, connectionId: connection.id, modelId: 'm', systemPrompt: null, params: {},
+      toolPolicy: { fs: 'off', shell: false, mcpServerIds: [], approvalMode: 'always_ask' }, isDefault: false, archivedAt: null,
+      connection, apiKey: null, model: null,
+    };
+    return { store, profile };
+  }
+  /** What a retry does to a failed reply: cleared, then failed again in other words. */
+  const retried = (store: InMemoryStore): void => {
+    store.messages.updateParts('g1', [{ type: 'text', text: 'other half' }]);
+    store.messages.updateStatus('g1', 'error', FAILED);
+  };
+  const run = (store: InMemoryStore, profile: ResolvedProfile, stream: (req: EngineRequest) => AsyncIterable<EngineEvent>, options: ConstructorParameters<typeof TurnRunner>[2] = {}, image: Part[] = []) =>
+    new TurnRunner(store, { stream } as unknown as ChatEngine, options).run({ chatId: 'chat', parentId: 'g1', userParts: [{ type: 'text', text: 'two' }, ...image], profiles: [profile] });
+
+  it('sees a retry of a failed reply that lands straight after the history was read', async () => {
+    const { store, profile } = chat();
+    const read = store.messages.pathToRoot.bind(store.messages);
+    vi.spyOn(store.messages, 'pathToRoot').mockImplementationOnce((id) => {
+      const path = read(id);
+      retried(store);
+      return path;
+    });
+    let changed: boolean | undefined;
+    await run(store, profile, async function* (req) {
+      changed = req.failedRepliesChanged!();
+      yield FINISH;
+    });
+    await vi.waitFor(() => expect(changed).toBe(true));
+  });
+
+  it('sees one that lands while the engine loads the new images', async () => {
+    const { store, profile } = chat();
+    store.attachments.create({ id: 'img', chatId: 'chat', messageId: null, blobHash: 'h', mime: 'image/png', filename: 'a.png', size: 1 } as never);
+    const seen: boolean[] = [];
+    const vision = { ...profile, model: { supportsVision: true, supportsTools: true } } as ResolvedProfile;
+    await run(store, vision, async function* (req) {
+      seen.push(req.failedRepliesChanged!());
+      await req.loadAttachment!('img');
+      seen.push(req.failedRepliesChanged!());
+      yield FINISH;
+    }, {
+      loadAttachment: async () => {
+        retried(store);
+        return Buffer.from('x');
+      },
+    }, [{ type: 'image', attachmentId: 'img', mime: 'image/png' }]);
+    await vi.waitFor(() => expect(seen).toEqual([false, true]));
+  });
+
+  it('gives a turn the engine started by itself neither, as it tells its session nothing', async () => {
+    const { store, profile } = chat();
+    const requests: EngineRequest[] = [];
+    const { assistantMessageId } = await new TurnRunner(store, {} as ChatEngine).runSelfStarted({
+      chatId: 'chat', parentId: 'g1', profile, notice: 'Carried on.', unattended: false, unattendedAuto: false, onEnd: () => {},
+      stream: async function* (req) {
+        requests.push(req);
+        yield FINISH;
+      },
+    });
+    await vi.waitFor(() => expect(store.messages.get(assistantMessageId)).toMatchObject({ status: 'complete' }));
+    expect(requests[0]!.failedRepliesChanged).toBeUndefined();
+    expect(requests[0]!.historySummary).toBeUndefined();
+  });
+
+  it('keeps nothing of the history in the two questions an engine may hold on to', async () => {
+    setFlagsFromString('--expose-gc');
+    const gc = runInNewContext('gc') as () => void;
+    const { store, profile } = chat();
+    store.messages.create({ id: 'a1', chatId: 'chat', parentId: 'g1', role: 'assistant', parts: [{ type: 'history-summary', uptoMessageId: 'u1', covered: coveredHash([store.messages.get('u1')!]), text: 'SUMMARY' }], status: 'complete', error: null, producedBy: null });
+    const held: Pick<EngineRequest, 'failedRepliesChanged' | 'historySummary'>[] = [];
+    const messages: WeakRef<CanonMessage>[] = [];
+    const { assistantMessageIds } = await new TurnRunner(store, {
+      async *stream(req: EngineRequest) {
+        held.push({ failedRepliesChanged: req.failedRepliesChanged!, historySummary: req.historySummary! });
+        for (const m of req.messages) messages.push(new WeakRef(m));
+        yield FINISH;
+      },
+    } as unknown as ChatEngine).run({ chatId: 'chat', parentId: 'a1', userParts: [{ type: 'text', text: 'two' }], profiles: [profile] });
+    await vi.waitFor(() => expect(store.messages.get(assistantMessageIds[0]!)).toMatchObject({ status: 'complete' }));
+    await vi.waitFor(() => {
+      gc();
+      // Booleans: a failed `expect` would keep the message itself.
+      expect(messages.map((m) => m.deref() !== undefined)).toEqual([false, false, false, false]);
+    });
+    expect(held[0]!.historySummary!()).toEqual({ uptoMessageId: 'u1', text: 'SUMMARY' });
+    expect(held[0]!.failedRepliesChanged!()).toBe(false);
   });
 });

@@ -1,9 +1,7 @@
 import { engineOfMessage, engineTraits, type EngineId } from '@otherbench/core/domain/engine-traits.js';
-import { extendToTip } from '@otherbench/core/domain/tree.js';
-import type { Store } from '@otherbench/core/ports/store.js';
+import { childrenOf, extendToTip } from '@otherbench/core/domain/tree.js';
+import type { MessageOrigin, Store } from '@otherbench/core/ports/store.js';
 import type { ResolvedProfile } from '@otherbench/core/types/config.js';
-import type { CanonMessage } from '@otherbench/core/types/messages.js';
-import { headAndBelow } from './chat-read.js';
 import type { Container } from './container.js';
 
 /**
@@ -90,20 +88,30 @@ export function stopBackgroundWork(container: Pick<Container, 'streamRegistry' |
   });
 }
 
-/** Whether another engine has replied on the chat's branch after this message. */
+/**
+ * Whether another engine has replied on the chat's branch after this message.
+ * A reply whose engine can't be told (its connection is gone, and it never had
+ * a session) doesn't count: no switch is known of. Reads no message's content,
+ * as every turn Claude Code starts by itself asks this.
+ */
 export function anotherEngineRepliedAfter(store: Store, chatId: string, messageId: string): boolean {
   const headId = store.chats.get(chatId)?.headMessageId;
-  const head = headId ? store.messages.get(headId) : null;
-  if (!head) return false;
-  const branch = [...store.messages.pathToRoot(head.id), ...extendToTip(headAndBelow(store, head), head.id)];
+  const path = headId ? store.messages.pathIds(headId) : [];
+  if (!headId || path.length === 0) return false;
+  const line = new Set(store.messages.pathIds(messageId));
+  // The head and all below it, and what is above it as far as this message or where its branch left the head's.
+  const rows = store.messages.originsFrom(path.find((id) => !line.has(id)) ?? headId);
+  const branch = [...path, ...extendToTip(rows, headId).map((m) => m.id)];
   // The message itself when it is on the branch; else where its own branch left it, so a reply written in its place counts.
-  const line = new Set(store.messages.pathToRoot(messageId).map((m) => m.id));
-  const after = branch.slice(branch.findLastIndex((m) => line.has(m.id)) + 1);
+  const after = new Set(branch.slice(branch.findLastIndex((id) => line.has(id)) + 1));
   // A compare nobody has picked from ends the branch: any of its replies counts, unless this message is under one of them.
-  const open = store.messages.children(branch.at(-1)!.id);
-  if (!open.some((m) => line.has(m.id))) after.push(...open);
-  const engineOf = (m: CanonMessage): EngineId | null => engineOfMessage(m, (id) => store.connections.get(id)?.kind ?? null);
-  return after.some((m) => m.role === 'assistant' && engineOf(m) !== BACKGROUND_ENGINE);
+  const open = childrenOf(rows, branch.at(-1)!);
+  if (!open.some((m) => line.has(m.id))) for (const m of open) after.add(m.id);
+  const isOther = (m: MessageOrigin): boolean => {
+    const engine = engineOfMessage(m, (id) => store.connections.get(id)?.kind ?? null);
+    return engine !== null && engine !== BACKGROUND_ENGINE;
+  };
+  return rows.some((m) => after.has(m.id) && isOther(m));
 }
 
 /** Chats being switched now, by store (one per server): how many sends to another engine are under way in each. */

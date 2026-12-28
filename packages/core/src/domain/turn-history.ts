@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import type { ChatEngine, EngineEvent } from '../ports/chat-engine.js';
+import type { ChatEngine, EngineEvent, EngineRequest } from '../ports/chat-engine.js';
 import type { Store } from '../ports/store.js';
 import type { ToolSpec } from '../ports/tool-provider.js';
 import type { ResolvedProfile } from '../types/config.js';
@@ -58,6 +58,35 @@ export function coveredHash(messages: readonly CanonMessage[]): string {
 export function trustedHistorySummary(path: readonly CanonMessage[], profileId?: string): ReturnType<typeof currentHistorySummary> {
   const found = currentHistorySummary(path, profileId);
   return found && found.part.covered === coveredHash(path.slice(0, found.uptoIndex + 1)) ? found : null;
+}
+
+/** Hashes, so that a turn doesn't keep a copy of every failed reply. */
+function failedHash(m: CanonMessage | null): string | null {
+  return m?.role === 'assistant' && m.status === 'error' ? createHash('sha256').update(JSON.stringify([m.parts, m.error])).digest('hex') : null;
+}
+
+/**
+ * What a turn gives an engine that keeps sessions, which may tell a new one
+ * the history: the path's summary, and whether what it was told has changed.
+ * `history` is the one read the request is made from (cut at its context
+ * line), so nothing can change between the two. Neither function keeps any of
+ * it: an engine may hold them for longer than the request. A function of its
+ * own for that reason, as functions made in one place share what they hold.
+ */
+export function sessionHistory(store: Store, userMessageId: string, history: readonly CanonMessage[]): Pick<EngineRequest, 'failedRepliesChanged' | 'historySummary'> {
+  // Only a failed reply is ever rewritten (`TurnRunner.retry`). Its words are compared too: by the time this is asked it may have failed again.
+  const failed = history.flatMap((m) => {
+    const hash = failedHash(m);
+    return hash === null ? [] : [{ id: m.id, hash }];
+  });
+  const summary = (): { uptoMessageId: string; text: string } | null => {
+    const part = trustedHistorySummary(cutAtContextLine(store.messages.pathToRoot(userMessageId)))?.part;
+    return part ? { uptoMessageId: part.uptoMessageId, text: part.text } : null;
+  };
+  return {
+    failedRepliesChanged: () => failed.some((f) => failedHash(store.messages.get(f.id)) !== f.hash),
+    ...(currentHistorySummary(history) ? { historySummary: summary } : {}),
+  };
 }
 
 export interface HistoryViewInput {
