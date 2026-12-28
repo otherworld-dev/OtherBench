@@ -110,7 +110,8 @@ export function runToolProviderContract(
     // Thread tools (spec 2026-10-12-thread-cards-design) are offered whatever
     // the policy; this contract is about fs, shell and MCP, so it reads the
     // listing without them. Their own listing is pinned in tools/test/thread-tools.test.ts.
-    const listed = async (p: ToolPolicy): Promise<ToolSpec[]> => (await provider.listTools(p)).filter((t) => t.source !== 'thread');
+    // So is `save_note`, which comes with fs 'readwrite', in tools/test/note-tool.test.ts.
+    const listed = async (p: ToolPolicy): Promise<ToolSpec[]> => (await provider.listTools(p)).filter((t) => t.source !== 'thread' && t.source !== 'note');
 
     it('offers no tools when everything is off', async () => {
       expect(await listed(policy())).toEqual([]);

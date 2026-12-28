@@ -384,6 +384,7 @@ export class FakeToolProvider implements ToolProvider {
     const raw: ToolSpec[] = [];
     if (policy.fs === 'readwrite') raw.push(...this.tools.filter((t) => t.source === 'fs'));
     else if (policy.fs === 'read') raw.push(...this.tools.filter((t) => t.source === 'fs' && t.risk === 'read'));
+    if (policy.fs === 'readwrite') raw.push(...this.tools.filter((t) => t.source === 'note'));
     // One run_command, never both: the sandboxed one when the shell runs there.
     if (policy.shell) raw.push(...this.tools.filter((t) => t.source === (runsShellInSandbox(policy) ? 'sandbox' : 'shell')));
     if (policy.artifacts !== false) raw.push(...this.tools.filter((t) => t.source === 'artifact'));

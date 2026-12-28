@@ -30,6 +30,9 @@ export function checkPolicy(tool: ToolSpec, policy: ToolPolicy): string | null {
         return `"${tool.name}" mutates the filesystem, but policy only permits read access.`;
       }
       return null;
+    // It writes whatever risk it declares, so a read-only profile never has it.
+    case 'note':
+      return policy.fs === 'readwrite' ? null : `"${tool.name}" writes a file, but policy only permits ${policy.fs === 'off' ? 'no' : 'read'} file access.`;
     case 'shell':
       if (!policy.shell) return 'Shell execution is disabled by policy.';
       if (policy.shellRuns === 'sandbox') return 'This profile runs shell commands in the sandbox, not on this machine.';

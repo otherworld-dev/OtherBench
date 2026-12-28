@@ -277,7 +277,7 @@ export class PermissionBroker {
       risk: tool.risk,
       source: tool.source,
       args,
-      summary: cardSummary(this.store, tool, args),
+      summary: cardSummary(this.store, tool, args, ctx),
       ...(ctx.subagent ? { subagent: ctx.subagent } : ctx.shownSubagent ? { subagent: ctx.shownSubagent } : {}),
     };
     this.pending.add(request.id, { tool, ctx, args });

@@ -1069,6 +1069,8 @@ export const fsTools: ToolSpec[] = [readFileTool, listDirTool, searchFilesTool, 
 export { ToctouGuardError, HardLinkError, AlreadyExistsError };
 /** The verified open and listing the file tools use, and their binary check, for other readers of a chat's folders (the viewer, Deck #826). */
 export { openVerified, readdirVerified, sniffBinary };
+/** For `save_note` (note-tool.ts), which writes through the same verified open and answers with the same errors. */
+export { runTool, requireString, ArgsError, BinaryFileError, FileTooLargeError, MAX_READ_BYTES };
 
 /**
  * Test-only access to internals that have no seam on the public `ToolSpec`

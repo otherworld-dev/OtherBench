@@ -113,10 +113,22 @@ A subfolder may have its own AGENTS.md or CLAUDE.md: read it before working ther
 ${text}`;
 }
 
+/**
+ * The project's notes as a block of the system prompt: the folder they are in
+ * and their index. A null index is one that is there but couldn't be read.
+ */
+export function projectNotesPrompt(folder: string, index: string | null): string {
+  return `# Project notes
+Notes earlier chats kept about this project, in ${folder}
+Their index, MEMORY.md, is below, a line for each note. When a line bears on the work, read that note first, by its absolute path in that folder. A note says what was true when it was written: check it still is.
+
+${index === null ? "The index couldn't be read." : index === '' ? 'There are no notes yet.' : index}`;
+}
+
 const tidy = (text: string): string => text.replace(/\r\n?/g, '\n').trim();
 
 /** The first `max` characters, never ending in half of a character stored as two. */
-function cutText(text: string, max: number): string {
+export function cutText(text: string, max: number): string {
   if (text.length <= max) return text;
   return text.slice(0, /[\uD800-\uDBFF]/.test(text.charAt(max - 1)) ? max - 1 : max);
 }

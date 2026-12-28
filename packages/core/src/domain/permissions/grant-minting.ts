@@ -208,9 +208,9 @@ function alwaysConstraintFor(pending: PendingRequest, sent: Grant['constraint'])
     return { app: own };
   }
 
-  // A media grant covers the tool and nothing narrower: no constraint to send.
-  if (tool.source === 'media' && keys.length > 0) {
-    throw new Error(`Refusing to create an "always" grant for the media tool "${tool.name}": it takes no constraint.`);
+  // A media or note grant covers the tool and nothing narrower: no constraint to send.
+  if ((tool.source === 'media' || tool.source === 'note') && keys.length > 0) {
+    throw new Error(`Refusing to create an "always" grant for the ${tool.source} tool "${tool.name}": it takes no constraint.`);
   }
 
   if (keys.some((k) => k !== 'pathPrefix')) {

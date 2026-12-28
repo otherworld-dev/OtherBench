@@ -56,6 +56,7 @@ import { fsTools } from './fs-tools.js';
 import { mediaAuditArgs, mediaTools, type MediaHost } from './media/tool.js';
 import type { McpServerManager } from './mcp/manager.js';
 import { SANDBOX_NETWORK_SPEC, SANDBOX_NETWORK_TOOL, sandboxRunCommandTool } from './sandbox-tool.js';
+import { noteTool } from './note-tool.js';
 import { runCommandTool } from './shell-tool.js';
 import { subagentTool } from './subagent-tool.js';
 import { threadTools } from './thread-tools.js';
@@ -231,6 +232,8 @@ export class OtherBenchToolProvider implements ToolProvider {
     // (defense in depth: nothing here relies on this filtering alone).
     if (policy.fs === 'readwrite') raw.push(...BUILTIN_FS_TOOLS);
     else if (policy.fs === 'read') raw.push(...BUILTIN_FS_TOOLS.filter((t) => t.risk === 'read'));
+    // Offered on by TurnRunner only to an API reply whose project has a notes folder (`ToolContext.notesRoot`).
+    if (policy.fs === 'readwrite') raw.push(noteTool);
     // One run_command, never both: the sandboxed one when the shell runs there.
     if (policy.shell) raw.push(runsShellInSandbox(policy) ? this.sandboxTool(policy) : runCommandTool);
     // Artifacts (Deck #896): on unless the profile turns them off. A live

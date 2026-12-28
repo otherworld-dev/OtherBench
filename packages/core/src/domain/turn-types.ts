@@ -93,6 +93,8 @@ export interface GuidedTurn {
 export interface ProjectFiles {
   prompt: string;
   notice: string | null;
+  /** The folder the project's notes are in, links resolved; absent when it has none. The turn may read it, and `save_note` writes there. */
+  notesRoot?: string;
 }
 
 export interface TurnRunnerOptions {
@@ -191,7 +193,7 @@ export interface TurnRunnerOptions {
    */
   claudeAccountFor?: (chatId: string, profile: ResolvedProfile) => ClaudeAccountRef | undefined;
   /**
-   * The project's own files (its rules) for a turn's system prompt, read
+   * The project's own files (its rules and notes) for a turn's system prompt, read
    * afresh each turn, and what to say in the chat when something was cut or
    * left out; null when there is nothing. Asked only for a chat with a folder
    * on an engine that doesn't read them itself, and never for a job, guided or

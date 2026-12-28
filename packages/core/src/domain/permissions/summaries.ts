@@ -8,12 +8,12 @@
 import { cardLine } from '../card-text.js';
 import { actionSummary, describeApp } from '../computer-apps.js';
 import { canonicalHost } from '../network-hosts.js';
-import type { ToolSpec } from '../../ports/tool-provider.js';
+import type { ToolContext, ToolSpec } from '../../ports/tool-provider.js';
 import type { Store } from '../../ports/store.js';
 import { rawField, stringField } from './fields.js';
 
 /** The card's line for a call `decide()` is asking about. */
-export function cardSummary(store: Store, tool: ToolSpec, args: unknown): string {
+export function cardSummary(store: Store, tool: ToolSpec, args: unknown, ctx: ToolContext): string {
   return tool.source === 'recall'
     ? recallSummary(store, args)
     : tool.source === 'network'
@@ -24,7 +24,14 @@ export function cardSummary(store: Store, tool: ToolSpec, args: unknown): string
           ? computerSummary(args)
           : tool.source === 'chats'
             ? chatsSummary(store, args)
-            : summarize(tool, args);
+            : tool.source === 'note'
+              ? noteSummary(args, ctx)
+              : summarize(tool, args);
+}
+
+/** A `save_note` card's line: the note, the folder it goes in (the chat's own, never the model's word) and its index line's summary. */
+function noteSummary(args: unknown, ctx: ToolContext): string {
+  return `Save the note ${cardLine(stringField(args, 'file'), 120) || '?'} in ${cardLine(ctx.notesRoot, 300)}: ${cardLine(stringField(args, 'summary'), 300)}`;
 }
 
 /**

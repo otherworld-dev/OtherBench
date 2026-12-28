@@ -19,6 +19,7 @@ import { PLAN_MODE_NOTE, PLAN_TOOL, createPlanGate } from './thread-tools.js';
 import { isHandoverRequest } from './handover.js';
 import { AGENDA_TOOL, chatOriginOf } from './chat-agenda-tool.js';
 import { mergeFolders, resolveFolders, resolveWorkspace } from './workspace.js';
+import { withNotesFolder } from './notes-folder.js';
 import { appendDelta, applySubagentEvent } from './parts.js';
 import type { SubagentEvent } from './parts.js';
 import { SubagentRunner } from './subagent.js';
@@ -722,7 +723,12 @@ export class TurnRunner {
       // without a workspace (spec 2026-10-07-extra-folders).
       const projectFolders = this.prompts.projectChain(chat).map((p) => p.folders);
       // A job chat has none: its folder is the job's.
-      const folders = workspaceRoot === null || job ? [] : resolveFolders(mergeFolders(...projectFolders, chat?.folders), selfNodeId, locationPaths, this.pathExists, workspaceRoot);
+      const ownFolders = workspaceRoot === null || job ? [] : resolveFolders(mergeFolders(...projectFolders, chat?.folders), selfNodeId, locationPaths, this.pathExists, workspaceRoot);
+      // Claude Code reads the folder's rules and notes itself. A job gets its repository's own from the job service, never
+      // the user's; a guided or incognito chat has no folder, and gets none however it came by one.
+      const wantsRules = chat !== null && workspaceRoot !== null && !job && !isGuided && !incognito && !engineTraits(profile.connection).readsProjectFiles;
+      const projectFiles = wantsRules ? await this.projectFilesOf(chat, profile, workspaceRoot) : null;
+      const { folders, notesRoot } = withNotesFolder(workspaceRoot, ownFolders, projectFiles?.notesRoot);
       // Nor Auto: Claude Code's classifier is no boundary for a job's untrusted instructions.
       // Nor in a guided chat, whose tools need no card anyway.
       const autoMode = job || isGuided ? false : (chat?.autoMode ?? false);
@@ -751,7 +757,7 @@ export class TurnRunner {
       // whole request over.
       const usable =
         profile.model?.supportsTools === false
-          ? listed.filter((t) => t.source !== 'artifact' && t.source !== 'recall' && t.source !== 'thread' && t.source !== 'subagent' && t.source !== 'chats' && t.source !== 'addon')
+          ? listed.filter((t) => t.source !== 'artifact' && t.source !== 'recall' && t.source !== 'thread' && t.source !== 'subagent' && t.source !== 'chats' && t.source !== 'note' && t.source !== 'addon')
           : listed;
       // Claude Code runs its own sub-agents (Task/Agent); OtherBench's tool is for API profiles only.
       const ownAgents = engineTraits(profile.connection).runsOwnTools ? usable.filter((t) => t.source !== 'subagent') : usable;
@@ -761,7 +767,8 @@ export class TurnRunner {
       // set_chat_agenda (spec 2026-12-07-chat-agenda-design) only while Settings has it on, and never in a job, guided
       // or handover summary turn, or in a chat another chat's agent made (that chat's agenda is its sender's).
       const agenda = !job && !isGuided && !handover && this.agendaOffered(chatId);
-      const tools = offered.filter((t) => !(t.source === 'thread' && ((t.name === PLAN_TOOL && !planMode) || (t.name === AGENDA_TOOL && !agenda))));
+      // save_note only where there is a notes folder it may write.
+      const tools = offered.filter((t) => !(t.source === 'note' && notesRoot === undefined) && !(t.source === 'thread' && ((t.name === PLAN_TOOL && !planMode) || (t.name === AGENDA_TOOL && !agenda))));
       // One gate per reply: compare variants, retries and the next message each start closed.
       const plan = planMode && tools.some((t) => t.source === 'thread' && t.name === PLAN_TOOL) ? createPlanGate() : undefined;
       const canRecall = tools.some((t) => t.source === 'recall');
@@ -770,10 +777,6 @@ export class TurnRunner {
       // its linked project's instructions and memory: they are the user's own, and a job's brief is untrusted. Only a
       // job chat made with its app's knowledge gets them (the job profile still keeps global memory out).
       const promptChat = job && !this.jobAppContextOf(chatId) ? null : chat;
-      // Claude Code reads the folder's rules itself. A job gets its repository's own from the job service, never the
-      // user's; a guided or incognito chat has no folder, and gets none however it came by one.
-      const wantsRules = chat !== null && workspaceRoot !== null && !job && !isGuided && !incognito && !engineTraits(profile.connection).readsProjectFiles;
-      const projectFiles = wantsRules ? await this.projectFilesOf(chat, profile, workspaceRoot) : null;
       // A guided chat's prompt is the guided one alone (core guided.ts): nothing of the user's own (no global memory or
       // About you, no app notes, project instructions or memory), only the note naming its tools an API model gets.
       const promptProfile = isGuided
@@ -942,6 +945,7 @@ export class TurnRunner {
         messageId,
         workspaceRoot,
         ...(folders.length > 0 ? { folders } : {}),
+        ...(notesRoot !== undefined ? { notesRoot } : {}),
         ...(claudeAccount ? { claudeAccount } : {}),
         ...(subagents ? { subagents } : {}),
         ...(this.loadAttachment ? { loadAttachment: this.chatScopedLoader(this.loadAttachment, chatId) } : {}),

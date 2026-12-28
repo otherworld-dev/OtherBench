@@ -59,6 +59,13 @@ export interface ToolContext {
    */
   folders?: ResolvedFolder[];
   /**
+   * The project's notes folder, links resolved: where `save_note` writes, and
+   * nothing else does unless the folder is writable anyway. Absent, the tool
+   * is refused. Set only by `toolContextFor`, from `EngineRequest.notesRoot`,
+   * which only `TurnRunner` sets, so a model never names the folder.
+   */
+  notesRoot?: string;
+  /**
    * This reply's plan approval (spec 2026-10-12-thread-cards-design §4), set
    * only while the chat's Plan mode is on. Until it is approved,
    * `PermissionBroker.decide` refuses anything that could change something.

@@ -152,6 +152,8 @@ export interface EngineRequest {
    * engine.
    */
   guided?: { tools: readonly string[]; relay: ToolSpec[] };
+  /** The project's notes folder when this turn may save notes there (`ToolContext.notesRoot`). Set only by `TurnRunner`, never on a sub-agent's request. */
+  notesRoot?: string;
   /**
    * A handover summary (the message answered holds a `handover-request` part): the Claude Code engine sends its
    * fixed prompt and refuses every tool call, so the reply can never stop on a card. Other engines ignore it.

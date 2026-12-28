@@ -1,12 +1,14 @@
-import { linkSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { linkSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { INCOGNITO_LOCK } from '@otherbench/core/domain/chat-lock.js';
 import { TurnRunner, type TurnRunnerOptions } from '@otherbench/core/domain/turn.js';
 import type { EngineEvent } from '@otherbench/core/ports/chat-engine.js';
-import { FakeChatEngine, InMemoryStore } from '@otherbench/core/testing/fakes.js';
-import type { ResolvedProfile } from '@otherbench/core/types/config.js';
+import { toolContextFor } from '@otherbench/core/domain/tool-context.js';
+import type { ToolSpec } from '@otherbench/core/ports/tool-provider.js';
+import { FakeChatEngine, FakeToolProvider, InMemoryStore } from '@otherbench/core/testing/fakes.js';
+import type { ResolvedProfile, ToolPolicy, ToolSource } from '@otherbench/core/types/config.js';
 import { loadProjectFiles } from '../../src/shared/rules-loader.js';
 
 let tmp: string;
@@ -152,17 +154,17 @@ describe('loadProjectFiles', () => {
 
 describe('a turn', () => {
   const finish: EngineEvent = { type: 'finish', usage: { tokensIn: 1, tokensOut: 1, tokensCached: 0, tokensReasoning: 0 }, finishReason: 'stop' };
-  function profile(kind: string, agentUserSettings?: boolean): ResolvedProfile {
+  function profile(kind: string, agentUserSettings?: boolean, fs: ToolPolicy['fs'] = 'read', model: unknown = null): ResolvedProfile {
     return {
       id: 'p', name: 'P', description: null, colour: null, connectionId: 'c', modelId: 'm', systemPrompt: 'PROFILE-PROMPT', params: {},
-      toolPolicy: { fs: 'read', shell: false, mcpServerIds: [], approvalMode: 'ask_on_mutate', ...(agentUserSettings !== undefined ? { agentUserSettings } : {}) },
+      toolPolicy: { fs, shell: false, mcpServerIds: [], approvalMode: 'ask_on_mutate', ...(agentUserSettings !== undefined ? { agentUserSettings } : {}) },
       isDefault: false, archivedAt: null,
       connection: { id: 'c', name: 'C', kind, baseUrl: null, secretRef: null, extraHeaders: {}, status: 'unknown', statusMessage: null, checkedAt: null },
-      apiKey: null, model: null,
+      apiKey: null, model,
     } as ResolvedProfile;
   }
 
-  async function turn(o: { kind?: string; user?: boolean; chat?: Record<string, unknown>; options?: TurnRunnerOptions; turns?: number } = {}) {
+  async function turn(o: { kind?: string; user?: boolean; fs?: ToolPolicy['fs']; model?: unknown; chat?: Record<string, unknown>; options?: TurnRunnerOptions; turns?: number } = {}) {
     const store = new InMemoryStore();
     store.chats.create({ id: 'chat', title: 'T', profileId: 'p', headMessageId: null, workspace: { kind: 'machine', nodeId: store.nodes.self().id, root: ws }, pinned: false, archivedAt: null, ...o.chat } as never);
     const engine = new FakeChatEngine([finish]);
@@ -173,7 +175,7 @@ describe('a turn', () => {
     let parentId: string | null = null;
     const notices: string[][] = [];
     for (let n = 0; n < (o.turns ?? 1); n++) {
-      const { assistantMessageIds } = await runner.run({ chatId: 'chat', parentId, userParts: [{ type: 'text', text: 'go' }], profiles: [profile(o.kind ?? 'mock', o.user)] });
+      const { assistantMessageIds } = await runner.run({ chatId: 'chat', parentId, userParts: [{ type: 'text', text: 'go' }], profiles: [profile(o.kind ?? 'mock', o.user, o.fs, o.model)] });
       parentId = assistantMessageIds[0]!;
       await vi.waitFor(() => expect(store.messages.get(parentId!)!.status).not.toBe('streaming'));
       notices.push(store.messages.get(parentId)!.parts.flatMap((p) => (p.type === 'notice' ? [p.text] : [])));
@@ -231,5 +233,77 @@ describe('a turn', () => {
     expect(reply.status).toBe('complete');
     expect(prompt).toBe('PROFILE-PROMPT');
     expect(notices).toEqual([["The project rules couldn't be read, so this reply was written without them."]]);
+  });
+
+  describe('with project notes', () => {
+    const spec = (name: string, source: ToolSource, risk: ToolSpec['risk']): ToolSpec => ({ name, description: '', parameters: { type: 'object', properties: {} }, risk, source, execute: async () => null });
+    const options = (more: TurnRunnerOptions = {}): TurnRunnerOptions => ({
+      toolProvider: new FakeToolProvider({ tools: [spec('read_file', 'fs', 'read'), spec('save_note', 'note', 'mutate')] }),
+      ...more,
+    });
+    const names = (t: Awaited<ReturnType<typeof turn>>): string[] => t.requests[0]!.tools.map((tool) => tool.name);
+    const machine = (root: string) => ({ kind: 'machine', nodeId: new InMemoryStore().nodes.self().id, root });
+    let outside: string;
+    beforeEach(() => {
+      outside = join(realpathSync(tmp), 'my-notes');
+      put(outside, 'MEMORY.md', '- [N](n.md) — NOTE-LINE');
+      put(config, 'settings.json', JSON.stringify({ autoMemoryDirectory: outside }));
+    });
+
+    it('offers save_note and adds a folder outside the workspace as read-only', async () => {
+      const t = await turn({ fs: 'readwrite', options: options() });
+      expect(t.prompt).toContain('NOTE-LINE');
+      expect(names(t)).toEqual(['read_file', 'save_note']);
+      expect(t.requests[0]!.folders).toEqual([{ root: outside, access: 'read' }]);
+      expect(toolContextFor(t.requests[0]!)).toMatchObject({ notesRoot: outside, folders: [{ root: outside, access: 'read' }] });
+    });
+
+    it('leaves a folder inside the workspace to the normal rules', async () => {
+      put(ws, '.agents/memory/MEMORY.md', 'INSIDE');
+      const t = await turn({ fs: 'readwrite', options: options() });
+      expect(t.prompt).toContain('INSIDE');
+      expect(names(t)).toContain('save_note');
+      expect(t.requests[0]!.folders).toBeUndefined();
+      expect(t.requests[0]!.notesRoot).toBe(join(realpathSync(ws), '.agents', 'memory'));
+    });
+
+    it('keeps the access the user gave a folder that holds the notes', async () => {
+      const given = async (access: string) => turn({ fs: 'readwrite', chat: { folders: [{ workspace: machine(outside), access }] }, options: options() });
+      const writable = await given('readwrite');
+      expect(writable.requests[0]!.folders).toEqual([{ root: outside, access: 'readwrite' }]);
+      expect(names(writable)).toContain('save_note');
+      const readOnly = await given('read');
+      expect(readOnly.prompt).toContain('NOTE-LINE');
+      expect(names(readOnly)).not.toContain('save_note');
+      expect(readOnly.requests[0]!.notesRoot).toBeUndefined();
+    });
+
+    it('offers no save_note without write access, tool use or a notes folder', async () => {
+      expect(names(await turn({ fs: 'read', options: options() }))).toEqual(['read_file']);
+      expect(names(await turn({ fs: 'off', options: options() }))).toEqual([]);
+      expect(names(await turn({ fs: 'readwrite', model: { supportsTools: false }, options: options() }))).not.toContain('save_note');
+      rmSync(join(config, 'settings.json'));
+      const none = await turn({ fs: 'readwrite', options: options() });
+      expect(names(none)).toEqual(['read_file']);
+      expect(none.requests[0]!.notesRoot).toBeUndefined();
+    });
+
+    it('gives nothing to Claude Code, a job, a guided or incognito chat, or a chat with no folder', async () => {
+      const guided = { chat: { chatId: 'chat', addonId: 'a', addonName: 'A', instructions: 'I', unattended: false, data: [], tools: [], endedReason: null, createdAt: 1 }, tools: [] };
+      const none = [
+        await turn({ fs: 'readwrite', kind: 'claude_code', options: options() }),
+        await turn({ fs: 'readwrite', options: options({ jobFolderFor: () => ws }) }),
+        await turn({ fs: 'readwrite', chat: { workspace: null }, options: options({ guidedFor: () => guided }) }),
+        await turn({ fs: 'readwrite', chat: { workspace: null, locked: INCOGNITO_LOCK }, options: options() }),
+        await turn({ fs: 'readwrite', chat: { workspace: null }, options: options() }),
+      ];
+      for (const t of none) {
+        expect(t.requests).toHaveLength(1);
+        expect(names(t)).not.toContain('save_note');
+        expect(t.prompt).not.toContain('NOTE-LINE');
+        expect(t.requests[0]!.notesRoot).toBeUndefined();
+        expect(t.requests[0]!.folders).toBeUndefined();
+      }
+    });
   });
 });

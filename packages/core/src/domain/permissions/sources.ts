@@ -31,6 +31,12 @@ export const SUBAGENT_MEDIA_REFUSAL = "Sub-agents can't generate images or video
 /** A thread tool (question, plan, checklist) called from inside a sub-agent. */
 export const SUBAGENT_THREAD_REFUSAL = "A sub-agent can't ask the user, propose a plan or keep the reply's checklist. Put what you need to say in your answer.";
 
+/** `save_note` called from inside a sub-agent. */
+export const SUBAGENT_NOTE_REFUSAL = "A sub-agent can't save project notes. Put what is worth keeping in your answer.";
+
+/** `save_note` in a chat whose project has no notes folder it may write. */
+export const NO_NOTES_REFUSAL = 'This chat has no project notes folder to save to.';
+
 /** Why a call that acts on a workspace can't go ahead without one, or null when it can. */
 export function workspaceDenial(tool: ToolSpec, ctx: ToolContext): Decision | null {
   // fs/shell tools act ON a workspace; without one configured for this
@@ -45,6 +51,7 @@ export function workspaceDenial(tool: ToolSpec, ctx: ToolContext): Decision | nu
   const agentCategory = tool.source === 'agent' ? classifyAgentTool(tool.name).category : null;
   const needsWorkspace =
     tool.source === 'fs' ||
+    tool.source === 'note' ||
     tool.source === 'shell' ||
     tool.source === 'sandbox' ||
     (agentCategory !== null && agentCategory !== 'web' && agentCategory !== 'internal');
@@ -164,6 +171,14 @@ export function sourceDecision(store: Store, tool: ToolSpec, args: unknown, poli
       if (ctx.subagent || ctx.shownSubagent) return { kind: 'deny', reason: SUBAGENT_CHATS_REFUSAL };
       if (ctx.unattended === true) return { kind: 'deny', reason: UNATTENDED_REASON, unattended: true };
       return null;
+
+    // A project note (`save_note`) outlives the chat and is put in front of
+    // every later one, so it gets no shortcut in either approval mode: a grant
+    // or a card. Never from a sub-agent, whose request carries no notes folder
+    // either.
+    case 'note':
+      if (ctx.subagent || ctx.shownSubagent) return { kind: 'deny', reason: SUBAGENT_NOTE_REFUSAL };
+      return ctx.notesRoot === undefined ? { kind: 'deny', reason: NO_NOTES_REFUSAL } : null;
 
     // Nothing of their own before the read pass and the grants: the host
     // shell is always grant- or ask-gated, MCP has only the policy ceiling and
