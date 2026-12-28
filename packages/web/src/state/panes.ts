@@ -469,6 +469,22 @@ export function closeTab(state: PaneState, chatId: string): PaneState {
   return { ...state, tabs, tabPanes, panes, pinned };
 }
 
+/**
+ * The tabs `gone` picks out of the tabs and every pane, several at once (a phone's close, state/phoneTabsModel.ts). A
+ * pane that showed one takes the next of its own tabs that is `usable`, as in `closeTab`, or empties.
+ */
+export function dropTabs(state: PaneState, gone: (id: string) => boolean, usable: (id: string) => boolean): PaneState {
+  const panes = [...state.panes];
+  panes.forEach((id, i) => {
+    if (id === null || !gone(id)) return;
+    const strip = paneTabs(state, i);
+    const at = strip.indexOf(id);
+    const free = (x: string): boolean => !gone(x) && usable(x) && !panes.includes(x);
+    panes[i] = strip.slice(at + 1).find(free) ?? strip.slice(0, Math.max(at, 0)).reverse().find(free) ?? null;
+  });
+  return settled(withoutEmptyPins({ ...state, tabs: state.tabs.filter((id) => !gone(id)), panes }));
+}
+
 /** A deleted chat leaves the tabs and every pane, with its viewer tabs. */
 export function forgetChat(state: PaneState, chatId: string): PaneState {
   const gone = (id: string | null): boolean => id === chatId || (id !== null && parseViewTab(id)?.chatId === chatId);

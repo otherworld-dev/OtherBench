@@ -1,3 +1,4 @@
+import { useBackCloses } from '../lib/useBackCloses.js';
 import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState, type CSSProperties, type JSX, type KeyboardEvent } from 'react';
 
 /** One entry of a {@link Menu}. Give `submenu` to make it open a nested menu instead of acting. */
@@ -198,6 +199,8 @@ export function Menu({ label, items, position, onClose }: MenuProps): JSX.Elemen
   const rootRef = useRef<HTMLDivElement>(null);
   // The latest onClose, for the document listeners below without re-adding them.
   const closeFromOutside = useEffectEvent((reason: MenuCloseReason) => onClose(reason));
+  // A phone's Back closes the menu, before whatever it was opened over.
+  useBackCloses(true, () => onClose('dismiss'));
   const [placed, setPlaced] = useState(position);
 
   // Keep the whole menu on screen (a right-click near the bottom-right edge),

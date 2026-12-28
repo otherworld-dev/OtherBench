@@ -140,9 +140,10 @@ const CARD_STATUS: Record<NonNullable<PendingApprovalSummary['kind']> | 'tool', 
   browser: 'browser',
 };
 
-/** The chats the user is reading: on screen while the window has focus. */
+/** The chats the user is reading: on screen while the window has focus, and not under a phone's Tabs screen. */
 export function useReadingChatIds(narrow: boolean): ReadonlySet<string> {
   const paneState = useOtherBenchStore((s) => s.paneState);
-  const focused = useWindowFocused();
-  return useMemo(() => new Set(focused ? shownChatIds(paneState, narrow) : []), [paneState, narrow, focused]);
+  const covered = useOtherBenchStore((s) => s.phoneTabsOpen);
+  const reading = useWindowFocused() && !covered;
+  return useMemo(() => new Set(reading ? shownChatIds(paneState, narrow) : []), [paneState, narrow, reading]);
 }

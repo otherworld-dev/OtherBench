@@ -4,7 +4,7 @@ import { showsCodePanel } from './code/panelOwner.js';
 import { QuickFind } from './code/QuickFind.js';
 import { ErrorBoundary } from './components/ErrorBoundary.js';
 import { Toaster } from './components/Toaster.js';
-import { ChartIcon, ClockIcon, DockIcon, GearIcon, MenuIcon, SignOutIcon } from './components/icons.js';
+import { ChartIcon, ClockIcon, DockIcon, GearIcon, SignOutIcon } from './components/icons.js';
 import { dock, isIndicatorView, isQuickView } from './desktop/bridge.js';
 import { toast } from './lib/toasts.js';
 import { useDocks } from './desktop/useDocks.js';
@@ -20,10 +20,12 @@ import { PanelResizer } from './panes/PanelResizer.js';
 import { CODE_PANEL_CSS_WIDTH, codePanelWidth } from './state/codePanelWidth.js';
 import { TerminalDock } from './code/terminal/TerminalDock.js';
 import { useTerminalShortcuts } from './code/terminal/useTerminalShortcuts.js';
+import { PhoneBar } from './panes/PhoneBar.js';
 import { TabBar } from './panes/TabBar.js';
 import { api } from './state/api.js';
 import { useAuthStore } from './state/auth.js';
-import { selectOverviewTotal, useOtherBenchStore, WINDOW_ROLE } from './state/store.js';
+import { usePhoneTabs } from './state/phoneTabs.js';
+import { useOtherBenchStore, WINDOW_ROLE } from './state/store.js';
 import { useTextSizeShortcuts } from './state/textSize.js';
 import { useDesktopShell } from './desktop/useDesktopShell.js';
 import { useOpenArgs } from './desktop/useOpenArgs.js';
@@ -39,6 +41,7 @@ import { usePaneShortcuts } from './state/usePaneShortcuts.js';
 import { AppView } from './views/AppView.js';
 import { IndicatorView } from './views/IndicatorView.js';
 import { QuickChat } from './views/QuickChat.js';
+import { PhoneTabsView } from './views/PhoneTabsView.js';
 import { ProjectView } from './views/ProjectView.js';
 import { SettingsView } from './views/SettingsView.js';
 import { useAddonLoadNotice } from './state/addons.js';
@@ -218,6 +221,14 @@ function MainApp(): JSX.Element {
   const placeChanged = useChanged([mode]);
   const chosen = useChanged([activeChatId, overviewOpen, projectPage, appPage, schedulesPage, settingsViewOpen, usageViewOpen, isPhone]);
   if (chosen && !placeChanged) setDrawerOpen(false);
+  // A phone's Tabs screen; and with the last tab closed there is nothing to go back to, so the Chats screen opens.
+  const phoneTabsOpen = useOtherBenchStore((s) => s.phoneTabsOpen);
+  const setPhoneTabsOpen = useOtherBenchStore((s) => s.setPhoneTabsOpen);
+  const noTabs = usePhoneTabs().length === 0;
+  if (useChanged([noTabs]) && noTabs && isPhone && !overviewOpen) setDrawerOpen(true);
+  useEffect(() => {
+    if (noTabs || !isPhone) setPhoneTabsOpen(false);
+  }, [noTabs, isPhone, setPhoneTabsOpen]);
 
   const activeChat = chats.find((c) => c.id === activeChatId) ?? null;
   const activeProfile = activeChat ? (profiles.find((p) => p.id === activeChat.profileId) ?? null) : null;
@@ -280,14 +291,15 @@ function MainApp(): JSX.Element {
         </div>
       )}
 
-      {/* On a phone the sidebar is a drawer: out of the grid, over the chat, behind a backdrop that closes it. */}
+      {/* On a phone the sidebar is a drawer: out of the grid, over the chat, behind a backdrop that closes it. Closed,
+          it is unseen rather than gone, as it also draws the menu the top bar's title opens (as when folded, below). */}
       {isPhone && drawerOpen && (
         <button type="button" aria-label="Close the sidebar" data-testid="drawer-backdrop" onClick={() => setDrawerOpen(false)} className="fixed inset-0 z-20 bg-black/40" />
       )}
       <div
         className={
           isPhone
-            ? `fixed inset-0 z-20 flex flex-col bg-[var(--bg-raised)] pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] ${drawerOpen ? '' : 'hidden'}`
+            ? `fixed inset-0 z-20 flex flex-col bg-[var(--bg-raised)] pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] ${drawerOpen ? '' : 'invisible'}`
             : 'relative row-start-2 h-full min-h-0 min-w-0'
         }
         data-testid={isPhone ? 'sidebar-drawer' : undefined}
@@ -318,20 +330,14 @@ function MainApp(): JSX.Element {
 
       <div className="relative row-start-2 grid h-full min-h-0 min-w-0 grid-cols-[minmax(0,1fr)_auto] grid-rows-[minmax(0,1fr)]">
         <div className="flex h-full min-h-0 min-w-0 flex-col">
-          {/* The Overview has no tabs, so there the bar is a line of its own; with tabs, the button sits on their line. */}
-          {isPhone && overviewOpen && <PhoneBar onOpenDrawer={() => setDrawerOpen(true)} />}
+          {isPhone && <PhoneBar onOpenDrawer={() => setDrawerOpen(true)} />}
           {overviewOpen ? (
             <ErrorBoundary what="the Overview">
               <OverviewView />
             </ErrorBoundary>
           ) : (
             <>
-              {(isNarrow || !paneStrips) && (
-                <TabBar
-                  narrow={isNarrow}
-                  {...(isPhone ? { leading: <PhoneMenuButton onOpenDrawer={() => setDrawerOpen(true)} />, trailing: <PhoneNeedsYou onOpenDrawer={() => setDrawerOpen(true)} /> } : {})}
-                />
-              )}
+              {!isPhone && (isNarrow || !paneStrips) && <TabBar narrow={isNarrow} />}
               <PaneGrid narrow={isNarrow} />
               {/* The terminal under the chat, while it lives there (spec 2026-12-08-terminal-placement-design). */}
               <ErrorBoundary what="the terminal">
@@ -400,6 +406,12 @@ function MainApp(): JSX.Element {
         )}
       </div>
 
+      {isPhone && phoneTabsOpen && (
+        <ErrorBoundary what="your tabs" variant="overlay" onClose={() => setPhoneTabsOpen(false)}>
+          <PhoneTabsView onClose={() => setPhoneTabsOpen(false)} />
+        </ErrorBoundary>
+      )}
+
       {/* Each full-screen view fails by itself, with a Close in place of the one in its own header. */}
       {usageViewOpen && (
         <ErrorBoundary what="Usage" variant="overlay" onClose={() => setUsageViewOpen(false)}>
@@ -434,37 +446,3 @@ function MainApp(): JSX.Element {
   );
 }
 
-/**
- * The top of the Overview on a phone (elsewhere the tab strip is the top line and carries these): the button that opens the sidebar drawer, what is showing, and how many things
- * need the user (the Overview's count, as on the mode switch), which opens the drawer too, where those chats carry
- * their status words.
- */
-function PhoneBar({ onOpenDrawer }: { onOpenDrawer: () => void }): JSX.Element {
-  return (
-    <div data-testid="phone-bar" className="flex shrink-0 items-center gap-2 border-b border-[var(--border)] bg-[var(--bg-raised)] px-2 py-1 pt-[max(0.25rem,env(safe-area-inset-top))]">
-      <PhoneMenuButton onOpenDrawer={onOpenDrawer} />
-      <span className="min-w-0 flex-1 truncate text-sm font-medium">Overview</span>
-      <PhoneNeedsYou onOpenDrawer={onOpenDrawer} />
-    </div>
-  );
-}
-
-/** A phone's menu button: opens the Chats screen. On the tabs' own line (TabBar's `leading`), or in the Overview's bar. */
-function PhoneMenuButton({ onOpenDrawer }: { onOpenDrawer: () => void }): JSX.Element {
-  return (
-    <button type="button" onClick={onOpenDrawer} aria-label="Open the sidebar" title="Chats" data-testid="phone-menu" className="btn flex size-11 shrink-0 items-center justify-center">
-      <MenuIcon className="size-5" />
-    </button>
-  );
-}
-
-/** How many things wait for the user, at the end of that line; it opens the Chats screen too. Nothing when none do. */
-function PhoneNeedsYou({ onOpenDrawer }: { onOpenDrawer: () => void }): JSX.Element | null {
-  const needsYou = useOtherBenchStore(selectOverviewTotal);
-  if (needsYou === 0) return null;
-  return (
-    <button type="button" onClick={onOpenDrawer} data-testid="phone-needs-you" aria-label={`${needsYou} waiting for you`} className="flex h-11 shrink-0 items-center rounded-full px-2">
-      <span className="rounded-full bg-[var(--accent)] px-2 text-xs tabular-nums text-[var(--bg)]">{needsYou}</span>
-    </button>
-  );
-}

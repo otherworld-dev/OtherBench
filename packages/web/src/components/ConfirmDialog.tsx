@@ -1,3 +1,4 @@
+import { useBackCloses } from '../lib/useBackCloses.js';
 import { useEffect, useId, useRef, useState, type JSX, type KeyboardEvent } from 'react';
 
 export interface ConfirmDialogProps {
@@ -22,6 +23,11 @@ export function ConfirmDialog({ title, message, confirmLabel, onConfirm, onCance
   useEffect(() => {
     cancelRef.current?.focus();
   }, []);
+
+  // A phone's Back is a Cancel.
+  useBackCloses(true, () => {
+    if (!busy) onCancel();
+  });
 
   async function confirm(): Promise<void> {
     if (busy) return;

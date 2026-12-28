@@ -1,4 +1,4 @@
-import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { resetSidebarWidthForTests } from './state/sidebarWidth.js';
@@ -11,7 +11,7 @@ vi.mock('./state/api.js', () => ({
     connections: { list: vi.fn() },
     models: { list: vi.fn() },
     profiles: { list: vi.fn() },
-    chats: { list: vi.fn() },
+    chats: { list: vi.fn(), patch: vi.fn(async () => ({})) },
     projects: { list: vi.fn() },
     apps: { list: vi.fn() },
     appFolders: { list: vi.fn() },
@@ -26,6 +26,8 @@ vi.mock('./state/api.js', () => ({
 }));
 
 // The app-wide event stream is tested on its own (state/store.test.ts, server events.test.ts).
+// Likewise a chat's stream: opening a chat here connects to nothing.
+vi.mock('./state/useChatSync.js', () => ({ useChatSync: () => {} }));
 vi.mock('./state/useAppEvents.js', () => ({ useAppEvents: () => {} }));
 vi.mock('./overview/useOverview.js', () => ({ useOverview: () => {} }));
 vi.mock('./views/QuickChat.js', () => ({ QuickChat: () => <div data-testid="quick-chat-view" /> }));
@@ -353,18 +355,18 @@ describe('App on a phone (below 640px)', () => {
     expect(root).toHaveAttribute('data-phone');
     expect(root.style.gridTemplateColumns).toBe('minmax(0, 1fr)');
     const drawer = screen.getByTestId('sidebar-drawer');
-    expect(drawer).toHaveClass('hidden');
+    expect(drawer).toHaveClass('invisible');
     expect(screen.queryByRole('separator', { name: 'Resize sidebar' })).toBeNull();
 
     await user.click(screen.getByRole('button', { name: 'Open the sidebar' }));
-    expect(drawer).not.toHaveClass('hidden');
+    expect(drawer).not.toHaveClass('invisible');
     await user.click(screen.getByTestId('drawer-backdrop'));
-    expect(drawer).toHaveClass('hidden');
+    expect(drawer).toHaveClass('invisible');
 
     await user.click(screen.getByRole('button', { name: 'Open the sidebar' }));
     await user.click(screen.getByRole('button', { name: 'Settings' }));
     expect(await screen.findByTestId('settings-view')).toBeInTheDocument();
-    expect(drawer).toHaveClass('hidden');
+    expect(drawer).toHaveClass('invisible');
   });
 
   it('closes the drawer when the Overview is chosen in it', async () => {
@@ -373,7 +375,45 @@ describe('App on a phone (below 640px)', () => {
     await user.click(screen.getByRole('button', { name: 'Open the sidebar' }));
     await user.click(screen.getByRole('button', { name: 'Overview' }));
     expect(await screen.findByTestId('overview-view')).toBeInTheDocument();
-    expect(screen.getByTestId('sidebar-drawer')).toHaveClass('hidden');
+    expect(screen.getByTestId('sidebar-drawer')).toHaveClass('invisible');
     expect(screen.getByTestId('phone-bar')).toHaveTextContent('Overview');
+  });
+
+  const chat = (id: string, over: object = {}): never =>
+    ({ id, title: `Chat ${id}`, profileId: 'p', headMessageId: null, workspace: null, runsOn: 'n', workspaceRoot: null, pinned: false, projectPinned: false, unread: false, archivedAt: null, autoMode: false, projectId: null, appId: null, memoryCursor: null, memoryExcluded: false, sortOrder: 0, createdAt: 1, updatedAt: 1, ...over }) as never;
+
+  it('opens the Tabs screen from the count, and the Chats screen once the last tab is closed', async () => {
+    const user = userEvent.setup();
+    mockedChats.mockResolvedValue([chat('one'), chat('two')]);
+    render(<App />);
+    await screen.findAllByText('Chat one');
+    act(() => useOtherBenchStore.getState().setActiveChatId('one'));
+    act(() => useOtherBenchStore.getState().setActiveChatId('two'));
+    expect(screen.queryByTestId('tab-bar')).toBeNull();
+    await user.click(screen.getByRole('button', { name: '2 open tabs' }));
+    const tabs = screen.getByTestId('phone-tabs');
+    await user.click(within(tabs).getByRole('button', { name: 'Close tab Chat two' }));
+    expect(useOtherBenchStore.getState().activeChatId).toBe('one');
+    expect(screen.getByTestId('phone-tabs')).toBeInTheDocument();
+    await user.click(within(tabs).getByRole('button', { name: 'Close tab Chat one' }));
+    expect(screen.queryByTestId('phone-tabs')).toBeNull();
+    expect(screen.getByTestId('sidebar-drawer')).not.toHaveClass('invisible');
+    await user.click(screen.getByRole('button', { name: 'Close' }));
+    await user.click(screen.getByRole('button', { name: '0 open tabs' }));
+    expect(screen.getByTestId('phone-tabs')).toHaveTextContent('No open tabs.');
+  });
+
+  it("opens the chat's menu when its title is held, with the Chats screen closed, and renames in the bar", async () => {
+    const user = userEvent.setup();
+    mockedChats.mockResolvedValue([chat('one')]);
+    render(<App />);
+    await screen.findAllByText('Chat one');
+    act(() => useOtherBenchStore.getState().setActiveChatId('one'));
+    fireEvent.contextMenu(screen.getByTestId('phone-title'));
+    const menu = screen.getByRole('menu', { name: 'Chat actions' });
+    expect(within(menu).getByRole('menuitem', { name: 'Close tab' })).toBeEnabled();
+    expect(within(menu).queryByRole('menuitem', { name: /^Move (left|right|up|down)$/ })).toBeNull();
+    await user.click(within(menu).getByRole('menuitem', { name: /Rename/ }));
+    expect(within(screen.getByTestId('phone-bar')).getByRole('textbox', { name: 'Chat title' })).toHaveValue('Chat one');
   });
 });

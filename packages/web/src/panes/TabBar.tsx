@@ -4,8 +4,7 @@ import { projectDisplayNameById } from '@otherbench/core/domain/projects.js';
 import { AppsIcon, FileIcon, FolderIcon, PinIcon } from '../components/icons.js';
 import { InlineNameInput } from '../components/InlineNameInput.js';
 import { Menu } from '../components/Menu.js';
-import { toast } from '../lib/toasts.js';
-import { api } from '../state/api.js';
+import { renameFromTab } from '../state/renameTab.js';
 import { endTabRename, requestTabMenu, useTabRename } from '../state/tabMenu.js';
 import { StatusWord } from '../components/StatusWord.js';
 import { tabShellClass, tabTintStyle } from '../components/tabStyles.js';
@@ -83,23 +82,19 @@ const KIND_ICONS: Partial<Record<TabKind, typeof FileIcon>> = { file: FileIcon, 
  * holds only that pane's tabs. A tab clicked there shows in that pane, even a pinned one; one dropped there joins it.
  * The menu's Move items send a tab to the pane beside it. A chat a pane shows without a tab (opened from the
  * sidebar) sits at the end of its strip as a faded, italic preview: double-click it, or move it, to keep it as a tab.
+ * A phone has a top bar and a Tabs screen instead (panes/PhoneBar.tsx, views/PhoneTabsView.tsx).
+ *
  * The layout picker sits in the top-right pane's strip, `layoutPicker`.
  */
 export function TabBar({
   narrow,
   pane,
-  leading,
   trailing,
   layoutPicker = pane === undefined,
 }: {
   narrow: boolean;
   /** The pane whose strip this is; none for the one strip over a lone pane or a narrow window, which holds every tab. */
   pane?: number;
-  /**
-   * What starts the strip's line: on a phone, the button that opens the Chats screen, so it and the tabs share one
-   * line instead of taking two. With it the strip shows even with no tab open, since it is then the top of the screen.
-   */
-  leading?: ReactNode;
   /** Controls at the strip's right end: a pane's pin and maximise. */
   trailing?: ReactNode;
   layoutPicker?: boolean;
@@ -140,7 +135,6 @@ export function TabBar({
     }
   }, [paneState.tabs]);
   useEffect(() => () => setHoveredTabOwner(null), []);
-  const upsertChat = useOtherBenchStore((s) => s.upsertChat);
   const currentLayout = LAYOUTS.find((l) => l.id === paneState.layout) ?? LAYOUTS[0]!;
 
   const inSet = !isModePlace(mode);
@@ -166,7 +160,7 @@ export function TabBar({
   const appLine = tabs.some((t) => t.app !== null);
   const paneOf = (chatId: string): number => (paneState.focusedPane >= 0 && chatId === activeChatId ? paneState.focusedPane : paneState.panes.indexOf(chatId));
 
-  if (tabs.length === 0 && narrow && !inSet && !leading) return null;
+  if (tabs.length === 0 && narrow && !inSet) return null;
 
   /** Shows `id`: in this strip's pane, or for the lone strip where the sidebar would. */
   function show(id: string): void {
@@ -186,13 +180,7 @@ export function TabBar({
   }
 
   async function rename(id: string, title: string): Promise<void> {
-    endTabRename();
-    try {
-      upsertChat(await api.chats.patch(id, { title }));
-    } catch (err) {
-      console.error(`[otherbench-web] failed to rename chat ${id}:`, err);
-      toast({ text: "Couldn't rename the chat.", tone: 'error' });
-    }
+    await renameFromTab(id, title);
     setTimeout(() => tabRefs.current.get(id)?.focus(), 0);
   }
 
@@ -249,7 +237,6 @@ export function TabBar({
       }}
       onDrop={(e) => onDrop(e, null)}
     >
-      {leading && <div className="mb-1 flex shrink-0 items-center">{leading}</div>}
       <div role="tablist" aria-label={pane === undefined ? 'Open tabs' : `Pane ${pane + 1} tabs`} className="flex min-w-0 flex-1 items-end gap-0.5 overflow-x-auto">
         {tabs.map((t, index) => {
           const inPane = paneOf(t.id);
@@ -404,9 +391,7 @@ export function TabBar({
               ? 'Empty: pick a chat, or drag a tab here'
               : inSet
                 ? 'Press + to add a chat to this set.'
-                : leading
-                  ? 'OtherBench'
-                  : 'Right-click a chat and choose Open in new tab, or drag one here.'}
+                : 'Right-click a chat and choose Open in new tab, or drag one here.'}
           </span>
         )}
         {inSet && (
