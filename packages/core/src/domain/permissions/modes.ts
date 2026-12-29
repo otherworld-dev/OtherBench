@@ -9,6 +9,7 @@
 import { classifyAgentTool } from '../agent-tools.js';
 import { BROWSER_READ_COMMANDS } from '../browser-hosts.js';
 import type { ApprovalRequest, ToolSpec } from '../../ports/tool-provider.js';
+import { PROPOSE_COMMAND_TOOL } from '../propose-command.js';
 import { PLAN_REFUSAL } from '../thread-tools.js';
 import { stringField } from './fields.js';
 
@@ -91,7 +92,9 @@ export function allowedWhilePlanning(tool: ToolSpec, args?: unknown): boolean {
     // the plan can say what it needs to look at.
     case 'computer':
       return false;
+    // What the user saves from its card is a change like any other.
     case 'thread':
+      return tool.name !== PROPOSE_COMMAND_TOOL;
     case 'artifact':
     case 'recall':
     case 'skill':

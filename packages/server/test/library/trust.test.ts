@@ -30,6 +30,23 @@ describe('project trust', () => {
     expect(createProjectTrust(store).allowed(skills, 'h2')).toBe(true);
   });
 
+  it('takes an allow back, but knows the folder still, so what was made of it can be cleared away', () => {
+    const store = settings();
+    const trust = createProjectTrust(store);
+    trust.allow(skills, 'h1');
+    trust.allow(commands, 'h2');
+    expect(trust.allowedFolders()).toEqual([skills, commands]);
+    trust.takeBack(skills.toUpperCase() === skills || process.platform !== 'win32' ? skills : skills.toUpperCase());
+    expect(trust.allowed(skills, 'h1')).toBe(false);
+    expect(trust.allowed(skills, '')).toBe(false);
+    expect(trust.allowedFolders()).toEqual([commands]);
+    expect(createProjectTrust(store).folders()).toContain(skills);
+    trust.takeBack(`${skills}-never`);
+    expect(trust.folders()).toHaveLength(2);
+    trust.allow(skills, 'h1');
+    expect(trust.allowed(skills, 'h1')).toBe(true);
+  });
+
   it('takes two spellings of a folder as one', () => {
     const trust = createProjectTrust(settings());
     trust.allow(skills, 'h1');
@@ -39,7 +56,7 @@ describe('project trust', () => {
     if (process.platform === 'win32') expect(trust.allowed(skills.replaceAll('\\', '/'), 'h1')).toBe(true);
   });
 
-  it.each([['text'], [7], [[]], [{ [skills]: 7 }]])('reads a damaged value %j as nothing allowed, and can be allowed again', (damaged) => {
+  it.each([['text'], [7], [[]], [{ [skills]: 7 }], [{ [skills]: { hash: 7 } }]])('reads a damaged value %j as nothing allowed, and can be allowed again', (damaged) => {
     const trust = createProjectTrust(settings(damaged));
     expect(trust.allowed(skills, 'h1')).toBe(false);
     trust.allow(skills, 'h1');

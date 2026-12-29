@@ -209,7 +209,7 @@ export class PushService {
       key = `request:${e.requestId}`;
       const kind = e.kind === 'question' ? 'question' : e.kind === 'plan' ? 'plan' : 'approval';
       const body =
-        e.kind === 'question' ? 'Waiting for your answer' : e.kind === 'plan' ? 'Plan waiting for your approval' : e.kind === 'generation' ? 'Prompt waiting for you to generate' : e.kind === 'browser' ? 'Needs you in the browser' : 'Approval needed';
+        e.kind === 'question' ? 'Waiting for your answer' : e.kind === 'plan' ? 'Plan waiting for your approval' : e.kind === 'generation' ? 'Prompt waiting for you to generate' : e.kind === 'browser' ? 'Needs you in the browser' : e.kind === 'command' ? 'Command waiting for you to look at' : 'Approval needed';
       payload = { title: '', body, chatId: e.chatId, kind, tag: `chat:${e.chatId}` };
     } else {
       return;

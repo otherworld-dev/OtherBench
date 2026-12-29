@@ -1,4 +1,5 @@
 /** What the Skills page (Settings) and a chat's waiting skills are told: `/api/library` (server/src/routes/library.ts). */
+import type { CommandDraft } from '../domain/commands.js';
 import type { Skill } from '../domain/skills.js';
 
 /**
@@ -113,6 +114,35 @@ export interface WaitingCommands {
   others: string[];
   /** What can't be used, by its name in the folder, and why. There may be nothing else. */
   broken: { name: string; problem: string }[];
+}
+
+/** A command on this machine, whole, as the Commands page shows and changes it. */
+export interface LibraryCommand extends CommandDraft {
+  /** Of its file: sent back with a change, which is refused when the file is another by then. */
+  version: string;
+  /** Claude Code has a command of this name too, and this one is used instead. */
+  claudeToo: boolean;
+}
+
+export interface CommandLibraryView {
+  commands: LibraryCommand[];
+  /** Whether this window may change them: only the desktop app's own may. */
+  canChange: boolean;
+  problems: { path: string; problem: string }[];
+  folder: string;
+  /** Where a command that is deleted or replaced goes. */
+  replacedFolder: string;
+  /** Command names Claude Code has too. */
+  claudeNames: string[];
+}
+
+/** A project whose own skills or commands were allowed. `elsewhere`: on another computer, so it wasn't looked at. */
+export interface AllowedProject {
+  /** The library folder in it, which taking it back names. */
+  folder: string;
+  project: string;
+  kind: 'skills' | 'commands';
+  state: 'there' | 'gone' | 'elsewhere';
 }
 
 /** The most of a skill's or a licence's text that is shown. */

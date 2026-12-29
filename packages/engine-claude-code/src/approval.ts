@@ -9,6 +9,7 @@ import { desktopTextForResult, screenContentError } from '@otherbench/core/domai
 import { RECALL_TOOL } from '@otherbench/core/domain/recall.js';
 import { STATUS_TOOL } from '@otherbench/core/domain/chat-status-tool.js';
 import { AGENDA_TOOL } from '@otherbench/core/domain/chat-agenda-tool.js';
+import { PROPOSE_COMMAND_TOOL } from '@otherbench/core/domain/propose-command.js';
 import { containPath, containPathIn, type ContainedIn } from '@otherbench/core/domain/paths.js';
 import type { ToolContext, ToolProvider, ToolSpec } from '@otherbench/core/ports/tool-provider.js';
 import type { ToolPolicy, ToolSource } from '@otherbench/core/types/config.js';
@@ -293,8 +294,8 @@ export function createGate(deps: {
       const agentId = opts?.agentId;
       const shellCwd = category === 'shell' && !own ? (opts?.shellCwd ?? (toolUseId === undefined ? undefined : shellFolders.get(toolUseId))) : undefined;
       if (shellCwd !== undefined && toolUseId !== undefined) shellFolders.set(toolUseId, shellCwd);
-      // A generation or a send to other chats (which no helper may make either) waits to learn whose call it is.
-      const media = relay?.source === 'media' || relay?.source === 'chats';
+      // A generation, a send to other chats or a proposed command (which no helper may make either) waits to learn whose call it is.
+      const media = relay?.source === 'media' || relay?.source === 'chats' || (relay?.source === 'thread' && relay.name === PROPOSE_COMMAND_TOOL);
       let helper = deps.helpers?.ownerOf(toolUseId) ?? null;
       if (helper === null && toolUseId !== undefined && (agentId !== undefined || media)) helper = (await deps.backgroundOwner?.(toolUseId, agentId === undefined)) ?? null;
       // A helper's call nothing can name yet keeps the helper a between-replies context names, else is "a helper".

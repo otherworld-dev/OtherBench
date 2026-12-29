@@ -44,7 +44,17 @@ export interface CommandLibrary {
   find(workspaceRoot: string | null, name: string): Promise<Command | { refused: string; notAllowed: boolean } | null>;
 }
 
-interface Scan extends NotAllowedCommands {
+/** A Markdown file in a commands folder. `text` is null when it couldn't be read. */
+export interface CommandFile {
+  file: string;
+  /** The command it is or would be, in lower case. */
+  name: string;
+  version: string;
+  text: string | null;
+}
+
+export interface Scan extends NotAllowedCommands {
+  files: CommandFile[];
   /** False when not everything in the folder could be looked at: then nobody can allow it. */
   whole: boolean;
   problems: CommandProblem[];
@@ -56,10 +66,10 @@ interface Scan extends NotAllowedCommands {
  * project's need allowing, apart from its skills. Until then they hide nothing of this machine's.
  */
 export function createCommandLibrary(i: { dataDir: string; trust: ProjectTrust }): CommandLibrary {
-  const machine = (): Promise<Scan> => scan('machine', i.dataDir, ['library', 'commands']);
+  const machine = (): Promise<Scan> => scanCommands('machine', i.dataDir, MACHINE_COMMANDS);
   const projectOf = async (root: string | null): Promise<(Scan & { allowed: boolean }) | null> => {
     if (root === null) return null;
-    const found = await scan('project', root, ['.agents', 'commands']);
+    const found = await scanCommands('project', root, ['.agents', 'commands']);
     return { ...found, allowed: found.whole && i.trust.allowed(found.folder, found.hash) };
   };
   return {
@@ -98,9 +108,13 @@ export function createCommandLibrary(i: { dataDir: string; trust: ProjectTrust }
   };
 }
 
-async function scan(level: Command['level'], base: string, parts: string[]): Promise<Scan> {
+/** The commands folder of this machine's library. */
+export const MACHINE_COMMANDS = ['library', 'commands'];
+
+/** Reads a commands folder. It never throws: `problems` says what went wrong. */
+export async function scanCommands(level: Command['level'], base: string, parts: string[]): Promise<Scan> {
   const folder = join(base, ...parts);
-  const result: Scan = { folder, hash: '', commands: [], others: [], broken: [], problems: [], whole: false };
+  const result: Scan = { folder, hash: '', files: [], commands: [], others: [], broken: [], problems: [], whole: false };
   const wrong = (problem: string, item?: string): void => {
     const name = item === undefined ? null : (nameOf(item)?.toLowerCase() ?? null);
     result.problems.push({ path: item === undefined ? folder : join(folder, item), name: name !== null && COMMAND_NAME.test(name) ? name : null, problem });
@@ -131,6 +145,7 @@ async function scan(level: Command['level'], base: string, parts: string[]): Pro
       }
       // As for skills: what wasn't read still counts by its sizes and times, so a change to it is a change to the folder.
       lines.push(JSON.stringify(hash === null ? ['seen', item.name, stampOf(item.entries, false)] : ['read', item.name, hash]));
+      if (name !== null) result.files.push({ file: item.name, name: name.toLowerCase(), version: hash ?? '', text: read.text });
       const command = name === null || read.text === null ? null : parseCommandFile(name, read.text);
       if (command !== null && !('problem' in command)) {
         result.commands.push({ ...command, level });
@@ -153,7 +168,7 @@ async function scan(level: Command['level'], base: string, parts: string[]): Pro
       wrong(problem ?? `Some of this folder can't be looked through.${first ? ` ${JSON.stringify(cardLine(first.name, 100))}: ${first.problem}` : ''}`);
     }
   } catch (err) {
-    return { folder, hash: '', commands: [], others: [], broken: [], whole: false, problems: [{ path: folder, name: null, problem: err instanceof ReadProblem ? err.message : "This folder couldn't be read." }] };
+    return { folder, hash: '', files: [], commands: [], others: [], broken: [], whole: false, problems: [{ path: folder, name: null, problem: err instanceof ReadProblem ? err.message : "This folder couldn't be read." }] };
   }
   return result;
 }

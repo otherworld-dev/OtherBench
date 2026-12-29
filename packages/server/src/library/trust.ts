@@ -9,7 +9,11 @@ import type { SettingsRepo } from '@otherbench/core/ports/store.js';
 export interface ProjectTrust {
   allowed(folder: string, hash: string): boolean;
   allow(folder: string, hash: string): void;
-  /** Every folder allowed at some time, as it was then or not: in lower case on Windows. */
+  /** Takes an allow back. The folder stays known (`folders`), so what was made of it can be cleared away. */
+  takeBack(folder: string): void;
+  /** The folders allowed now, as they were or not. */
+  allowedFolders(): string[];
+  /** Every folder allowed at some time, as it was then or not, taken back or not. */
   folders(): string[];
 }
 
@@ -17,24 +21,41 @@ const KEY = 'projectLibraryTrust';
 /** The most folders remembered; those allowed longest ago go first and ask again. */
 export const MAX_TRUSTED_FOLDERS = 500;
 
+/** `hash` is '' once taken back; `folder` is as it was written, for whoever looks at the list. */
+interface Entry {
+  hash: string;
+  folder: string;
+}
+
 /** Kept as a machine-local value (`SettingsRepo.setValue`), so allowing a folder here never allows it on a paired machine. */
 export function createProjectTrust(settings: Pick<SettingsRepo, 'getValue' | 'setValue'>): ProjectTrust {
-  const read = (): Map<string, string> => {
+  const read = (): Map<string, Entry> => {
     const value = settings.getValue(KEY);
     if (typeof value !== 'object' || value === null || Array.isArray(value)) return new Map();
-    return new Map(Object.entries(value).filter((entry): entry is [string, string] => typeof entry[1] === 'string'));
+    return new Map(
+      Object.entries(value).flatMap(([key, entry]): [string, Entry][] => {
+        const { hash, folder } = (typeof entry === 'object' && entry !== null ? entry : {}) as Partial<Record<keyof Entry, unknown>>;
+        return typeof hash === 'string' && typeof folder === 'string' ? [[key, { hash, folder }]] : [];
+      })
+    );
+  };
+  const put = (folder: string, hash: string): void => {
+    const all = read();
+    const key = folderKey(folder);
+    const known = all.get(key)?.folder;
+    // Taken out first, so it goes to the end as the latest.
+    all.delete(key);
+    all.set(key, { hash, folder: known ?? resolve(folder) });
+    settings.setValue(KEY, Object.fromEntries([...all].slice(-MAX_TRUSTED_FOLDERS)));
   };
   return {
-    allowed: (folder, hash) => hash !== '' && read().get(folderKey(folder)) === hash,
-    allow(folder, hash) {
-      const all = read();
-      const key = folderKey(folder);
-      // Taken out first, so it goes to the end as the latest.
-      all.delete(key);
-      all.set(key, hash);
-      settings.setValue(KEY, Object.fromEntries([...all].slice(-MAX_TRUSTED_FOLDERS)));
+    allowed: (folder, hash) => hash !== '' && read().get(folderKey(folder))?.hash === hash,
+    allow: put,
+    takeBack(folder) {
+      if (read().has(folderKey(folder))) put(folder, '');
     },
-    folders: () => [...read().keys()],
+    allowedFolders: () => [...read().values()].filter((entry) => entry.hash !== '').map((entry) => entry.folder),
+    folders: () => [...read().values()].map((entry) => entry.folder),
   };
 }
 

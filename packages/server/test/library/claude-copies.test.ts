@@ -58,7 +58,7 @@ function add(name: string, body?: string): void {
   put(inLibrary(name, 'SKILL.md'), skillText(name, body));
   put(inLibrary(name, 'scripts', 'deep', 'run.sh'), `run ${name}`);
 }
-const library = async (): Promise<Skill[]> => (await createSkillLibrary({ dataDir: data, trust: { allowed: () => false, allow: () => {}, folders: () => [] } }).list(null)).skills;
+const library = async (): Promise<Skill[]> => (await createSkillLibrary({ dataDir: data, trust: { allowed: () => false, allow: () => {}, takeBack: () => undefined, allowedFolders: () => [], folders: () => [] } }).list(null)).skills;
 let problems: [string | null, string][] = [];
 async function sync(more: Partial<CopiesInput> = {}): Promise<Record<string, string>> {
   problems = [];

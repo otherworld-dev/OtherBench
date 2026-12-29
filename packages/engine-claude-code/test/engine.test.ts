@@ -1245,6 +1245,28 @@ describe('ClaudeCodeChatEngine relayed MCP tools', () => {
     });
   }
 
+  it('relays propose_command only on a request that has it, and gives its answer as plain text', async () => {
+    const spec: ToolSpec = { name: 'propose_command', description: 'd', parameters: { type: 'object' }, risk: 'mutate', source: 'thread', execute: async () => 'not saved: x' };
+    for (const offered of [true, false]) {
+      let tools: OtherBenchServerTool[] = [];
+      const mcpServer = vi.fn((name: string, defs: OtherBenchServerTool[]) => {
+        tools = defs;
+        return { type: 'sdk', name, instance: {} } as never;
+      });
+      let result: unknown = null;
+      const { query } = fakeQuery(async function* () {
+        yield init('sess-1');
+        result = await tools.find((t) => t.name === 'propose_command')?.call({});
+        yield success();
+      });
+      const e = new ClaudeCodeChatEngine({ query, approvals: new FakeToolProvider(), listEndpointModels: async () => [], baseEnv: { PATH: '/bin' }, relayTools: () => [spec, deckAdd(async () => [])], mcpServer });
+      await collect(e.stream(req({ tools: offered ? [spec] : [] })));
+      expect(tools.some((t) => t.name === 'propose_command')).toBe(offered);
+      if (offered) expect(result).toEqual({ content: [{ type: 'text', text: 'not saved: x' }] });
+      e.dispose();
+    }
+  });
+
   it("reports a relayed call under the API model's name", async () => {
     const mcpServer = vi.fn((name: string) => ({ type: 'sdk', name, instance: {} }) as never);
     const { query } = fakeQuery(async function* ({ options }) {

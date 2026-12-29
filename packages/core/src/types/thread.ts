@@ -34,6 +34,13 @@ export interface PlanGate {
   approve(): void;
 }
 
+/** A command without its name. */
+export interface CommandText {
+  description: string;
+  argumentHint: string;
+  instructions: string;
+}
+
 /** What a tool asks the user: questions, or a plan to approve. `toolName` is the tool that asked. */
 export type AskInput =
   | { kind: 'question'; toolName: string; questions: Question[] }
@@ -48,7 +55,12 @@ export type AskInput =
    * The model's browser needs a person: an "are you human" check, a sign-in. `site` is the page's committed site,
    * `reason` the model's words, cleaned. `window` says a real window is open for it; without one there is the panel.
    */
-  | { kind: 'browser'; toolName: string; site: string; reason: string; window: boolean };
+  | { kind: 'browser'; toolName: string; site: string; reason: string; window: boolean }
+  /**
+   * A command the model proposes for this machine's library, whole and as it would be saved; the card makes what is
+   * hidden in it visible. `replaces` is the one of that name there now. `claudeToo`: Claude Code has one of that name.
+   */
+  | ({ kind: 'command'; toolName: string; name: string; replaces: CommandText | null; claudeToo: boolean } & CommandText);
 
 /** An ask waiting in the thread, tied to the reply that raised it. */
 export type UserAsk = AskInput & { id: string; chatId: string; messageId: string };

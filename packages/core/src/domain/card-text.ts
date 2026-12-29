@@ -128,3 +128,8 @@ export function revealAllHidden(text: string): string {
   }
   return out;
 }
+
+/** A file's text to look at: `revealHidden`, with a byte order mark, line ends and the mark that makes an emoji coloured taken as plain. */
+export function readableText(text: string): string {
+  return revealHidden(text.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n').replace(/(?<=\p{Extended_Pictographic})\uFE0F/gu, ''));
+}

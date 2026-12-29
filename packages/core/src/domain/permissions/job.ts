@@ -20,6 +20,7 @@ import { relative, sep } from 'node:path';
 import { AGENT_PATH_ARG_KEYS, classifyAgentTool } from '../agent-tools.js';
 import { isJobProtectedPath, JOB_NETWORK_REFUSAL, JOB_TOOL_REFUSAL, jobProtectedReason, plantedCommandIn } from '../job.js';
 import { containPath } from '../paths.js';
+import { PROPOSE_COMMAND_TOOL } from '../propose-command.js';
 import type { ToolContext, ToolSpec } from '../../ports/tool-provider.js';
 import type { Decision } from './decision.js';
 
@@ -37,8 +38,9 @@ export function jobDecision(tool: ToolSpec, args: unknown, ctx: ToolContext): De
       if (category === 'file-read' || category === 'internal') return null;
       return deny(JOB_TOOL_REFUSAL);
     }
-    case 'sandbox':
     case 'thread':
+      return tool.name === PROPOSE_COMMAND_TOOL ? deny(JOB_TOOL_REFUSAL) : null;
+    case 'sandbox':
       return null;
     case 'network':
       return deny(JOB_NETWORK_REFUSAL);

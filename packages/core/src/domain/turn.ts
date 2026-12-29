@@ -15,6 +15,7 @@ import { recordUsage } from './usage-record.js';
 import { classifyProviderError } from '../types/errors.js';
 import { isCompareSet } from './tree.js';
 import { translateForNode } from './path-translate.js';
+import { PROPOSE_COMMAND_TOOL } from './propose-command.js';
 import { PLAN_MODE_NOTE, PLAN_TOOL, createPlanGate } from './thread-tools.js';
 import { isHandoverRequest } from './handover.js';
 import { AGENDA_TOOL, chatOriginOf } from './chat-agenda-tool.js';
@@ -774,8 +775,9 @@ export class TurnRunner {
       // The list of skills and load_skill go together: neither without the other.
       const offeredSkills = offered.some((t) => t.source === 'skill') ? projectFiles?.skills : undefined;
       const skillsBlock = offeredSkills?.prompt ?? '';
-      // save_note only where there is a notes folder it may write.
-      const tools = offered.filter((t) => !(t.source === 'note' && notesRoot === undefined) && !(t.source === 'skill' && skillsBlock === '') && !(t.source === 'thread' && ((t.name === PLAN_TOOL && !planMode) || (t.name === AGENDA_TOOL && !agenda))));
+      // save_note only where there is a notes folder it may write. propose_command never where what is said is not to
+      // outlive the chat (incognito), nor in a job or a handover's summary.
+      const tools = offered.filter((t) => !(t.source === 'note' && notesRoot === undefined) && !(t.source === 'skill' && skillsBlock === '') && !(t.source === 'thread' && ((t.name === PLAN_TOOL && !planMode) || (t.name === AGENDA_TOOL && !agenda) || (t.name === PROPOSE_COMMAND_TOOL && (job || incognito || handover)))));
       // One gate per reply: compare variants, retries and the next message each start closed.
       const plan = planMode && tools.some((t) => t.source === 'thread' && t.name === PLAN_TOOL) ? createPlanGate() : undefined;
       const skills = offeredSkills && skillsBlock !== '' ? createReplySkills({ names: offeredSkills.names, projectNames: offeredSkills.projectNames, off: profile.skillsOff ?? [], tools, workspaceRoot, folders }) : undefined;

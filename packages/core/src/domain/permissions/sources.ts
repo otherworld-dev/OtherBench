@@ -26,6 +26,7 @@ import { UNATTENDED_REASON } from './modes.js';
 import { SUBAGENT_CHATS_REFUSAL } from '../chat-sends.js';
 import { STATUS_TOOL, SUBAGENT_STATUS_REFUSAL } from '../chat-status-tool.js';
 import { AGENDA_TOOL, SUBAGENT_AGENDA_REFUSAL } from '../chat-agenda-tool.js';
+import { PROPOSE_COMMAND_TOOL, SUBAGENT_COMMAND_REFUSAL, UNATTENDED_COMMAND_REFUSAL } from '../propose-command.js';
 
 /** A media call made from inside a sub-agent, or a helper Claude Code's own agent started. */
 export const SUBAGENT_MEDIA_REFUSAL = "Sub-agents can't generate images or video.";
@@ -160,9 +161,14 @@ export function sourceDecision(store: Store, tool: ToolSpec, args: unknown, poli
     // status either (spec 2026-11-15-chat-done-status-design); the other
     // thread tools keep the helper rule they had.
     case 'thread':
-      if (ctx.subagent) return { kind: 'deny', reason: SUBAGENT_THREAD_REFUSAL };
+      if (ctx.subagent) return { kind: 'deny', reason: tool.name === PROPOSE_COMMAND_TOOL ? SUBAGENT_COMMAND_REFUSAL : SUBAGENT_THREAD_REFUSAL };
       if (ctx.shownSubagent && tool.name === STATUS_TOOL) return { kind: 'deny', reason: SUBAGENT_STATUS_REFUSAL };
       if (ctx.shownSubagent && tool.name === AGENDA_TOOL) return { kind: 'deny', reason: SUBAGENT_AGENDA_REFUSAL };
+      // A proposed command is saved by a click on its own card, so there has to be someone, and in the chat itself.
+      if (tool.name === PROPOSE_COMMAND_TOOL) {
+        if (ctx.shownSubagent) return { kind: 'deny', reason: SUBAGENT_COMMAND_REFUSAL };
+        if (ctx.unattended === true) return { kind: 'deny', reason: UNATTENDED_COMMAND_REFUSAL, unattended: true };
+      }
       return { kind: 'allow', grantedBy: 'policy' };
 
     // Sub-agents (spec 2026-10-12-api-subagents-design): the call itself has

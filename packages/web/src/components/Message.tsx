@@ -28,6 +28,7 @@ import { AuthedImage } from './AuthedImage.js';
 import { EditDiff } from './EditDiff.js';
 import { GeneratedMedia, GenerationFailure, generationFailure, GenerationProgress, hasGeneratedMedia, isGenerationTool } from './GeneratedMedia.js';
 import { BrowserHandoverCard } from './BrowserHandoverCard.js';
+import { CommandCard } from './CommandCard.js';
 import { GenerationCard } from './GenerationCard.js';
 import { ChatLinkBadge } from './ChatLinkBadge.js';
 import { ChatSendCard } from './ChatSendCard.js';
@@ -1088,6 +1089,8 @@ export const Message = memo(function Message({
               <GenerationCard key={ask.id} ask={ask} profileName={label} onAnswer={onAnswerAsk} />
             ) : ask.kind === 'browser' ? (
               <BrowserHandoverCard key={ask.id} ask={ask} profileName={label} onAnswer={onAnswerAsk} />
+            ) : ask.kind === 'command' ? (
+              <CommandCard key={ask.id} ask={ask} profileName={label} onAnswer={onAnswerAsk} />
             ) : (
               <PlanCard key={ask.id} ask={ask} profileName={label} onAnswer={onAnswerAsk} />
             )

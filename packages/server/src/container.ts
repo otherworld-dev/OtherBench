@@ -104,6 +104,7 @@ import { createSkillLibrary } from './library/skills.js';
 import type { SkillLibrary } from '@otherbench/core/domain/skills.js';
 import { createSkillImport, type SkillImport } from './library/import.js';
 import { createCommandLibrary, type CommandLibrary } from './library/commands.js';
+import { createCommandShelf, type LibraryCommands } from './library/command-shelf.js';
 import { createProjectTrust, type ProjectTrust } from './library/trust.js';
 import { createTurnSkills } from './library/turn-skills.js';
 import { killTree } from './terminal/kill-tree.js';
@@ -188,6 +189,8 @@ export interface Container {
   skills?: SkillsService;
   /** The commands library: this machine's and each project's. Set and optional as `skills` is. */
   commands?: CommandLibrary;
+  /** This machine's own commands, to change. */
+  commandShelf?: LibraryCommands;
   /** Claude Code's copies of the skills library: `sync()` after any change to it. Absent when `ContainerOptions.claudeConfigDir` isn't given. */
   claudeCopies?: ClaudeCopies;
   /**
@@ -675,7 +678,10 @@ async function openContainer(options: ContainerOptions, onStoreClosed: () => voi
   const settled = options.dbPath === ':memory:' ? Promise.resolve() : skillImport.settle();
   void settled.then(() => skillLibrary.list(null)).catch((err: unknown) => console.error('[otherbench-server] could not read the skills library:', err));
   const turnSkills = createTurnSkills(skillLibrary);
-  const toolProvider = new OtherBenchToolProvider(store, broker, mcpManager, { skills: skillLibrary, sandbox, browser, media, chats, setupWatch: setupReplies, gitFacts: jobGit.branchFacts(), ...(computer ? { computer } : {}) });
+  // Claude's folders are looked in for the names of its commands only once someone changes or proposes one.
+  const claudeDirs = (): string[] => [...(options.claudeConfigDir === undefined ? [] : [options.claudeConfigDir]), ...(claudeAccounts?.list() ?? []).map((account) => account.configDir)];
+  const commandShelf = createCommandShelf({ dataDir, claudeDirs, changed: () => events.emit({ type: 'project-skills-changed' }) });
+  const toolProvider = new OtherBenchToolProvider(store, broker, mcpManager, { skills: skillLibrary, commands: commandShelf, sandbox, browser, media, chats, setupWatch: setupReplies, gitFacts: jobGit.branchFacts(), ...(computer ? { computer } : {}) });
   const claudeScratchRoot =
     options.dbPath === ':memory:' ? mkdtempSync(join(tmpdir(), 'otherbench-claude-scratch-')) : join(dirname(options.dbPath), 'claude-scratch');
   // Built after the engine, which reads it only once a request is made.
@@ -902,6 +908,7 @@ async function openContainer(options: ContainerOptions, onStoreClosed: () => voi
     setupWatch,
     skills: { library: skillLibrary, imports: skillImport, trust, dataDir },
     commands: createCommandLibrary({ dataDir, trust }),
+    commandShelf,
     claudeAccounts: accounts,
     claudeLogin,
     registry,

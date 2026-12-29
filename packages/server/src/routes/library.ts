@@ -1,19 +1,24 @@
 import { lstat } from 'node:fs/promises';
-import { dirname, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { Hono, type Context } from 'hono';
 import { HTTPException } from 'hono/http-exception';
-import type { SkillLibraryView, SkillPick, WaitingCommands, WaitingSkills } from '@otherbench/core/types/skill-library.js';
+import type { AllowedProject, CommandLibraryView, SkillLibraryView, SkillPick, WaitingCommands, WaitingSkills } from '@otherbench/core/types/skill-library.js';
+import { checkCommandDraft } from '@otherbench/core/domain/commands.js';
+import { readableText } from '@otherbench/core/domain/card-text.js';
 import { SKILL_NAME } from '@otherbench/core/domain/skills.js';
 import { fromTheDesktopApp } from '../computer/desktop-only.js';
 import type { Container, SkillsService } from '../container.js';
 import { CopyProblem } from '../library/claude-copies.js';
+import type { LibraryCommands } from '../library/command-shelf.js';
 import type { CommandLibrary } from '../library/commands.js';
-import { readable, SkillProblem, viewSkillIn } from '../library/import.js';
+import { SkillProblem, viewSkillIn } from '../library/import.js';
+import { localPath } from '../library/local-path.js';
 import { readJsonBody, requireNonEmptyString } from '../validation.js';
 import { workspaceResolver } from '../workspace-view.js';
 
 const HERE_ONLY = 'Skills can only be seen at this computer.';
 const DESKTOP_ONLY = 'Skills can be changed only in the OtherBench desktop app.';
+const COMMANDS_DESKTOP_ONLY = 'Commands can be changed only in the OtherBench desktop app.';
 const CHANGED = "The project's skills changed since they were shown. Look at them again.";
 const COMMANDS_CHANGED = "The project's commands changed since they were shown. Look at them again.";
 const MAX_PICKS = 1000;
@@ -32,11 +37,17 @@ const MAX_PICKS = 1000;
  *   POST   /api/library/project-skills/allow           { chatId, hash }: exactly what was shown, or 409; fine when that is allowed already
  *   GET    /api/library/project-commands?chatId=       the same two for a project's commands, which are allowed apart
  *   POST   /api/library/project-commands/allow         { chatId, hash }
+ *   GET    /api/library/commands                       this machine's commands, whole, and whether the caller may change them
+ *   PUT    /api/library/commands/:name                 { description, argumentHint, instructions, version }: null makes a new one; else what was shown, or 409
+ *   DELETE /api/library/commands/:name?version=        moved to library/replaced, and where
+ *   GET    /api/library/allowed                        the projects whose own skills or commands were allowed
+ *   POST   /api/library/allowed/take-back              { folder }
  *
  * A skill is instructions every AI follows, so what changes one, or reads a folder of the caller's choice, is only for
  * the desktop app's own window at this machine (as switching on remote access is): not a browser tab, a signed-in
  * phone, an add-on's page or a model. Never on the peer listener (peer/forward.ts). An update is an import of the
- * folder `newer.from` names, so it is previewed like any other.
+ * folder `newer.from` names, so it is previewed like any other. Commands are kept to the same; an AI's proposal is saved
+ * by its card (`propose_command`), not here.
  */
 export function libraryRoutes(container: Container, desktopOrigins: readonly string[] = []): Hono {
   const app = new Hono();
@@ -46,7 +57,7 @@ export function libraryRoutes(container: Container, desktopOrigins: readonly str
     if (!(container.atThisMachine?.(c) ?? false) || (origin !== undefined && !fromTheDesktopApp(origin, desktopOrigins))) throw new HTTPException(403, { message: HERE_ONLY });
   };
   const mayChange = (c: Context): boolean => (container.atThisMachine?.(c) ?? false) && fromTheDesktopApp(c.req.header('Origin'), desktopOrigins);
-  const change = (c: Context): Response | null => (mayChange(c) ? null : c.json({ error: DESKTOP_ONLY, kind: 'desktop_app_only' }, 403));
+  const change = (c: Context, why = DESKTOP_ONLY): Response | null => (mayChange(c) ? null : c.json({ error: why, kind: 'desktop_app_only' }, 403));
   const service = (): SkillsService => {
     if (!container.skills) throw new HTTPException(503, { message: 'The skills library is not available.' });
     return container.skills;
@@ -211,7 +222,7 @@ export function libraryRoutes(container: Container, desktopOrigins: readonly str
     const { notAllowed } = await commands().list(root);
     const waiting: WaitingCommands | null = notAllowed && {
       ...notAllowed,
-      commands: notAllowed.commands.map(({ name, description, argumentHint, instructions }) => ({ name, description, argumentHint, text: readable(instructions) })),
+      commands: notAllowed.commands.map(({ name, description, argumentHint, instructions }) => ({ name, description, argumentHint, text: readableText(instructions) })),
     };
     return c.json({ waiting });
   });
@@ -232,6 +243,62 @@ export function libraryRoutes(container: Container, desktopOrigins: readonly str
     }
     container.events?.emit({ type: 'project-skills-changed' });
     return c.body(null, 204);
+  });
+
+  const shelf = (): LibraryCommands => {
+    if (!container.commandShelf) throw new HTTPException(503, { message: 'The commands library is not available.' });
+    return container.commandShelf;
+  };
+
+  app.get('/commands', async (c) => {
+    here(c);
+    const found: CommandLibraryView = { ...(await shelf().view()), canChange: mayChange(c) };
+    return c.json(found);
+  });
+
+  app.put('/commands/:name', async (c) => {
+    const refused = change(c, COMMANDS_DESKTOP_ONLY);
+    if (refused) return refused;
+    const { description, argumentHint, instructions, version } = await readJsonBody(c);
+    if (version !== null && typeof version !== 'string') throw new HTTPException(400, { message: '"version" must be what was shown, or null for a new command.' });
+    const draft = checkCommandDraft({ name: c.req.param('name'), description, argumentHint, instructions });
+    if ('problem' in draft) throw new HTTPException(400, { message: draft.problem });
+    await said(() => shelf().save(draft, version));
+    return c.json({ ...(await shelf().view()), canChange: true } satisfies CommandLibraryView);
+  });
+
+  app.delete('/commands/:name', async (c) => {
+    const refused = change(c, COMMANDS_DESKTOP_ONLY);
+    if (refused) return refused;
+    const version = requireNonEmptyString(c.req.query('version'), 'version');
+    return c.json({ to: await said(() => shelf().remove(c.req.param('name'), version)) });
+  });
+
+  const allowedProjects = async (): Promise<{ projects: AllowedProject[] }> => ({
+    projects: await Promise.all(
+      service().trust.allowedFolders().map(async (folder) => {
+        const project = dirname(dirname(folder));
+        // Only its text, and where links in it say they go: one on another computer isn't looked at.
+        const real = await localPath(project);
+        return { folder, project, kind: basename(folder) === 'commands' ? ('commands' as const) : ('skills' as const), state: real === null ? ('elsewhere' as const) : (await isFolder(real)) ? ('there' as const) : ('gone' as const) };
+      })
+    ),
+  });
+
+  app.get('/allowed', async (c) => {
+    here(c);
+    return c.json(await allowedProjects());
+  });
+
+  app.post('/allowed/take-back', async (c) => {
+    const refused = change(c);
+    if (refused) return refused;
+    const folder = requireNonEmptyString((await readJsonBody(c))['folder'], 'folder');
+    service().trust.takeBack(folder);
+    container.events?.emit({ type: 'project-skills-changed' });
+    // Claude Code's copies of the project's skills go with it.
+    await changed();
+    return c.json(await allowedProjects());
   });
 
   return app;

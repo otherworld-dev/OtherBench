@@ -1,6 +1,6 @@
 import { lstat, mkdtemp, readdir, readFile, rmdir, unlink, writeFile } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, parse, resolve } from 'node:path';
-import { cardLine, revealHidden } from '@otherbench/core/domain/card-text.js';
+import { cardLine, readableText } from '@otherbench/core/domain/card-text.js';
 import { isLicenceFile, isTiedLicence, licenceLabel } from '@otherbench/core/domain/skill-licence.js';
 import { isSecretSkillPath, MAX_SKILL_DESCRIPTION, SKILL_NAME } from '@otherbench/core/domain/skills.js';
 import type { SettingsRepo } from '@otherbench/core/ports/store.js';
@@ -431,21 +431,18 @@ async function foundOf(folder: string, read: { files: SkillFile[]; leftOut: stri
 
 /** A skill as it is shown. Its text is as written, with characters that hide or reorder text spelled out. */
 export function viewOf(skill: Pick<Found, 'name' | 'description' | 'licence' | 'licenceTexts' | 'files'>): SkillView {
-  const text = readable(skill.files.find((file) => file.path === 'SKILL.md')?.bytes.toString('utf8') ?? '');
+  const text = readableText(skill.files.find((file) => file.path === 'SKILL.md')?.bytes.toString('utf8') ?? '');
   const licence = skill.licenceTexts[0];
   return {
     name: skill.name,
     description: cardLine(skill.description, MAX_SKILL_DESCRIPTION),
     licence: licenceLabel(skill.licence, licence ?? null),
-    licenceText: licence === undefined ? null : readable(licence).slice(0, MAX_SKILL_TEXT),
+    licenceText: licence === undefined ? null : readableText(licence).slice(0, MAX_SKILL_TEXT),
     text: text.slice(0, MAX_SKILL_TEXT),
     textCut: text.length > MAX_SKILL_TEXT,
     paths: skill.files.map((file) => cardLine(file.path, 300)).sort(),
   };
 }
-/** Text to look at before trusting it: hidden characters are spelled out. The mark after an emoji only says to draw it in colour. */
-export const readable = (text: string): string => revealHidden(text.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n').replace(/(?<=\p{Extended_Pictographic})\uFE0F/gu, ''));
-
 /** One skill of a folder of skills, such as a project's, as text; `hash` is `Skill.hash`. */
 export async function viewSkillIn(base: string, parts: string[]): Promise<(SkillView & { hash: string }) | null> {
   // Its secrets are named among its files and not left out: they count in the hash.

@@ -6,7 +6,7 @@ import { dirname, join } from 'node:path';
 import type { Hono } from 'hono';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { AppEvent } from '@otherbench/core/types/events.js';
-import type { SkillImportPreview, SkillLibraryView, WaitingCommands, WaitingSkills } from '@otherbench/core/types/skill-library.js';
+import type { AllowedProject, CommandLibraryView, SkillImportPreview, SkillLibraryView, WaitingCommands, WaitingSkills } from '@otherbench/core/types/skill-library.js';
 import { createApp } from '../../src/app.js';
 import { createContainer, type Container } from '../../src/container.js';
 import { forwardedApi } from '../../src/peer/forward.js';
@@ -42,6 +42,7 @@ const put = (path: string, content: string): void => {
   writeFileSync(path, content);
 };
 const text = (name: string, body = 'Do it.'): string => `---\nname: ${name}\ndescription: About ${name}.\n---\n${body}`;
+const command = (body: string): string => `---\ndescription: A command\n---\n${body}`;
 const send = async <T = Record<string, unknown>>(method: string, path: string, body?: unknown, headers: Record<string, string> = { Origin: DESKTOP }, to: Hono<any> = app): Promise<{ status: number; json: T }> => {
   const res = await to.request(`/api/library${path}`, { method, headers: { Authorization: 'Bearer launch-token', 'Content-Type': 'application/json', ...headers }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
   return { status: res.status, json: (res.status === 204 ? null : await res.json().catch(() => null)) as T };
@@ -73,12 +74,17 @@ const CHANGES: [string, unknown][] = [
   ['/skills/a/use-library-copy', {}],
   ['/project-skills/allow', { chatId: 'c', hash: 'x' }],
   ['/project-commands/allow', { chatId: 'c', hash: 'x' }],
+  ['/allowed/take-back', { folder: 'x' }],
+  ['PUT /commands/a', { description: 'New', argumentHint: '', instructions: 'New.', version: null }],
+  ['DELETE /commands/a?version=x', undefined],
 ];
 
 describe('who may call', () => {
-  it.each(CHANGES)('POST %s only comes from the desktop app’s own window', async (path, body) => {
+  it.each(CHANGES)('%s only comes from the desktop app’s own window', async (call, body) => {
+    const [method, path] = call.startsWith('/') ? ['POST', call] : (call.split(' ') as [string, string]);
     put(join(data, 'library', 'skills', 'a', 'SKILL.md'), text('a'));
-    const from = (headers: Record<string, string>, to?: Hono<any>) => send('POST', path, body, headers, to);
+    put(join(data, 'library', 'commands', 'a.md'), command('Old.'));
+    const from = (headers: Record<string, string>, to?: Hono<any>) => send(method, path, body, headers, to);
     const refused = { status: 403, json: { kind: 'desktop_app_only' } };
     // A program here, such as a command a model runs; and a browser tab, or an add-on's page, which has the server's own address.
     expect(await from({})).toMatchObject(refused);
@@ -90,12 +96,13 @@ describe('who may call', () => {
     const phone = createApp(container, { viaDoor: true, corsOrigins: [DESKTOP], token: 'launch-token' });
     expect(await from({ Origin: DESKTOP }, phone)).toMatchObject(refused);
     // A paired machine: the route isn't there.
-    const peer = await forwardedApi(container).request(`/library${path}`, { method: 'POST', body: JSON.stringify(body) }, { peerNodeId: 'peer' });
+    const peer = await forwardedApi(container).request(`/library${path}`, { method, ...(body === undefined ? {} : { body: JSON.stringify(body) }) }, { peerNodeId: 'peer' });
     expect([403, 404]).toContain(peer.status);
+    expect(readFileSync(join(data, 'library', 'commands', 'a.md'), 'utf8')).toBe(command('Old.'));
     expect(existsSync(join(data, 'library', 'skills', 'a', 'SKILL.md'))).toBe(true);
   });
 
-  it.each(['/skills', '/skills/a', '/project-skills?chatId=c', '/project-commands?chatId=c'])('GET %s only at this machine', async (path) => {
+  it.each(['/skills', '/skills/a', '/project-skills?chatId=c', '/project-commands?chatId=c', '/commands', '/allowed'])('GET %s only at this machine', async (path) => {
     const phone = createApp(container, { viaDoor: true, corsOrigins: [DESKTOP], token: 'launch-token' });
     expect((await send('GET', path, undefined, {}, phone)).status).toBe(403);
     const peer = await forwardedApi(container).request(`/library${path}`, {}, { peerNodeId: 'peer' });
@@ -281,5 +288,90 @@ describe("a project's own commands", () => {
     put(file('release.md'), command('Release.'));
     expect(await waiting(await chatIn(null))).toBeNull();
     for (const locked of ['incognito', 'job']) expect(await waiting(await chatIn(project, locked)), locked).toBeNull();
+  });
+});
+
+describe('this machine’s commands', () => {
+  const view = async (headers?: Record<string, string>): Promise<CommandLibraryView> => (await send<CommandLibraryView>('GET', '/commands', undefined, headers)).json;
+  const body = (instructions: string, version: string | null) => ({ description: 'Release', argumentHint: '[version]', instructions, version });
+
+  it('adds, changes and deletes one, and tells every window', async () => {
+    const events: AppEvent[] = [];
+    container.events!.subscribe((e) => void events.push(e));
+    expect(await view()).toMatchObject({ commands: [], problems: [], canChange: true, folder: join(data, 'library', 'commands'), replacedFolder: join(data, 'library', 'replaced') });
+    expect((await send('PUT', '/commands/release', body('One.', null))).status).toBe(200);
+    const [one] = (await view()).commands;
+    expect(one).toMatchObject({ name: 'release', description: 'Release', argumentHint: '[version]', instructions: 'One.', claudeToo: false });
+    expect((await send('PUT', '/commands/release', body('Two.', one!.version))).status).toBe(200);
+    expect(await send('PUT', '/commands/release', body('Three.', one!.version))).toMatchObject({ status: 409, json: { error: expect.stringMatching(/changed on disk/) } });
+    const two = (await view()).commands[0]!;
+    expect(two.instructions).toBe('Two.');
+    expect((await send('DELETE', '/commands/release?version=old')).status).toBe(409);
+    const gone = await send('DELETE', `/commands/release?version=${two.version}`);
+    expect(gone.status).toBe(200);
+    expect(readFileSync(gone.json['to'] as string, 'utf8')).toContain('Two.');
+    expect((await view()).commands).toEqual([]);
+    expect(events.filter((e) => e.type === 'project-skills-changed')).toHaveLength(3);
+  });
+
+  it('refuses a reserved or bad name in words, and says when Claude Code uses it too', async () => {
+    expect(await send('PUT', '/commands/clear', body('x', null))).toMatchObject({ status: 400, json: { error: expect.stringMatching(/already means something else/) } });
+    expect(await send('PUT', `/commands/${encodeURIComponent('../x')}`, body('x', null))).toMatchObject({ status: 400, json: { error: expect.stringMatching(/not allowed/) } });
+    expect((await send('PUT', '/commands/a', { ...body('x', null), version: undefined })).status).toBe(400);
+    expect((await send('PUT', '/commands/init', body('x', null))).status).toBe(200);
+    expect((await view()).commands).toMatchObject([{ name: 'init', claudeToo: true }]);
+  });
+
+  it('lets a plain browser at this machine look only', async () => {
+    put(join(data, 'library', 'commands', 'a.md'), command('Old.'));
+    expect(await view({})).toMatchObject({ canChange: false, commands: [{ name: 'a' }] });
+  });
+});
+
+describe('taking an allow back', () => {
+  const allowed = async (): Promise<AllowedProject[]> => (await send<{ projects: AllowedProject[] }>('GET', '/allowed')).json.projects;
+
+  it('stops a project’s skills and commands, takes Claude Code’s copies away and asks again', async () => {
+    execFileSync('git', ['init', '-q'], { cwd: project });
+    put(join(project, '.gitignore'), '.claude/skills/\n');
+    put(join(project, '.claude', 'settings.json'), '{}');
+    put(join(project, '.agents', 'skills', 'b', 'SKILL.md'), text('b'));
+    put(join(project, '.agents', 'commands', 'c.md'), command('C.'));
+    const chat = await chatIn(project);
+    const waits = async (kind: string): Promise<{ hash: string } | null> => (await send<{ waiting: { hash: string } | null }>('GET', `/project-${kind}?chatId=${chat}`)).json.waiting;
+    for (const kind of ['skills', 'commands']) expect((await send('POST', `/project-${kind}/allow`, { chatId: chat, hash: (await waits(kind))!.hash })).status).toBe(204);
+    const copy = join(project, '.claude', 'skills', 'b', 'SKILL.md');
+    expect(existsSync(copy)).toBe(true);
+    expect(await allowed()).toEqual([
+      { folder: join(project, '.agents', 'skills'), project, kind: 'skills', state: 'there' },
+      { folder: join(project, '.agents', 'commands'), project, kind: 'commands', state: 'there' },
+    ]);
+    const events: AppEvent[] = [];
+    container.events!.subscribe((e) => void events.push(e));
+
+    expect((await send('POST', '/allowed/take-back', { folder: join(project, '.agents', 'skills') })).json).toMatchObject({ projects: [{ kind: 'commands' }] });
+    expect(existsSync(copy)).toBe(false);
+    expect((await container.skills!.library.list(project)).skills).toEqual([]);
+    expect(await waits('skills')).not.toBeNull();
+    expect(await waits('commands')).toBeNull();
+    expect((await send('POST', '/allowed/take-back', { folder: join(project, '.agents', 'commands') })).json).toEqual({ projects: [] });
+    expect((await container.commands!.list(project)).commands).toEqual([]);
+    expect(await waits('commands')).not.toBeNull();
+    expect(events.filter((e) => e.type === 'project-skills-changed')).toHaveLength(2);
+    // Done already, in another window.
+    expect((await send('POST', '/allowed/take-back', { folder: join(project, '.agents', 'commands') })).status).toBe(200);
+  });
+
+  it('lists a project that is gone, or on another computer, and takes it off', async () => {
+    const gone = join(tmp, 'Gone', '.agents', 'skills');
+    container.skills!.trust.allow(gone, 'h');
+    // Only its text is judged: nothing there is looked at.
+    const far = '\\\\otherbench-no-such-host.invalid\\share\\App\\.agents\\commands';
+    if (process.platform === 'win32') container.skills!.trust.allow(far, 'h');
+    const started = Date.now();
+    expect((await allowed()).map(({ project: root, kind, state }) => [root, kind, state])).toEqual([[join(tmp, 'Gone'), 'skills', 'gone'], ...(process.platform === 'win32' ? [['\\\\otherbench-no-such-host.invalid\\share\\App', 'commands', 'elsewhere']] : [])]);
+    expect(Date.now() - started).toBeLessThan(1000);
+    for (const { folder } of await allowed()) await send('POST', '/allowed/take-back', { folder });
+    expect(await allowed()).toEqual([]);
   });
 });

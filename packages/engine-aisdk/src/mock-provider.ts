@@ -8,6 +8,7 @@ import type {
 } from '@otherbench/core/ports/chat-engine.js';
 import { SUBAGENT_TOOL_NAME } from '@otherbench/core/domain/parts.js';
 import { toolContextFor } from '@otherbench/core/domain/tool-context.js';
+import { PROPOSE_COMMAND_TOOL } from '@otherbench/core/domain/propose-command.js';
 import { ASK_TOOL, PLAN_APPROVED, PLAN_TOOL, TODO_TOOL, UNATTENDED_PLAN, STOPPED_ASK, type TodoItem } from '@otherbench/core/domain/thread-tools.js';
 import type { Connection } from '@otherbench/core/types/config.js';
 import type { CanonMessage, Part } from '@otherbench/core/types/messages.js';
@@ -350,6 +351,11 @@ export class MockChatEngine implements ChatEngine {
       return;
     }
 
+    if (prompt.includes('#propose-command')) {
+      yield* this.streamProposeCommandTurn(req, tokensIn);
+      return;
+    }
+
     if (prompt.includes('#plan')) {
       yield* this.streamPlanTurn(req, tokensIn);
       return;
@@ -573,6 +579,15 @@ export class MockChatEngine implements ChatEngine {
     const result = yield* this.callTool(req, ASK_TOOL, args);
     if (result === null) return;
     yield* this.answer(req, `You said: ${result}`, tokensIn);
+  }
+
+  /** `#propose-command <name>`: one command through the real propose_command tool, then what it said. */
+  private async *streamProposeCommandTurn(req: EngineRequest, tokensIn: number): AsyncGenerator<EngineEvent> {
+    const name = /#propose-command[ \t]+(\S+)/.exec(extractPromptText(req.messages))?.[1] ?? 'release-notes';
+    const instructions = 'Write release notes for $ARGUMENTS.\n\n1. Read the commits since the last tag.\n2. Group them as New, Fixed and Changed.\n3. Leave out anything only a developer would notice.';
+    const result = yield* this.callTool(req, PROPOSE_COMMAND_TOOL, { name, description: 'Write release notes from the commits', instructions });
+    if (result === null) return;
+    yield* this.answer(req, `The command was ${result}`, tokensIn);
   }
 
   /**

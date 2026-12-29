@@ -835,10 +835,12 @@ describe('Message thread cards', () => {
     const onAnswerAsk = vi.fn(async () => {});
     const question = { kind: 'question' as const, toolName: 'ask_user', id: 'a1', chatId: 'c1', messageId: 'm1', questions: [{ question: 'Which?', header: '', options: [{ label: 'A', description: '' }, { label: 'B', description: '' }], multiSelect: false }] };
     const plan = { kind: 'plan' as const, toolName: 'propose_plan', id: 'a2', chatId: 'c1', messageId: 'm1', plan: '1. x' };
-    render(<Message message={base({ status: 'streaming' })} pendingAsks={[question, plan]} onAnswerAsk={onAnswerAsk} />);
+    const command = { kind: 'command' as const, toolName: 'propose_command', id: 'a3', chatId: 'c1', messageId: 'm1', name: 'x', description: 'X', argumentHint: '', instructions: 'Do x.', replaces: null, claudeToo: false };
+    render(<Message message={base({ status: 'streaming' })} pendingAsks={[question, plan, command]} onAnswerAsk={onAnswerAsk} />);
     expect(screen.getByTestId('ask-card-a1')).toHaveAttribute('data-kind', 'question');
     await userEvent.setup().click(screen.getByRole('button', { name: 'Approve plan' }));
     expect(onAnswerAsk).toHaveBeenCalledWith('a2', { approve: true });
+    expect(screen.getByTestId('ask-card-a3')).toHaveAttribute('data-kind', 'command');
   });
 });
 

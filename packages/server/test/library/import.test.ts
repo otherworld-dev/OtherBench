@@ -214,7 +214,7 @@ describe('importSkills', () => {
     expect(readdirSync(join(data, 'library', 'importing'))).toEqual([]);
     expect(hooks.looked.filter((path) => /inside|\.env|\.pem/.test(path))).toEqual([]);
     // The hash shown is the one the library gives it.
-    const library = createSkillLibrary({ dataDir: data, trust: { allowed: () => false, allow: () => {}, folders: () => [] } });
+    const library = createSkillLibrary({ dataDir: data, trust: { allowed: () => false, allow: () => {}, takeBack: () => undefined, allowedFolders: () => [], folders: () => [] } });
     expect((await library.list(null)).skills).toMatchObject([{ name: 'a', hash: skills[0]!.hash }]);
     expect(imports.sources().get('a')).toEqual({ folder: from, hash: skills[0]!.hash, licence: null });
   });

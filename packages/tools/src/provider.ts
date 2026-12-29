@@ -21,6 +21,7 @@ import { artifactTool, liveToolRisks } from './artifact-tool.js';
 import { recallTool } from './recall-tool.js';
 import { chatsTool } from './chats-tool.js';
 import type { ChatMessenger } from '@otherbench/core/ports/chat-messenger.js';
+import type { CommandShelf } from '@otherbench/core/ports/command-shelf.js';
 import type { ReplySetupWatch, SetupWrite } from '@otherbench/core/ports/setup-watch.js';
 import { classifyAgentTool } from '@otherbench/core/domain/agent-tools.js';
 import { gitRuleRefusal, mayRunGit, type GitFacts } from '@otherbench/core/domain/git-rules.js';
@@ -62,6 +63,7 @@ import { mediaAuditArgs, mediaTools, type MediaHost } from './media/tool.js';
 import type { McpServerManager } from './mcp/manager.js';
 import { SANDBOX_NETWORK_SPEC, SANDBOX_NETWORK_TOOL, sandboxRunCommandTool } from './sandbox-tool.js';
 import { noteTool } from './note-tool.js';
+import { proposeCommandTool } from './propose-command-tool.js';
 import { runCommandTool } from './shell-tool.js';
 import { loadSkillTool } from './skill-tool.js';
 import { subagentTool } from './subagent-tool.js';
@@ -107,6 +109,8 @@ export interface OtherBenchToolProviderOptions {
   chats?: ChatMessenger;
   /** The skills library `load_skill` reads. Without it, no profile gets the tool. */
   skills?: Pick<SkillLibrary, 'find'>;
+  /** This machine's command library, for `propose_command`. Without it, no profile gets the tool. */
+  commands?: CommandShelf;
   /** Notices setup files a command changed (docs/features/setup-changes.md). Without it, commands run unwatched. */
   setupWatch?: ReplySetupWatch;
   /** What the git safety rules ask about a repository (docs/features/git-rules.md). Without it, a commit they would have to check is refused while they are on. */
@@ -209,6 +213,7 @@ export class OtherBenchToolProvider implements ToolProvider {
   private readonly media: MediaHost | null;
   private readonly chats: ChatMessenger | null;
   private readonly skills: Pick<SkillLibrary, 'find'> | null;
+  private readonly commands: CommandShelf | null;
   private readonly setupWatch: ReplySetupWatch | undefined;
   private readonly gitFacts: GitFacts;
 
@@ -238,6 +243,7 @@ export class OtherBenchToolProvider implements ToolProvider {
     this.media = options.media ?? null;
     this.chats = options.chats ?? null;
     this.skills = options.skills ?? null;
+    this.commands = options.commands ?? null;
     this.setupWatch = options.setupWatch;
     this.gitFacts = options.gitFacts ?? NO_GIT_FACTS;
   }
@@ -273,6 +279,8 @@ export class OtherBenchToolProvider implements ToolProvider {
     // profile; TurnRunner drops propose_plan when the chat's Plan mode is off,
     // and all three for a model that can't use tools.
     raw.push(...threadTools((ctx, input) => this.askUser(ctx, input)));
+    // Proposing a command: whatever the policy, as only the user's click on its card saves one.
+    if (this.commands) raw.push(proposeCommandTool(this.commands, (ctx, input) => this.askUser(ctx, input)));
     // Sub-agents (spec 2026-10-12-api-subagents-design): off unless the profile turns them on.
     if (policy.subagents === true) raw.push(subagentTool(this.store, policy));
     // The model's browser (spec 2026-10-12-model-browser-design): off unless the profile turns it on.
@@ -342,6 +350,7 @@ export class OtherBenchToolProvider implements ToolProvider {
     if (policy.browser === true && this.browser) specs.push(this.relayed(browserTool(this.browser, policy, (ctx, input) => this.askUser(ctx, input))));
     if (policy.computer === true && this.computer?.available()) specs.push(this.relayed(computerTool(this.computer, this.store)));
     if (policy.chatMessages !== false && this.chats) specs.push(this.relayed(chatsTool(this.chats)));
+    if (this.commands) specs.push(this.relayed(proposeCommandTool(this.commands, (ctx, input) => this.askUser(ctx, input))));
     // The generators have no describeCall of their own (an API model's gate needs none). This one
     // copies the model's arguments, which is what turns on the ticket and the identity check:
     // `runRelayedCall` runs only that object. The broker still decides on it (a card, or the

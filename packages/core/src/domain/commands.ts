@@ -4,7 +4,7 @@
  * (no Node imports): the server reads the files and fills one in just before a turn starts.
  */
 import type { Part } from '../types/messages.js';
-import { cardLine } from './card-text.js';
+import { cardLine, isWellFormedText } from './card-text.js';
 import { MAX_SKILL_DESCRIPTION, readHeader, SKILL_NAME } from './skills.js';
 
 export interface Command {
@@ -25,16 +25,32 @@ export const RESERVED_COMMANDS: readonly string[] = ['clear', 'reset', 'new', 'c
 export const MAX_COMMAND_FILE_BYTES = 100 * 1024;
 /** The longest message a command may make. */
 export const MAX_FILLED_COMMAND = 200_000;
-const MAX_ARGUMENT_HINT = 100;
+export const MAX_ARGUMENT_HINT = 100;
 const PLACE = '$ARGUMENTS';
+
+/**
+ * Claude Code's own commands people know. In a chat a command of the same name here is used instead of Claude Code's
+ * (the server knows the user's own too), which whoever makes one is told.
+ */
+export const CLAUDE_COMMAND_NAMES: readonly string[] = ['init', 'review', 'code-review', 'context', 'security-review', 'simplify', 'loop', 'schedule', 'debug', 'batch', 'help', 'model', 'config', 'memory', 'mcp', 'agents', 'hooks', 'permissions', 'usage', 'cost', 'status', 'doctor', 'resume'];
+
+/** Notes about a commands folder, and what Windows keeps for its devices with any ending. */
+const NO_FILE_NAMES = /^(?:readme|con|prn|aux|nul|com\d|lpt\d)$/;
+
+/** Why a command can't have this name, or null when it can. */
+export function commandNameProblem(name: string): string | null {
+  if (!COMMAND_NAME.test(name)) return 'Its name is not allowed: use lower case letters, digits and hyphens, 64 at most.';
+  if (RESERVED_COMMANDS.includes(name)) return `/${name} already means something else, so it can't be a command here.`;
+  return NO_FILE_NAMES.test(name) ? `"${name}" can't be used as a command's name.` : null;
+}
 
 /**
  * A command file: a header with a `description` and maybe an `argument-hint`, then the instructions. `name` is the
  * file's, without `.md`. `level` is 'machine'; the server sets a project's.
  */
 export function parseCommandFile(name: string, text: string): Command | { problem: string } {
-  if (!COMMAND_NAME.test(name)) return { problem: 'Its name is not allowed: use lower case letters, digits and hyphens, 64 at most.' };
-  if (RESERVED_COMMANDS.includes(name)) return { problem: `/${name} already means something else, so it can't be a command here.` };
+  const problem = commandNameProblem(name);
+  if (problem !== null) return { problem };
   const found = readHeader(text);
   if (found === null) return { problem: 'It has no header between two "---" lines.' };
   const description = cardLine(found.values.get('description'), MAX_SKILL_DESCRIPTION);
@@ -42,6 +58,47 @@ export function parseCommandFile(name: string, text: string): Command | { proble
   const instructions = found.body.trim();
   if (instructions === '') return { problem: 'There are no instructions after its header.' };
   return { name, description, argumentHint: cardLine(found.values.get('argument-hint'), MAX_ARGUMENT_HINT), instructions, level: 'machine' };
+}
+
+/** What makes up a command on this machine. */
+export type CommandDraft = Omit<Command, 'level'>;
+
+/** A draft as it would be saved (one clean line each, line ends as `\n`, no space around), or why it can't be, in words. */
+export function checkCommandDraft(draft: Record<keyof CommandDraft, unknown>): CommandDraft | { problem: string } {
+  const { name, description, argumentHint, instructions } = draft;
+  if (typeof name !== 'string' || typeof description !== 'string' || typeof argumentHint !== 'string' || typeof instructions !== 'string') return { problem: 'A command needs a name, a description and instructions, all text.' };
+  const problem = commandNameProblem(name);
+  if (problem !== null) return { problem };
+  const line = (text: string): string => cardLine(text, Number.POSITIVE_INFINITY);
+  const clean: CommandDraft = { name, description: line(description), argumentHint: line(argumentHint), instructions: instructions.replace(/\r\n?/g, '\n').trim() };
+  if (clean.description === '') return { problem: 'It needs a description.' };
+  if (Array.from(clean.description).length > MAX_SKILL_DESCRIPTION) return { problem: `Its description can be at most ${MAX_SKILL_DESCRIPTION} characters.` };
+  if (Array.from(clean.argumentHint).length > MAX_ARGUMENT_HINT) return { problem: `Its argument hint can be at most ${MAX_ARGUMENT_HINT} characters.` };
+  if (clean.instructions === '') return { problem: 'It needs instructions.' };
+  if (!isWellFormedText(clean.instructions) || clean.instructions.includes('\0')) return { problem: "Its instructions have characters that can't be saved." };
+  if (new TextEncoder().encode(commandFileText(clean)).length > MAX_COMMAND_FILE_BYTES) return { problem: `It is too long: a command can be at most ${MAX_COMMAND_FILE_BYTES / 1024} KB.` };
+  return clean;
+}
+
+/** A command's file. Given the file it replaces, its header keeps the lines OtherBench doesn't use (`allowed-tools`, a comment). */
+export function commandFileText(c: CommandDraft, was?: string): string {
+  // Always quoted, so nothing in them is read as anything else.
+  const quoted = (text: string): string => `"${text.replace(/[\\"]/g, '\\$&')}"`;
+  const header = [`description: ${quoted(c.description)}`, ...(c.argumentHint === '' ? [] : [`argument-hint: ${quoted(c.argumentHint)}`]), ...(was === undefined ? [] : otherHeaderLines(was))];
+  return `---\n${header.join('\n')}\n---\n${c.instructions}\n`;
+}
+
+/** A header's lines but for the description and the hint, each with its lines below, as `readHeader` divides them. */
+function otherHeaderLines(text: string): string[] {
+  const lines = text.replace(/^\uFEFF/, '').split(/\r\n|\n|\r/);
+  const end = lines[0]?.trimEnd() === '---' ? lines.findIndex((line, i) => i > 0 && line.trimEnd() === '---') : -1;
+  const kept: string[] = [];
+  let ours = false;
+  for (const line of lines.slice(1, Math.max(end, 1))) {
+    if (!/^(?:[ \t]|$)/.test(line)) ours = /^(["']?)(?:description|argument-hint)\1[ \t]*:(?=[ \t]|$)/.test(line);
+    if (!ours) kept.push(line);
+  }
+  return kept;
 }
 
 /** The line in front of a filled-in command. With it the text doesn't start with a `/`, so Claude Code never reads it as a command of its own. */

@@ -407,7 +407,7 @@ function foldersOf(files: SkillFile[]): string[] {
 }
 
 /** Tries a few more times when Windows says something has a file open. */
-async function retried(act: () => Promise<void>): Promise<void> {
+export async function retried(act: () => Promise<void>): Promise<void> {
   for (let tries = 1; ; tries++) {
     try {
       return await act();
@@ -462,13 +462,13 @@ export async function dataFolder(dataDir: string, parts: string[]): Promise<void
   }
 }
 
-/** A path in `library/replaced` where nothing is, for something of this name moved out of the way today. */
-export async function freePlace(dataDir: string, skill: string, now = new Date()): Promise<string> {
+/** A path in `library/replaced` where nothing is, for something of this name moved out of the way today. `ending` is a file's. */
+export async function freePlace(dataDir: string, skill: string, now = new Date(), ending = ''): Promise<string> {
   const parts = ['library', 'replaced'];
   const name = `${skill}-${now.toISOString().slice(0, 10)}`;
   await dataFolder(dataDir, parts);
   for (let n = 1; ; n++) {
-    const path = join(dataDir, ...parts, n === 1 ? name : `${name}-${n}`);
+    const path = join(dataDir, ...parts, `${name}${n === 1 ? '' : `-${n}`}${ending}`);
     if ((await statOf(path)) === null) return path;
   }
 }
