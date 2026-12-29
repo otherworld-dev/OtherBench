@@ -233,11 +233,19 @@ async function lookThrough(folder: string): Promise<{ seen: Seen[]; missed: { na
 }
 
 /**
- * One thing in `folder`, looked through to the bottom. Not `all`: something in it couldn't be looked at, and its
+ * One thing in `folder`, looked through to the bottom. What `leaveOut` says of a path in it isn't even looked at, but
+ * named in `leftOut`. Not `all`: something in it couldn't be looked at, and its
  * `problem` says why. Throws a `NotAllSeen` when it is `left`, what the library may still hold, that was passed.
  */
-async function lookInto(folder: string, name: string, left: number): Promise<{ item: Seen; all: boolean }> {
+async function lookInto(folder: string, name: string, left: number, leaveOut: (path: string) => boolean = () => false): Promise<{ item: Seen; all: boolean; leftOut: string[] }> {
   const entries: Entry[] = [];
+  const leftOut: string[] = [];
+  const wanted = (path: string): boolean => {
+    const inside = path.slice(name.length + 1);
+    if (!leaveOut(inside)) return true;
+    leftOut.push(inside);
+    return false;
+  };
   let problem: string | null = null;
   let all = true;
   const room = Math.min(left, SKILL_LIMITS.entries);
@@ -256,7 +264,7 @@ async function lookInto(folder: string, name: string, left: number): Promise<{ i
       for (const dir of level) {
         const inside = await namesIn(join(folder, dir.path), room - entries.length);
         if (inside === null) throw new NotAllSeen(`It has too many files: over ${SKILL_LIMITS.entries.toLocaleString('en-GB')}.`, room < SKILL_LIMITS.entries);
-        next.push(...(await add(inside.map((child) => `${dir.path}/${child}`))).filter((entry) => entry.kind === 'folder'));
+        next.push(...(await add(inside.map((child) => `${dir.path}/${child}`).filter(wanted))).filter((entry) => entry.kind === 'folder'));
       }
       level = next;
     }
@@ -268,7 +276,7 @@ async function lookInto(folder: string, name: string, left: number): Promise<{ i
   entries.sort((a, b) => order(a.path, b.path));
   const item: Seen = { name, entries, problem };
   if (problem === null && sizeOf(item) > SKILL_LIMITS.bytes) item.problem = `It is over ${SKILL_LIMITS.bytes / MB} MB.`;
-  return { item, all };
+  return { item, all, leftOut };
 }
 
 /** A file of a skill, by its path in the skill's folder with forward slashes. */
@@ -281,15 +289,16 @@ export interface SkillFile {
 /**
  * Every file of the one folder at `parts` below `base`, read as the library reads its skills: no link on the way or in
  * it, no second name for a file, within the limits, and each the very file that was looked at. `folders` are the
- * folders in it. `refuse` is asked of each path first: with one refused, nothing is read. A problem is in words; `busy`:
- * something had a file of it open.
+ * folders in it. `refuse` is asked of each path first: with one refused, nothing is read. What `leaveOut` names, a folder
+ * with all in it, isn't looked at or read, only given in `leftOut`. A problem is in words; `busy`: something had a file of
+ * it open.
  */
-export async function readSkillFolder(base: string, parts: string[], refuse: (path: string) => boolean = () => false): Promise<{ files: SkillFile[]; folders: string[] } | { problem: string; busy?: boolean }> {
+export async function readSkillFolder(base: string, parts: string[], refuse: (path: string) => boolean = () => false, leaveOut?: (path: string) => boolean): Promise<{ files: SkillFile[]; folders: string[]; leftOut: string[] } | { problem: string; busy?: boolean }> {
   try {
     if (!(await isThere(base, parts))) return { problem: 'It is gone.' };
     const outer = parts.slice(0, -1);
     const name = parts.at(-1)!;
-    const { item } = await lookInto(join(base, ...outer), name, SKILL_LIMITS.entries);
+    const { item, leftOut } = await lookInto(join(base, ...outer), name, SKILL_LIMITS.entries, leaveOut);
     if (item.problem !== null) return { problem: item.problem };
     const inside = item.entries.filter((entry) => entry.path !== name).map((entry) => ({ ...entry, inside: entry.path.slice(name.length + 1) }));
     const refused = inside.find((entry) => refuse(entry.inside));
@@ -300,7 +309,7 @@ export async function readSkillFolder(base: string, parts: string[], refuse: (pa
         .filter((entry) => entry.kind === 'file')
         .map((entry) => from.turn(async () => ({ path: entry.inside, bytes: await readFileOf(from, [...outer, ...entry.path.split('/')], entry.stat), executable: (entry.stat.mode & 0o111n) !== 0n })))
     );
-    return { files, folders: inside.filter((entry) => entry.kind === 'folder').map((entry) => entry.inside) };
+    return { files, folders: inside.filter((entry) => entry.kind === 'folder').map((entry) => entry.inside), leftOut };
   } catch (err) {
     return { problem: err instanceof ReadProblem ? err.message : "It couldn't be read.", busy: isInUse(err) };
   }
@@ -316,7 +325,7 @@ export function hashSkillFiles(files: readonly Pick<SkillFile, 'path' | 'bytes'>
 const fileLine = (path: string, bytes: Buffer): string => JSON.stringify([path, sha256(bytes)]);
 
 /** The names in a folder, sorted, or null when there are more than `max`: it isn't listed to the end. */
-async function namesIn(folder: string, max: number): Promise<string[] | null> {
+export async function namesIn(folder: string, max: number): Promise<string[] | null> {
   const names: string[] = [];
   for await (const entry of await opendir(folder)) {
     if (names.length >= max) return null;
@@ -421,7 +430,8 @@ async function readFileOf({ base, real }: ReadFrom, parts: string[], looked: Big
   }
 }
 
-function parseBytes(bytes: Buffer): Read['parsed'] {
+/** What a SKILL.md says, from its bytes. */
+export function parseBytes(bytes: Buffer): ReturnType<typeof parseSkill> {
   const notText = { problem: "SKILL.md isn't plain text (UTF-8)." };
   if (bytes.includes(0)) return notText;
   try {

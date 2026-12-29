@@ -4,18 +4,17 @@ import { lstat, mkdir, mkdtemp, readdir, rename, rmdir, unlink, writeFile } from
 import { basename, dirname, join, resolve } from 'node:path';
 import { containPath } from '@otherbench/core/domain/paths.js';
 import { isSecretSkillPath, parseSkill, SKILL_NAME, type Skill } from '@otherbench/core/domain/skills.js';
+import type { SkillCopyState } from '@otherbench/core/types/skill-library.js';
 import { hashSkillFiles, isInUse, readSkillFolder, type SkillFile } from './skills.js';
 
 /** In each copy, `{ "hash": ..., "by": ... }`: of its other files, and which OtherBench made it. */
 export const COPY_MARKER = '.otherbench-copy.json';
 
 /**
- * What Claude Code has of a library skill. 'copied': OtherBench's copy. 'own-copy': a folder of that name OtherBench
- * didn't make. 'from-plugin': an installed plugin's, so no copy is made. 'edited': a copy that was changed since, or
- * can't be told to be unchanged. 'off': nothing; `CopiesInput.problem` was told why when that isn't plain. It is what is
- * there after the run, whatever went wrong.
+ * What Claude Code has of a library skill. 'edited' is also a copy that can't be told to be unchanged. For 'off',
+ * `CopiesInput.problem` was told why when that isn't plain. It is what is there after the run, whatever went wrong.
  */
-export type CopyState = 'copied' | 'own-copy' | 'from-plugin' | 'edited' | 'off';
+export type CopyState = SkillCopyState;
 
 export interface CopiesInput {
   library: Skill[];
@@ -61,9 +60,9 @@ const LINKED = 'There is a link on the way to it, so OtherBench leaves it alone.
 const MAY_HOLD = 'It may hold your own changes.';
 const TRIES = 5;
 
-/** The last run in each `skills` folder: one at a time in each. */
+/** The last run in each folder: one at a time in each. */
 const running = new Map<string, Promise<unknown>>();
-async function inTurn<T>(dir: string, act: () => Promise<T>): Promise<T> {
+export async function inTurn<T>(dir: string, act: () => Promise<T>): Promise<T> {
   const key = process.platform === 'win32' ? resolve(dir).toLowerCase() : resolve(dir);
   const mine = (running.get(key) ?? Promise.resolve()).then(act, act);
   running.set(key, mine);
@@ -188,8 +187,8 @@ class Edited extends CopyProblem {
   }
 }
 
-/** One `skills` folder, and the paths in it. */
-class Place {
+/** One folder, in the folder OtherBench was given (a Claude folder, the data folder), and the paths in it. */
+export class Place {
   /** The Claude folder it is in. */
   private readonly base: string;
   private readonly name: string;
@@ -241,7 +240,7 @@ class Place {
   }
 }
 
-async function statOf(path: string): Promise<Stats | null> {
+export async function statOf(path: string): Promise<Stats | null> {
   try {
     return await lstat(path);
   } catch (err) {
@@ -379,14 +378,15 @@ async function tidyUp(place: Place, work: string, name: string | null, owner: st
   else throw new CopyProblem(left.length === 1 && left[0] === NEW ? `A copy that was cut off is left in ${where}. You can delete that folder.` : `Something is left in ${where}. ${MAY_HOLD}`);
 }
 
-async function write(place: Place, inside: string[], files: SkillFile[]): Promise<void> {
+/** Writes `files` to a new folder. */
+export async function write(place: Place, inside: string[], files: SkillFile[]): Promise<void> {
   await mkdir(place.at(inside));
   for (const folder of foldersOf(files).reverse()) await mkdir(place.at([...inside, ...folder.split('/')]));
   for (const file of files) await writeFile(place.at([...inside, ...file.path.split('/')]), file.bytes, { flag: 'wx', mode: file.executable ? 0o755 : 0o644 });
 }
 
 /** Deletes `files`, and the folders they were in once empty. A file that isn't among them stays, and so does its folder. */
-async function drop(place: Place, inside: string[], files: SkillFile[]): Promise<void> {
+export async function drop(place: Place, inside: string[], files: SkillFile[]): Promise<void> {
   const gone = (err: NodeJS.ErrnoException): void => {
     if (err.code !== 'ENOENT') throw err;
   };
@@ -423,7 +423,7 @@ async function retried(act: () => Promise<void>): Promise<void> {
  * that, as on Windows a folder takes the place of a plain file, and elsewhere of an empty folder. So it is looked at
  * just before each try; between that look and the rename there is no lock, only no time to speak of.
  */
-function move(from: string, to: string): Promise<void> {
+export function move(from: string, to: string): Promise<void> {
   return retried(() => {
     if (lstatSync(to, { throwIfNoEntry: false }) !== undefined) throw new CopyProblem('Something else was put there meanwhile.');
     return rename(from, to);
@@ -444,7 +444,7 @@ export function moveOwnCopy(i: { name: string; claudeSkillsDir: string; owner: s
     if (found.is === 'nothing' || found.is === 'ours') return false;
     if (!(await isFolder(join(place.dir, i.name), 'Your copy is a link, so OtherBench leaves it alone.'))) return false;
     const from = place.at([i.name]);
-    const to = await freePlace(i.dataDir, `${i.name}-${(i.now ?? new Date()).toISOString().slice(0, 10)}`);
+    const to = await freePlace(i.dataDir, i.name, i.now);
     try {
       await move(from, to);
     } catch (err) {
@@ -454,13 +454,19 @@ export function moveOwnCopy(i: { name: string; claudeSkillsDir: string; owner: s
   });
 }
 
-/** A path in `library/replaced` where nothing is. */
-async function freePlace(dataDir: string, name: string): Promise<string> {
-  const parts = ['library', 'replaced'];
+/** Makes a folder in the data folder, if it isn't there. Throws when it, or one it is in, is a link. */
+export async function dataFolder(dataDir: string, parts: string[]): Promise<void> {
   for (let n = 1; n <= parts.length; n++) {
     const path = join(dataDir, ...parts.slice(0, n));
     if (!(await isFolder(path, `${path} is a link, so nothing is moved there.`))) await mkdir(path);
   }
+}
+
+/** A path in `library/replaced` where nothing is, for something of this name moved out of the way today. */
+export async function freePlace(dataDir: string, skill: string, now = new Date()): Promise<string> {
+  const parts = ['library', 'replaced'];
+  const name = `${skill}-${now.toISOString().slice(0, 10)}`;
+  await dataFolder(dataDir, parts);
   for (let n = 1; ; n++) {
     const path = join(dataDir, ...parts, n === 1 ? name : `${name}-${n}`);
     if ((await statOf(path)) === null) return path;

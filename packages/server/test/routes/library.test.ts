@@ -1,0 +1,187 @@
+import { execFileSync } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import type { Hono } from 'hono';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import type { SkillImportPreview, SkillLibraryView, WaitingSkills } from '@otherbench/core/types/skill-library.js';
+import { createApp } from '../../src/app.js';
+import { createContainer, type Container } from '../../src/container.js';
+import { forwardedApi } from '../../src/peer/forward.js';
+
+const DESKTOP = 'http://tauri.localhost';
+let tmp: string;
+let data: string;
+let claude: string;
+let project: string;
+let container: Container;
+let app: Hono;
+beforeEach(async () => {
+  tmp = realpathSync.native(mkdtempSync(join(tmpdir(), 'otherbench-library-routes-')));
+  data = join(tmp, 'data');
+  claude = join(tmp, 'claude');
+  project = join(tmp, 'Project');
+  for (const dir of [data, claude, project]) mkdirSync(dir);
+  await open();
+});
+afterEach(async () => {
+  container.close();
+  await container.settled?.();
+  rmSync(tmp, { recursive: true, force: true });
+});
+async function open(): Promise<void> {
+  container = await createContainer({ dbPath: join(data, 'otherbench.db'), secretsPath: join(data, 'secrets.json'), claudeConfigDir: claude });
+  app = createApp(container, { corsOrigins: [DESKTOP], token: 'launch-token' });
+  await container.claudeCopies!.settled();
+}
+
+const put = (path: string, content: string): void => {
+  mkdirSync(dirname(path), { recursive: true });
+  writeFileSync(path, content);
+};
+const text = (name: string, body = 'Do it.'): string => `---\nname: ${name}\ndescription: About ${name}.\n---\n${body}`;
+const send = async <T = Record<string, unknown>>(method: string, path: string, body?: unknown, headers: Record<string, string> = { Origin: DESKTOP }, to: Hono<any> = app): Promise<{ status: number; json: T }> => {
+  const res = await to.request(`/api/library${path}`, { method, headers: { Authorization: 'Bearer launch-token', 'Content-Type': 'application/json', ...headers }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
+  return { status: res.status, json: (res.status === 204 ? null : await res.json().catch(() => null)) as T };
+};
+const list = async (): Promise<SkillLibraryView> => (await send<SkillLibraryView>('GET', '/skills')).json;
+async function importFrom(folder: string, replace?: string): Promise<number> {
+  const { json } = await send<SkillImportPreview>('POST', '/skills/import/preview', { folder });
+  return (await send('POST', '/skills/import', { folder: json.folder, skills: json.skills.map(({ name, hash }) => ({ name, hash, ...(replace ? { replace } : {}) })) })).status;
+}
+async function chatIn(folder: string | null, locked?: string): Promise<string> {
+  const make = async (path: string, body: unknown): Promise<string> => {
+    const res = await app.request(`/api/${path}`, { method: 'POST', headers: { Authorization: 'Bearer launch-token', 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    expect(res.status, path).toBeLessThan(300);
+    return ((await res.json()) as { id: string }).id;
+  };
+  const connectionId = await make('connections', { name: 'Mock', kind: 'mock' });
+  const profileId = await make('profiles', { name: 'P', connectionId, modelId: 'mock-standard' });
+  const id = await make('chats', { title: 'T', profileId, workspaceRoot: folder });
+  if (locked === undefined) return id;
+  return container.store.chats.create({ ...container.store.chats.get(id)!, id: randomUUID(), locked }).id;
+}
+
+/** Every call that changes something, or reads a folder of the caller's choice. */
+const CHANGES: [string, unknown][] = [
+  ['/skills/check', {}],
+  ['/skills/import/preview', { folder: 'from' }],
+  ['/skills/import', { folder: 'from', skills: [{ name: 'a', hash: 'x' }] }],
+  ['/skills/a/remove', {}],
+  ['/skills/a/use-library-copy', {}],
+  ['/project-skills/allow', { chatId: 'c', hash: 'x' }],
+];
+
+describe('who may call', () => {
+  it.each(CHANGES)('POST %s only comes from the desktop app’s own window', async (path, body) => {
+    put(join(data, 'library', 'skills', 'a', 'SKILL.md'), text('a'));
+    const from = (headers: Record<string, string>, to?: Hono<any>) => send('POST', path, body, headers, to);
+    const refused = { status: 403, json: { kind: 'desktop_app_only' } };
+    // A program here, such as a command a model runs; and a browser tab, or an add-on's page, which has the server's own address.
+    expect(await from({})).toMatchObject(refused);
+    expect((await from({ Origin: 'http://localhost' })).status).toBe(403);
+    expect((await from({ Origin: 'null' })).status).toBe(403);
+    // Not signed in at all.
+    expect((await from({ Origin: DESKTOP, Authorization: 'Bearer wrong' })).status).toBe(401);
+    // A phone through the remote access listener, whatever it says it is.
+    const phone = createApp(container, { viaDoor: true, corsOrigins: [DESKTOP], token: 'launch-token' });
+    expect(await from({ Origin: DESKTOP }, phone)).toMatchObject(refused);
+    // A paired machine: the route isn't there.
+    const peer = await forwardedApi(container).request(`/library${path}`, { method: 'POST', body: JSON.stringify(body) }, { peerNodeId: 'peer' });
+    expect([403, 404]).toContain(peer.status);
+    expect(existsSync(join(data, 'library', 'skills', 'a', 'SKILL.md'))).toBe(true);
+  });
+
+  it.each(['/skills', '/skills/a', '/project-skills?chatId=c'])('GET %s only at this machine', async (path) => {
+    const phone = createApp(container, { viaDoor: true, corsOrigins: [DESKTOP], token: 'launch-token' });
+    expect((await send('GET', path, undefined, {}, phone)).status).toBe(403);
+    const peer = await forwardedApi(container).request(`/library${path}`, {}, { peerNodeId: 'peer' });
+    expect(peer.status).toBe(404);
+  });
+});
+
+describe('the library', () => {
+  it('lists, imports, shows, and removes a skill, and keeps Claude Code’s copies in step', async () => {
+    const from = join(tmp, 'from');
+    put(join(from, 'SKILL.md'), text('a'));
+    put(join(from, '.env'), 'PRIVATE');
+    expect(await list()).toEqual({ skills: [], problems: [], replacedFolder: join(data, 'library', 'replaced') });
+    expect(await importFrom(from)).toBe(200);
+    expect((await list()).skills).toEqual([
+      expect.objectContaining({ name: 'a', description: 'About a.', licence: null, imported: { from, edited: false }, newer: null, claude: [{ folder: join(claude, 'skills'), state: 'copied', why: null }] }),
+    ]);
+    expect(existsSync(join(claude, 'skills', 'a', 'SKILL.md'))).toBe(true);
+    expect((await send('GET', '/skills/a')).json).toMatchObject({ name: 'a', text: text('a'), textCut: false, paths: ['SKILL.md'] });
+    expect((await send('GET', '/skills/nope')).status).toBe(404);
+    put(join(data, 'library', 'skills', 'a', 'SKILL.md'), text('a', 'My way.'));
+    expect((await list()).skills[0]!.imported).toEqual({ from, edited: true });
+    const { json } = await send('POST', '/skills/a/remove');
+    expect(readFileSync(join(json['to'] as string, 'SKILL.md'), 'utf8')).toContain('My way.');
+    expect((await list()).skills).toEqual([]);
+    expect(existsSync(join(claude, 'skills', 'a'))).toBe(false);
+  });
+
+  it('puts the library’s copy in place of the user’s own', async () => {
+    put(join(claude, 'skills', 'a', 'SKILL.md'), 'mine');
+    put(join(data, 'library', 'skills', 'a', 'SKILL.md'), text('a'));
+    const checked = await send<SkillLibraryView>('POST', '/skills/check');
+    expect(checked.json.skills[0]!.claude).toMatchObject([{ state: 'own-copy' }]);
+    const { json } = await send<SkillLibraryView>('POST', '/skills/a/use-library-copy');
+    expect(json.skills[0]!.claude).toMatchObject([{ state: 'copied' }]);
+    // There is no other to replace.
+    expect((await send('POST', '/skills/a/use-library-copy')).status).toBe(409);
+  });
+
+  it('says why Claude Code has nothing', async () => {
+    rmSync(join(claude, 'skills'), { recursive: true, force: true });
+    mkdirSync(join(tmp, 'elsewhere'));
+    symlinkSync(join(tmp, 'elsewhere'), join(claude, 'skills'), 'junction');
+    put(join(data, 'library', 'skills', 'a', 'SKILL.md'), text('a'));
+    const { json } = await send<SkillLibraryView>('POST', '/skills/check');
+    expect(json.skills[0]!.claude).toEqual([{ folder: join(claude, 'skills'), state: 'off', why: expect.stringContaining('is a link') }]);
+  });
+
+  it.each([{}, { folder: '' }, { folder: 'x', skills: [] }, { folder: 'x', skills: [{ name: '../a', hash: 'x' }] }, { folder: 'x', skills: [{ name: 'a' }] }, { folder: 'x', skills: [{ name: 'a', hash: 'x', replace: true }] }])('refuses the import %j', async (body) => {
+    expect((await send('POST', '/skills/import', body)).status).toBe(400);
+  });
+});
+
+describe("a project's own skills", () => {
+  const waiting = async (chatId: string): Promise<WaitingSkills | null> => (await send<{ waiting: WaitingSkills | null }>('GET', `/project-skills?chatId=${chatId}`)).json.waiting;
+
+  it('are shown whole, and allowed as they were shown', async () => {
+    put(join(project, '.agents', 'skills', 'a', 'SKILL.md'), text('a', 'Run <b>this</b>.'));
+    put(join(project, '.agents', 'skills', 'a', 'run.sh'), 'echo');
+    const chat = await chatIn(project);
+    const shown = (await waiting(chat))!;
+    expect(shown).toMatchObject({ folder: join(project, '.agents', 'skills'), skills: [{ name: 'a', text: text('a', 'Run <b>this</b>.'), paths: ['SKILL.md', 'run.sh'] }] });
+    put(join(project, '.agents', 'skills', 'a', 'run.sh'), 'echo something else');
+    expect((await send('POST', '/project-skills/allow', { chatId: chat, hash: shown.hash })).status).toBe(409);
+    expect((await container.skills!.library.list(project)).skills).toEqual([]);
+    expect((await send('POST', '/project-skills/allow', { chatId: chat, hash: (await waiting(chat))!.hash })).status).toBe(204);
+    expect((await container.skills!.library.list(project)).skills).toMatchObject([{ name: 'a', level: 'project' }]);
+    expect(await waiting(chat)).toBeNull();
+    // And again when they change.
+    put(join(project, '.agents', 'skills', 'a', 'run.sh'), 'echo more');
+    expect(await waiting(chat)).not.toBeNull();
+  });
+
+  it('are copied for Claude Code once allowed, where git ignores them', async () => {
+    execFileSync('git', ['init', '-q', project]);
+    put(join(project, '.gitignore'), '.claude/skills/\n');
+    put(join(project, '.claude', 'settings.json'), '{}');
+    put(join(project, '.agents', 'skills', 'a', 'SKILL.md'), text('a'));
+    const chat = await chatIn(project);
+    await send('POST', '/project-skills/allow', { chatId: chat, hash: (await waiting(chat))!.hash });
+    expect(existsSync(join(project, '.claude', 'skills', 'a', 'SKILL.md'))).toBe(true);
+  });
+
+  it('are not offered in a chat that gets no skills, and none wait where there are none', async () => {
+    expect(await waiting(await chatIn(project))).toBeNull();
+    put(join(project, '.agents', 'skills', 'a', 'SKILL.md'), text('a'));
+    expect(await waiting(await chatIn(null))).toBeNull();
+    for (const locked of ['incognito', 'job']) expect(await waiting(await chatIn(project, locked)), locked).toBeNull();
+    expect((await send('GET', '/project-skills?chatId=nope')).status).toBe(404);
+  });
+});

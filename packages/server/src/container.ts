@@ -101,7 +101,9 @@ import { toolImageSaver } from './tool-images.js';
 import { loadProjectFiles } from './shared/rules-loader.js';
 import { createClaudeCopies, type ClaudeCopies } from './library/claude-copies-service.js';
 import { createSkillLibrary } from './library/skills.js';
-import { createProjectTrust } from './library/trust.js';
+import type { SkillLibrary } from '@otherbench/core/domain/skills.js';
+import { createSkillImport, type SkillImport } from './library/import.js';
+import { createProjectTrust, type ProjectTrust } from './library/trust.js';
 import { createTurnSkills } from './library/turn-skills.js';
 import { killTree } from './terminal/kill-tree.js';
 import { killTerminalsOfGoneApps, TerminalManager } from './terminal/manager.js';
@@ -181,6 +183,8 @@ export interface Container {
   chatSends?: ChatSendService;
   /** Setup files a command changed, waiting for Keep or Undo (docs/features/setup-changes.md). */
   setupWatch?: SetupWatchService;
+  /** The skills library. Always set by `createContainer`; optional so route tests can build a Container without one. */
+  skills?: SkillsService;
   /** Claude Code's copies of the skills library: `sync()` after any change to it. Absent when `ContainerOptions.claudeConfigDir` isn't given. */
   claudeCopies?: ClaudeCopies;
   /**
@@ -309,6 +313,15 @@ export function loopbackPortsFromEnv(value: string | undefined): number[] {
 export function withoutOwnPorts(ports: readonly number[], own: readonly (number | undefined)[]): { ports: number[]; dropped: number[] } {
   const mine = new Set(own.filter((p): p is number => p !== undefined && p > 0));
   return { ports: ports.filter((p) => !mine.has(p)), dropped: ports.filter((p) => mine.has(p)) };
+}
+
+/** The skills library behind Settings, Skills (routes/library.ts). */
+export interface SkillsService {
+  library: SkillLibrary;
+  imports: SkillImport;
+  /** Which projects' own skills may be used. */
+  trust: ProjectTrust;
+  dataDir: string;
 }
 
 export interface ContainerOptions {
@@ -881,6 +894,7 @@ async function openContainer(options: ContainerOptions, onStoreClosed: () => voi
     peerInfluence,
     engine,
     setupWatch,
+    skills: { library: skillLibrary, imports: createSkillImport({ dataDir, settings: store.settings }), trust, dataDir },
     claudeAccounts: accounts,
     claudeLogin,
     registry,
