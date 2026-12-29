@@ -63,8 +63,8 @@ export function asksInAutoMode(request: ApprovalRequest): boolean {
 
 /**
  * Whether a call may run while its reply's plan is still unapproved (spec
- * 2026-10-12-thread-cards-design §2): OtherBench's own thread, artifact and
- * recall tools; read-risk fs and MCP tools; and Claude Code's file-read,
+ * 2026-10-12-thread-cards-design §2): OtherBench's own thread, artifact,
+ * recall and skill tools; read-risk fs and MCP tools; and Claude Code's file-read,
  * web and internal tools; and the browser's reads of the page that is already
  * open. Everything else, including any source added later, is refused: the
  * default is false on purpose.
@@ -94,6 +94,7 @@ export function allowedWhilePlanning(tool: ToolSpec, args?: unknown): boolean {
     case 'thread':
     case 'artifact':
     case 'recall':
+    case 'skill':
       return true;
     // Starting a sub-agent changes nothing by itself, so a planning reply may
     // send one to look around. This is only safe because the sub-agent's own

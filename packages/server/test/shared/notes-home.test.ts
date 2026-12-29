@@ -206,7 +206,7 @@ describe('the notes in the prompt', () => {
     expect(notesCut.prompt.length).toBeGreaterThan(share - 10);
     expect(notesCut.prompt).toContain('r'.repeat(half));
     const kept = /n{100,}/.exec(notesCut.prompt)![0].length;
-    expect(notesCut.notice).toBe(`The notes index was cut at ${kept.toLocaleString('en-GB')} characters: rules and notes get a quarter of this model's context window.`);
+    expect(notesCut.notice).toBe(`The notes index was cut at ${kept.toLocaleString('en-GB')} characters: rules, notes and skills share a quarter of this model's context window.`);
 
     put(ws, 'AGENTS.md', 'r'.repeat(share));
     const rulesCut = load(true, window)!;
@@ -214,7 +214,7 @@ describe('the notes in the prompt', () => {
     expect(rulesCut.prompt).toMatch(/r{1000}/);
     expect(rulesCut.prompt).not.toMatch(/# Project notes|There are no notes/);
     expect(rulesCut.notesRoot).toBe(dir);
-    const limit = `${share.toLocaleString('en-GB')} characters: rules and notes get a quarter of this model's context window.`;
+    const limit = `${share.toLocaleString('en-GB')} characters: rules, notes and skills share a quarter of this model's context window.`;
     expect(rulesCut.notice).toBe(`The project rules were cut at ${limit} The project notes were left out: a quarter of this model's context window has no room for them beside the rules.`);
 
     // What fits is whole, with nothing to say.

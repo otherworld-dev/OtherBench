@@ -1,3 +1,4 @@
+import { sandboxFolders } from '@otherbench/core/domain/sandbox-paths.js';
 import { isSandboxError, sandboxFileAccess, type Sandbox } from '@otherbench/core/ports/sandbox.js';
 import type { ToolContext, ToolSpec } from '@otherbench/core/ports/tool-provider.js';
 import { sandboxHostsOf, type ToolPolicy } from '@otherbench/core/types/config.js';
@@ -79,8 +80,8 @@ export function sandboxRunCommandTool(sandbox: Sandbox | null, policy: ToolPolic
           // File access off: none of the chat's folders go to the sandbox at all.
           fs,
           workspaceRoot: filesOff ? null : ctx.workspaceRoot,
-          // The notes folder is for the file tools only, unless the user added it.
-          folders: filesOff ? [] : (ctx.folders ?? []).filter((f) => f.notes !== true),
+          // Not those that are for the file tools only.
+          folders: filesOff ? [] : sandboxFolders(ctx.folders ?? []),
           allowedHosts: sandboxHostsOf(policy),
           signal: ctx.signal,
           askHost: (host, port, signal) => askHost(host, port, ctx, signal),

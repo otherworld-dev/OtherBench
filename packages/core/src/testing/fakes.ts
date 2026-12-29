@@ -393,7 +393,7 @@ export class FakeToolProvider implements ToolProvider {
     if (policy.shell) raw.push(...this.tools.filter((t) => t.source === (runsShellInSandbox(policy) ? 'sandbox' : 'shell')));
     if (policy.artifacts !== false) raw.push(...this.tools.filter((t) => t.source === 'artifact'));
     if (policy.recall !== false) raw.push(...this.tools.filter((t) => t.source === 'recall'));
-    raw.push(...this.tools.filter((t) => t.source === 'thread'));
+    raw.push(...this.tools.filter((t) => t.source === 'thread' || t.source === 'skill'));
     if (policy.subagents === true) raw.push(...this.tools.filter((t) => t.source === 'subagent'));
     for (const id of policy.mcpServerIds) {
       const server = this.mcpServers.find((s) => s.id === id);

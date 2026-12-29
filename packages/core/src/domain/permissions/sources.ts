@@ -39,6 +39,9 @@ export const SUBAGENT_NOTE_REFUSAL = "A sub-agent can't save project notes. Put 
 /** `save_note` in a chat whose project has no notes folder it may write. */
 export const NO_NOTES_REFUSAL = 'This chat has no project notes folder to save to.';
 
+/** `load_skill` in a reply that has no skills. */
+export const NO_SKILLS_REFUSAL = 'This chat has no skills to load.';
+
 /** Why a call that acts on a workspace can't go ahead without one, or null when it can. */
 export function workspaceDenial(tool: ToolSpec, ctx: ToolContext): Decision | null {
   // fs/shell tools act ON a workspace; without one configured for this
@@ -202,6 +205,11 @@ export function sourceDecision(store: Store, tool: ToolSpec, args: unknown, poli
     case 'note':
       if (ctx.subagent || ctx.shownSubagent) return { kind: 'deny', reason: SUBAGENT_NOTE_REFUSAL };
       return ctx.notesRoot === undefined ? { kind: 'deny', reason: NO_NOTES_REFUSAL } : null;
+
+    // Loading a skill (`load_skill`) reads one the user keeps in the library, or allowed for this project, so it needs no
+    // card. Only a reply `TurnRunner` gave skills has any, and never a sub-agent's call.
+    case 'skill':
+      return ctx.subagent || ctx.shownSubagent || ctx.skills === undefined ? { kind: 'deny', reason: NO_SKILLS_REFUSAL } : { kind: 'allow', grantedBy: 'policy' };
 
     // Nothing of their own before the read pass and the grants: the host
     // shell is always grant- or ask-gated, MCP has only the policy ceiling and

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { toolContextFor } from '../src/domain/tool-context.js';
+import type { ResolvedFolder } from '../src/types/workspace.js';
 import { createPlanGate } from '../src/domain/thread-tools.js';
 import type { EngineRequest } from '../src/ports/chat-engine.js';
 import type { SubagentHost, ToolContext } from '../src/ports/tool-provider.js';
@@ -71,8 +72,8 @@ describe('toolContextFor', () => {
     const subagent = { callId: 'c1', label: 'Helper', parentProfileId: 'profile-a', profileName: 'B' };
     const req = request({ profile: { id: 'profile-b' } as ResolvedProfile, folders, plan, unattended: true, autoMode: true, subagents: host, subagent });
     // `job` is left out too: it turns `unattendedAuto` off, so the two never come together (permissions-job.test.ts).
-    // So is `guided`, for the same reason (its own test below), and `notesRoot`, which a sub-agent's call never has.
-    const expected: Required<Omit<ToolContext, 'live' | 'setupApproved' | 'setupWrote' | 'shellCwd' | 'shownSubagent' | 'job' | 'guided' | 'notesRoot'>> = {
+    // So is `guided`, for the same reason (its own test below), and `notesRoot` and `skills`, which a sub-agent's call never has.
+    const expected: Required<Omit<ToolContext, 'live' | 'setupApproved' | 'setupWrote' | 'shellCwd' | 'shownSubagent' | 'job' | 'guided' | 'notesRoot' | 'skills'>> = {
       chatId: 'chat-1',
       messageId: 'reply-1',
       profileId: 'profile-a',
@@ -91,6 +92,19 @@ describe('toolContextFor', () => {
     // The same gate object, not a copy: approving the plan must reach every call made after it.
     expect(ctx.plan).toBe(plan);
     expect(ctx).not.toHaveProperty('live');
+  });
+
+  it("adds the folders of skills loaded so far, but never to a sub-agent's call", () => {
+    const own = [{ root: '/x', access: 'read' as const }];
+    const loaded: ResolvedFolder[] = [];
+    const skills = { names: [], off: new Set<string>(), tools: [], open: () => 'added' as const, folders: () => loaded };
+    const req = request({ folders: own, skills });
+    expect(toolContextFor(req).folders).toEqual(own);
+    loaded.push({ root: '/lib/a', access: 'read', skill: true });
+    expect(toolContextFor(req)).toMatchObject({ skills, folders: [...own, ...loaded] });
+    const sub = toolContextFor({ ...req, subagent: { callId: 'c1', label: 'Helper', parentProfileId: 'profile-1' } });
+    expect(sub.folders).toEqual(own);
+    expect(sub).not.toHaveProperty('skills');
   });
 
   it('leaves out an empty folder list', () => {

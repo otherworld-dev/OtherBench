@@ -99,6 +99,9 @@ import { OverviewService } from './overview/service.js';
 import { githubOf } from './routes/apps.js';
 import { toolImageSaver } from './tool-images.js';
 import { loadProjectFiles } from './shared/rules-loader.js';
+import { createSkillLibrary } from './library/skills.js';
+import { createProjectTrust } from './library/trust.js';
+import { createTurnSkills } from './library/turn-skills.js';
 import { killTree } from './terminal/kill-tree.js';
 import { killTerminalsOfGoneApps, TerminalManager } from './terminal/manager.js';
 import { loadNodePty } from './terminal/node-pty.js';
@@ -622,7 +625,11 @@ async function openContainer(options: ContainerOptions, onStoreClosed: () => voi
     list: async (ctx) => (chatSends ? chatSends.list(ctx) : { chats: [], apps: [] }),
     send: async (ctx, targets) => (chatSends ? chatSends.send(ctx, targets) : { refused: 'OtherBench is still starting. Try again in a moment.' }),
   };
-  const toolProvider = new OtherBenchToolProvider(store, broker, mcpManager, { sandbox, browser, media, chats, setupWatch: setupReplies, gitFacts: jobGit.branchFacts(), ...(computer ? { computer } : {}) });
+  const skillLibrary = createSkillLibrary({ dataDir, trust: createProjectTrust(store.settings) });
+  // Read once now, with nothing waiting on it, so the first reply doesn't have to read every file.
+  void skillLibrary.list(null).catch((err: unknown) => console.error('[otherbench-server] could not read the skills library:', err));
+  const turnSkills = createTurnSkills(skillLibrary);
+  const toolProvider = new OtherBenchToolProvider(store, broker, mcpManager, { skills: skillLibrary, sandbox, browser, media, chats, setupWatch: setupReplies, gitFacts: jobGit.branchFacts(), ...(computer ? { computer } : {}) });
   const claudeScratchRoot =
     options.dbPath === ':memory:' ? mkdtempSync(join(tmpdir(), 'otherbench-claude-scratch-')) : join(dirname(options.dbPath), 'claude-scratch');
   // Built after the engine, which reads it only once a request is made.
@@ -728,9 +735,9 @@ async function openContainer(options: ContainerOptions, onStoreClosed: () => voi
     saveToolImage: toolImageSaver(store, blobStore),
     // A chat's Claude Code turns run on its account, moving off a limited main.
     claudeAccountFor: (chatId) => accounts.resolveForTurn(chatId),
-    // An engine that doesn't read the folder's AGENTS.md or CLAUDE.md itself gets them in its prompt.
+    // An engine that doesn't read the folder's AGENTS.md or CLAUDE.md itself gets them in its prompt, with the skills it may load.
     projectFiles: async ({ profile, workspaceRoot }) =>
-      loadProjectFiles({ workspaceRoot, configDir: claudeConfigDir(process.env), userRules: profile.toolPolicy.agentUserSettings === true, leaveOutAgentsMd: false, readsFiles: profile.toolPolicy.fs !== 'off', contextWindow: profile.model?.contextWindow ?? null }),
+      loadProjectFiles({ workspaceRoot, configDir: claudeConfigDir(process.env), userRules: profile.toolPolicy.agentUserSettings === true, leaveOutAgentsMd: false, readsFiles: profile.toolPolicy.fs !== 'off', contextWindow: profile.model?.contextWindow ?? null, skills: profile.model?.supportsTools === false ? [] : await turnSkills(workspaceRoot, profile.skillsOff ?? []) }),
   });
   const streamRegistry = new StreamRegistry(turnRunner, store);
   events.attach(turnRunner, store);

@@ -481,6 +481,15 @@ describe('SubagentRunner', () => {
     expect(engine.requests[0]!.notesRoot).toBeUndefined();
   });
 
+  it('never offers a sub-agent load_skill, whatever the provider lists', async () => {
+    const load: ToolSpec = { name: 'load_skill', description: '', parameters: {}, risk: 'read', source: 'skill', execute: async () => 'loaded' };
+    const engine = childEngine(() => answer('Done.'));
+    const h = harness(engine, {}, new FakeToolProvider({ tools: [readFile, load] }));
+    await h.runner.run({ description: 'A', prompt: 'p' }, h.ctx('call-1'));
+    expect(engine.requests[0]!.tools.map((t) => t.name)).toEqual(['read_file']);
+    expect(engine.requests[0]!.skills).toBeUndefined();
+  });
+
   it('marks the card failed when the engine errors or the sub-agent writes no answer', async () => {
     const failing = childEngine(async function* () {
       yield { type: 'error', error: { kind: 'rate_limit', message: 'Slow down.', retryable: true } };

@@ -11,6 +11,9 @@ import type { ToolContext } from '../ports/tool-provider.js';
  * SDK also passes the call id.
  */
 export function toolContextFor(req: EngineRequest, signal: AbortSignal = req.signal, toolCallId?: string): ToolContext {
+  const skills = req.subagent ? undefined : req.skills;
+  // Read anew for each call: loading a skill adds its folder for the calls after it.
+  const folders = [...(req.folders ?? []), ...(skills?.folders() ?? [])];
   return {
     chatId: req.chatId,
     messageId: req.messageId,
@@ -20,8 +23,9 @@ export function toolContextFor(req: EngineRequest, signal: AbortSignal = req.sig
     // spec's per-profile choice for safety (ledgered in progress.md).
     profileId: req.subagent?.parentProfileId ?? req.profile.id,
     workspaceRoot: req.workspaceRoot,
-    ...(req.folders && req.folders.length > 0 ? { folders: req.folders } : {}),
+    ...(folders.length > 0 ? { folders } : {}),
     ...(req.notesRoot !== undefined && !req.subagent ? { notesRoot: req.notesRoot } : {}),
+    ...(skills ? { skills } : {}),
     ...(req.plan ? { plan: req.plan } : {}),
     ...(req.unattended === true ? { unattended: true } : {}),
     // TurnRunner sets autoMode on an unattended request only when its schedule allows it.

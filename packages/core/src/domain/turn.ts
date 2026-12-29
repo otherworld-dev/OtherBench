@@ -20,6 +20,7 @@ import { isHandoverRequest } from './handover.js';
 import { AGENDA_TOOL, chatOriginOf } from './chat-agenda-tool.js';
 import { mergeFolders, resolveFolders, resolveWorkspace } from './workspace.js';
 import { withNotesFolder } from './notes-folder.js';
+import { createReplySkills } from './reply-skills.js';
 import { appendDelta, applySubagentEvent } from './parts.js';
 import type { SubagentEvent } from './parts.js';
 import { SubagentRunner } from './subagent.js';
@@ -216,13 +217,14 @@ export class TurnRunner {
     }
   }
 
-  /** The project's own rules for this turn, or null when there are none. A load that fails never stops the turn: it goes on without them, and says so. */
-  private async projectFilesOf(chat: Chat, profile: ResolvedProfile, workspaceRoot: string): Promise<ProjectFiles | null> {
+  /** The project's own rules and the skills for this turn, or null when there are none. A load that fails never stops the turn: it goes on without them, and says so. */
+  private async projectFilesOf(chat: Chat, profile: ResolvedProfile, workspaceRoot: string | null): Promise<ProjectFiles | null> {
     if (!this.projectFiles) return null;
     try {
       return await this.projectFiles({ chat, profile, workspaceRoot });
     } catch (err) {
       console.error(`[TurnRunner] could not read the project rules for chat ${chat.id}:`, err);
+      if (workspaceRoot === null) return null;
       return { prompt: '', notice: "The project rules couldn't be read, so this reply was written without them." };
     }
   }
@@ -726,9 +728,9 @@ export class TurnRunner {
       const projectFolders = this.prompts.projectChain(chat).map((p) => p.folders);
       // A job chat has none: its folder is the job's.
       const ownFolders = workspaceRoot === null || job ? [] : resolveFolders(mergeFolders(...projectFolders, chat?.folders), selfNodeId, locationPaths, this.pathExists, workspaceRoot);
-      // Claude Code reads the folder's rules and notes itself. A job gets its repository's own from the job service, never
-      // the user's; a guided or incognito chat has no folder, and gets none however it came by one.
-      const wantsRules = chat !== null && workspaceRoot !== null && !job && !isGuided && !incognito && !engineTraits(profile.connection).readsProjectFiles;
+      // Claude Code reads the folder's rules and notes itself, and has its own skills. A job gets its repository's own rules
+      // from the job service, never the user's, and no skills; a guided or incognito chat gets none of it.
+      const wantsRules = chat !== null && !job && !isGuided && !incognito && !engineTraits(profile.connection).readsProjectFiles;
       const projectFiles = wantsRules ? await this.projectFilesOf(chat, profile, workspaceRoot) : null;
       const { folders, notesRoot } = withNotesFolder(workspaceRoot, ownFolders, projectFiles?.notesRoot);
       // Nor Auto: Claude Code's classifier is no boundary for a job's untrusted instructions.
@@ -759,7 +761,7 @@ export class TurnRunner {
       // whole request over.
       const usable =
         profile.model?.supportsTools === false
-          ? listed.filter((t) => t.source !== 'artifact' && t.source !== 'recall' && t.source !== 'thread' && t.source !== 'subagent' && t.source !== 'chats' && t.source !== 'note' && t.source !== 'addon')
+          ? listed.filter((t) => t.source !== 'artifact' && t.source !== 'recall' && t.source !== 'thread' && t.source !== 'subagent' && t.source !== 'chats' && t.source !== 'note' && t.source !== 'skill' && t.source !== 'addon')
           : listed;
       // Claude Code runs its own sub-agents (Task/Agent); OtherBench's tool is for API profiles only.
       const ownAgents = engineTraits(profile.connection).runsOwnTools ? usable.filter((t) => t.source !== 'subagent') : usable;
@@ -769,10 +771,14 @@ export class TurnRunner {
       // set_chat_agenda (spec 2026-12-07-chat-agenda-design) only while Settings has it on, and never in a job, guided
       // or handover summary turn, or in a chat another chat's agent made (that chat's agenda is its sender's).
       const agenda = !job && !isGuided && !handover && this.agendaOffered(chatId);
+      // The list of skills and load_skill go together: neither without the other.
+      const offeredSkills = offered.some((t) => t.source === 'skill') ? projectFiles?.skills : undefined;
+      const skillsBlock = offeredSkills?.prompt ?? '';
       // save_note only where there is a notes folder it may write.
-      const tools = offered.filter((t) => !(t.source === 'note' && notesRoot === undefined) && !(t.source === 'thread' && ((t.name === PLAN_TOOL && !planMode) || (t.name === AGENDA_TOOL && !agenda))));
+      const tools = offered.filter((t) => !(t.source === 'note' && notesRoot === undefined) && !(t.source === 'skill' && skillsBlock === '') && !(t.source === 'thread' && ((t.name === PLAN_TOOL && !planMode) || (t.name === AGENDA_TOOL && !agenda))));
       // One gate per reply: compare variants, retries and the next message each start closed.
       const plan = planMode && tools.some((t) => t.source === 'thread' && t.name === PLAN_TOOL) ? createPlanGate() : undefined;
+      const skills = offeredSkills && skillsBlock !== '' ? createReplySkills({ names: offeredSkills.names, off: profile.skillsOff ?? [], tools, workspaceRoot, folders }) : undefined;
       const canRecall = tools.some((t) => t.source === 'recall');
       const prompts = this.prompts;
       // A job chat can sit in an app (so the Code tab lists it there), but its prompt gets none of the app's notes or
@@ -784,7 +790,7 @@ export class TurnRunner {
       const promptProfile = isGuided
         ? prompts.withTools(profile, tools)
         : prompts.withRecall(
-        prompts.withArtifacts(prompts.withTools(prompts.withSandbox(prompts.withFolders(prompts.withProjectRules(prompts.withAppNotes(prompts.withProjectMemory(prompts.withProjectInstructions(prompts.withGlobalMemory(profile, promptChat, canRecall), promptChat), promptChat), promptChat), projectFiles?.prompt ?? ''), folders), workspaceRoot, folders), tools), tools),
+        prompts.withArtifacts(prompts.withTools(prompts.withSandbox(prompts.withFolders(prompts.withProjectRules(prompts.withAppNotes(prompts.withProjectMemory(prompts.withProjectInstructions(prompts.withGlobalMemory(profile, promptChat, canRecall), promptChat), promptChat), promptChat), [projectFiles?.prompt ?? '', skillsBlock].filter((block) => block !== '').join('\n\n')), folders), workspaceRoot, folders), tools), tools),
         canRecall
       );
       // A model API is sent the real history, so it is told when another engine worked here, and that engine's
@@ -862,7 +868,7 @@ export class TurnRunner {
       const cutNow = cut.filter((f) => f.messageId === userMessageId);
       const unreadNow = unread.filter((f) => f.messageId === userMessageId);
       // The rules go with every turn, so what was left out of them is said once on a branch, and again when it changes.
-      const rulesNotice = projectFiles?.notice ?? null;
+      const rulesNotice = [projectFiles?.notice, offeredSkills?.notice].filter((notice) => notice).join(' ') || null;
       const rulesNoticeNow = rulesNotice !== null && !branch.some((m) => m.parts.some((p) => p.type === 'notice' && p.text.includes(rulesNotice)));
       // The LIVE emit of this notice is deliberately deferred to inside the
       // loop below (its first iteration), NOT fired here -- see the comment
@@ -948,6 +954,7 @@ export class TurnRunner {
         workspaceRoot,
         ...(folders.length > 0 ? { folders } : {}),
         ...(notesRoot !== undefined ? { notesRoot } : {}),
+        ...(skills ? { skills } : {}),
         ...(claudeAccount ? { claudeAccount } : {}),
         ...(subagents ? { subagents } : {}),
         ...(this.loadAttachment ? { loadAttachment: this.chatScopedLoader(this.loadAttachment, chatId) } : {}),

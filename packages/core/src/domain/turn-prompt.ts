@@ -257,7 +257,7 @@ export class TurnPromptBuilder {
     return { ...profile, systemPrompt: profile.systemPrompt ? `${profile.systemPrompt}\n\n${block}` : block };
   }
 
-  /** The profile with the project's own rules (`TurnRunnerOptions.projectFiles`) appended to its system prompt, after the app notes. */
+  /** The profile with the project's own rules, and the list of skills (`TurnRunnerOptions.projectFiles`), appended to its system prompt, after the app notes. */
   withProjectRules(profile: ResolvedProfile, block: string): ResolvedProfile {
     if (block === '') return profile;
     return { ...profile, systemPrompt: profile.systemPrompt ? `${profile.systemPrompt}\n\n${block}` : block };

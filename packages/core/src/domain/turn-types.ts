@@ -95,6 +95,17 @@ export interface ProjectFiles {
   notice: string | null;
   /** The folder the project's notes are in, links resolved; absent when it has none. The turn may read it, and `save_note` writes there. */
   notesRoot?: string;
+  /** The skills the turn may load; absent when there are none. */
+  skills?: OfferedSkills;
+}
+
+/** Skills for a turn on an engine without its own. Used only when the turn is offered `load_skill`. */
+export interface OfferedSkills {
+  /** The list for the system prompt, after `ProjectFiles.prompt`; '' when there is no room for any, and then none is offered. */
+  prompt: string;
+  names: string[];
+  /** A line for the chat when the list was shortened, or null. */
+  notice: string | null;
 }
 
 export interface TurnRunnerOptions {
@@ -198,11 +209,12 @@ export interface TurnRunnerOptions {
    */
   claudeAccountFor?: (chatId: string, profile: ResolvedProfile) => ClaudeAccountRef | undefined;
   /**
-   * The project's own files (its rules and notes) for a turn's system prompt, read
-   * afresh each turn, and what to say in the chat when something was cut or
-   * left out; null when there is nothing. Asked only for a chat with a folder
-   * on an engine that doesn't read them itself, and never for a job, guided or
-   * incognito chat. When it fails the turn goes on without them.
+   * The project's own files (its rules and notes) and the library's skills for a
+   * turn's system prompt, read afresh each turn, and what to say in the chat when
+   * something was cut or left out; null when there is nothing. Asked only on an
+   * engine that doesn't read them itself, and never for a job, guided or
+   * incognito chat. With no folder (`workspaceRoot` null) there are only skills.
+   * When it fails the turn goes on without them.
    */
-  projectFiles?: (i: { chat: Chat; profile: ResolvedProfile; workspaceRoot: string }) => Promise<ProjectFiles | null>;
+  projectFiles?: (i: { chat: Chat; profile: ResolvedProfile; workspaceRoot: string | null }) => Promise<ProjectFiles | null>;
 }

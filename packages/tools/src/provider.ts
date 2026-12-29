@@ -29,6 +29,7 @@ import { COMPUTER_LIMITS, COMPUTER_OFF_REASON, COMPUTER_UNATTENDED_REASON, isUna
 import { allowedWhilePlanning, asksInAutoMode, isDeferrableInAutoMode, PermissionBroker, type Decision } from '@otherbench/core/domain/permissions.js';
 import { PLAN_REFUSAL } from '@otherbench/core/domain/thread-tools.js';
 import { UserAsks } from '@otherbench/core/domain/user-asks.js';
+import type { SkillLibrary } from '@otherbench/core/domain/skills.js';
 import type { ComputerDriver } from '@otherbench/core/ports/computer.js';
 import type { MediaProgress } from '@otherbench/core/ports/media.js';
 import {
@@ -62,6 +63,7 @@ import type { McpServerManager } from './mcp/manager.js';
 import { SANDBOX_NETWORK_SPEC, SANDBOX_NETWORK_TOOL, sandboxRunCommandTool } from './sandbox-tool.js';
 import { noteTool } from './note-tool.js';
 import { runCommandTool } from './shell-tool.js';
+import { loadSkillTool } from './skill-tool.js';
 import { subagentTool } from './subagent-tool.js';
 import { threadTools } from './thread-tools.js';
 import { ApprovalRoundTrip } from './provider/approvals.js';
@@ -103,6 +105,8 @@ export interface OtherBenchToolProviderOptions {
   media?: MediaHost;
   /** Sending work to other chats (spec 2026-11-06-chat-to-chat-design): the server's ChatSendService. Without it, no profile gets `message_chats`. */
   chats?: ChatMessenger;
+  /** The skills library `load_skill` reads. Without it, no profile gets the tool. */
+  skills?: Pick<SkillLibrary, 'find'>;
   /** Notices setup files a command changed (docs/features/setup-changes.md). Without it, commands run unwatched. */
   setupWatch?: ReplySetupWatch;
   /** What the git safety rules ask about a repository (docs/features/git-rules.md). Without it, a commit they would have to check is refused while they are on. */
@@ -204,6 +208,7 @@ export class OtherBenchToolProvider implements ToolProvider {
   private readonly computer: ComputerDriver | null;
   private readonly media: MediaHost | null;
   private readonly chats: ChatMessenger | null;
+  private readonly skills: Pick<SkillLibrary, 'find'> | null;
   private readonly setupWatch: ReplySetupWatch | undefined;
   private readonly gitFacts: GitFacts;
 
@@ -232,6 +237,7 @@ export class OtherBenchToolProvider implements ToolProvider {
     this.computer = options.computer ?? null;
     this.media = options.media ?? null;
     this.chats = options.chats ?? null;
+    this.skills = options.skills ?? null;
     this.setupWatch = options.setupWatch;
     this.gitFacts = options.gitFacts ?? NO_GIT_FACTS;
   }
@@ -252,6 +258,8 @@ export class OtherBenchToolProvider implements ToolProvider {
     else if (policy.fs === 'read') raw.push(...BUILTIN_FS_TOOLS.filter((t) => t.risk === 'read'));
     // Offered on by TurnRunner only to an API reply whose project has a notes folder (`ToolContext.notesRoot`).
     if (policy.fs === 'readwrite') raw.push(noteTool);
+    // Skills: offered on by TurnRunner only to an API reply that has some (`ToolContext.skills`). Claude Code has its own.
+    if (this.skills) raw.push(loadSkillTool(this.skills));
     // One run_command, never both: the sandboxed one when the shell runs there.
     if (policy.shell) raw.push(runsShellInSandbox(policy) ? this.sandboxTool(policy) : runCommandTool);
     // Artifacts (Deck #896): on unless the profile turns them off. A live

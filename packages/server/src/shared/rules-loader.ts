@@ -1,6 +1,7 @@
 import { CHARS_PER_TOKEN } from '@otherbench/core/domain/history-summary.js';
 import { collectRules, cutText, NOTES_INDEX_LIMIT, projectNotesPrompt, projectRulesPrompt, RULES_CHAR_LIMIT, tidyNotesIndex } from '@otherbench/core/domain/project-rules.js';
-import type { ProjectFiles } from '@otherbench/core/domain/turn-types.js';
+import { SKILLS_PROMPT_LIMIT, skillsPrompt, type Skill } from '@otherbench/core/domain/skills.js';
+import type { OfferedSkills, ProjectFiles } from '@otherbench/core/domain/turn-types.js';
 import { notesHome } from './notes-home.js';
 import { readRuleFile } from './rule-file.js';
 
@@ -8,25 +9,51 @@ import { readRuleFile } from './rule-file.js';
 const MAX_LOAD_BYTES = 8 * 1024 * 1024;
 /** How many left-out files a notice names. */
 const NAMED = 5;
-/** The part of the model's context window the rules and notes may take together. */
+/** The part of the model's context window the rules, notes and skills may take together. */
 const WINDOW_SHARE = 1 / 4;
-const SHARED_WINDOW = "rules and notes get a quarter of this model's context window";
+const SHARED_WINDOW = "rules, notes and skills share a quarter of this model's context window";
 const characters = (n: number): string => `${n.toLocaleString('en-GB')} characters`;
 
 /**
  * A project's rules and notes for an engine that doesn't read them itself, from the
- * chat's folder as it is now (TurnRunnerOptions.projectFiles). Null when there
- * are none and nothing was left out.
+ * chat's folder as it is now, and the list of `skills` (TurnRunnerOptions.projectFiles).
+ * Null when there are none and nothing was left out. A chat with no folder has only skills.
  *
  * `userRules` adds the user's global `CLAUDE.md` from the Claude config folder.
  * Its imports aren't followed: they belong to that folder, which holds the
  * login, and must never read from the project's. `readsFiles` is whether the
  * profile has file reading, for what the prompt says about opening a note.
- * `contextWindow` is the model's, in tokens, or null when it isn't known: both
- * blocks together keep to a quarter of it, and the notes give way first.
+ * `contextWindow` is the model's, in tokens, or null when it isn't known: all
+ * three together keep to a quarter of it. The skills give way first, then the notes.
  */
-export function loadProjectFiles(i: { workspaceRoot: string; configDir: string; userRules: boolean; leaveOutAgentsMd: boolean; readsFiles: boolean; contextWindow: number | null }): ProjectFiles | null {
+export function loadProjectFiles(i: Omit<LoadInput, 'workspaceRoot'> & { workspaceRoot: string | null; contextWindow: number | null; skills?: Skill[] }): ProjectFiles | null {
   const share = i.contextWindow !== null && i.contextWindow > 0 ? Math.floor(i.contextWindow * WINDOW_SHARE) * CHARS_PER_TOKEN : Infinity;
+  const files = i.workspaceRoot === null ? null : loadRulesAndNotes({ ...i, workspaceRoot: i.workspaceRoot }, share);
+  const skills = loadSkills(i.skills ?? [], share - (files && files.prompt !== '' ? files.prompt.length + 2 : 0));
+  return skills === null ? files : { prompt: '', notice: null, ...files, skills };
+}
+
+interface LoadInput {
+  workspaceRoot: string;
+  configDir: string;
+  userRules: boolean;
+  leaveOutAgentsMd: boolean;
+  readsFiles: boolean;
+}
+
+/** The skills as a list of at most `room` characters, or null when there are none. */
+function loadSkills(skills: Skill[], room: number): OfferedSkills | null {
+  if (skills.length === 0) return null;
+  const { text, leftOut } = skillsPrompt(skills, room);
+  const names = skills.map((skill) => skill.name);
+  if (leftOut === 0) return { prompt: text, names, notice: null };
+  if (text === '') return { prompt: '', names, notice: "The skills were left out: a quarter of this model's context window has no room for them beside the rules and notes." };
+  const why = room < SKILLS_PROMPT_LIMIT ? `: ${SHARED_WINDOW}` : `, which holds ${characters(SKILLS_PROMPT_LIMIT)}`;
+  return { prompt: text, names, notice: `${leftOut} of ${skills.length} skills were left out of the list${why}.` };
+}
+
+/** The rules and notes in at most `share` characters. */
+function loadRulesAndNotes(i: LoadInput, share: number): ProjectFiles | null {
   const refused = new Set<string>();
   const budget = { left: MAX_LOAD_BYTES };
   let partRead = false;

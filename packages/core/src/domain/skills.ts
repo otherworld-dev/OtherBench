@@ -3,6 +3,8 @@
  * Agent Skills form, a folder with a `SKILL.md`. Pure (no Node imports): the server reads the files.
  */
 import { cardLine } from './card-text.js';
+import { SUBAGENT_TOOL_NAME } from './parts.js';
+import { ASK_TOOL } from './thread-tools.js';
 
 export interface Skill {
   name: string;
@@ -36,6 +38,47 @@ export const SKILL_NAME = /^[a-z0-9][a-z0-9-]{0,63}$/;
 /** The most the Agent Skills form allows. */
 export const MAX_SKILL_DESCRIPTION = 1024;
 const MAX_LICENSE = 200;
+
+/** The tool that loads one (tools/src/skill-tool.ts), for an engine that has no skills of its own. */
+export const LOAD_SKILL = 'load_skill';
+/** The most the list of skills takes of a prompt. */
+export const SKILLS_PROMPT_LIMIT = 12_000;
+const SKILLS_HEAD = `# Skills\nBefore a task a skill covers, load it with ${LOAD_SKILL} and follow it.\n`;
+const moreLine = (n: number): string => `- ${n} more ${n === 1 ? "skill isn't" : "skills aren't"} listed here. Asked for a name that isn't there, ${LOAD_SKILL} gives the names there are.`;
+
+/**
+ * The skills a reply is offered, as a block of the system prompt of at most `limit` characters: a line each, a
+ * project's own first. One that doesn't fit is left out whole and counted in the last line. '' when none fits.
+ */
+export function skillsPrompt(skills: Skill[], limit: number = SKILLS_PROMPT_LIMIT): { text: string; leftOut: number } {
+  const ordered = [...skills.filter((skill) => skill.level === 'project'), ...skills.filter((skill) => skill.level !== 'project')];
+  const lines = ordered.map((skill) => `- ${skill.name}: ${skill.description}`);
+  const max = Math.min(limit, SKILLS_PROMPT_LIMIT);
+  if (lines.length === 0) return { text: '', leftOut: 0 };
+  const whole = [SKILLS_HEAD, ...lines].join('\n');
+  if (whole.length <= max) return { text: whole, leftOut: 0 };
+  let left = max - SKILLS_HEAD.length - moreLine(lines.length).length - 1;
+  const kept = lines.filter((line) => {
+    if (line.length + 1 > left) return false;
+    left -= line.length + 1;
+    return true;
+  });
+  const leftOut = lines.length - kept.length;
+  return { text: kept.length === 0 ? '' : [SKILLS_HEAD, ...kept, moreLine(leftOut)].join('\n'), leftOut };
+}
+
+/**
+ * Which of a reply's tools do what a skill asks for: skills say "run a command", "ask the user" and "start a helper",
+ * or name another AI's tools. `offered` are the reply's tools by name.
+ */
+export function engineSkillNote(offered: ReadonlySet<string>): string {
+  return [
+    'The skill may name tools you know under other names.',
+    offered.has('run_command') ? 'To run a command, use run_command.' : "You can't run commands here: tell the user which ones to run.",
+    offered.has(ASK_TOOL) ? `To ask the user, use ${ASK_TOOL}.` : 'To ask the user, ask in your reply.',
+    offered.has(SUBAGENT_TOOL_NAME) ? `To start a helper, use ${SUBAGENT_TOOL_NAME}.` : "You can't start helpers here: work through the steps in order yourself.",
+  ].join(' ');
+}
 
 /**
  * A `SKILL.md`: its header's name, description and licence, and the instructions after it (line ends as `\n`).
