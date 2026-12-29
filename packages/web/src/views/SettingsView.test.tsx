@@ -8,6 +8,7 @@ vi.mock('./settings/ConnectionsPanel.js', () => ({ ConnectionsPanel: () => <div>
 vi.mock('./settings/ModelsPanel.js', () => ({ ModelsPanel: () => <div>models</div> }));
 vi.mock('./settings/ProfilesPanel.js', () => ({ ProfilesPanel: () => <div>profiles</div> }));
 vi.mock('./settings/MemoryPanel.js', () => ({ MemoryPanel: () => <div>memory panel</div> }));
+vi.mock('./settings/SkillsPanel.js', () => ({ SkillsPanel: () => <div>skills panel</div> }));
 vi.mock('./settings/McpServersPanel.js', () => ({ McpServersPanel: () => <div>mcp</div> }));
 vi.mock('./settings/SandboxPanel.js', () => ({ SandboxPanel: () => <div>sandbox panel</div> }));
 vi.mock('./settings/DesktopPanel.js', () => ({ DesktopPanel: () => <div>desktop panel</div> }));
@@ -75,6 +76,14 @@ describe('SettingsView', () => {
 
     fireEvent.click(screen.getByRole('tab', { name: 'Memory' }));
     expect(screen.getByText('memory panel')).toBeInTheDocument();
+  });
+
+  it('has a Skills tab after Memory that shows the skills', () => {
+    render(<SettingsView onClose={vi.fn()} />);
+    const names = screen.getAllByRole('tab').map((t) => t.textContent);
+    expect(names.indexOf('Skills')).toBe(names.indexOf('Memory') + 1);
+    fireEvent.click(screen.getByRole('tab', { name: 'Skills' }));
+    expect(screen.getByText('skills panel')).toBeInTheDocument();
   });
 
   it('has Features, Nextcloud and Sandbox tabs after MCP Servers, Sandbox showing the sandbox panel', () => {

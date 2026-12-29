@@ -1,0 +1,76 @@
+import { cleanup, render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import type { Chat } from '@otherbench/core/ports/store.js';
+import type { WaitingSkills } from '@otherbench/core/types/skill-library.js';
+
+vi.mock('../state/api.js', async (importOriginal) => ({ ...(await importOriginal<typeof import('../state/api.js')>()), api: { library: { waiting: vi.fn(), allow: vi.fn() } } }));
+
+import { ApiError, api } from '../state/api.js';
+import { ProjectSkillsLine } from './ProjectSkillsLine.js';
+
+const library = vi.mocked(api.library);
+const chat = (over: Partial<Chat> = {}): Chat => ({ id: 'c1', workspaceRoot: '/project', headMessageId: 'm1', ...over }) as Chat;
+const waiting = (hash: string, ...names: string[]): WaitingSkills => ({
+  folder: '/project/.agents/skills',
+  hash,
+  skills: names.map((name) => ({ name, description: `About ${name}.`, licence: null, licenceText: null, text: `Text of ${name}`, textCut: false, paths: ['SKILL.md'] })),
+});
+
+beforeEach(() => vi.clearAllMocks());
+afterEach(cleanup);
+
+it('is one line, and shows the folder, the skills and their text before allowing what was shown', async () => {
+  library.waiting.mockResolvedValue({ waiting: waiting('h1', 'a', 'b') });
+  library.allow.mockResolvedValue(undefined);
+  render(<ProjectSkillsLine chat={chat()} />);
+  expect(await screen.findByTestId('project-skills-line')).toHaveTextContent('This project has 2 skills that wait for you to allow them.');
+  await userEvent.click(screen.getByRole('button', { name: 'Look at them' }));
+  const dialog = screen.getByRole('dialog', { name: "This project's skills" });
+  expect(dialog).toHaveTextContent('/project/.agents/skills');
+  expect(dialog).toHaveTextContent('About b.');
+  await userEvent.click(within(dialog).getByRole('button', { name: 'View a' }));
+  expect(within(dialog).getByRole('region', { name: 'The text of a' })).toHaveTextContent('Text of a');
+  await userEvent.click(within(dialog).getByRole('button', { name: 'Allow these 2 skills' }));
+  expect(library.allow).toHaveBeenCalledWith('c1', 'h1');
+  await waitFor(() => expect(screen.queryByTestId('project-skills-line')).toBeNull());
+  expect(screen.queryByRole('dialog')).toBeNull();
+});
+
+it('keeps showing what was opened when they change meanwhile, and the refusal leads to a new look', async () => {
+  library.waiting.mockResolvedValue({ waiting: waiting('h2', 'a') });
+  const { rerender } = render(<ProjectSkillsLine chat={chat()} />);
+  await userEvent.click(await screen.findByRole('button', { name: 'Look at it' }));
+  library.waiting.mockResolvedValue({ waiting: waiting('h3', 'a', 'planted') });
+  rerender(<ProjectSkillsLine chat={chat({ headMessageId: 'm2' })} />);
+  await waitFor(() => expect(library.waiting).toHaveBeenCalledTimes(2));
+  library.allow.mockRejectedValue(new ApiError(409, "The project's skills changed since they were shown."));
+  await userEvent.click(screen.getByRole('button', { name: 'Allow this skill' }));
+  expect(library.allow).toHaveBeenCalledWith('c1', 'h2');
+  expect(await screen.findByRole('alert')).toHaveTextContent('changed since');
+  await userEvent.click(screen.getByRole('button', { name: 'Look again' }));
+  expect(await screen.findByTestId('waiting-skill-planted')).toBeInTheDocument();
+});
+
+it('goes away with Not now, and comes back when the skills change', async () => {
+  library.waiting.mockResolvedValue({ waiting: waiting('h4', 'a') });
+  const { rerender } = render(<ProjectSkillsLine chat={chat()} />);
+  await userEvent.click(await screen.findByRole('button', { name: 'Look at it' }));
+  await userEvent.click(screen.getByRole('button', { name: 'Not now' }));
+  expect(screen.queryByTestId('project-skills-line')).toBeNull();
+  library.waiting.mockResolvedValue({ waiting: waiting('h5', 'a') });
+  rerender(<ProjectSkillsLine chat={chat({ headMessageId: 'm2' })} />);
+  expect(await screen.findByTestId('project-skills-line')).toBeInTheDocument();
+});
+
+it('shows nothing with no folder, with none waiting, or where it may not ask', async () => {
+  const { rerender } = render(<ProjectSkillsLine chat={chat({ workspaceRoot: null })} />);
+  expect(library.waiting).not.toHaveBeenCalled();
+  library.waiting.mockResolvedValue({ waiting: null });
+  rerender(<ProjectSkillsLine chat={chat()} />);
+  await waitFor(() => expect(library.waiting).toHaveBeenCalledTimes(1));
+  library.waiting.mockRejectedValue(new ApiError(403, 'no'));
+  rerender(<ProjectSkillsLine chat={chat({ headMessageId: 'm3' })} />);
+  await waitFor(() => expect(library.waiting).toHaveBeenCalledTimes(2));
+  expect(screen.queryByTestId('project-skills-line')).toBeNull();
+});

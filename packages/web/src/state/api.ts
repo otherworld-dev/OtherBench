@@ -14,6 +14,7 @@ import { overviewApi } from './api/overview.js';
 import { nextcloudApi } from './api/nextcloud.js';
 import { appFoldersApi, appNotesApi, appsApi, terminalsApi } from './api/code.js';
 import { releaseCommandsApi } from './api/release-commands.js';
+import { libraryApi } from './api/library.js';
 import { locationsApi, nodeApi, peersApi } from './api/machines.js';
 import { addonsApi } from './api/addons.js';
 import { claudeApi, claudeImportApi, sandboxApi, settingsApi, usageApi } from './api/settings.js';
@@ -81,6 +82,8 @@ export const api = {
   appNotes: appNotesApi,
 
   releaseCommands: releaseCommandsApi,
+
+  library: libraryApi,
 
   locations: locationsApi,
 

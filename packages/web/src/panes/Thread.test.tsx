@@ -32,6 +32,7 @@ vi.mock('../state/api.js', () => ({
     attachments: { upload: vi.fn(), list: vi.fn(), delete: vi.fn(), contentUrl: (id: string) => id, previewable: () => false },
     approvals: { resolve: vi.fn() },
     asks: { answer: vi.fn() },
+    library: { waiting: vi.fn(async () => ({ waiting: null })) },
     setupChanges: { forChat: vi.fn(async () => ({ changes: [] })), answer: vi.fn() },
   },
   ApiError: class ApiError extends Error {

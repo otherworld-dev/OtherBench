@@ -19,12 +19,13 @@ import { ModelsPanel } from './settings/ModelsPanel.js';
 import { ProfilesPanel } from './settings/ProfilesPanel.js';
 import { MemoryPanel } from './settings/MemoryPanel.js';
 import { ImportPanel } from './settings/ImportPanel.js';
+import { SkillsPanel } from './settings/SkillsPanel.js';
 import { SandboxPanel } from './settings/SandboxPanel.js';
 import { AddonsPanel } from './settings/AddonsPanel.js';
 import { DesktopRemoteAccess } from './settings/DesktopRemoteAccess.js';
 import { RemoteAccessPanel } from './settings/RemoteAccessPanel.js';
 
-type Tab = 'connections' | 'claudeAccounts' | 'models' | 'profiles' | 'memory' | 'locations' | 'machines' | 'mcpServers' | 'features' | 'nextcloud' | 'sandbox' | 'addons' | 'import' | 'appearance' | 'remote' | 'desktop' | 'notifications';
+type Tab = 'connections' | 'claudeAccounts' | 'models' | 'profiles' | 'memory' | 'skills' | 'locations' | 'machines' | 'mcpServers' | 'features' | 'nextcloud' | 'sandbox' | 'addons' | 'import' | 'appearance' | 'remote' | 'desktop' | 'notifications';
 
 const TAB_LABEL: Record<Tab, string> = {
   connections: 'Connections',
@@ -32,6 +33,7 @@ const TAB_LABEL: Record<Tab, string> = {
   models: 'Models',
   profiles: 'Profiles',
   memory: 'Memory',
+  skills: 'Skills',
   locations: 'Locations',
   machines: 'Machines',
   mcpServers: 'MCP Servers',
@@ -127,6 +129,7 @@ export function SettingsView({ onClose }: SettingsViewProps): JSX.Element {
         {tab === 'models' && <ModelsPanel />}
         {tab === 'profiles' && <ProfilesPanel />}
         {tab === 'memory' && <MemoryPanel />}
+        {tab === 'skills' && <SkillsPanel />}
         {tab === 'locations' && <LocationsPanel />}
         {tab === 'machines' && <MachinesPanel />}
         {tab === 'mcpServers' && <McpServersPanel />}

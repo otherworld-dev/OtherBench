@@ -16,6 +16,7 @@ import { HistorySummaryLine } from '../components/HistorySummaryLine.js';
 import { ComputerBanner } from '../components/ComputerBanner.js';
 import { UnreachableBanner } from '../components/UnreachableBanner.js';
 import { GuidedBanner } from '../components/GuidedBanner.js';
+import { ProjectSkillsLine } from '../components/ProjectSkillsLine.js';
 import { IncognitoBanner } from '../components/IncognitoBanner.js';
 import { ElsewhereWorking } from '../components/ElsewhereWorking.js';
 import { BackgroundHelpers } from '../components/BackgroundHelpers.js';
@@ -985,6 +986,7 @@ export function Thread({ chat }: { chat: Chat | null }): JSX.Element {
           <UnreachableBanner chat={chat} />
           <GuidedBanner chat={chat} />
           <IncognitoBanner chat={chat} />
+          <ProjectSkillsLine chat={chat} />
           <ElsewhereWorking chat={chat} />
           <BackgroundHelpers chatId={chat.id} onResolveApproval={resolveApproval} />
           <WorkspacePrompt chat={chat} />
