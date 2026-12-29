@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError, api } from '../../state/api.js';
 import { PeerScheduleControl } from './PeerScheduleControl.js';
 
-const settings = (peerScheduleControl: boolean) => ({ memoryProfileId: null, githubEnabled: true, nextcloudEnabled: true, peerComputerControl: false, peerScheduleControl, peerChatSends: false, remoteAccess: false, remoteAccessPort: 4747, remoteAccessAddress: null, handoverEnabled: true, handoverThresholdTokens: 300_000, deckStartCommand: '', issueStartCommand: '', chatAgenda: false, chatNotes: false, nextcloudDeck: true, nextcloudWiki: true, nextcloudLinks: true, appNotesToCollectives: true, engineDefaults: {} });
+const settings = (peerScheduleControl: boolean) => ({ memoryProfileId: null, githubEnabled: true, nextcloudEnabled: true, peerComputerControl: false, peerScheduleControl, peerChatSends: false, remoteAccess: false, remoteAccessPort: 4747, remoteAccessAddress: null, handoverEnabled: true, handoverThresholdTokens: 300_000, deckStartCommand: '', issueStartCommand: '', chatAgenda: false, chatNotes: false, gitRules: false, nextcloudDeck: true, nextcloudWiki: true, nextcloudLinks: true, appNotesToCollectives: true, engineDefaults: {} });
 
 describe('PeerScheduleControl', () => {
   beforeEach(() => {

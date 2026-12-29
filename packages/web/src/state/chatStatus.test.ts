@@ -155,6 +155,16 @@ describe('useChatActivity', () => {
   });
 });
 
+describe('a chat with a setup change waiting', () => {
+  it('is on a card, since the change', () => {
+    useOtherBenchStore.setState({ ...useOtherBenchStore.getInitialState(), setupChats: { c1: 50 } }, true);
+    const { result } = renderHook(() => useChatActivity());
+    expect(result.current.waiting.get('c1')).toBe('setup');
+    expect(result.current.since?.get('c1')).toBe(50);
+    expect(isOnCard('setup')).toBe(true);
+  });
+});
+
 describe('groupStatusSummary', () => {
   it('counts the chats working, and is empty with none', () => {
     expect(groupStatusSummary(['working', null, 'background', 'working'])).toBe('2 replying · 1 in background');

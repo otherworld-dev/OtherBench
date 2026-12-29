@@ -372,6 +372,40 @@ describe('toolPolicy agent fields', () => {
   });
 });
 
+describe('the global rules switch when the connection changes', () => {
+  const send = (method: string, path: string, body: unknown) => app().request(path, { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  const policy = { fs: 'read', shell: false, mcpServerIds: [], approvalMode: 'ask_on_mutate' };
+  beforeEach(() => {
+    const base = { baseUrl: null, secretRef: null, extraHeaders: {}, status: 'unknown', statusMessage: null, checkedAt: null } as const;
+    container.store.connections.create({ ...base, id: 'cc', name: 'CC', kind: 'claude_code' });
+    container.store.connections.create({ ...base, id: 'cc-2', name: 'CC 2', kind: 'claude_code' });
+    container.store.connections.create({ ...base, id: 'conn-2', name: 'Other', kind: 'google' });
+  });
+  async function patched(from: string, patch: Record<string, unknown>, stored: Record<string, unknown> = { agentUserSettings: true }): Promise<Record<string, unknown>> {
+    const created = (await (await send('POST', '/api/profiles', { ...basicProfileBody, connectionId: from, toolPolicy: { ...policy, ...stored } })).json()) as { id: string };
+    const res = await send('PATCH', `/api/profiles/${created.id}`, patch);
+    expect(res.status).toBe(200);
+    return ((await res.json()) as { toolPolicy: Record<string, unknown> }).toolPolicy;
+  }
+
+  it('goes off between Claude Code and another kind, with or without a toolPolicy that leaves it out', async () => {
+    expect(await patched('cc', { connectionId: 'conn-1' })).toEqual({ ...policy, agentUserSettings: false });
+    expect(await patched('conn-1', { connectionId: 'cc' })).toEqual({ ...policy, agentUserSettings: false });
+    expect(await patched('cc', { connectionId: 'conn-1', toolPolicy: { fs: 'off' } })).toEqual({ ...policy, fs: 'off', agentUserSettings: false });
+  });
+
+  it('stays as named in the same request', async () => {
+    expect(await patched('cc', { connectionId: 'conn-1', toolPolicy: { agentUserSettings: true } })).toMatchObject({ agentUserSettings: true });
+  });
+
+  it('is kept when the kind of engine stays the same, and never added to a profile without it', async () => {
+    expect(await patched('cc', { connectionId: 'cc-2' })).toMatchObject({ agentUserSettings: true });
+    expect(await patched('conn-1', { connectionId: 'conn-2' })).toMatchObject({ agentUserSettings: true });
+    expect(await patched('cc', { connectionId: 'cc', name: 'Renamed' })).toMatchObject({ agentUserSettings: true });
+    expect(await patched('cc', { connectionId: 'conn-1' }, {})).toEqual(policy);
+  });
+});
+
 describe('DELETE /api/profiles/:id', () => {
   it('deletes the profile', async () => {
     const created = await (

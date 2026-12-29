@@ -42,6 +42,10 @@ describe('changedFiles', () => {
     expect(changedFiles(messages)).toEqual([]);
   });
 
+  it("leaves out project notes, which aren't the app's files", () => {
+    expect(changedFiles([msg('a1', null, [call('t1', 'save_note', { file: 'a.md', content: 'x', summary: 's' }), ok('t1', 'save_note')])])).toEqual([]);
+  });
+
   it("counts a sub-agent's own edits", () => {
     const sub: Part = {
       type: 'subagent', callId: 'task-1', label: 'Fix it', prompt: 'p', profileId: 'p', profileName: 'Claude', modelId: 'm', status: 'complete',

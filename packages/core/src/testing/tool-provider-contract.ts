@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import type { ApprovalChoice, AskInput, ToolApprovalEvent, ToolContext, ToolProvider, ToolSpec } from '../ports/tool-provider.js';
 import type { ToolPolicy } from '../types/config.js';
-import { UNATTENDED_REASON } from '../domain/permissions.js';
+import { SETUP_UNATTENDED_REASON, UNATTENDED_REASON } from '../domain/permissions.js';
 
 /** An MCP server the contract needs the provider under test to expose as connected. */
 export interface ContractMcpServer {
@@ -110,7 +110,8 @@ export function runToolProviderContract(
     // Thread tools (spec 2026-10-12-thread-cards-design) are offered whatever
     // the policy; this contract is about fs, shell and MCP, so it reads the
     // listing without them. Their own listing is pinned in tools/test/thread-tools.test.ts.
-    const listed = async (p: ToolPolicy): Promise<ToolSpec[]> => (await provider.listTools(p)).filter((t) => t.source !== 'thread');
+    // So is `save_note`, which comes with fs 'readwrite', in tools/test/note-tool.test.ts.
+    const listed = async (p: ToolPolicy): Promise<ToolSpec[]> => (await provider.listTools(p)).filter((t) => t.source !== 'thread' && t.source !== 'note');
 
     it('offers no tools when everything is off', async () => {
       expect(await listed(policy())).toEqual([]);
@@ -509,6 +510,28 @@ export function runToolProviderContract(
       expect(await provider.requestApproval(shell as ToolSpec, SHELL_ARGS, policy({ shell: true }), ctx(), { deferAsk: true })).toMatchObject({ allowed: true, grantedBy: 'auto' });
       expect(await provider.requestApproval(shell as ToolSpec, SHELL_ARGS, policy({ shell: false }), ctx(), { deferAsk: true })).toMatchObject({ allowed: false });
       expect(w.requests).toHaveLength(0);
+    });
+
+    it("never skips the card for a file tool's write to an agent-setup file: Auto asks, an unattended run is refused, no grant covers it", async () => {
+      const w = watch({ choice: 'chat' });
+      const readwrite = policy({ fs: 'readwrite' });
+      const autos = [{ deferAsk: true }, { deferAsk: true, approveDeferrable: true }];
+      const write = (await listed(readwrite)).find((t) => t.name === 'write_file') as ToolSpec;
+      for (const path of ['.claude/settings.json', '.mcp.json', 'sub/AGENTS.md', '.codex/config.toml', '.agents/skills/x/SKILL.md']) {
+        for (const opts of autos) {
+          const before = w.requests.length;
+          expect(await provider.requestApproval(write, { path, content: 'x' }, readwrite, ctx(), opts), path).toMatchObject({ allowed: true, grantedBy: 'ask:once' });
+          expect(w.requests).toHaveLength(before + 1);
+          expect(w.requests[before]?.request).toMatchObject({ toolName: 'write_file', onceOnly: true });
+          for (const unattended of [{ unattended: true }, { unattended: true, unattendedAuto: true }]) {
+            expect(await provider.requestApproval(write, { path, content: 'x' }, readwrite, ctx(unattended), opts), path).toEqual({ allowed: false, reason: SETUP_UNATTENDED_REASON });
+          }
+          expect(w.requests).toHaveLength(before + 1);
+        }
+      }
+      for (const path of ['.claude/memory/a.md', '.claude/scratch/x.mjs', 'src/a.ts']) {
+        expect(await provider.requestApproval(write, { path, content: 'x' }, readwrite, ctx(), { deferAsk: true }), path).toMatchObject({ allowed: true, grantedBy: 'auto' });
+      }
     });
 
     // ---- The sandboxed shell (spec 2026-10-12-sandbox-design) ----

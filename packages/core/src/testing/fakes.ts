@@ -80,6 +80,10 @@ import type {
   GuidedChatStore,
   EngineSession,
   EngineSessionStore,
+  SetupChange,
+  SetupChangeState,
+  SetupChangeStore,
+  SetupFile,
   ReleaseCommandStore,
   NewChatSend,
   RemoteSession,
@@ -110,7 +114,7 @@ import { agentStatusOf } from '../domain/chat-status-tool.js';
 import { UserAsks } from '../domain/user-asks.js';
 import type { AskAnswerResult, AskInput, AskOutcome, AskReply } from '../types/thread.js';
 import { toStoredWorkspace } from '../domain/workspace.js';
-import { auditGrantedBy, isDeferrableInAutoMode, PermissionBroker, UNATTENDED_REASON } from '../domain/permissions.js';
+import { asksInAutoMode, auditGrantedBy, isDeferrableInAutoMode, PermissionBroker, SETUP_UNATTENDED_REASON, UNATTENDED_REASON } from '../domain/permissions.js';
 import type { MediaWorkflow } from '../domain/media-workflows.js';
 import { compareApps, compareAppFolders } from '../domain/apps.js';
 import { parseAppRemotes } from '../domain/app-remotes.js';
@@ -384,6 +388,7 @@ export class FakeToolProvider implements ToolProvider {
     const raw: ToolSpec[] = [];
     if (policy.fs === 'readwrite') raw.push(...this.tools.filter((t) => t.source === 'fs'));
     else if (policy.fs === 'read') raw.push(...this.tools.filter((t) => t.source === 'fs' && t.risk === 'read'));
+    if (policy.fs === 'readwrite') raw.push(...this.tools.filter((t) => t.source === 'note'));
     // One run_command, never both: the sandboxed one when the shell runs there.
     if (policy.shell) raw.push(...this.tools.filter((t) => t.source === (runsShellInSandbox(policy) ? 'sandbox' : 'shell')));
     if (policy.artifacts !== false) raw.push(...this.tools.filter((t) => t.source === 'artifact'));
@@ -440,7 +445,7 @@ export class FakeToolProvider implements ToolProvider {
 
   async requestApproval(tool: ToolSpec, args: unknown, policy: ToolPolicy, ctx: ToolContext, opts: ApprovalOptions = {}): Promise<ApprovalOutcome> {
     const decision = this.broker.decide(tool, args, policy, ctx);
-    if (decision.kind === 'ask' && opts.deferAsk === true && (ctx.unattended !== true || ctx.unattendedAuto === true)) {
+    if (decision.kind === 'ask' && opts.deferAsk === true && !asksInAutoMode(decision.request) && (ctx.unattended !== true || ctx.unattendedAuto === true)) {
       this.broker.discard(decision.request.id);
       return isDeferrableInAutoMode(tool, args) ? { deferred: true } : { allowed: true, grantedBy: 'auto' };
     }
@@ -506,14 +511,15 @@ export class FakeToolProvider implements ToolProvider {
     // Nobody can answer this run's cards: drop the request, raise none.
     if (ctx.unattended === true) {
       this.broker.discard(request.id);
-      return FAKE_UNATTENDED;
+      return request.onceOnly === true ? { ...FAKE_UNATTENDED, reason: SETUP_UNATTENDED_REASON } : FAKE_UNATTENDED;
     }
     // Waiter registered BEFORE notifying so a listener may answer synchronously.
     const pending = new Promise<{ choice: ApprovalChoice; cancelled: boolean }>((resolve) => {
       let done = false;
-      const settleChoice = (choice: ApprovalChoice, cancelled = false): void => {
+      const settleChoice = (answer: ApprovalChoice, cancelled = false): void => {
         if (done) return;
         done = true;
+        const choice: ApprovalChoice = request.onceOnly === true && answer.choice !== 'deny' ? { choice: 'once' } : answer;
         ctx.signal.removeEventListener('abort', onAbort);
         this.waiters.delete(request.id);
         this.broker.resolve(request.id, choice);
@@ -1077,6 +1083,41 @@ class InMemoryEngineSessionStore implements EngineSessionStore {
   /** Mirrors engine_session.chat_id's ON DELETE CASCADE. */
   chatDeleted(chatId: string): void {
     for (const [key, row] of this.rows) if (row.chatId === chatId) this.rows.delete(key);
+  }
+}
+
+class InMemorySetupChangeStore implements SetupChangeStore {
+  private readonly rows = new Map<string, SetupChange>();
+  create(change: Omit<SetupChange, 'state' | 'rest'>): void {
+    this.rows.set(change.id, structuredClone({ ...change, state: 'open', rest: [] }));
+  }
+  get(id: string): SetupChange | null {
+    const row = this.rows.get(id);
+    return row ? structuredClone(row) : null;
+  }
+  list(states: readonly SetupChangeState[]): Omit<SetupChange, 'files' | 'rest'>[] {
+    return [...this.rows.values()].filter((r) => states.includes(r.state)).map(({ files: _files, rest: _rest, ...row }) => ({ ...row }));
+  }
+  setBefore(id: string, file: Omit<SetupFile, 'afterHash'>): void {
+    const row = this.rows.get(id);
+    if (!row) return;
+    const list = row.state === 'waiting' ? 'rest' : 'files';
+    for (const each of ['files', 'rest'] as const) row[each] = row[each].filter((f) => f.path !== file.path);
+    if (file.beforeHash !== null) row[list].push(structuredClone({ ...file, afterHash: list === 'rest' ? file.beforeHash : null }));
+  }
+  finish(id: string, result: { files: SetupFile[]; rest: SetupFile[]; checked: SetupChange['checked'] }): void {
+    const row = this.rows.get(id);
+    if (row) Object.assign(row, structuredClone({ files: result.files, rest: result.rest, checked: result.checked }), { state: 'waiting' });
+  }
+  answer(id: string, state: 'kept' | 'undone'): void {
+    const row = this.rows.get(id);
+    if (row) Object.assign(row, { state, files: [], rest: [] });
+  }
+  remove(id: string): void {
+    this.rows.delete(id);
+  }
+  clearAnswered(): void {
+    for (const [id, row] of this.rows) if (row.state === 'kept' || row.state === 'undone') this.rows.delete(id);
   }
 }
 
@@ -2109,6 +2150,7 @@ export class InMemoryStore implements Store {
   readonly guidedChats: GuidedChatStore = new InMemoryGuidedChatStore();
   readonly releaseCommands: ReleaseCommandStore = new InMemoryReleaseCommandStore();
   readonly engineSessions: EngineSessionStore;
+  readonly setupChanges: SetupChangeStore = new InMemorySetupChangeStore();
 
   /** `selfNodeId` is this store's machine; two stores with different ids stand in for two machines. */
   constructor(selfNodeId = 'node-self') {

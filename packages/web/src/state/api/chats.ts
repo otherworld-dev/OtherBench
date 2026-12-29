@@ -1,5 +1,5 @@
 /** Chat, turn, reply note, chat-to-chat send and search calls and shapes. */
-import type { Chat, ChatSend, ChatSendView } from '@otherbench/core/ports/store.js';
+import type { Chat, ChatSend, ChatSendView, SetupChangeView } from '@otherbench/core/ports/store.js';
 import type { CommandRow } from '@otherbench/core/domain/context-lines.js';
 import type { ClaudeEffort } from '@otherbench/core/types/config.js';
 import type { CanonMessage, Part } from '@otherbench/core/types/messages.js';
@@ -171,6 +171,15 @@ export const search = (q: string, limit?: number) =>
 
 /** The chats with a message matching `q`, each once, best match first (the sidebar's search). */
 export const searchChats = (q: string) => request<{ chatId: string }[]>(`/search?scope=chats&q=${encodeURIComponent(q)}`);
+
+/** Setup files a command changed (docs/features/setup-changes.md); the chat-scoped calls are answered by the machine the chat runs on. */
+export const setupChangesApi = {
+  forChat: (chatId: string) => request<{ changes: SetupChangeView[] }>(`/chats/${encodeURIComponent(chatId)}/setup-changes`),
+  /** The chats with one waiting on this machine, each with since when. */
+  waiting: () => request<{ chats: Record<string, number> }>('/setup-changes/waiting'),
+  /** `version` is the one shown: refused when the files have changed again since. */
+  answer: (chatId: string, changeId: string, keep: boolean, version: string) => post<void>(`/chats/${encodeURIComponent(chatId)}/setup-changes/${encodeURIComponent(changeId)}`, { keep, version }),
+};
 
 /**
  * Chats that message each other (spec 2026-11-06-chat-to-chat-design). The chat-scoped calls are answered by the

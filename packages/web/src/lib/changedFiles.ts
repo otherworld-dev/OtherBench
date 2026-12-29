@@ -1,5 +1,5 @@
 import type { CanonMessage, Part } from '@otherbench/core/types/messages.js';
-import { editDiffOf, type EditDiffInfo } from './editDiff.js';
+import { editDiffOf, SAVE_NOTE, type EditDiffInfo } from './editDiff.js';
 
 /** One file a chat changed: its edits in the order they ran, and their +/− counts summed. */
 export interface ChangedFile {
@@ -38,6 +38,8 @@ function collect(parts: Part[], into: EditDiffInfo[]): void {
   for (const p of parts) {
     if (p.type === 'subagent') collect(p.parts, into);
     if (p.type !== 'tool-call' || failed.get(p.id) !== false) continue;
+    // Named within the notes folder, not the app's.
+    if (p.name === SAVE_NOTE) continue;
     const diff = editDiffOf(p.name, p.args);
     if (diff) into.push(diff);
   }

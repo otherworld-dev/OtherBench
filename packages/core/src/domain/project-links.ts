@@ -25,8 +25,8 @@ function afterColon(line: string): string {
 
 /**
  * Reads the Deck board, wiki page and bookmark tag from the "Project links"
- * section of a CLAUDE.md. Only that section is read; the first line carrying
- * a label wins. Anything it can't find comes back null.
+ * section of a project's rules (AGENTS.md or CLAUDE.md). Only that section is
+ * read; the first line carrying a label wins. Anything it can't find comes back null.
  */
 export function parseProjectLinks(markdown: string): ProjectLinks {
   const links: ProjectLinks = { deckBoard: null, collective: null, pagePath: null, bookmarkTag: null };

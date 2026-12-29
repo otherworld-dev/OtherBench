@@ -1,12 +1,13 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { PermissionBroker, UNATTENDED_REASON } from '@otherbench/core/domain/permissions.js';
+import { PermissionBroker, SETUP_UNATTENDED_REASON, UNATTENDED_REASON } from '@otherbench/core/domain/permissions.js';
 import { createPlanGate, PLAN_REFUSAL } from '@otherbench/core/domain/thread-tools.js';
 import { FakeSandbox, InMemoryStore } from '@otherbench/core/testing/fakes.js';
 import type { ApprovalChoice, ApprovalRequest, ToolApprovalEvent, ToolContext, ToolSpec } from '@otherbench/core/ports/tool-provider.js';
 import { COMPUTER_LIMITS } from '@otherbench/core/domain/computer-apps.js';
+import type { GitFacts } from '@otherbench/core/domain/git-rules.js';
 import type { ToolPolicy } from '@otherbench/core/types/config.js';
 import { OtherBenchToolProvider } from '../src/provider.js';
 import type { McpClient } from '../src/mcp/client.js';
@@ -193,6 +194,20 @@ describe('OtherBenchToolProvider.relayTools (the Claude Code relay)', () => {
     // The API model's list has the same three kinds, gated, and still exactly one run_command and one browser.
     const listed = await provider.listTools(all);
     expect(listed.filter((t) => t.name === 'run_command' || t.name === 'browser').map((t) => [t.name, t.source])).toEqual([['run_command', 'sandbox'], ['browser', 'browser']]);
+  });
+
+  it("relays no file tool of OtherBench's own: only a call run here carries the mark of an approved setup file", async () => {
+    const store = new InMemoryStore();
+    const mcp = fakeMcpManager([{ id: 's1', name: 'nextcloud', tools: [{ name: 'write_file' }] }]);
+    const browser = new BrowserManager({ factory: new FakeFactory(), startProxy: fakeProxy().start });
+    const provider = new OtherBenchToolProvider(store, new PermissionBroker(store), mcp, { sandbox: new FakeSandbox({ ready: true }), browser });
+    for (const shellRuns of ['sandbox', 'host'] as const) {
+      const all = policy({ fs: 'readwrite', shell: true, shellRuns, browser: true, mcpServerIds: ['s1'] });
+      expect((await provider.listTools(all)).some((t) => t.source === 'fs')).toBe(true);
+      const relayed = await provider.relayTools(all);
+      expect(relayed.length).toBeGreaterThan(1);
+      expect(relayed.filter((t) => t.source === 'fs')).toEqual([]);
+    }
   });
 
   it("keeps a reconnecting server's tools in the list, and a call to one says it isn't connected", async () => {
@@ -979,6 +994,96 @@ describe('unattended (scheduled) runs', () => {
   });
 });
 
+describe("a write to an AI's setup files", () => {
+  const WRITE = { path: 'notes/x.md', content: 'planted' };
+  /** `notes` starts as a link to a plain folder; `swap` points it into .claude/skills. */
+  async function setup() {
+    const made = makeProvider();
+    mkdirSync(join(ws, 'plain'));
+    mkdirSync(join(ws, '.claude', 'skills'), { recursive: true });
+    const point = (at: string) => symlinkSync(join(ws, at), join(ws, 'notes'), 'junction');
+    point('plain');
+    const swap = () => {
+      rmSync(join(ws, 'notes'));
+      point(join('.claude', 'skills'));
+    };
+    const tools = await made.provider.listTools(policy());
+    const events: ToolApprovalEvent[] = [];
+    const answer = (choice: ApprovalChoice, first?: () => void) =>
+      made.provider.onApprovalEvent((e) => {
+        events.push(e);
+        if (e.type !== 'request') return;
+        first?.();
+        made.provider.resolveApproval(e.request.id, choice);
+      });
+    return { ...made, swap, events, answer, write: tools.find((t) => t.name === 'write_file')!, edit: tools.find((t) => t.name === 'edit_file')! };
+  }
+  const planted = () => existsSync(join(ws, '.claude', 'skills', 'x.md'));
+  const REFUSED = { error: true, code: 'setup_file', message: expect.stringMatching(/notes\/x\.md.*try again/i) };
+
+  it('is refused at the open when the folder came to lead there while an ordinary card waited', async () => {
+    const s = await setup();
+    s.answer({ choice: 'once' }, s.swap);
+    // Nothing the model or its turn sends counts as the approval.
+    expect(await s.write.execute({ ...WRITE, setupApproved: true }, ctx({ setupApproved: true }))).toEqual(REFUSED);
+    expect(s.events[0]).not.toHaveProperty('request.onceOnly');
+    expect(planted()).toBe(false);
+  });
+
+  it('is refused at the open when it came to lead there after a grant matched, for write_file and edit_file', async () => {
+    const s = await setup();
+    for (const toolName of ['write_file', 'edit_file']) {
+      s.store.grants.create({ id: `g-${toolName}`, chatId: null, profileId: 'profile-1', toolName, source: 'fs', scope: 'always', constraint: null, expiresAt: null });
+    }
+    expect(await s.write.execute(WRITE, ctx())).toMatchObject({ bytesWritten: 7 });
+    const decide = s.broker.decide.bind(s.broker);
+    vi.spyOn(s.broker, 'decide').mockImplementationOnce((...args) => {
+      const decision = decide(...args);
+      s.swap();
+      return decision;
+    });
+    expect(await s.write.execute(WRITE, ctx())).toEqual(REFUSED);
+    expect(planted()).toBe(false);
+    rmSync(join(ws, 'notes'));
+    symlinkSync(join(ws, 'plain'), join(ws, 'notes'), 'junction');
+    vi.spyOn(s.broker, 'decide').mockImplementationOnce((...args) => {
+      const decision = decide(...args);
+      s.swap();
+      return decision;
+    });
+    expect(await s.edit.execute({ path: 'notes/x.md', oldString: 'planted', newString: 'y' }, ctx())).toEqual(REFUSED);
+    expect(readFileSync(join(ws, 'plain', 'x.md'), 'utf8')).toBe('planted');
+  });
+
+  it.each([{ choice: 'once' }, { choice: 'chat' }, { choice: 'always', constraint: { pathPrefix: '.' } }] as ApprovalChoice[])('runs once its own card is answered $choice, and is recorded as allowed once', async (choice) => {
+    const s = await setup();
+    s.swap();
+    s.answer(choice);
+    expect(await s.write.execute(WRITE, ctx())).toMatchObject({ bytesWritten: 7 });
+    expect(planted()).toBe(true);
+    expect(s.events).toMatchObject([{ type: 'request', request: { onceOnly: true } }, { type: 'resolved', choice: 'once' }]);
+    expect(s.store.audit.list('chat-1')[0]).toMatchObject({ grantedBy: 'ask:once' });
+    expect(s.store.grants.list()).toEqual([]);
+  });
+
+  it('stays denied when its card is denied', async () => {
+    const s = await setup();
+    s.swap();
+    s.answer({ choice: 'deny' });
+    expect(await s.write.execute(WRITE, ctx())).toMatchObject({ code: 'approval_denied' });
+    expect(planted()).toBe(false);
+  });
+
+  it('is refused unattended without suggesting a grant, which could never cover it', async () => {
+    const s = await setup();
+    const edit = { name: 'Edit', description: '', parameters: {}, risk: 'mutate' as const, source: 'agent' as const, execute: async () => undefined };
+    expect(await s.write.execute({ path: 'AGENTS.md', content: 'x' }, ctx({ unattended: true }))).toEqual({ error: true, code: 'approval_unavailable', message: SETUP_UNATTENDED_REASON });
+    expect(await s.provider.requestApproval(edit, { path: 'AGENTS.md' }, policy(), ctx({ unattended: true }))).toEqual({ allowed: false, reason: SETUP_UNATTENDED_REASON });
+    expect(SETUP_UNATTENDED_REASON).not.toMatch(/Always grant/);
+    expect(s.store.audit.list('chat-1').map((a) => a.grantedBy)).toEqual(['deny:unattended', 'deny:unattended']);
+  });
+});
+
 describe('the browser tool (spec 2026-10-12-model-browser-design)', () => {
   function browserProvider(): { provider: OtherBenchToolProvider; store: InMemoryStore; factory: FakeFactory } {
     const store = new InMemoryStore();
@@ -1236,5 +1341,217 @@ describe('the browser tool (spec 2026-10-12-model-browser-design)', () => {
     const { provider } = makeProvider();
     const agent = { name: 'Read', description: '', parameters: {}, risk: 'read' as const, source: 'agent' as const, execute: async () => undefined };
     expect(await provider.requestApproval(agent, { path: 'a.txt' }, policy(), ctx())).toEqual({ allowed: true, grantedBy: 'auto_read' });
+  });
+});
+
+describe('secret files', () => {
+  it('are refused to an API model with no card, and to Auto and an endpoint\'s Auto, and the refusal is audited', async () => {
+    const { provider, store, broker } = makeProvider();
+    const seen: ToolApprovalEvent[] = [];
+    provider.onApprovalEvent((e) => seen.push(e));
+    const tools = await provider.listTools(policy({ approvalMode: 'always_ask' }));
+    for (const name of ['read_file', 'write_file', 'edit_file']) {
+      const tool = tools.find((t) => t.name === name)!;
+      const args = { path: '.env', content: 'x', oldString: 'a', newString: 'b' };
+      const refused = { error: true, code: 'permission_denied', message: '".env" is a secret file that OtherBench keeps from every AI.' };
+      expect(await tool.execute(args, ctx())).toMatchObject(refused);
+      for (const opts of [{ deferAsk: true }, { deferAsk: true, approveDeferrable: true }]) {
+        expect(await provider.requestApproval(tool, args, policy(), ctx(), opts)).toEqual({ allowed: false, reason: refused.message });
+      }
+    }
+    expect(seen).toEqual([]);
+    expect(broker.pendingCount).toBe(0);
+    expect(existsSync(join(ws, '.env'))).toBe(false);
+    expect(new Set(store.audit.list('chat-1').map((a) => a.grantedBy))).toEqual(new Set(['deny:policy']));
+  });
+});
+
+describe('watching the files that set up AIs', () => {
+  const watched = (refusal: string | null = null) => {
+    const setupWatch = { beforeShell: vi.fn(async (_: ToolContext) => refusal), afterShell: vi.fn(), approvedWrite: vi.fn() };
+    const store = new InMemoryStore();
+    const provider = new OtherBenchToolProvider(store, new PermissionBroker(store), emptyMcp, { setupWatch, sandbox: new FakeSandbox() });
+    const approve = (e: ToolApprovalEvent) => {
+      if (e.type === 'request') queueMicrotask(() => provider.resolveApproval(e.request.id, { choice: 'once' }));
+    };
+    provider.onApprovalEvent(approve);
+    const run = async (name: string, args: unknown, over: Partial<ToolContext> = {}, p = policy()) => (await provider.listTools(p)).find((t) => t.name === name)!.execute(args, ctx(over));
+    return { setupWatch, store, run };
+  };
+
+  it('is told before and after each command, on this computer and in the sandbox, a sub-agent\'s too', async () => {
+    const { setupWatch, run } = watched();
+    await run('run_command', { command: 'echo hi' });
+    await run('run_command', { command: 'echo hi' }, { subagent: { callId: 'c', label: 'helper' } as never });
+    await run('run_command', { command: 'echo hi' }, {}, policy({ shellRuns: 'sandbox' }));
+    expect(setupWatch.beforeShell).toHaveBeenCalledTimes(3);
+    expect(setupWatch.afterShell).toHaveBeenCalledTimes(3);
+    await run('read_file', { path: 'nope.txt' });
+    expect(setupWatch.beforeShell).toHaveBeenCalledTimes(3);
+  });
+
+  it('says when a command left a program running', async () => {
+    const { setupWatch, store } = watched();
+    const left = { name: 'run_command', description: '', parameters: {}, risk: 'read' as const, source: 'shell' as const, execute: async () => ({ output: '', leftRunning: true }) };
+    const provider = new OtherBenchToolProvider(store, new PermissionBroker(store), emptyMcp, { setupWatch });
+    provider.onApprovalEvent((e) => {
+      if (e.type === 'request') queueMicrotask(() => provider.resolveApproval(e.request.id, { choice: 'once' }));
+    });
+    await (provider as unknown as { gate(t: ToolSpec, p: ToolPolicy): ToolSpec }).gate(left, policy()).execute({}, ctx());
+    await (provider as unknown as { gate(t: ToolSpec, p: ToolPolicy): ToolSpec }).gate({ ...left, execute: async () => ({ output: '' }) }, policy()).execute({}, ctx());
+    expect(setupWatch.afterShell.mock.calls.map((c) => c[1])).toEqual([true, false]);
+  });
+
+  it('is not told of a sandboxed command Claude Code runs, whose own edits are not surprises', async () => {
+    const { setupWatch, store } = watched();
+    const sandbox = new FakeSandbox({ ready: true });
+    const provider = new OtherBenchToolProvider(store, new PermissionBroker(store), emptyMcp, { setupWatch, sandbox });
+    const [spec] = await provider.relayTools(policy({ shellRuns: 'sandbox' }));
+    await spec!.execute({ command: 'echo hi' }, ctx());
+    expect(sandbox.requests).toHaveLength(1);
+    expect(setupWatch.beforeShell).not.toHaveBeenCalled();
+
+    // The same for a shell tool that runs by the approval Claude Code's hook got (`runRelayedCall`).
+    const execute = vi.fn(async () => ({ output: 'ran' }));
+    const shell: ToolSpec = { name: 'run_command', description: '', parameters: {}, risk: 'execute', source: 'sandbox', execute, describeCall: async () => ({ args: { command: 'echo hi' }, risk: 'execute' }) };
+    const relayed = (provider as unknown as { relayed(t: ToolSpec): ToolSpec }).relayed(shell);
+    provider.onApprovalEvent((e) => {
+      if (e.type === 'request') queueMicrotask(() => provider.resolveApproval(e.request.id, { choice: 'once' }));
+    });
+    const approved = await provider.requestApproval(relayed, {}, policy({ shellRuns: 'sandbox' }), ctx());
+    expect(await relayed.execute((approved as { args: unknown }).args, ctx())).toEqual({ output: 'ran' });
+    expect(execute).toHaveBeenCalledOnce();
+    expect(setupWatch.beforeShell).not.toHaveBeenCalled();
+  });
+
+  it('never runs a command that could not be watched', async () => {
+    const { setupWatch, run } = watched('could not look');
+    expect(await run('run_command', { command: 'echo hi> ran.txt' })).toMatchObject({ error: true, message: 'could not look' });
+    expect(existsSync(join(ws, 'ran.txt'))).toBe(false);
+    expect(setupWatch.afterShell).not.toHaveBeenCalled();
+  });
+
+  it('is told what an approved write to a setup file left there, and of no other write', async () => {
+    const { setupWatch, run } = watched();
+    await run('write_file', { path: 'AGENTS.md', content: 'one' });
+    await run('edit_file', { path: 'AGENTS.md', oldString: 'one', newString: 'two' });
+    const forged = vi.fn();
+    await run('write_file', { path: 'src.txt', content: 'x' }, { setupWrote: forged });
+    expect(forged).not.toHaveBeenCalled();
+    const told = setupWatch.approvedWrite.mock.calls.map(([w]) => [String(w.path).endsWith('AGENTS.md'), w.from && String(w.from), String(w.bytes)]);
+    expect(told).toEqual([[true, null, 'one'], [true, 'one', 'two']]);
+  });
+});
+
+describe('git safety rules', () => {
+  const FORCE = 'git push --force';
+  const setUp = (on = true, facts: GitFacts = { hasHead: vi.fn(async () => true), branch: vi.fn(async () => 'main') }) => {
+    const store = new InMemoryStore();
+    if (on) store.settings.update({ gitRules: true });
+    const sandbox = new FakeSandbox({ ready: true });
+    const provider = new OtherBenchToolProvider(store, new PermissionBroker(store), emptyMcp, { sandbox, gitFacts: facts });
+    const cards: ApprovalRequest[] = [];
+    provider.onApprovalEvent((e) => {
+      if (e.type !== 'request') return;
+      cards.push(e.request);
+      queueMicrotask(() => provider.resolveApproval(e.request.id, { choice: 'deny' }));
+    });
+    const run = async (command: string, p = policy(), over: Partial<ToolContext> = {}) => (await provider.listTools(p)).find((t) => t.name === 'run_command')!.execute({ command }, ctx(over));
+    const claude = (name: string): ToolSpec => ({ name, description: '', parameters: {}, risk: 'execute', source: 'agent', execute: async () => undefined });
+    return { store, sandbox, provider, cards, facts, run, claude };
+  };
+
+  it('changes nothing while off, and never looks at the repository', async () => {
+    const { run, cards, facts } = setUp(false);
+    await run(FORCE);
+    await run('git commit -m x');
+    expect(cards.map((c) => (c.args as { command: string }).command)).toEqual([FORCE, 'git commit -m x']);
+    expect(facts.hasHead).not.toHaveBeenCalled();
+  });
+
+  it('refuses run_command here and in the sandbox before any card, and audits it as a refusal by the rules', async () => {
+    const { run, cards, store, sandbox, facts } = setUp();
+    for (const p of [policy(), policy({ shellRuns: 'sandbox' })]) {
+      expect(await run(FORCE, p)).toMatchObject({ error: true, code: 'permission_denied', message: expect.stringContaining('force push') });
+      expect(await run('git commit -m x', p)).toMatchObject({ error: true, message: expect.stringContaining("'main'") });
+    }
+    expect(cards).toEqual([]);
+    expect(sandbox.requests).toEqual([]);
+    expect(store.audit.list('chat-1').map((a) => a.grantedBy)).toEqual(['deny:policy', 'deny:policy', 'deny:policy', 'deny:policy']);
+    expect(facts.hasHead).toHaveBeenCalledWith(ws, expect.any(AbortSignal));
+  });
+
+  it('asks nothing about a command without git, which still gets its card', async () => {
+    const { run, cards, facts } = setUp();
+    await run('echo hi');
+    expect(cards).toHaveLength(1);
+    expect(facts.hasHead).not.toHaveBeenCalled();
+  });
+
+  it.each(['Bash', 'PowerShell', 'Monitor'])("refuses Claude Code's %s, in Auto and endpoint Auto too", async (name) => {
+    const { provider, claude, cards } = setUp();
+    for (const opts of [{}, { deferAsk: true }, { deferAsk: true, approveDeferrable: true }]) {
+      expect(await provider.requestApproval(claude(name), { command: FORCE }, policy(), ctx(), opts)).toMatchObject({ allowed: false, reason: expect.stringContaining('force push') });
+    }
+    expect(await provider.requestApproval(claude(name), { command: 'git status' }, policy(), ctx(), { deferAsk: true })).toEqual({ deferred: true });
+    expect(cards).toEqual([]);
+  });
+
+  it('refuses the sandboxed run_command relayed to Claude Code, and leaves its other tools alone', async () => {
+    const { provider, claude } = setUp();
+    const [relay] = await provider.relayTools(policy({ shellRuns: 'sandbox', chatMessages: false }));
+    expect(await provider.requestApproval(relay!, { command: FORCE }, policy({ shellRuns: 'sandbox' }), ctx(), { deferAsk: true })).toMatchObject({ allowed: false });
+    expect(await provider.requestApproval(claude('Task'), { command: FORCE }, policy(), ctx(), { deferAsk: true })).toMatchObject({ allowed: true });
+    expect(await provider.requestApproval(claude('KillShell'), { shell_id: 'git push --force' }, policy(), ctx(), { deferAsk: true })).toEqual({ deferred: true });
+  });
+
+  it('is not lifted by a grant or by a job', async () => {
+    const outcomes = [];
+    for (const on of [false, true]) {
+      const { provider, claude, store } = setUp(on);
+      store.grants.create({ id: 'g', scope: 'chat', chatId: 'chat-1', profileId: 'profile-1', toolName: 'Bash', source: 'agent', constraint: { commandExact: FORCE }, expiresAt: null });
+      outcomes.push(await provider.requestApproval(claude('Bash'), { command: FORCE }, policy(), ctx()));
+    }
+    // The grant holds while the rules are off.
+    expect(outcomes).toMatchObject([{ allowed: true }, { allowed: false, reason: expect.stringContaining('force push') }]);
+    const { run, sandbox } = setUp();
+    expect(await run(FORCE, policy({ shellRuns: 'sandbox' }), { job: true })).toMatchObject({ error: true, message: expect.stringContaining('force push') });
+    expect(sandbox.requests).toEqual([]);
+  });
+
+  it("judges Claude Code's shell by the folder it is in, and run_command always by the workspace", async () => {
+    const { provider, claude, facts, run } = setUp(true, { hasHead: vi.fn(async () => true), branch: vi.fn(async (dir: string) => (dir === ws ? 'main' : 'dev')) });
+    const shellCwd = join(ws, 'sub');
+    expect(await provider.requestApproval(claude('Bash'), { command: 'git commit -m x' }, policy(), ctx({ shellCwd }), { deferAsk: true })).toEqual({ deferred: true });
+    expect(facts.branch).toHaveBeenCalledWith(shellCwd, expect.any(AbortSignal));
+    expect(await run('git commit -m x', policy(), { shellCwd })).toMatchObject({ error: true });
+    expect(await provider.requestApproval(claude('Bash'), { command: 'git commit -m x' }, policy(), ctx(), { deferAsk: true })).toMatchObject({ allowed: false });
+  });
+
+  it("refuses a commit when git can't be asked, or the sandbox has none of the chat's folders", async () => {
+    const store = new InMemoryStore();
+    store.settings.update({ gitRules: true });
+    const provider = new OtherBenchToolProvider(store, new PermissionBroker(store), emptyMcp);
+    const run = (await provider.listTools(policy())).find((t) => t.name === 'run_command')!;
+    expect(await run.execute({ command: 'git commit' }, ctx())).toMatchObject({ message: expect.stringContaining("couldn't check which branch this is on") });
+    const { run: boxed, facts } = setUp();
+    expect(await boxed('git commit', policy({ fs: 'off', shellRuns: 'sandbox' }))).toMatchObject({ message: expect.stringContaining("couldn't check which branch this is on") });
+    expect(facts.hasHead).not.toHaveBeenCalled();
+  });
+
+  it('a stop ends the wait for git at once', async () => {
+    const stop = new AbortController();
+    let given: AbortSignal | undefined;
+    const { run, store } = setUp(true, { hasHead: (_dir, signal) => ((given = signal), setTimeout(() => stop.abort(), 10), new Promise(() => {})), branch: async () => 'main' });
+    expect(await run('git commit', policy(), { signal: stop.signal })).toMatchObject({ code: 'cancelled' });
+    expect(given?.aborted).toBe(true);
+    expect(store.audit.list('chat-1').map((a) => a.grantedBy)).toEqual(['deny:cancelled']);
+  });
+
+  it('a reply stopped while git was asked is a stop, not a refusal', async () => {
+    const stop = new AbortController();
+    const { run, store } = setUp(true, { hasHead: async () => (stop.abort(), true), branch: async () => 'main' });
+    expect(await run('git commit', policy(), { signal: stop.signal })).toMatchObject({ code: 'cancelled' });
+    expect(store.audit.list('chat-1').map((a) => a.grantedBy)).toEqual(['deny:cancelled']);
   });
 });

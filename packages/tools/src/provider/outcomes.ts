@@ -66,8 +66,8 @@ export interface Refused {
  * as far as being described, the model's own otherwise.
  */
 export type CallDecision =
-  /** Approved: `args` are the described arguments, the only ones that may run. */
-  | { kind: 'approved'; args: unknown; grantedBy: string; decidedOnNode?: string }
+  /** Approved: `args` are the described arguments, the only ones that may run. `setup`: on a card that said it changes an AI's setup files. */
+  | { kind: 'approved'; args: unknown; grantedBy: string; decidedOnNode?: string; setup?: true }
   /** Not approved, for whatever reason (a rule, the person, a stop). Nothing runs. */
   | { kind: 'refused'; args: unknown; denied: Denied }
   /** Handed to Claude Code's own classifier (auto mode, `requestApproval` only). */

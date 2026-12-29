@@ -1,6 +1,6 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { FakeChatEngine } from '@otherbench/core/testing/fakes.js';
-import type { ChatEngine, EngineEvent, EngineRequest } from '@otherbench/core/ports/chat-engine.js';
+import type { ChatEngine, EngineBackgroundEvent, EngineEvent, EngineRequest, SelfStart } from '@otherbench/core/ports/chat-engine.js';
 import type { Connection } from '@otherbench/core/types/config.js';
 import { MAIN_ACCOUNT, type ClaudeAccountRef } from '@otherbench/core/types/claude-accounts.js';
 import { endpointModelLister, RoutingChatEngine } from '../src/engine-router.js';
@@ -47,6 +47,62 @@ describe('RoutingChatEngine', () => {
     expect(await none.sendToReply('r1', { id: 'n1', text: 'hi', attachments: [] })).toBe(false);
     expect(await none.withdrawNote('n1')).toBe(false);
     expect(none.knowsNote('n1')).toBe(false);
+  });
+  describe('a folder with a setup change waiting', () => {
+    const HELD = "An AI's command changed files that set up Claude Code in this folder. Keep or undo the changes first.";
+    const request = (kind: Connection['kind'], extra: Partial<EngineRequest> = {}): EngineRequest =>
+      ({ profile: { connection: conn(kind) }, messages: [], tools: [], signal: new AbortController().signal, chatId: 'c1', messageId: 'm1', workspaceRoot: '/app', ...extra }) as EngineRequest;
+    const all = async (events: AsyncIterable<EngineEvent>) => {
+      const out: EngineEvent[] = [];
+      for await (const e of events) out.push(e);
+      return out;
+    };
+    const refusal = [{ type: 'error', error: { kind: 'unknown', message: HELD, retryable: false } }];
+    const routed = (held: (folder: string) => Promise<boolean> | null) => {
+      const aisdk = new FakeChatEngine([{ type: 'text-delta', text: 'aisdk' }]);
+      const cc: ChatEngine = new FakeChatEngine([{ type: 'text-delta', text: 'cc' }]);
+      return { cc, router: new RoutingChatEngine(aisdk, cc, () => MAIN_ACCOUNT, held) };
+    };
+
+    it('refuses Claude Code there, and nothing else', async () => {
+      const { cc, router } = routed(async () => true);
+      const started = vi.spyOn(cc, 'stream');
+      expect(await all(router.stream(request('claude_code')))).toEqual(refusal);
+      expect(await all(router.stream(request('claude_code', { claudeAccount: MAIN_ACCOUNT })))).toEqual(refusal);
+      expect(started).not.toHaveBeenCalled();
+      expect(await all(router.stream(request('ollama')))).toMatchObject([{ text: 'aisdk' }]);
+      // Neither loads a project's setup: a side call runs elsewhere, a clean chat has no folder.
+      expect(await all(router.stream(request('claude_code', { purpose: 'utility' })))).toMatchObject([{ text: 'cc' }]);
+      expect(await all(router.stream(request('claude_code', { workspaceRoot: null })))).toMatchObject([{ text: 'cc' }]);
+    });
+
+    it('starts it when a check finds nothing, at once when there is nothing to check, and never when the check fails', async () => {
+      expect(await all(routed(async () => false).router.stream(request('claude_code')))).toMatchObject([{ text: 'cc' }]);
+      const { cc, router } = routed(() => null);
+      const started = vi.spyOn(cc, 'stream');
+      router.stream(request('claude_code'));
+      expect(started).toHaveBeenCalledOnce();
+      expect(await all(routed(() => Promise.reject(new Error('disk'))).router.stream(request('claude_code')))).toEqual(refusal);
+    });
+
+    it('declines a turn Claude Code started by itself', async () => {
+      for (const held of [true, false]) {
+        const { cc, router } = routed(async () => held);
+        let report: (event: EngineBackgroundEvent) => void = () => {};
+        cc.onBackground = (handler) => void (report = handler);
+        const start = { chatId: 'c1', afterMessageId: 'm0', profileId: 'p', notice: '', unattended: false, run: vi.fn(() => cc.stream(request('claude_code'))), decline: vi.fn() };
+        let given: SelfStart | undefined;
+        router.onBackground((event) => {
+          if (event.type === 'self-start') given = event.start;
+        });
+        report({ type: 'self-start', start });
+        const events = await all(given!.run(request('claude_code')));
+        if (held) expect(events).toEqual(refusal);
+        else expect(events).toMatchObject([{ text: 'cc' }]);
+        expect(start.run).toHaveBeenCalledTimes(held ? 0 : 1);
+        expect(start.decline).toHaveBeenCalledTimes(held ? 1 : 0);
+      }
+    });
   });
   describe('the Claude account a request runs on', () => {
     const VH: ClaudeAccountRef = { slug: 'vh', name: 'VH', configDir: '/home/alex/.claude-vh' };

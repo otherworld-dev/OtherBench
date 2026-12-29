@@ -156,6 +156,11 @@ describe('sandboxPrompt', () => {
     expect(text).not.toMatch(/\/mnt|OtherBench|Refs/);
   });
 
+  it("leaves out the notes folder added for the file tools, which the sandbox isn't given", () => {
+    const text = sandboxPrompt('readwrite', 'E:\\Git\\OtherBench', [...folders, { root: 'D:\\Notes', access: 'read', notes: true }]);
+    expect(text).toBe(sandboxPrompt('readwrite', 'E:\\Git\\OtherBench', folders));
+  });
+
   it("treats a file access it doesn't know as off", () => {
     expect(sandboxPrompt('everything' as never, 'E:\\Git\\OtherBench', folders)).toBe(SANDBOX_NO_FILES_PROMPT);
   });

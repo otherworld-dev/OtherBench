@@ -257,6 +257,12 @@ export class TurnPromptBuilder {
     return { ...profile, systemPrompt: profile.systemPrompt ? `${profile.systemPrompt}\n\n${block}` : block };
   }
 
+  /** The profile with the project's own rules (`TurnRunnerOptions.projectFiles`) appended to its system prompt, after the app notes. */
+  withProjectRules(profile: ResolvedProfile, block: string): ResolvedProfile {
+    if (block === '') return profile;
+    return { ...profile, systemPrompt: profile.systemPrompt ? `${profile.systemPrompt}\n\n${block}` : block };
+  }
+
   /**
    * The profile with a note naming the turn's extra folders appended to its system prompt (spec
    * 2026-10-07-extra-folders); for reference only when none of its tools can reach them (canReachFolders).

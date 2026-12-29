@@ -4,6 +4,7 @@ import type { ChatEngine, ConnectionTestResult, DiscoveredModel, EngineEvent, En
 import type { ClaudeAccountRef } from '@otherbench/core/types/claude-accounts.js';
 import type { Connection } from '@otherbench/core/types/config.js';
 import type { PlanUsage } from '@otherbench/core/types/usage.js';
+import { SETUP_HELD_MESSAGE } from './shared/setup-watch.js';
 import { engineTraits, usesClaudeLogin } from '@otherbench/core/domain/engine-traits.js';
 
 /**
@@ -15,7 +16,9 @@ export class RoutingChatEngine implements ChatEngine {
   constructor(
     private readonly aisdk: ChatEngine,
     private readonly claudeCode: ChatEngine,
-    private readonly defaultClaudeAccount?: () => ClaudeAccountRef
+    private readonly defaultClaudeAccount?: () => ClaudeAccountRef,
+    /** Whether a setup change in this folder holds Claude Code back; null when nothing is watched or waiting near it. */
+    private readonly setupHeld?: (folder: string) => Promise<boolean> | null
   ) {}
 
   private pick(kind: Connection['kind']): ChatEngine {
@@ -26,9 +29,24 @@ export class RoutingChatEngine implements ChatEngine {
   stream(req: EngineRequest): AsyncIterable<EngineEvent> {
     const { connection } = req.profile;
     if (usesClaudeLogin(connection) && req.claudeAccount === undefined && this.defaultClaudeAccount) {
-      return this.claudeCode.stream({ ...req, claudeAccount: this.defaultClaudeAccount() });
+      return this.startClaude({ ...req, claudeAccount: this.defaultClaudeAccount() });
     }
-    return this.pick(connection.kind).stream(req);
+    const engine = this.pick(connection.kind);
+    return engine === this.claudeCode ? this.startClaude(req) : engine.stream(req);
+  }
+
+  private startClaude(req: EngineRequest): AsyncIterable<EngineEvent> {
+    return this.unlessHeld(req, () => this.claudeCode.stream(req));
+  }
+
+  /**
+   * The one place every Claude Code turn passes: refuses it while a setup change waits in its folder
+   * (docs/features/setup-changes.md). Side calls (titles, memory) run in a temporary folder and load no project setup.
+   */
+  private unlessHeld(req: EngineRequest, run: () => AsyncIterable<EngineEvent>, refuse?: () => void): AsyncIterable<EngineEvent> {
+    const checking = req.purpose === 'utility' || !req.workspaceRoot ? null : (this.setupHeld?.(req.workspaceRoot) ?? null);
+    // Nothing near it, so nothing waits here: a turn Claude Code started itself must be taken up at once.
+    return checking === null ? run() : heldOr(checking, run, refuse);
   }
 
   async listCommands(input: Parameters<NonNullable<ChatEngine['listCommands']>>[0]): Promise<CommandRow[]> {
@@ -45,7 +63,11 @@ export class RoutingChatEngine implements ChatEngine {
 
   onBackground(handler: Parameters<NonNullable<ChatEngine['onBackground']>>[0]): void {
     this.aisdk.onBackground?.(handler);
-    this.claudeCode.onBackground?.(handler);
+    this.claudeCode.onBackground?.((event) => {
+      if (event.type !== 'self-start') return handler(event);
+      const { start } = event;
+      handler({ ...event, start: { ...start, run: (req) => this.unlessHeld(req, () => start.run(req), () => start.decline()), decline: () => start.decline() } });
+    });
   }
 
   /** Notes go into a running Claude Code reply; no other engine takes one, so the first that does is asked. */
@@ -88,6 +110,16 @@ export class RoutingChatEngine implements ChatEngine {
     this.aisdk.dispose?.();
     this.claudeCode.dispose?.();
   }
+}
+
+async function* heldOr(checking: Promise<boolean>, run: () => AsyncIterable<EngineEvent>, refuse?: () => void): AsyncIterable<EngineEvent> {
+  // A check that fails holds: Claude Code would load whatever is there.
+  if (await checking.catch(() => true)) {
+    refuse?.();
+    yield { type: 'error', error: { kind: 'unknown', message: SETUP_HELD_MESSAGE, retryable: false } };
+    return;
+  }
+  yield* run();
 }
 
 /**

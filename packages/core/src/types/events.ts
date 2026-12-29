@@ -39,6 +39,8 @@ export type AppEvent =
   | { type: 'turn-finished'; chatId: string; messageId: string; status: MessageStatus }
   /** A chat-to-chat send from or to these chats changed (spec 2026-11-06-chat-to-chat-design): re-read their sends. */
   | { type: 'chat-sends-changed'; chatIds: string[] }
+  /** A setup change started or stopped waiting for the user (docs/features/setup-changes.md). */
+  | { type: 'setup-changes-changed' }
   /**
    * A send from `chatId` waits because the machine its target runs on is off or busy (spec
    * 2026-11-13-chat-sends-across-machines-design): the send card offers Run here, Wait and Cancel. Once per hold.

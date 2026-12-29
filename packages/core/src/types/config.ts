@@ -81,6 +81,7 @@ export type FsMode = 'off' | 'read' | 'readwrite';
  * `'media'` is image and video generation through a generation connection
  * (ComfyUI, A1111, an OpenAI-style images API).
  * `'chats'` is sending work to other chats (spec 2026-11-06-chat-to-chat-design).
+ * `'note'` is `save_note`, which keeps a note in the project's notes folder (`ToolContext.notesRoot`).
  * `'addon'` is a tool an add-on gave a guided chat it made (docs/features/guided-chats.md): allowed only in
  * that chat, by the broker's guided rule, and refused everywhere else.
  */
@@ -99,6 +100,7 @@ export type ToolSource =
   | 'computer'
   | 'media'
   | 'chats'
+  | 'note'
   | 'addon';
 
 /** How much Claude Code thinks before and while it answers (the Agent SDK's `effort`), lowest first. */
@@ -122,10 +124,11 @@ export interface ToolPolicy {
   /** Claude Code profiles only: MCP tools from the user's Claude config allowed. Absent = allowed. */
   agentMcp?: boolean;
   /**
-   * Claude Code profiles only: a folder chat also loads the user's own Claude
+   * Claude Code: a folder chat also loads the user's own Claude
    * Code settings (~/.claude: their CLAUDE.md, skills, plugins, hooks and MCP
    * servers), about 17K tokens a session for a well-used setup. Absent = off:
-   * the folder's own project and local settings only.
+   * the folder's own project and local settings only. On another engine it adds
+   * their CLAUDE.md alone to the project's rules (project-rules.ts).
    */
   agentUserSettings?: boolean;
   /** Artifacts (Deck #896): the `artifact` tool, for both engines. Absent = on. */

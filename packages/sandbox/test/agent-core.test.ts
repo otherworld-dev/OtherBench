@@ -822,6 +822,23 @@ describe('the sandbox agent, protected files', () => {
     }
   });
 
+  it('guards AGENTS.md and AGENTS.override.md as it does CLAUDE.md, and leaves none where there was none', async () => {
+    put('AGENTS.md', 'the rules');
+    const h = harness({
+      // The runtime takes its own empty placeholders away before the agent looks.
+      cleanupAfterCommand: vi.fn(() => rmSync(at('CLAUDE.md'), { force: true })),
+    });
+    await h.init();
+    await runIn(h, 1, doing(['fs.writeFileSync("agents.MD", "planted");', 'fs.writeFileSync("AGENTS.override.md", "planted");', 'fs.writeFileSync("CLAUDE.md", "");']));
+    expect(readFileSync(at('AGENTS.md'), 'utf8')).toBe('the rules');
+    expect(readdirSync(ws)).toEqual(['AGENTS.md']);
+    expect(noteOf(h, 1)).toContain('AGENTS.md, AGENTS.override.md (protected files)');
+    rmSync(at('AGENTS.md'));
+    await runIn(h, 2, '0');
+    expect(h.done(2)).toMatchObject({ exitCode: 0, note: '' });
+    expect(readdirSync(ws)).toEqual([]);
+  });
+
   it('says nothing when the protected files are as they were', async () => {
     put('.git/config', '[core]\n');
     const h = harness();

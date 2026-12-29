@@ -42,13 +42,15 @@ export const CLEAN_CHAT_AGENT_TOOLS: readonly string[] = ['TodoWrite', 'AskUserQ
 export const AGENT_PATH_ARG_KEYS: readonly string[] = ['file_path', 'notebook_path', 'path'];
 
 /**
- * True for a workspace-relative path that Claude Code itself reads as
- * configuration: anything under a `.claude` directory (settings and
- * settings.local.json with their hooks, skills, commands, agents), a
- * `.mcp.json` file, or a `CLAUDE.md` / `CLAUDE.local.md` file in any
- * directory. Writing one of these can make Claude Code run commands on a later
- * turn with no Bash card (a hook, a skill's inline shell, an MCP server
- * command), so the broker never lets a stored grant cover a write to one.
+ * True for a workspace-relative path that an AI itself reads as its setup:
+ * anything under a `.claude` directory (settings and settings.local.json with
+ * their hooks, skills, commands, agents), a `.codex` one but for its
+ * worktrees, or an `.agents` one but for its notes (`.md` files directly in `.agents/memory/`); a `.mcp.json`
+ * file; or a `CLAUDE.md`, `CLAUDE.local.md`, `AGENTS.md` or
+ * `AGENTS.override.md` file in any directory. Writing one of these can make an
+ * AI run commands on a later turn with no card (a hook, a skill's inline
+ * shell, an MCP server command), so the broker never lets a stored grant cover
+ * a write to one, whichever AI makes it.
  *
  * Case-insensitive, and each segment is compared the way Windows opens it:
  * trailing dots and spaces dropped, and an NTFS stream suffix (`:$DATA`) cut,
@@ -67,10 +69,39 @@ export const AGENT_PATH_ARG_KEYS: readonly string[] = ['file_path', 'notebook_pa
 export function isProtectedAgentPath(relPath: string): boolean {
   const segments = pathSegments(relPath);
   const last = segments[segments.length - 1];
-  if (segments.some((s) => /~\d/.test(s)) || last === '.mcp.json' || last === 'claude.md' || last === 'claude.local.md') return true;
+  if (segments.some((s) => /~\d/.test(s)) || SETUP_FILES.has(last ?? '')) return true;
   // A raw path key isn't resolved, so a `..` anywhere (Windows also reads `...` and `.. ` that way) means no data exemption.
   const climbs = relPath.split(/[\\/]+/).some((s) => /^\.{2,}[. ]*$/.test(s));
-  return segments.some((s, i) => s === '.claude' && (climbs || !isClaudeDataPath(segments, i)));
+  return segments.some((s, i) => SETUP_FOLDERS.has(s) && (climbs || !isSetupFolderData(segments, i)));
+}
+
+const SETUP_FILES: ReadonlySet<string> = new Set(['.mcp.json', 'claude.md', 'claude.local.md', 'agents.md', 'agents.override.md']);
+const SETUP_FOLDERS: ReadonlySet<string> = new Set(['.claude', '.codex', '.agents']);
+
+/**
+ * The end of a folder's path from the last AI setup folder in it
+ * (`.claude/skills/x`), or '' when it is in none. Put before a path relative
+ * to that folder, it lets `isProtectedAgentPath` judge the path by where the
+ * folder sits: `run.sh` in a `.claude/skills/x` is setup, `src/a.ts` in a
+ * `.claude/worktrees/x` isn't. Pass a path with its links resolved.
+ */
+export function setupFolderTail(dir: string): string {
+  const segments = pathSegments(dir);
+  const at = Math.max(...[...SETUP_FOLDERS].map((name) => segments.lastIndexOf(name)));
+  return at === -1 ? '' : segments.slice(at).join('/');
+}
+
+/** Whether a path in the setup folder at `at` is one of the kinds of data kept there that no AI reads as its setup. */
+function isSetupFolderData(segments: readonly string[], at: number): boolean {
+  if (segments[at] === '.claude') return isClaudeDataPath(segments, at);
+  if (segments[at] === '.agents') return isAgentsNote(segments, at);
+  // Codex's git worktrees (`.codex/worktrees/<name>/`), as Claude Code's: a worktree's own setup files are still judged.
+  return segments[at + 1] === 'worktrees' && segments.length > at + 2;
+}
+
+/** A project's notes: a `.md` file directly in `.agents/memory/`. `at` is the index of the `.agents` segment. */
+function isAgentsNote(segments: readonly string[], at: number): boolean {
+  return segments.length === at + 3 && segments[at + 1] === 'memory' && (segments[at + 2] ?? '').endsWith('.md');
 }
 
 /**
@@ -102,11 +133,12 @@ function isClaudeDataPath(segments: readonly string[], at: number): boolean {
 }
 
 /**
- * True for a path Claude Code's tools may not touch at all, read or write, in
- * the claude-setup standard: anything under `.claude/certificates/`, and a
+ * True for a path no AI's file tools may touch at all, read or write, in the
+ * claude-setup standard: anything under `.claude/certificates/`, and a
  * `.env` or `.env.*` file in any folder. OtherBench refuses these itself, so
  * it doesn't depend on Claude Code applying the project's own deny rules
- * after OtherBench's hook has answered. By name alone, on a relative or an
+ * after OtherBench's hook has answered; every other AI has only OtherBench's
+ * refusal. By name alone, on a relative or an
  * absolute path; a Windows 8.3 short name could hide either, which is
  * hasShortNameSegment's to catch.
  */
@@ -125,6 +157,26 @@ export function isSecretAgentPath(path: string): boolean {
  */
 export function hasShortNameSegment(path: string): boolean {
   return pathSegments(path).some((s) => /^[^.]{1,6}~\d+(\.[^.]{1,3})?$/.test(s));
+}
+
+/**
+ * Why no AI's file tool may touch this path, or null when one may: it is a
+ * secret by the name given, by where it leads or by its place in its folder,
+ * or a short name in it could hide one. `raw` is the path as the call gave it;
+ * `contained` is where it leads and the folder it is in, both with links
+ * resolved (`containPathIn`, then `containPath(root, '.')`). A folder's own
+ * path may hold a short name; a `path` that isn't under `root` is judged whole.
+ * Text only, with no Node module, as the web UI loads this file too.
+ */
+export function secretPathRefusal(raw: string, contained: { root: string; path: string }): string | null {
+  const { root, path } = contained;
+  const rest = path.slice(root.length);
+  // `E:\ws~1\a` isn't under `E:\ws`: a separator ends the root, or starts the rest.
+  const isUnder = path.slice(0, root.length).toLowerCase() === root.toLowerCase() && (rest === '' || /[\\/]$/.test(root) || /^[\\/]/.test(rest));
+  const inFolder = isUnder ? rest : path;
+  if (isSecretAgentPath(raw) || isSecretAgentPath(path) || isSecretAgentPath(inFolder)) return `"${raw}" is a secret file that OtherBench keeps from every AI.`;
+  if (hasShortNameSegment(inFolder)) return `"${raw}" uses a Windows short name, which could stand for a secret file. Use the long name.`;
+  return null;
 }
 
 /** A path's segments compared the way Windows opens them: an NTFS stream suffix cut, trailing dots and spaces dropped, lower case. */

@@ -1,11 +1,12 @@
 import type { GiteaService } from './code/gitea.js';
 import { randomBytes } from 'node:crypto';
-import { mkdirSync, mkdtempSync, realpathSync } from 'node:fs';
+import { mkdirSync, mkdtempSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { query } from '@anthropic-ai/claude-agent-sdk';
+import { claudeConfigDir } from '@otherbench/core/domain/claude-config-dir.js';
 import { runArtifactCommand } from '@otherbench/core/domain/artifacts.js';
 import { CHAT_STATUS_OFFERED } from '@otherbench/core/domain/chat-status-tool.js';
 import { runRecallCommand } from '@otherbench/core/domain/recall.js';
@@ -74,6 +75,9 @@ import type { StreamTimings } from './stream/sse.js';
 import { backgroundBlocksSwitch } from './background-switch.js';
 import { startTurn } from './turn-start.js';
 import { TurnGate } from './turn-gate.js';
+import { realFolderPath } from './real-folder.js';
+import { SetupReplies } from './shared/setup-replies.js';
+import { SetupWatchService } from './shared/setup-watch.js';
 import { ChatSendService } from './chat-sends/service.js';
 import { peerChatSendRemote } from './chat-sends/remote.js';
 import { createAppChat } from './routes/chats.js';
@@ -94,6 +98,7 @@ import { CodeRouteError } from './code/route-errors.js';
 import { OverviewService } from './overview/service.js';
 import { githubOf } from './routes/apps.js';
 import { toolImageSaver } from './tool-images.js';
+import { loadProjectFiles } from './shared/rules-loader.js';
 import { killTree } from './terminal/kill-tree.js';
 import { killTerminalsOfGoneApps, TerminalManager } from './terminal/manager.js';
 import { loadNodePty } from './terminal/node-pty.js';
@@ -170,6 +175,8 @@ export interface Container {
    * `createContainer`; optional so route tests can build a Container without one.
    */
   chatSends?: ChatSendService;
+  /** Setup files a command changed, waiting for Keep or Undo (docs/features/setup-changes.md). */
+  setupWatch?: SetupWatchService;
   /**
    * Import from claude.ai (spec 2026-10-09-claude-import-design). Always set
    * by `createContainer`; optional so route tests can build a Container
@@ -321,14 +328,7 @@ export interface ContainerOptions {
   hostConfirm?: HostConfirm;
 }
 
-/** A folder's real path (on-disk case, a mapped drive as its UNC path), as the sandbox mounts it; the path itself when that can't be read. */
-export function realFolderPath(path: string): string {
-  try {
-    return realpathSync.native(path);
-  } catch {
-    return path;
-  }
-}
+export { realFolderPath };
 
 function isEnoent(err: unknown): boolean {
   return typeof err === 'object' && err !== null && (err as NodeJS.ErrnoException).code === 'ENOENT';
@@ -512,6 +512,15 @@ async function openContainer(options: ContainerOptions, onStoreClosed: () => voi
     console.warn(`[otherbench-server] startup blob sweep removed ${swept.removed} orphaned attachment blob(s) (of ${swept.scanned} scanned).`);
   }
 
+  // Before anything below can start Claude Code: a reply the last run never finished may have changed its setup files.
+  const setupWatch = new SetupWatchService({
+    store: store.setupChanges,
+    changed: () => events.emit({ type: 'setup-changes-changed' }),
+    log: (message) => console.warn(`[otherbench-server] ${message}`),
+  });
+  await setupWatch.recover();
+  const setupReplies = new SetupReplies(setupWatch);
+
   const registry = new ProviderRegistry();
   const aisdkEngine = new AiSdkChatEngine(registry);
 
@@ -613,7 +622,7 @@ async function openContainer(options: ContainerOptions, onStoreClosed: () => voi
     list: async (ctx) => (chatSends ? chatSends.list(ctx) : { chats: [], apps: [] }),
     send: async (ctx, targets) => (chatSends ? chatSends.send(ctx, targets) : { refused: 'OtherBench is still starting. Try again in a moment.' }),
   };
-  const toolProvider = new OtherBenchToolProvider(store, broker, mcpManager, { sandbox, browser, media, chats, ...(computer ? { computer } : {}) });
+  const toolProvider = new OtherBenchToolProvider(store, broker, mcpManager, { sandbox, browser, media, chats, setupWatch: setupReplies, gitFacts: jobGit.branchFacts(), ...(computer ? { computer } : {}) });
   const claudeScratchRoot =
     options.dbPath === ':memory:' ? mkdtempSync(join(tmpdir(), 'otherbench-claude-scratch-')) : join(dirname(options.dbPath), 'claude-scratch');
   // Built after the engine, which reads it only once a request is made.
@@ -647,7 +656,8 @@ async function openContainer(options: ContainerOptions, onStoreClosed: () => voi
     aisdkEngine,
     claudeEngine,
     // A title or memory call names no account: it runs on main, or one with room while main is limited.
-    () => claudeAccounts?.defaultRef() ?? MAIN_ACCOUNT
+    () => claudeAccounts?.defaultRef() ?? MAIN_ACCOUNT,
+    (folder) => setupWatch.heldIn(folder)
   );
   const claudeLogin = new ClaudeLoginRunner();
   // A chat is never overflowed or switched onto an account whose last sign-in reading said it is signed out.
@@ -668,6 +678,7 @@ async function openContainer(options: ContainerOptions, onStoreClosed: () => voi
   let guidedRunner: GuidedRunner | null = null;
   const turnRunner = new TurnRunner(store, engine, {
     toolProvider,
+    settleSetup: (messageId) => setupReplies.settle(messageId),
     // A note the user sent mid-reply that Claude just read is folded into the reply.
     takeNote: (messageId, noteId) => notes?.take(messageId, noteId) ?? null,
     // Its images are unsent until it's delivered, but the reply it goes into loads them.
@@ -717,6 +728,9 @@ async function openContainer(options: ContainerOptions, onStoreClosed: () => voi
     saveToolImage: toolImageSaver(store, blobStore),
     // A chat's Claude Code turns run on its account, moving off a limited main.
     claudeAccountFor: (chatId) => accounts.resolveForTurn(chatId),
+    // An engine that doesn't read the folder's AGENTS.md or CLAUDE.md itself gets them in its prompt.
+    projectFiles: async ({ profile, workspaceRoot }) =>
+      loadProjectFiles({ workspaceRoot, configDir: claudeConfigDir(process.env), userRules: profile.toolPolicy.agentUserSettings === true, leaveOutAgentsMd: false, readsFiles: profile.toolPolicy.fs !== 'off', contextWindow: profile.model?.contextWindow ?? null }),
   });
   const streamRegistry = new StreamRegistry(turnRunner, store);
   events.attach(turnRunner, store);
@@ -767,14 +781,14 @@ async function openContainer(options: ContainerOptions, onStoreClosed: () => voi
     () => ownChats(events.runningTurns().map((t) => t.chatId)),
     () => ownChats(events.backgroundChats().map((c) => c.chatId)),
     // A send held for a machine that is off waits on the user too (Run here, Wait or Cancel on its card).
-    () => ownChats([...events.pendingApprovals().map((p) => p.chatId), ...(chatSends?.heldChatIds() ?? [])]),
+    () => ownChats([...events.pendingApprovals().map((p) => p.chatId), ...(chatSends?.heldChatIds() ?? []), ...setupWatch.waitingChatIds()]),
     () => {
       // Since its first card still waiting: when the chat came to need the user (the Needs you order).
       const pending = events.pendingApprovals();
       const own = new Set(ownChats(pending.map((p) => p.chatId)));
       const since: Record<string, number> = {};
       for (const p of pending) if (own.has(p.chatId) && p.at !== undefined) since[p.chatId] = Math.min(since[p.chatId] ?? p.at, p.at);
-      for (const [chatId, at] of Object.entries(chatSends?.heldSince() ?? {})) if (ownChats([chatId]).length > 0) since[chatId] = Math.min(since[chatId] ?? at, at);
+      for (const [chatId, at] of [...Object.entries(chatSends?.heldSince() ?? {}), ...setupWatch.waitingSince()]) if (ownChats([chatId]).length > 0) since[chatId] = Math.min(since[chatId] ?? at, at);
       return since;
     },
     // Every session controlling this computer, whichever machine its chat runs on now (a chat moved away keeps its
@@ -784,7 +798,7 @@ async function openContainer(options: ContainerOptions, onStoreClosed: () => voi
   events.subscribe((e) => {
     if (
       e.type === 'turn-started' || e.type === 'turn-finished' || e.type === 'background-tasks' || e.type === 'approval-requested' ||
-      e.type === 'approval-resolved' || e.type === 'computer-session' || e.type === 'chat-sends-changed'
+      e.type === 'approval-resolved' || e.type === 'computer-session' || e.type === 'chat-sends-changed' || e.type === 'setup-changes-changed'
     ) peers.announceActivity();
     // A paired machine's Inspector showing a chat that runs here re-reads that section (`chatToolStateRoutes`).
     if (e.type === 'mcp-changed') peers.announce('tool-state', { section: 'mcp', chatId: null });
@@ -830,6 +844,7 @@ async function openContainer(options: ContainerOptions, onStoreClosed: () => voi
     remoteRuns: new RemoteRuns(),
     peerInfluence,
     engine,
+    setupWatch,
     claudeAccounts: accounts,
     claudeLogin,
     registry,
@@ -1072,7 +1087,7 @@ async function openContainer(options: ContainerOptions, onStoreClosed: () => voi
         throw err;
       }
     },
-    waitingChatIds: () => events.pendingApprovals().map((p) => p.chatId),
+    waitingChatIds: () => [...events.pendingApprovals().map((p) => p.chatId), ...setupWatch.waitingChatIds()],
     backgroundChatIds: () => events.backgroundChats().map((c) => c.chatId),
     machines: () => {
       const paired = container.peers;

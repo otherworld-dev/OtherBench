@@ -16,6 +16,7 @@ import { findComfyUI, recentWorkflows, textTemplates } from '../comfy-library.js
 import type { Container } from '../container.js';
 import { backendOf, mediaConnectionOf } from '../media.js';
 import { optionalNullableString, optionalStringHeadersRecord, requireNonEmptyString, readJsonBody } from '../validation.js';
+import { movesEngine } from './profiles.js';
 
 const CONNECTION_KINDS: readonly ConnectionKind[] = ['anthropic', 'openai', 'openai_compatible', 'google', 'ollama', 'lmstudio', 'claude_code', 'mock', 'comfyui', 'a1111', 'openai_images'];
 
@@ -310,7 +311,17 @@ export function connectionsRoutes(container: Container): Hono {
       }
     }
 
-    const updated = container.store.connections.update(id, patch);
+    const updated = container.store.transaction(() => {
+      const before = getConnectionOrThrow(container, id);
+      const saved = container.store.connections.update(id, patch);
+      // As when a profile moves to another connection (routes/profiles.ts): the yes to the user's own settings was for the other engine.
+      if (movesEngine(before, saved)) {
+        for (const { id: profileId, connectionId, toolPolicy } of container.store.profiles.list()) {
+          if (connectionId === id && toolPolicy.agentUserSettings === true) container.store.profiles.update(profileId, { toolPolicy: { ...toolPolicy, agentUserSettings: false } });
+        }
+      }
+      return saved;
+    });
     return c.json(updated);
   });
 

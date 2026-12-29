@@ -79,7 +79,8 @@ export function sandboxRunCommandTool(sandbox: Sandbox | null, policy: ToolPolic
           // File access off: none of the chat's folders go to the sandbox at all.
           fs,
           workspaceRoot: filesOff ? null : ctx.workspaceRoot,
-          folders: filesOff ? [] : (ctx.folders ?? []),
+          // The notes folder is for the file tools only, unless the user added it.
+          folders: filesOff ? [] : (ctx.folders ?? []).filter((f) => f.notes !== true),
           allowedHosts: sandboxHostsOf(policy),
           signal: ctx.signal,
           askHost: (host, port, signal) => askHost(host, port, ctx, signal),

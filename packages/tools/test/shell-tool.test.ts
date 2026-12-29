@@ -271,6 +271,7 @@ describe('a background process that keeps the output pipe open', () => {
         expect(result.timedOut).toBe(false);
         expect(result.output as string).toContain('started-in-background');
         expect(result.output as string).toMatch(/still running in the background/i);
+        expect(result.leftRunning).toBe(true);
       } finally {
         await killStray();
       }

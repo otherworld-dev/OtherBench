@@ -537,6 +537,11 @@ export interface OtherBenchState {
   /** The chats with sends of theirs still out: the "Waiting on chats" status. Read on connect and on every send event. */
   waitingOnChats: string[];
   setWaitingOnChats(chatIds: string[]): void;
+  /** Bumped when a setup change starts or stops waiting (docs/features/setup-changes.md), so an open thread re-reads its cards. */
+  setupChangesVersion: number;
+  /** The chats with a setup change waiting on this machine, and since when: Needs you. */
+  setupChats: Record<string, number>;
+  setSetupChats(chats: Record<string, number>): void;
   /** The chats with a send held for a machine that is off, the user not yet having chosen Wait: Needs you. */
   heldChats: string[];
   setHeldChats(chatIds: string[]): void;

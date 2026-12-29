@@ -3,10 +3,15 @@ import { appendFileSync, constants as fsConstants, copyFileSync, lstatSync, mkdi
 import { basename, dirname, join } from 'node:path';
 import { withoutServerSecrets } from '@otherbench/core/domain/child-env.js';
 import { isCiConfigPath, jobGitProblem, plantedCommandInFolder, plantedCommandReason } from '@otherbench/core/domain/job.js';
+import type { GitFacts } from '@otherbench/core/domain/git-rules.js';
 import { appRepoGitArgs, hardenedGitArgs, UNSAFE_GIT_ENV } from '@otherbench/core/domain/hardened-git.js';
+import { importsOf, resolveImport } from '@otherbench/core/domain/project-rules.js';
 import { ExecutableNotFoundError, resolveExecutable } from '@otherbench/tools/mcp/spawn.js';
 import { runProcess, type RunResult } from '../code/process.js';
+import { refuseNetworkGit, type NetworkGitOptions } from './network-git.js';
 import { RepoReader } from './repo-reader.js';
+
+export { importsOf, resolveImport };
 
 /**
  * Git on this machine for job folders (docs/features/jobs.md).
@@ -54,6 +59,8 @@ export const SANDBOX_PLACEHOLDERS: readonly string[] = [
   '/.mcp.json',
   '/CLAUDE.md',
   '/CLAUDE.local.md',
+  '/AGENTS.md',
+  '/AGENTS.override.md',
   '/.vscode/',
   '/.idea/',
   '/.claude/',
@@ -99,6 +106,14 @@ const DIFFSTAT_TEXT_MAX = 20_000;
 const MINUTE = 60_000;
 /** The publish step's push and its ls-remote reads. */
 const PUSH_TIMEOUT_MS = 120_000;
+/**
+ * For git that only reads a repository, whoever's it is: a partial clone doesn't fetch what it lacks, and should an
+ * older git not know that setting, no protocol is allowed (none is called "none"). The repository's own config can
+ * outrank `protocol.allow`, but not this.
+ */
+export const NO_FETCH_ENV: Readonly<Record<string, string>> = { GIT_NO_LAZY_FETCH: '1', GIT_ALLOW_PROTOCOL: 'none' };
+/** One question for the git safety rules; a command waits for it. */
+const FACTS_TIMEOUT_MS = 10_000;
 /** The base branch's fetch from the app's remote. */
 const FETCH_TIMEOUT_MS = 90_000;
 
@@ -122,6 +137,8 @@ export interface JobGitOptions {
   run?: typeof runProcess;
   /** Tests: the git to run. Defaults to the one on PATH. */
   gitPath?: string;
+  /** Tests: what reads a link, in place of the file system's. */
+  linkTarget?: NetworkGitOptions['linkTarget'];
   /**
    * Runs a fixed command in a job chat's sandbox, in its folder, with no network (`updateBranch` merges there, never on
    * this machine). Null when the chat isn't a job chat for that folder or there is no sandbox. Without it, `updateBranch`
@@ -145,6 +162,7 @@ export class JobGit {
   private readonly root: string;
   private readonly run: typeof runProcess;
   private gitPath: string | null;
+  private readonly linkTarget: NetworkGitOptions['linkTarget'];
   // A true private field behind a getter: an add-on is handed this object, and must not be able to move its prefix.
   readonly #branchPrefix: string;
   readonly #sandboxRun: JobGitOptions['sandboxRun'];
@@ -157,6 +175,7 @@ export class JobGit {
     this.noHooksDir = join(o.root, 'no-git-hooks');
     this.run = o.run ?? runProcess;
     this.gitPath = o.gitPath ?? null;
+    this.linkTarget = o.linkTarget;
   }
 
   /**
@@ -210,9 +229,9 @@ export class JobGit {
   }
 
   /** One git call: hardened, from OtherBench's own folder unless `cwd` (a folder OtherBench trusts) is given. */
-  private async exec(args: string[], o: { cwd?: string; timeoutMs?: number } = {}): Promise<RunResult> {
+  private async exec(args: string[], o: { cwd?: string; timeoutMs?: number; env?: Record<string, string>; signal?: AbortSignal } = {}): Promise<RunResult> {
     const noHooks = this.ensureNoHooksDir();
-    return this.run(this.git(), [...hardenedGitArgs(noHooks), '--no-pager', ...args], { cwd: o.cwd ?? this.root, timeoutMs: o.timeoutMs ?? MINUTE, env: this.env() });
+    return this.run(this.git(), [...hardenedGitArgs(noHooks), '--no-pager', ...args], { cwd: o.cwd ?? this.root, timeoutMs: o.timeoutMs ?? MINUTE, env: { ...this.env(), ...o.env }, ...(o.signal ? { signal: o.signal } : {}) });
   }
 
   private async must(args: string[], what: string, o: { cwd?: string; timeoutMs?: number } = {}): Promise<string> {
@@ -294,6 +313,53 @@ export class JobGit {
     return this.run(this.git(), [...appRepoGitArgs(noHooks), '--no-pager', '-C', appRepo, ...args], { cwd: this.root, timeoutMs, env: { ...this.env(), ...env } });
   }
 
+  /**
+   * What the git safety rules ask about the folder a command runs in (docs/features/git-rules.md). Any folder, trusted
+   * or not: every call is the hardened kind, and none of these reads the working tree or runs a hook, an alias or
+   * fsmonitor, fetches anything, nor starts in a repository that leads to another machine (network-git.ts). Throws when git can't say, a
+   * missing folder included. `signal` stops the git that is running.
+   */
+  branchFacts(): GitFacts {
+    const inFolder = async (dir: string, signal: AbortSignal | undefined, args: string[], env: Record<string, string> = {}): Promise<RunResult> => {
+      await refuseNetworkGit(dir, { readConfig: (file) => this.readConfig(file, signal), linkTarget: this.linkTarget });
+      return this.exec(['-C', dir, ...args], { timeoutMs: FACTS_TIMEOUT_MS, env: { ...NO_FETCH_ENV, ...env }, signal });
+    };
+    const ask = async (dir: string, signal: AbortSignal | undefined, args: string[], okCodes: number[] = []): Promise<RunResult> => {
+      const r = await inFolder(dir, signal, args);
+      if (r.code !== 0 && !okCodes.includes(r.code ?? -1)) throw new JobGitError(`git ${args[0] ?? ''} failed: ${r.stderr.trim()}`);
+      return r;
+    };
+    return {
+      hasHead: async (dir, signal) => {
+        const r = await inFolder(dir, signal, ['rev-parse', '--verify', '--quiet', 'HEAD'], { LC_ALL: 'C' });
+        if (r.code === 0) return true;
+        // 1: no commit yet. Outside any repository there is nothing to commit to either.
+        if (r.code === 1 || /not a git repository/i.test(r.stderr)) return false;
+        throw new JobGitError(`git rev-parse failed: ${r.stderr.trim()}`);
+      },
+      branch: async (dir, signal) => {
+        const r = await ask(dir, signal, ['symbolic-ref', '--quiet', 'HEAD'], [1]);
+        return r.code === 0 ? r.stdout.trim().replace(/^refs\/heads\//, '') : null;
+      },
+      root: async (dir, signal) => (await ask(dir, signal, ['rev-parse', '--show-toplevel'])).stdout.trim(),
+      hasBranch: async (dir, name, signal) => {
+        if (!isSafeBranchName(name)) return false;
+        const refs = (await ask(dir, signal, ['for-each-ref', '--format=%(refname)', `refs/heads/${name}`, `refs/remotes/*/${name}`])).stdout.split(/\r?\n/);
+        return refs.some((ref) => ref === `refs/heads/${name}` || (ref.startsWith('refs/remotes/') && ref.split('/').slice(3).join('/') === name));
+      },
+    };
+  }
+
+  /** What one config file says itself, as git reads it; its includes are not followed, and no folder's repository is opened. */
+  private async readConfig(file: string, signal: AbortSignal | undefined): Promise<[string, string][]> {
+    const r = await this.exec(['config', '--file', file, '--no-includes', '--null', '--list'], { timeoutMs: FACTS_TIMEOUT_MS, signal });
+    if (r.code !== 0 || r.truncated) throw new JobGitError(`git config failed: ${r.stderr.trim()}`);
+    return r.stdout.split('\0').flatMap((entry): [string, string][] => {
+      const at = entry.indexOf('\n');
+      return at === -1 ? [] : [[entry.slice(0, at), entry.slice(at + 1)]];
+    });
+  }
+
   /** Reads app repositories at a commit, from their objects only. `folders` are the ones it may read. */
   repoReader(folders: () => readonly string[]): RepoReader {
     return new RepoReader({
@@ -331,7 +397,7 @@ export class JobGit {
     await this.must(inDest(['config', 'user.name', name]), 'Setting the commit name');
     await this.must(inDest(['config', 'user.email', email]), 'Setting the commit email');
     // While a sandboxed command runs, the sandbox puts placeholders over the protected paths it keeps the command
-    // off (.gitconfig, .bashrc, CLAUDE.md, .vscode…), which git there sees as new files: kept out of `git add -A`.
+    // off (.gitconfig, .bashrc, CLAUDE.md, AGENTS.md, .vscode…), which git there sees as new files: kept out of `git add -A`.
     appendFileSync(join(gitDir, 'info', 'exclude'), `\n# Sandbox placeholders (OtherBench, job)\n${SANDBOX_PLACEHOLDERS.join('\n')}\n`);
     const baseCommit = (await this.readJob(o.dest, ['rev-parse', '--verify', 'HEAD^{commit}'])).trim();
     if (!COMMIT_ID.test(baseCommit)) throw new JobGitError(`git gave an odd base commit: ${baseCommit.slice(0, 80)}`);
@@ -641,7 +707,7 @@ export class JobGit {
    *   1. On the app's repository (trusted; its working tree, index and local branches are never touched):
    *      `sourceBranch` is fetched from `remote` into a private ref, and the job branch from the job folder (the safe
    *      way round, as `publish` does). `commit` must be on the fetched branch. If the job branch has it already,
-   *      nothing more is done. The merge must not need to write a file the sandbox keeps a job off (CLAUDE.md,
+   *      nothing more is done. The merge must not need to write a file the sandbox keeps a job off (CLAUDE.md, AGENTS.md,
    *      .gitmodules, .vscode…): there it would fail half-way, so it is refused here first.
    *   2. A bundle of what the job folder lacks (`commit`'s history less the job branch's) is made in OtherBench's own
    *      folder and copied into the job folder's `.git` under a new random name.
@@ -799,46 +865,6 @@ export class JobGit {
 /** The most of the repository's own rules a job's message carries. */
 export const RULES_MAX = 16_000;
 
-/** The `@path` imports in a CLAUDE.md, outside fenced code and inline code, as Claude Code reads them. */
-export function importsOf(text: string): string[] {
-  const out: string[] = [];
-  let fenced = false;
-  for (const line of text.split(/\r?\n/)) {
-    if (/^\s*(```|~~~)/.test(line)) {
-      fenced = !fenced;
-      continue;
-    }
-    if (fenced) continue;
-    const plain = line.replace(/`[^`]*`/g, '');
-    for (const m of plain.matchAll(/(?:^|\s)@([^\s`]+)/g)) {
-      const path = (m[1] ?? '').replace(/[),.;:]+$/, '');
-      if (path) out.push(path);
-    }
-  }
-  return out;
-}
-
-/**
- * An import's path in the repository, relative to the importing file's folder,
- * or null when it points outside the repository (home, absolute, `..` past the
- * top) or isn't a plain path.
- */
-export function resolveImport(from: string, imported: string): string | null {
-  if (imported.startsWith('~') || imported.startsWith('/') || /^[A-Za-z]:/.test(imported) || imported.includes('\\') || imported.includes(':')) return null;
-  const segments = from.split('/').slice(0, -1);
-  for (const s of imported.split('/')) {
-    if (s === '' || s === '.') continue;
-    if (s === '..') {
-      if (segments.length === 0) return null;
-      segments.pop();
-      continue;
-    }
-    segments.push(s);
-  }
-  const path = segments.join('/');
-  return path === '' ? null : path;
-}
-
 /** A URL's user and password, as git can print them in an error (`https://user:token@host/…`), masked. */
 export function scrubCredentials(text: string): string {
   return text.replace(/([a-z][a-z0-9+.-]*:\/\/)[^/\s@]+@/gi, '$1***@');
@@ -862,6 +888,8 @@ export const SANDBOX_PROTECTED_PATHS: readonly string[] = [
   '.mcp.json',
   'CLAUDE.md',
   'CLAUDE.local.md',
+  'AGENTS.md',
+  'AGENTS.override.md',
   '.vscode',
   '.idea',
   '.claude/settings.json',

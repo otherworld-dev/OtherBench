@@ -837,6 +837,80 @@ describe('ProfilesPanel', () => {
   });
 });
 
+describe("ProfilesPanel: the user's own CLAUDE.md", () => {
+  beforeEach(reset);
+  afterEach(cleanup);
+  const CC = 'Your own Claude Code settings (folder chats only)';
+  const API = 'Your own CLAUDE.md';
+
+  async function open(connectionId: string, agentUserSettings?: boolean): Promise<ReturnType<typeof userEvent.setup>> {
+    useOtherBenchStore.getState().setConnections([makeConnection(), makeConnection({ id: 'conn-2', name: 'Other' }), makeConnection({ id: 'cc', name: 'Claude Code', kind: 'claude_code' })]);
+    useOtherBenchStore.getState().setModels([
+      makeModel(),
+      makeModel({ id: 'model-2', connectionId: 'conn-2' }),
+      makeModel({ id: 'model-3', connectionId: 'cc', modelId: 'sonnet' }),
+    ]);
+    const own = makeProfile({
+      connectionId,
+      modelId: connectionId === 'cc' ? 'sonnet' : 'llama3.2',
+      toolPolicy: { fs: 'read', shell: false, mcpServerIds: [], approvalMode: 'always_ask', ...(agentUserSettings !== undefined ? { agentUserSettings } : {}) },
+    });
+    useOtherBenchStore.getState().setProfiles([own]);
+    mockedPatch.mockResolvedValue(own);
+    const user = userEvent.setup();
+    render(<ProfilesPanel />);
+    await user.click(screen.getByTestId('profile-row-profile-1'));
+    return user;
+  }
+  async function saved(user: ReturnType<typeof userEvent.setup>) {
+    await user.click(screen.getByRole('button', { name: /^save$/i }));
+    await waitFor(() => expect(mockedPatch).toHaveBeenCalled());
+    return mockedPatch.mock.calls[0]![1].toolPolicy;
+  }
+
+  it('is shown, explained and saved on a profile that is not Claude Code', async () => {
+    const user = await open('conn-1');
+    expect(screen.queryByLabelText(CC)).toBeNull();
+    expect(screen.getByLabelText(API)).not.toBeChecked();
+    expect(screen.getByText('Adds the CLAUDE.md from your Claude settings folder to chats that have a folder.')).toBeInTheDocument();
+    await user.click(screen.getByLabelText(API));
+    expect(await saved(user)).toMatchObject({ agentUserSettings: true });
+  });
+
+  it('shows a stored one as on, and turning it off saves that', async () => {
+    const user = await open('conn-1', true);
+    expect(screen.getByLabelText(API)).toBeChecked();
+    await user.click(screen.getByLabelText(API));
+    expect(await saved(user)).toMatchObject({ agentUserSettings: false });
+  });
+
+  it('is left out for a profile that never used it', async () => {
+    expect(await saved(await open('conn-1'))).not.toHaveProperty('agentUserSettings');
+  });
+
+  it('goes off when the connection moves from Claude Code to another kind', async () => {
+    const user = await open('cc', true);
+    expect(screen.getByLabelText(CC)).toBeChecked();
+    await user.selectOptions(screen.getByLabelText('Connection'), 'conn-1');
+    expect(screen.getByLabelText(API)).not.toBeChecked();
+    expect(await saved(user)).toMatchObject({ agentUserSettings: false });
+  });
+
+  it('goes off the other way too, and stays on when turned on again after the change', async () => {
+    const user = await open('conn-1', true);
+    await user.selectOptions(screen.getByLabelText('Connection'), 'cc');
+    expect(screen.getByLabelText(CC)).not.toBeChecked();
+    await user.click(screen.getByLabelText(CC));
+    expect(await saved(user)).toMatchObject({ agentUserSettings: true });
+  });
+
+  it('stays on between two connections that are not Claude Code', async () => {
+    const user = await open('conn-1', true);
+    await user.selectOptions(screen.getByLabelText('Connection'), 'conn-2');
+    expect(await saved(user)).toMatchObject({ agentUserSettings: true });
+  });
+});
+
 describe('ProfilesPanel: where the shell runs', () => {
   beforeEach(reset);
   afterEach(cleanup);

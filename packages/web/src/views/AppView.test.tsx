@@ -349,7 +349,7 @@ describe('AppView, editing', () => {
 describe('AppView, Nextcloud fields', () => {
   const links = { deckBoard: 'OtherBench', collective: 'Otherworld Dev', pagePath: 'Products/OtherBench', bookmarkTag: 'otherbench', deckBoardId: 7 };
 
-  it('creating fills board, page and tag from CLAUDE.md', async () => {
+  it('creating fills board, page and tag from the folder\'s rules', async () => {
     const user = userEvent.setup();
     mockedPick.mockResolvedValue('/home/me/otherbench');
     mockedDetect.mockResolvedValue({ githubRepo: null, isRepo: true });
@@ -399,14 +399,14 @@ describe('AppView, Nextcloud fields', () => {
     expect(screen.getByRole('textbox', { name: 'Bookmark tag' })).toHaveValue('mine');
   });
 
-  it('editing: Fill from CLAUDE.md overwrites', async () => {
+  it('editing: Fill from AGENTS.md overwrites', async () => {
     const user = userEvent.setup();
     const existing = app({ id: 'A', name: 'Alpha', workspaceRoot: '/alpha', bookmarkTag: 'old' });
     useOtherBenchStore.setState({ apps: [existing] });
     mockedLinks.mockResolvedValue(links);
     render(<AppView page={{ mode: 'edit', appId: 'A' }} onClose={vi.fn()} />);
     expect(mockedLinks).not.toHaveBeenCalled();
-    await user.click(screen.getByRole('button', { name: 'Fill from CLAUDE.md' }));
+    await user.click(screen.getByRole('button', { name: 'Fill from AGENTS.md or CLAUDE.md' }));
     expect(mockedLinks).toHaveBeenCalledWith('/alpha');
     await waitFor(() => expect(screen.getByRole('textbox', { name: 'Bookmark tag' })).toHaveValue('otherbench'));
     expect(screen.getByRole('combobox', { name: 'Deck board' })).toHaveValue('7');
@@ -418,7 +418,7 @@ describe('AppView, Nextcloud fields', () => {
     render(<AppView page={{ mode: 'create' }} onClose={vi.fn()} />);
     await user.type(screen.getByRole('textbox', { name: 'Folder' }), '/home/me/x');
     await user.tab();
-    expect(await screen.findByText('CLAUDE.md names the board "Nope", which wasn\'t found.')).toBeInTheDocument();
+    expect(await screen.findByText('AGENTS.md or CLAUDE.md names the board "Nope", which wasn\'t found.')).toBeInTheDocument();
     expect(screen.getByRole('combobox', { name: 'Deck board' })).toHaveValue('');
   });
 
@@ -429,7 +429,7 @@ describe('AppView, Nextcloud fields', () => {
     await screen.findByRole('option', { name: 'PhD' });
     await user.type(screen.getByRole('textbox', { name: 'Folder' }), '/home/me/x');
     await user.tab();
-    expect(await screen.findByText(`CLAUDE.md names the collective "Gone Collective", which wasn't found.`)).toBeInTheDocument();
+    expect(await screen.findByText(`AGENTS.md or CLAUDE.md names the collective "Gone Collective", which wasn't found.`)).toBeInTheDocument();
     const select = screen.getByRole('combobox', { name: 'Collectives page' });
     expect(select).toHaveValue('');
     expect(within(select).queryByRole('option', { name: 'Gone Collective' })).not.toBeInTheDocument();
@@ -448,22 +448,22 @@ describe('AppView, Nextcloud fields', () => {
     await user.tab();
     await waitFor(() => expect(screen.getByRole('textbox', { name: 'Collectives page path' })).toHaveValue('Products/OtherBench'));
     await act(async () => loadCollectives(['Otherworld Dev', 'PhD']));
-    expect(await screen.findByText(`CLAUDE.md names the collective "Gone Collective", which wasn't found.`)).toBeInTheDocument();
+    expect(await screen.findByText(`AGENTS.md or CLAUDE.md names the collective "Gone Collective", which wasn't found.`)).toBeInTheDocument();
     expect(screen.getByRole('combobox', { name: 'Collectives page' })).toHaveValue('');
     expect(screen.getByRole('textbox', { name: 'Collectives page path' })).toHaveValue('');
   });
 
-  it("Fill from CLAUDE.md says so when it can't read the file", async () => {
+  it("Fill from AGENTS.md says so when it can't read the file", async () => {
     const user = userEvent.setup();
     const quiet = vi.spyOn(console, 'error').mockImplementation(() => {});
     useOtherBenchStore.setState({ apps: [app({ id: 'A', name: 'Alpha', workspaceRoot: '/alpha' })] });
     mockedLinks.mockRejectedValue(new ApiError(404, 'Folder not found.'));
     render(<AppView page={{ mode: 'edit', appId: 'A' }} onClose={vi.fn()} />);
-    await user.click(screen.getByRole('button', { name: 'Fill from CLAUDE.md' }));
-    expect(await screen.findByText("Couldn't read CLAUDE.md from this folder.")).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Fill from AGENTS.md or CLAUDE.md' }));
+    expect(await screen.findByText("Couldn't read AGENTS.md or CLAUDE.md from this folder.")).toBeInTheDocument();
     mockedLinks.mockResolvedValue(links);
-    await user.click(screen.getByRole('button', { name: 'Fill from CLAUDE.md' }));
-    await waitFor(() => expect(screen.queryByText("Couldn't read CLAUDE.md from this folder.")).not.toBeInTheDocument());
+    await user.click(screen.getByRole('button', { name: 'Fill from AGENTS.md or CLAUDE.md' }));
+    await waitFor(() => expect(screen.queryByText("Couldn't read AGENTS.md or CLAUDE.md from this folder.")).not.toBeInTheDocument());
     quiet.mockRestore();
   });
 

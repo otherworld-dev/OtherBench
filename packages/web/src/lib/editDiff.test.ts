@@ -74,6 +74,9 @@ describe('editDiffOf', () => {
 
   it('covers the fs tools', () => {
     expect(editDiffOf('edit_file', { path: 'a.ts', oldString: 'a', newString: 'b' })?.path).toBe('a.ts');
+    expect(editDiffOf('save_note', { file: 'a.md', content: '# A\nb', summary: 's' })).toMatchObject({ path: 'a.md', added: 2, removed: 0, isNewFile: true });
+    expect(editDiffOf('save_note', { file: 'a.md', path: 'b.md' })).toBeNull();
+    expect(editDiffOf('mcp__x__save_note', { file: 'a.md', content: 'x' })).toBeNull();
     const w = editDiffOf('write_file', { path: 'a.ts', content: 'a\nb' });
     expect(w?.added).toBe(2);
     expect(w?.isNewFile).toBe(true);

@@ -164,13 +164,28 @@
   paths are refused (Claude Code reads them as `C:\...`, `containPath` would
   not), and Glob/Grep patterns with absolute, `~` or `..` prefixes are
   contained.
-- Writes to Claude Code's own config are asked about every time (R13; a card, or in Auto the classifier): anything under a
-  `.claude` directory, `.mcp.json`, and `CLAUDE.md`/`CLAUDE.local.md` in any
-  directory (`isProtectedAgentPath`). No grant covers them and a chat/always
-  answer stores none, because a hook, skill or MCP command written there would
-  run on a later turn with no Bash card. The claude-setup standard's data
-  folders are the exception and follow the usual rules (Auto, grants):
-  anything in `.claude/private/` or `.claude/scratch/` (throwaway scripts and
+- Writes to the files that set up an AI are asked about every time (R13; a card, or in Auto the classifier): anything under a
+  `.claude`, `.codex` or `.agents` directory, `.mcp.json`, and
+  `CLAUDE.md`/`CLAUDE.local.md`/`AGENTS.md`/`AGENTS.override.md` in any
+  directory (`isProtectedAgentPath`). No grant covers them, the card offers
+  only "Allow once" (`ApprovalRequest.onceOnly`, set by the broker, so a
+  paired machine's card says the same) and any other answer stores nothing,
+  because a hook, skill or MCP command written there would
+  run on a later turn with no Bash card. OtherBench's own file tools
+  (`write_file`, `edit_file`) have the same rule for every other AI, judged on
+  where the path leads as well as how it is written, and stricter in Auto:
+  they always get a card (`asksInAutoMode`), and an unattended run is refused,
+  with Auto allowed on its schedule too. They judge it again as they open the
+  file: a write that has come to lead to such a file since a grant or an
+  ordinary card let it through is refused (`setup_file`), unless its own card
+  was answered (`ToolContext.setupApproved`, set only by the tool provider).
+  A chat whose folder is itself in a setup folder (`.claude/skills/x`) is
+  judged by where the folder sits, for every AI (`setupFolderTail`). The notes in `.agents/memory/` (`.md`
+  files directly in it) are an exception and follow the usual rules, and so are
+  the claude-setup standard's data
+  folders (Auto, grants):
+  anything in a Codex worktree (`.codex/worktrees/<name>/`), but for its own
+  setup files; anything in `.claude/private/` or `.claude/scratch/` (throwaway scripts and
   probes), which Claude Code never loads; anything in `.claude/worktrees/`
   and `.md` notes in `.claude/agent-memory/`, which Claude Code exempts from
   its own protected paths (a worktree's own `.claude/`, `CLAUDE.md` and
@@ -186,7 +201,10 @@
   at all: anything under `.claude/certificates/`, and `.env`/`.env.*` in any
   folder (`isSecretAgentPath`), judged on the path given, where it resolves
   and its place in its folder, so a link to one counts. A Windows short name
-  (`CERTIF~1`) is refused too, with its own reason. A Grep or Glob over a
+  (`CERTIF~1`) is refused too, with its own reason. OtherBench's own file
+  tools refuse the same paths to every other AI (`secretPathRefusal`, used by
+  the permission broker before any card, a job included, and again by
+  `fs-tools.ts` when the call runs), and `search_files` skips them. A Grep or Glob over a
   whole folder is filtered by Claude Code itself: every process gets deny
   rules for these paths on the SDK's flag-settings layer
   (`SECRET_DENY_RULES`), which Claude Code turns into exclusions inside

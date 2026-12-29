@@ -8,7 +8,7 @@ import { request } from './api/http.js';
 import { authApi, pushApi, remoteAccessApi } from './api/auth.js';
 import { connectionsApi, mediaWorkflowsApi, modelsApi } from './api/connections.js';
 import { profilesApi } from './api/profiles.js';
-import { chatsApi, chatSendsApi, computerApi, notesApi, search, searchChats, turnsApi } from './api/chats.js';
+import { chatsApi, chatSendsApi, computerApi, notesApi, search, searchChats, setupChangesApi, turnsApi } from './api/chats.js';
 import { memoryApi, projectsApi } from './api/projects.js';
 import { overviewApi } from './api/overview.js';
 import { nextcloudApi } from './api/nextcloud.js';
@@ -102,6 +102,7 @@ export const api = {
   usage: usageApi,
 
   chatSends: chatSendsApi,
+  setupChanges: setupChangesApi,
 
   schedules: schedulesApi,
 

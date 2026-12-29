@@ -146,11 +146,16 @@ function build(path: string, lines: DiffLine[], isNewFile: boolean): EditDiffInf
   return info;
 }
 
+/** The diff between two versions of a file; null stands for no file. */
+export function textDiff(path: string, before: string | null, after: string | null): EditDiffInfo {
+  return build(path, lineDiff(before ?? '', after ?? ''), before === null);
+}
+
 /**
  * The diff a call to a file-edit tool asks for; null when it isn't one or its
  * arguments are malformed. Claude Code's `Edit`, `MultiEdit` and `Write` (bare
  * names, `file_path`) and OtherBench's own `edit_file` / `write_file` (`path`,
- * `oldString`/`newString`).
+ * `oldString`/`newString`), and its `save_note` (`file`).
  */
 export function editDiffOf(toolName: string, args: unknown): EditDiffInfo | null {
   // A reply re-renders on every streamed token, and the args object of a stored call is stable, so each is diffed once.
@@ -164,14 +169,19 @@ export function editDiffOf(toolName: string, args: unknown): EditDiffInfo | null
   return null;
 }
 
+/** OtherBench's project note tool (packages/tools/src/note-tool.ts; the web can't import from there). */
+export const SAVE_NOTE = 'save_note';
+
 const memo = new WeakMap<object, { name: string; info: EditDiffInfo | null }>();
 
 function computeEditDiff(toolName: string, args: unknown): EditDiffInfo | null {
   if (typeof args !== 'object' || args === null || Array.isArray(args)) return null;
   const o = args as Record<string, unknown>;
-  const path = str(o, 'file_path', 'path');
+  // OtherBench's own tool only: an MCP server's `save_note` may do anything with its arguments.
+  const isNote = toolName === SAVE_NOTE;
+  const path = isNote ? str(o, 'file') : str(o, 'file_path', 'path');
   if (path === null || path.trim() === '') return null;
-  switch (bareName(toolName)) {
+  switch (isNote ? 'write_file' : bareName(toolName)) {
     case 'Edit':
     case 'edit_file': {
       const before = str(o, 'old_string', 'oldString');

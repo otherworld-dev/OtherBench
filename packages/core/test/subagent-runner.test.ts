@@ -470,6 +470,17 @@ describe('SubagentRunner', () => {
     expect(engine.requests[0]!.profile.toolPolicy.computer).toBe(false);
   });
 
+  it('never offers a sub-agent save_note, whatever the provider lists', async () => {
+    const save: ToolSpec = { name: 'save_note', description: '', parameters: {}, risk: 'mutate', source: 'note', execute: async () => 'saved' };
+    const store = seeded();
+    store.profiles.update('p-main', { toolPolicy: policy({ fs: 'readwrite' }) });
+    const engine = childEngine(() => answer('Done.'));
+    const h = harness(engine, { store }, new FakeToolProvider({ tools: [readFile, save] }));
+    await h.runner.run({ description: 'A', prompt: 'p' }, h.ctx('call-1'));
+    expect(engine.requests[0]!.tools.map((t) => t.name)).toEqual(['read_file']);
+    expect(engine.requests[0]!.notesRoot).toBeUndefined();
+  });
+
   it('marks the card failed when the engine errors or the sub-agent writes no answer', async () => {
     const failing = childEngine(async function* () {
       yield { type: 'error', error: { kind: 'rate_limit', message: 'Slow down.', retryable: true } };

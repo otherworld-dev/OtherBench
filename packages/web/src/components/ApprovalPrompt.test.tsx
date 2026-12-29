@@ -31,6 +31,13 @@ describe('ApprovalPrompt', () => {
     expect(screen.queryByTestId('approval-always')).not.toBeInTheDocument();
   });
 
+  it("says that Always covers every project's notes, on a note's card only", () => {
+    const { rerender } = render(<ApprovalPrompt request={request()} onResolve={vi.fn()} />);
+    expect(screen.queryByTestId('approval-note-scope')).not.toBeInTheDocument();
+    rerender(<ApprovalPrompt request={request({ toolName: 'save_note', source: 'note', args: { file: 'a.md' }, summary: 'Save the note a.md' })} onResolve={vi.fn()} />);
+    expect(screen.getByTestId('approval-note-scope')).toHaveTextContent('covers the notes of every project under this profile');
+  });
+
   it("names the sub-agent whose tool call is asking", () => {
     render(<ApprovalPrompt request={request({ subagent: { callId: 'c1', label: 'First helper', parentProfileId: 'p-main' } })} onResolve={vi.fn()} />);
     expect(screen.getByTestId('approval-subagent')).toHaveTextContent(/^Sub-agent: First helper$/);
@@ -52,6 +59,12 @@ describe('ApprovalPrompt', () => {
     expect(screen.queryByTestId('approval-chat')).not.toBeInTheDocument();
     expect(screen.queryByTestId('approval-always')).not.toBeInTheDocument();
     expect(screen.getByText(/asks each time/)).toBeInTheDocument();
+  });
+
+  it.each([['fs', 'write_file'], ['agent', 'Edit']] as const)('offers only Allow once for a file that sets up an AI (%s)', (source, toolName) => {
+    render(<ApprovalPrompt request={request({ source, toolName, args: { path: 'AGENTS.md' }, summary: `${toolName}(AGENTS.md)`, onceOnly: true })} onResolve={vi.fn()} />);
+    expect(screen.getAllByRole('button').map((b) => b.textContent)).toEqual(['Deny', 'Allow once']);
+    expect(screen.getByText(/set up an AI, so OtherBench asks each time/)).toBeInTheDocument();
   });
 
   it('still offers every choice for a Claude Code tool it knows', () => {

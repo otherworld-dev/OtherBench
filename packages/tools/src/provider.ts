@@ -16,13 +16,17 @@
  *   - `live.ts`: live artifacts' calls.
  */
 import { randomUUID } from 'node:crypto';
+import { homedir } from 'node:os';
 import { artifactTool, liveToolRisks } from './artifact-tool.js';
 import { recallTool } from './recall-tool.js';
 import { chatsTool } from './chats-tool.js';
 import type { ChatMessenger } from '@otherbench/core/ports/chat-messenger.js';
+import type { ReplySetupWatch, SetupWrite } from '@otherbench/core/ports/setup-watch.js';
+import { classifyAgentTool } from '@otherbench/core/domain/agent-tools.js';
+import { gitRuleRefusal, mayRunGit, type GitFacts } from '@otherbench/core/domain/git-rules.js';
 import { cardLine } from '@otherbench/core/domain/card-text.js';
 import { COMPUTER_LIMITS, COMPUTER_OFF_REASON, COMPUTER_UNATTENDED_REASON, isUnattendedRun, screenContentError } from '@otherbench/core/domain/computer-apps.js';
-import { allowedWhilePlanning, isDeferrableInAutoMode, PermissionBroker, type Decision } from '@otherbench/core/domain/permissions.js';
+import { allowedWhilePlanning, asksInAutoMode, isDeferrableInAutoMode, PermissionBroker, type Decision } from '@otherbench/core/domain/permissions.js';
 import { PLAN_REFUSAL } from '@otherbench/core/domain/thread-tools.js';
 import { UserAsks } from '@otherbench/core/domain/user-asks.js';
 import type { ComputerDriver } from '@otherbench/core/ports/computer.js';
@@ -45,7 +49,7 @@ import {
   type ToolProvider,
   type ToolSpec,
 } from '@otherbench/core/ports/tool-provider.js';
-import type { Sandbox } from '@otherbench/core/ports/sandbox.js';
+import { sandboxFileAccess, type Sandbox } from '@otherbench/core/ports/sandbox.js';
 import type { Store } from '@otherbench/core/ports/store.js';
 import { canonicalHost } from '@otherbench/core/domain/network-hosts.js';
 import { runsShellInSandbox, type ToolPolicy, type ToolSource } from '@otherbench/core/types/config.js';
@@ -56,6 +60,7 @@ import { fsTools } from './fs-tools.js';
 import { mediaAuditArgs, mediaTools, type MediaHost } from './media/tool.js';
 import type { McpServerManager } from './mcp/manager.js';
 import { SANDBOX_NETWORK_SPEC, SANDBOX_NETWORK_TOOL, sandboxRunCommandTool } from './sandbox-tool.js';
+import { noteTool } from './note-tool.js';
 import { runCommandTool } from './shell-tool.js';
 import { subagentTool } from './subagent-tool.js';
 import { threadTools } from './thread-tools.js';
@@ -98,7 +103,16 @@ export interface OtherBenchToolProviderOptions {
   media?: MediaHost;
   /** Sending work to other chats (spec 2026-11-06-chat-to-chat-design): the server's ChatSendService. Without it, no profile gets `message_chats`. */
   chats?: ChatMessenger;
+  /** Notices setup files a command changed (docs/features/setup-changes.md). Without it, commands run unwatched. */
+  setupWatch?: ReplySetupWatch;
+  /** What the git safety rules ask about a repository (docs/features/git-rules.md). Without it, a commit they would have to check is refused while they are on. */
+  gitFacts?: GitFacts;
 }
+
+const NO_GIT_FACTS: GitFacts = {
+  hasHead: () => Promise.reject(new Error('Git is not available.')),
+  branch: () => Promise.reject(new Error('Git is not available.')),
+};
 
 const BUILTIN_FS_TOOLS: ToolSpec[] = fsTools;
 
@@ -137,7 +151,8 @@ function plainObject(value: unknown): Record<string, unknown> {
  *
  *   - `decideCall`: the reply not stopped; the call described (`describeCall`,
  *     and for computer use the profile's switch and "is anyone there" before
- *     that, so no native dialog comes up for a call that can't go ahead); the
+ *     that, so no native dialog comes up for a call that can't go ahead); a
+ *     shell command checked against the git safety rules, when they are on; the
  *     broker's decision on the DESCRIBED arguments; the card; the reply still
  *     not stopped. Its answer is approved-with-those-arguments, refused, or
  *     (Claude Code auto mode) deferred; in auto mode OtherBench's own tools
@@ -189,6 +204,8 @@ export class OtherBenchToolProvider implements ToolProvider {
   private readonly computer: ComputerDriver | null;
   private readonly media: MediaHost | null;
   private readonly chats: ChatMessenger | null;
+  private readonly setupWatch: ReplySetupWatch | undefined;
+  private readonly gitFacts: GitFacts;
 
   constructor(
     private readonly store: Store,
@@ -215,6 +232,8 @@ export class OtherBenchToolProvider implements ToolProvider {
     this.computer = options.computer ?? null;
     this.media = options.media ?? null;
     this.chats = options.chats ?? null;
+    this.setupWatch = options.setupWatch;
+    this.gitFacts = options.gitFacts ?? NO_GIT_FACTS;
   }
 
   onApprovalEvent(cb: (event: ToolApprovalEvent) => void): () => void {
@@ -231,6 +250,8 @@ export class OtherBenchToolProvider implements ToolProvider {
     // (defense in depth: nothing here relies on this filtering alone).
     if (policy.fs === 'readwrite') raw.push(...BUILTIN_FS_TOOLS);
     else if (policy.fs === 'read') raw.push(...BUILTIN_FS_TOOLS.filter((t) => t.risk === 'read'));
+    // Offered on by TurnRunner only to an API reply whose project has a notes folder (`ToolContext.notesRoot`).
+    if (policy.fs === 'readwrite') raw.push(noteTool);
     // One run_command, never both: the sandboxed one when the shell runs there.
     if (policy.shell) raw.push(runsShellInSandbox(policy) ? this.sandboxTool(policy) : runCommandTool);
     // Artifacts (Deck #896): on unless the profile turns them off. A live
@@ -519,6 +540,8 @@ export class OtherBenchToolProvider implements ToolProvider {
    *   3. The reply is still not stopped. Checked before a refusal is read: a
    *      `describeCall` that stopped because the reply did (the start dialog
    *      was up) was stopped, not refused by a rule, and is audited as that.
+   *      Then the git safety rules (`gitRefusal`), which can only refuse: no
+   *      grant, auto mode or job rule is asked about a command they refuse.
    *   4. The broker decides on the DESCRIBED arguments, and those are what a
    *      card shows, a grant is pinned to and the audit keeps.
    *   5. An 'ask' raises a card and waits (`settle`); for computer use an
@@ -538,6 +561,12 @@ export class OtherBenchToolProvider implements ToolProvider {
       const denied = deniedAuth(call.refuse, call.unattended === true, call.plan === true);
       return { kind: 'refused', args: raw, denied: call.quoted === true ? quoting(tool, denied) : denied };
     }
+    const git = this.gitRefusal(call.tool, call.args, policy, ctx);
+    if (git !== null) {
+      const refusal = await git;
+      if (ctx.signal.aborted) return { kind: 'refused', args: call.args, denied: cancelledAuth() };
+      if (refusal !== null) return { kind: 'refused', args: call.args, denied: deniedAuth(refusal, false) };
+    }
     let decision: Decision;
     try {
       decision = this.broker.decide(call.tool, call.args, policy, ctx);
@@ -550,10 +579,10 @@ export class OtherBenchToolProvider implements ToolProvider {
     }
     // Never in a scheduled run, unless its schedule allows auto mode: nobody
     // is there, so the call is refused below rather than handed on.
-    // Sending work to other chats is the exception (spec 2026-11-06-chat-to-chat-design): it asks once per chat in
-    // auto mode too, as the maintainer chose, since text planted in this chat could otherwise set other chats working unasked.
+    // Nor a call that asks in auto mode too (`asksInAutoMode`): sending work to other chats, and a file tool's
+    // write to an AI's setup files.
     // Nor in a job chat: its classifier is no boundary for untrusted instructions, so whatever the job rules left to ask is refused or carded.
-    if (decision.kind === 'ask' && opts.deferAsk === true && call.tool.source !== 'chats' && ctx.job !== true && (ctx.unattended !== true || ctx.unattendedAuto === true)) {
+    if (decision.kind === 'ask' && opts.deferAsk === true && !asksInAutoMode(decision.request) && ctx.job !== true && (ctx.unattended !== true || ctx.unattendedAuto === true)) {
       // Auto mode: no card, no event and nothing stored -- the pending
       // request is dropped unanswered. A Claude Code tool goes to its
       // classifier. One of OtherBench's own (relayed, artifact, recall, plan)
@@ -572,7 +601,36 @@ export class OtherBenchToolProvider implements ToolProvider {
     if (!auth.ok) return { kind: 'refused', args: call.args, denied: auth };
     // The answer and a stop can come in the same step, the answer first: a stopped reply runs nothing all the same.
     if (ctx.signal.aborted) return { kind: 'refused', args: call.args, denied: cancelledAuth(STOPPED_BEFORE_RUN_REASON) };
-    return { kind: 'approved', args: call.args, grantedBy: auth.grantedBy, ...(auth.decidedOnNode ? { decidedOnNode: auth.decidedOnNode } : {}) };
+    const setup = decision.kind === 'ask' && decision.request.onceOnly === true;
+    return { kind: 'approved', args: call.args, grantedBy: auth.grantedBy, ...(auth.decidedOnNode ? { decidedOnNode: auth.decidedOnNode } : {}), ...(setup ? { setup: true as const } : {}) };
+  }
+
+  /**
+   * The git safety rules (core domain/git-rules.ts) on a call that runs a
+   * command line: `run_command` here or in the sandbox, relayed to Claude Code
+   * or not, and Claude Code's own shell tools. Null, with nothing asked, for
+   * any other call, a command with no git in it, or while they are off on this
+   * machine. Else why the command may not run, or null when it may.
+   */
+  private gitRefusal(tool: ToolSpec, args: unknown, policy: ToolPolicy, ctx: ToolContext): Promise<string | null> | null {
+    const own = tool.source === 'agent' && classifyAgentTool(tool.name).category === 'shell';
+    if (!own && tool.source !== 'shell' && tool.source !== 'sandbox') return null;
+    const command = (args as { command?: unknown } | null | undefined)?.command;
+    if (typeof command !== 'string' || !mayRunGit(command) || this.store.settings.get().gitRules !== true) return null;
+    if (tool.source === 'sandbox') {
+      // With file access off the command starts in the sandbox's own home, with none of the chat's folders.
+      return gitRuleRefusal(command, sandboxFileAccess(policy.fs) === 'off' ? null : ctx.workspaceRoot, this.gitFacts, { shell: 'posix', sandbox: true, signal: ctx.signal });
+    }
+    // run_command is cmd.exe on Windows; Claude Code's Bash and Monitor are bash everywhere.
+    const shell = own ? (tool.name === 'PowerShell' ? 'powershell' : 'posix') : process.platform === 'win32' ? 'cmd' : 'posix';
+    return gitRuleRefusal(command, (own ? ctx.shellCwd : undefined) ?? ctx.workspaceRoot, this.gitFacts, { shell, home: homedir(), signal: ctx.signal });
+  }
+
+  /** Said here for every file tool, so nothing an engine put in the context counts as that approval. */
+  private fileContext(ctx: ToolContext, setupApproved: boolean): ToolContext {
+    const { setupWrote: _none, ...rest } = ctx;
+    const watch = this.setupWatch;
+    return { ...rest, setupApproved, ...(setupApproved && watch ? { setupWrote: (write: SetupWrite) => watch.approvedWrite(write) } : {}) };
   }
 
   /**
@@ -586,12 +644,17 @@ export class OtherBenchToolProvider implements ToolProvider {
    * A browser or computer call that throws ends as an error result, cleaned
    * (and, for computer use, labelled) like any other, and is audited; every
    * other source's throw goes on to the caller as it always has.
+   *
+   * `watch` is told of each shell command, sandboxed or not. None for a
+   * relayed call: Claude Code's reply isn't watched, or its own approved edits
+   * would look like something a command did.
    */
   private async runApproved(
     tool: ToolSpec,
-    call: { args: unknown; grantedBy: string; decidedOnNode?: string },
+    call: { args: unknown; grantedBy: string; decidedOnNode?: string; setup?: true },
     ctx: ToolContext,
-    startedAt: number
+    startedAt: number,
+    watch: ReplySetupWatch | undefined
   ): Promise<unknown> {
     if (ctx.signal.aborted) {
       const gone = cancelledAuth(STOPPED_BEFORE_RUN_REASON);
@@ -599,14 +662,24 @@ export class OtherBenchToolProvider implements ToolProvider {
       this.auditCall(ctx, tool, call.args, stopped, this.now() - startedAt, gone.grantedBy, undefined, call.decidedOnNode);
       return stopped;
     }
+    const watched = tool.source === 'shell' || tool.source === 'sandbox' ? watch : undefined;
+    const unwatched = watched ? await watched.beforeShell(ctx) : null;
+    if (unwatched !== null) {
+      const refused = deniedAuth(unwatched, false);
+      const result = refusalResult(refused);
+      this.auditCall(ctx, tool, call.args, result, this.now() - startedAt, refused.grantedBy, undefined, call.decidedOnNode);
+      return result;
+    }
     let result: unknown;
     try {
-      result = await tool.execute(call.args, ctx);
+      result = await tool.execute(call.args, tool.source === 'fs' ? this.fileContext(ctx, call.setup === true) : ctx);
     } catch (err) {
       if (!isScreenTool(tool.source)) throw err;
       // An engine error can quote the page: the browser's error carries the page's line, naming the site the call was approved for.
       const host = (call.args as { host?: unknown } | null)?.host;
       result = tool.source === 'computer' ? screenContentError('computer_failed', messageOf(err)) : pageFailure('browser_error', messageOf(err), typeof host === 'string' ? host : null);
+    } finally {
+      watched?.afterShell(ctx, (result as { leftRunning?: unknown } | null | undefined)?.leftRunning === true);
     }
     // A generation's prompt can be edited in its card after approval: the row keeps the one that was sent.
     const audited = tool.source === 'media' ? mediaAuditArgs(call.args, result) : call.args;
@@ -640,7 +713,7 @@ export class OtherBenchToolProvider implements ToolProvider {
       return refused;
     }
     this.approved.delete(args as object);
-    return this.runApproved(tool, { args, grantedBy: approval.grantedBy, ...(approval.decidedOnNode ? { decidedOnNode: approval.decidedOnNode } : {}) }, ctx, startedAt);
+    return this.runApproved(tool, { args, grantedBy: approval.grantedBy, ...(approval.decidedOnNode ? { decidedOnNode: approval.decidedOnNode } : {}) }, ctx, startedAt, undefined);
   }
 
   /**
@@ -655,7 +728,7 @@ export class OtherBenchToolProvider implements ToolProvider {
       execute: async (args: unknown, ctx: ToolContext): Promise<unknown> => {
         const startedAt = this.now();
         const decided = await this.decideCall(tool, args, policy, ctx);
-        if (decided.kind === 'approved') return this.runApproved(tool, decided, ctx, startedAt);
+        if (decided.kind === 'approved') return this.runApproved(tool, decided, ctx, startedAt, this.setupWatch);
         // Only Claude Code's hook may hand a call to its classifier; a call that somehow came back deferred here does not run.
         const denied = decided.kind === 'refused' ? decided.denied : deniedAuth(`${UNCHECKED_REASON} it was left undecided.`, false);
         const result = refusalResult(denied);

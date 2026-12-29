@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { CLEAN_CHAT_AGENT_TOOLS, agentDisallowedTools, agentPolicyDenial, classifyAgentTool, hasShortNameSegment, isProtectedAgentPath, isSecretAgentPath } from '../src/domain/agent-tools.js';
+import { CLEAN_CHAT_AGENT_TOOLS, agentDisallowedTools, agentPolicyDenial, classifyAgentTool, hasShortNameSegment, isProtectedAgentPath, isSecretAgentPath, secretPathRefusal } from '../src/domain/agent-tools.js';
 import type { ToolPolicy } from '../src/types/config.js';
 
 const policy = (o: Partial<ToolPolicy> = {}): ToolPolicy => ({ fs: 'readwrite', shell: true, mcpServerIds: [], approvalMode: 'ask_on_mutate', ...o });
@@ -57,11 +57,14 @@ describe('isProtectedAgentPath', () => {
     '.claude./settings.json', '.claude /settings.json', 'CLAUDE.md.', 'CLAUDE.md::$DATA', '.mcp.json ',
     // 8.3 short names: containPath's realpathSync does not expand them, and
     // Windows opens CLAUDE~1 as .claude (or CLAUDE.local.md), MCP~1.JSO as .mcp.json.
+    // The other AIs' own: Codex's config and the shared .agents folder.
+    'AGENTS.md', 'sub/agents.MD', 'AGENTS.override.md', 'AGENTS.md.', 'AGENTS.md::$DATA', '.codex', '.codex/config.toml', 'sub\\.Codex\\hooks\\h.sh', '.codex./x',
+    '.agents', '.agents/skills/x/SKILL.md', '.Agents/x.md', 'sub/.agents/y.json', '.claude/worktrees/x/AGENTS.md', '.claude/private/.codex/config.toml',
     'CLAUDE~1/settings.local.json', 'claude~2\\settings.json', 'CLAUDE~1.MD', 'docs/CLAUDE~1.MD', 'MCP~1.JSO', 'sub/CLAUDE~12/x',
   ])('protects %s', (p) => {
     expect(isProtectedAgentPath(p)).toBe(true);
   });
-  it.each(['src/a.ts', '.', 'README.md', 'claude.mdx', 'my.claude/x', '.claudex/settings.json', 'mcp.json', '.mcp.json.bak', 'CLAUDE.md/inner.txt', 'docs/CLAUDE-notes.md'])('does not protect %s', (p) => {
+  it.each(['AGENTS.txt', 'my-agents.md', 'AGENTS.md/inner.txt', 'codex/config.toml', 'agents/x.md', '.agentsx/a', 'src/a.ts', '.', 'README.md', 'claude.mdx', 'my.claude/x', '.claudex/settings.json', 'mcp.json', '.mcp.json.bak', 'CLAUDE.md/inner.txt', 'docs/CLAUDE-notes.md'])('does not protect %s', (p) => {
     expect(isProtectedAgentPath(p)).toBe(false);
   });
 
@@ -74,13 +77,18 @@ describe('isProtectedAgentPath', () => {
     '.claude/scratch/unlink-check.php', '.claude/scratch/probe/run.sh', '.Claude/Scratch/x.png', 'sub/.claude/scratch/x.txt',
     // Claude Code's own exemptions: its helpers' worktrees, and agent memory notes.
     '.claude/worktrees/agent-ac386f1830c42d696/crates/schema-gen/tests/read_xsd.rs', '.claude/worktrees/x/src/main.ts', '.Claude/Worktrees/x/a.txt',
+    '.agents/memory/MEMORY.md', '.Agents/Memory/a.md', 'sub/.agents/memory/a.md', '.claude/worktrees/x/.agents/memory/a.md',
     '.claude/agent-memory/reviewer/notes.md', '.claude/agent-memory/MEMORY.md',
+    // Codex's worktrees, as Claude Code's.
+    '.codex/worktrees/x/src/a.ts', 'C:\\Users\\a\\.Codex\\Worktrees\\ab12\\repo\\src\\a.ts', '.codex/worktrees/x/.agents/memory/a.md',
     // Claude Code's auto memory in its own project folder, as the gate is handed it (absolute).
     'C:\\Users\\a\\.claude\\projects\\E--Git-App\\memory\\MEMORY.md', '/home/a/.claude/projects/-home-a-app/memory/user_role.md',
   ])('treats %s as data', (p) => {
     expect(isProtectedAgentPath(p)).toBe(false);
   });
   it.each([
+    '.agents/memory', '.agents/memory/x.txt', '.agents/memory/sub/x.md', '.agents/memory/AGENTS.md', '.agents/memory/../skills/x.md', '.agents/private/x.md',
+    '.agents/scratch/x.mjs', '.agents/worktrees/x/a.ts',
     '.claude/private', '.claude/history', '.claude/memory', '.claude/memory/notes.txt', '.claude/memory/sub/x.md', '.claude/memory/settings.json',
     '.claude/private/.claude/settings.json', '.claude/history/x/.claude/hooks/h.sh', '.claude/private/CLAUDE.md', '.claude/memory/CLAUDE.md',
     '.claude/private/.mcp.json', '.claude/memory/CLAUDE~1.MD', 'CLAUDE~1/private/x.md', '.claude/PRIVAT~1/x.md', '.claude/certificates/key.pem',
@@ -96,6 +104,8 @@ describe('isProtectedAgentPath', () => {
     // A worktree is a checkout of the repo: its own Claude Code config is still config.
     '.claude/worktrees', '.claude/worktrees/x/.claude/settings.json', '.claude/worktrees/x/.claude/hooks/h.sh', '.claude/worktrees/x/CLAUDE.md',
     '.claude/worktrees/x/.mcp.json', '.claude/worktrees/../settings.json', '.claude/WORKTR~1/x/a.ts',
+    '.codex/worktrees', '.codex/worktrees/x/.codex/config.toml', '.codex/worktrees/x/.claude/settings.json', '.codex/worktrees/x/AGENTS.md', '.codex/worktrees/x/CLAUDE.md',
+    '.codex/worktrees/x/.mcp.json', '.codex/worktrees/../config.toml', '.codex/WORKTR~1/x/a.ts', '.codex/private/a.md', '.codex/scratch/a.mjs', '.codex/memory/a.md',
     '.claude/agent-memory', '.claude/agent-memory/reviewer/hook.sh', '.claude/agent-memory/settings.json',
     // A project folder's transcripts are resumed; only its memory notes are data.
     '.claude/projects', '.claude/projects/E--Git-App', '.claude/projects/E--Git-App/abc.jsonl', '.claude/projects/E--Git-App/memory',
@@ -143,5 +153,44 @@ describe('hasShortNameSegment', () => {
   });
   it.each(['notes~1.txt.bak', 'my-long-name~1.txt', 'a~b', '.env~1', 'src/x.ts'])('sees none in %s', (p) => {
     expect(hasShortNameSegment(p)).toBe(false);
+  });
+});
+
+describe('secretPathRefusal', () => {
+  const root = 'E:\\Git\\X';
+  const at = (path: string, folder = root) => ({ root: folder, path });
+  it('says which path is a secret, by the name given or by where it leads', () => {
+    const said = (raw: string) => `"${raw}" is a secret file that OtherBench keeps from every AI.`;
+    expect(secretPathRefusal('.env', at(`${root}\\.env`))).toBe(said('.env'));
+    expect(secretPathRefusal('.env.example', at(`${root}\\.env.example`))).toBe(said('.env.example'));
+    expect(secretPathRefusal('notes.txt', at(`${root}\\a\\.ENV`))).toBe(said('notes.txt'));
+    expect(secretPathRefusal('.env', at(`${root}\\notes.txt`))).toBe(said('.env'));
+    expect(secretPathRefusal('certs/k.pem', at('/ws/.claude/certificates/k.pem', '/ws'))).toBe(said('certs/k.pem'));
+  });
+  it('sees a folder that is itself inside the certificates folder', () => {
+    expect(secretPathRefusal('k.pem', at('/x/.claude/certificates/sub/k.pem', '/x/.claude/certificates/sub'))).not.toBeNull();
+    expect(secretPathRefusal('.', at('/x/.claude/certificates', '/x/.claude/certificates'))).not.toBeNull();
+  });
+  it("refuses a short name inside the folder, but not one in the folder's own path", () => {
+    expect(secretPathRefusal('ENV~1', at(`${root}\\ENV~1`))).toMatch(/short name/);
+    expect(secretPathRefusal('src\\CERTIF~1\\k.pem', at(`${root}\\src\\CERTIF~1\\k.pem`))).toMatch(/short name/);
+    const short = 'C:\\Users\\RUNNER~1\\ws';
+    expect(secretPathRefusal('a.txt', at(`${short}\\a.txt`, short))).toBeNull();
+    expect(secretPathRefusal(`${short}\\a.txt`, at(`c:\\users\\runner~1\\ws\\a.txt`, short))).toBeNull();
+    expect(secretPathRefusal('.', at(short, short))).toBeNull();
+    // A path that isn't under the folder named is judged whole.
+    expect(secretPathRefusal('a.txt', at(`${short}\\a.txt`))).toMatch(/short name/);
+  });
+  it('takes a folder whose name only starts like the root for another folder', () => {
+    // Under `E:\ws` this would leave `~1\a`, which is no short name.
+    expect(secretPathRefusal('a', at('E:\\ws~1\\a', 'E:\\ws'))).toMatch(/short name/);
+    expect(secretPathRefusal('a', at('/x/ws~1/a', '/x/ws'))).toMatch(/short name/);
+    // A root that ends in its separator, a drive's top.
+    expect(secretPathRefusal('a.txt', at('E:\\a.txt', 'E:\\'))).toBeNull();
+    expect(secretPathRefusal('a.txt', at('C:\\RUNNER~1\\a.txt', 'C:\\RUNNER~1\\'))).toBeNull();
+  });
+  it('lets ordinary files through, in a worktree under .claude too', () => {
+    const tree = '/x/.claude/worktrees/w';
+    for (const p of ['src/a.ts', '.envrc', 'notes~old.txt', 'my-long-name~1.txt', '.claude/private/p.md']) expect(secretPathRefusal(p, at(`${tree}/${p}`, tree)), p).toBeNull();
   });
 });

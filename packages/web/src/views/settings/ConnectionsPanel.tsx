@@ -79,6 +79,7 @@ interface ConnectionFormProps {
  * replace it, or check "Clear" to remove it -- never both at once.
  */
 function ConnectionForm({ connection, onSaved, onDeleted, onCancel }: ConnectionFormProps): JSX.Element {
+  const setProfiles = useOtherBenchStore((s) => s.setProfiles);
   const [name, setName] = useState(connection?.name ?? '');
   const [kind, setKind] = useState<ConnectionKind>(connection?.kind ?? 'anthropic');
   const [baseUrl, setBaseUrl] = useState(connection?.baseUrl ?? '');
@@ -154,11 +155,22 @@ function ConnectionForm({ connection, onSaved, onDeleted, onCancel }: Connection
       setApiKeyDraft('');
       setClearApiKey(false);
       onSaved(saved);
+      // The server changes this connection's profiles with its kind ("Your own CLAUDE.md" goes off): an old copy here would send the setting back.
+      if (connection && saved.kind !== connection.kind) await reloadProfiles();
     } catch (err) {
       console.error('[otherbench-web] failed to save connection:', err);
       setError(errorMessage(err, 'Save failed -- please try again.'));
     } finally {
       setSaving(false);
+    }
+  }
+
+  async function reloadProfiles(): Promise<void> {
+    try {
+      setProfiles(await api.profiles.list());
+    } catch (err) {
+      console.error("[otherbench-web] failed to read the profiles after a connection's kind changed:", err);
+      setError("Saved, but the profiles couldn't be read again. Reload the page before you change one.");
     }
   }
 

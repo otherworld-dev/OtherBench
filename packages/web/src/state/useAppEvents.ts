@@ -53,6 +53,14 @@ function refreshWaitingOnChats(): void {
     .catch((err: unknown) => console.error('[otherbench-web] failed to read the chats waiting on others:', err));
 }
 
+/** The chats with a setup change waiting (docs/features/setup-changes.md), for their status word. */
+function refreshSetupChats(): void {
+  api.setupChanges
+    .waiting()
+    .then(({ chats }) => useOtherBenchStore.getState().setSetupChats(chats))
+    .catch((err: unknown) => console.error('[otherbench-web] failed to read the setup changes waiting:', err));
+}
+
 let readingApps = false;
 let readAppsAgain = false;
 
@@ -126,6 +134,9 @@ export function useAppEvents(): void {
         // `peer-activity` events that would have re-read it may have been missed too.
         refreshMachines();
         refreshWaitingOnChats();
+        refreshSetupChats();
+        // An open thread's cards may have been answered, or arrived, meanwhile.
+        useOtherBenchStore.setState((s) => ({ setupChangesVersion: s.setupChangesVersion + 1 }));
       },
       onEvent: (event) => {
         applyAppEvent(event);
@@ -133,6 +144,7 @@ export function useAppEvents(): void {
         if (event.type === 'sync-applied') refreshAfterSync();
         if (event.type === 'apps-changed') refreshApps();
         if (event.type === 'chat-sends-changed') refreshWaitingOnChats();
+        if (event.type === 'setup-changes-changed') refreshSetupChats();
         if (event.type === 'settings-changed') refreshFeatures();
         if (event.type === 'peers-changed' || event.type === 'peer-status' || event.type === 'peer-activity') refreshMachines();
         notifier?.handle(event).catch((err: unknown) => console.error('[otherbench-web] failed to show a notification:', err));

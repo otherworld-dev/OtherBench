@@ -160,6 +160,9 @@ function ProfileForm({ profile, mcpServers, mcpServersFailed, onSaved, onDeleted
 
   function handleConnectionChange(newConnectionId: string): void {
     setConnectionId(newConnectionId);
+    // It means something else on the other side of Claude Code, and may go to another provider, so it is asked for afresh.
+    const next = connections.find((c) => c.id === newConnectionId);
+    if ((!!next && engineTraits(next).runsOwnTools) !== isClaudeCode) setAgentUserSettings(false);
     const stillValid = models.some((m) => m.connectionId === newConnectionId && m.modelId === modelId);
     if (!stillValid) {
       const first = models.find((m) => m.connectionId === newConnectionId);
@@ -276,6 +279,7 @@ function ProfileForm({ profile, mcpServers, mcpServersFailed, onSaved, onDeleted
             ...sandboxFields,
             ...mediaFields,
             ...(subagents || profile?.toolPolicy.subagents !== undefined ? { subagents } : {}),
+            ...(agentUserSettings || profile?.toolPolicy.agentUserSettings !== undefined ? { agentUserSettings } : {}),
           },
       isDefault,
       useGlobalMemory,
@@ -596,6 +600,15 @@ function ProfileForm({ profile, mcpServers, mcpServersFailed, onSaved, onDeleted
           </div>
         )}
         {!isClaudeCode && <p className="mt-1 text-xs text-[var(--text-muted)]">{SUBAGENTS_HELP}</p>}
+        {!isClaudeCode && (
+          <label className="mt-3 flex items-start gap-1.5 text-xs text-[var(--text)]">
+            <input type="checkbox" className="mt-0.5" aria-label="Your own CLAUDE.md" checked={agentUserSettings} onChange={(e) => setAgentUserSettings(e.target.checked)} />
+            <span className="max-w-prose">
+              <span className="block">Your own CLAUDE.md</span>
+              <span className="block text-[var(--text-muted)]">Adds the CLAUDE.md from your Claude settings folder to chats that have a folder.</span>
+            </span>
+          </label>
+        )}
         {shell && (
           <div data-testid="sandbox-shell-settings" className="mt-3 space-y-2">
             <label className="flex max-w-xs flex-col gap-1 text-xs text-[var(--text-muted)]">

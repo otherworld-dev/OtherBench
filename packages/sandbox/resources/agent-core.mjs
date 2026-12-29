@@ -91,6 +91,8 @@ export const PROTECTED_PATHS = [
   '.mcp.json',
   'CLAUDE.md',
   'CLAUDE.local.md',
+  'AGENTS.md',
+  'AGENTS.override.md',
   '.vscode',
   '.idea',
   '.claude/settings.json',

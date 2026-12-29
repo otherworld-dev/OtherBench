@@ -69,7 +69,7 @@ const orNull = (value: string): string | null => (value.trim() === '' ? null : v
 
 type LinkField = 'deckBoardId' | 'wikiCollective' | 'wikiPagePath' | 'bookmarkTag';
 
-/** What CLAUDE.md suggests, as draft fields. Only what it names; a field it says nothing about is left out. */
+/** What the folder's AGENTS.md or CLAUDE.md suggests, as draft fields. Only what it names; a field it says nothing about is left out. */
 function linksPatch(s: ProjectLinksSuggestion, skip: (field: LinkField) => boolean): Partial<Pick<AppDraft, LinkField>> {
   const patch: Partial<Pick<AppDraft, LinkField>> = {};
   if (s.deckBoardId !== null && !skip('deckBoardId')) patch.deckBoardId = String(s.deckBoardId);
@@ -135,7 +135,7 @@ function AppForm({ app, returnFocus, onClose }: { app: App | null; returnFocus?:
   const detectSeq = useRef(0);
   // The latest lookup while it runs. It answers with the repo it filled in, or undefined when it filled in nothing.
   const pendingDetect = useRef<Promise<string | undefined> | null>(null);
-  // The same for CLAUDE.md's Nextcloud links: answers with the fields it filled in.
+  // The same for the rules file's Nextcloud links: answers with the fields it filled in.
   const pendingLinks = useRef<Promise<Partial<AppDraft> | undefined> | null>(null);
   const linksSeq = useRef(0);
   const [boards, setBoards] = useState<{ id: number; title: string }[] | null>(null);
@@ -143,7 +143,7 @@ function AppForm({ app, returnFocus, onClose }: { app: App | null; returnFocus?:
   // Null until Nextcloud has answered (and when it couldn't): a suggested collective can only be checked against a list.
   const [collectives, setCollectives] = useState<string[] | null>(null);
   const collectivesRef = useRef<string[] | null>(null);
-  // A collective (and page path) CLAUDE.md suggested before the list had loaded, checked once it has.
+  // A collective (and page path) the rules file suggested before the list had loaded, checked once it has.
   const unverifiedCollective = useRef<{ collective: string; pagePath: string | undefined } | null>(null);
   const [boardNotFound, setBoardNotFound] = useState<string | null>(null);
   const [collectiveNotFound, setCollectiveNotFound] = useState<string | null>(null);
@@ -217,7 +217,7 @@ function AppForm({ app, returnFocus, onClose }: { app: App | null; returnFocus?:
   }
 
   /**
-   * Ask the server what the folder's CLAUDE.md says about Nextcloud and fill it in. Creating leaves fields the user typed
+   * Ask the server what the folder's AGENTS.md or CLAUDE.md says about Nextcloud and fill it in. Creating leaves fields the user typed
    * in alone; the Fill button (`overwrite`) replaces them. Answers with what it filled in, or undefined.
    */
   function fillLinks(path: string, overwrite: boolean): Promise<Partial<AppDraft> | undefined> {
@@ -552,7 +552,7 @@ function AppForm({ app, returnFocus, onClose }: { app: App | null; returnFocus?:
                 {/* Without Nextcloud no board could be looked up, so a name that didn't resolve isn't "not found". */}
                 {boardNotFound !== null && !boardsFailed && (
                   <p data-testid="app-board-not-found" className="mt-1 text-xs text-[var(--warn)]">
-                    CLAUDE.md names the board "{boardNotFound}", which wasn't found.
+                    AGENTS.md or CLAUDE.md names the board "{boardNotFound}", which wasn't found.
                   </p>
                 )}
               </div>
@@ -612,7 +612,7 @@ function AppForm({ app, returnFocus, onClose }: { app: App | null; returnFocus?:
                 )}
                 {collectiveNotFound !== null && (
                   <p data-testid="app-collective-not-found" className="mt-1 text-xs text-[var(--warn)]">
-                    CLAUDE.md names the collective "{collectiveNotFound}", which wasn't found.
+                    AGENTS.md or CLAUDE.md names the collective "{collectiveNotFound}", which wasn't found.
                   </p>
                 )}
               </div>
@@ -637,12 +637,12 @@ function AppForm({ app, returnFocus, onClose }: { app: App | null; returnFocus?:
                     disabled={draft.folder.trim() === '' || validateWorkspaceRoot(draft.folder.trim(), serverPlatform) !== null}
                     className="btn mt-2 px-2 py-1"
                   >
-                    Fill from CLAUDE.md
+                    Fill from AGENTS.md or CLAUDE.md
                   </button>
                 )}
                 {linksFailed && (
                   <p role="alert" className="mt-1 text-xs text-[var(--warn)]">
-                    Couldn't read CLAUDE.md from this folder.
+                    Couldn't read AGENTS.md or CLAUDE.md from this folder.
                   </p>
                 )}
               </div>

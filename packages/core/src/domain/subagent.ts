@@ -560,7 +560,7 @@ export interface SubagentRunnerDeps {
  * work landed: a sub-agent can't ask anyone anything. `computer` is computer
  * use, which its policy never has on either (`SUBAGENT_POLICY_RULES`).
  */
-const NEVER_FOR_SUBAGENTS: ReadonlySet<string> = new Set(['subagent', 'artifact', 'thread', 'computer', 'chats']);
+const NEVER_FOR_SUBAGENTS: ReadonlySet<string> = new Set(['subagent', 'artifact', 'thread', 'computer', 'chats', 'note']);
 
 const sameName = (a: string, b: string): boolean => a.trim().toLowerCase() === b.trim().toLowerCase();
 

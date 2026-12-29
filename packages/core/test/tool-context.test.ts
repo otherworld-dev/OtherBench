@@ -48,6 +48,11 @@ describe('toolContextFor', () => {
     expect(toolContextFor(request())).not.toHaveProperty('guided');
   });
 
+  it("carries the notes folder, but never on a sub-agent's call", () => {
+    expect(toolContextFor(request({ notesRoot: '/notes' })).notesRoot).toBe('/notes');
+    expect(toolContextFor(request({ notesRoot: '/notes', subagent: { callId: 'c1', label: 'Helper', parentProfileId: 'profile-1' } }))).not.toHaveProperty('notesRoot');
+  });
+
   it("scopes a sub-agent's calls to the parent reply's profile, not the one it runs as", () => {
     const ctx = toolContextFor(request({ profile: { id: 'profile-b' } as ResolvedProfile, subagent: { callId: 'c1', label: 'Helper', parentProfileId: 'profile-a', profileName: 'B' } }));
     expect(ctx.profileId).toBe('profile-a');
@@ -56,7 +61,7 @@ describe('toolContextFor', () => {
   // Integration: thread cards and sub-agents each made this function. Every
   // field either needs is in one context, so a sub-agent's call can't lose the
   // plan gate or the unattended flag, nor a planned turn its sub-agent host.
-  // `live` is left out: only OtherBenchToolProvider.runLiveCall sets it. So is
+  // `live` and `setupApproved` are left out: only OtherBenchToolProvider sets them. So is
   // `shownSubagent`: only the Claude Code engine's approval gate sets it.
   it('carries every field at once: plan gate, unattended, folders, call id, sub-agent host and tag', () => {
     const plan = createPlanGate();
@@ -66,8 +71,8 @@ describe('toolContextFor', () => {
     const subagent = { callId: 'c1', label: 'Helper', parentProfileId: 'profile-a', profileName: 'B' };
     const req = request({ profile: { id: 'profile-b' } as ResolvedProfile, folders, plan, unattended: true, autoMode: true, subagents: host, subagent });
     // `job` is left out too: it turns `unattendedAuto` off, so the two never come together (permissions-job.test.ts).
-    // So is `guided`, for the same reason (its own test below).
-    const expected: Required<Omit<ToolContext, 'live' | 'shownSubagent' | 'job' | 'guided'>> = {
+    // So is `guided`, for the same reason (its own test below), and `notesRoot`, which a sub-agent's call never has.
+    const expected: Required<Omit<ToolContext, 'live' | 'setupApproved' | 'setupWrote' | 'shellCwd' | 'shownSubagent' | 'job' | 'guided' | 'notesRoot'>> = {
       chatId: 'chat-1',
       messageId: 'reply-1',
       profileId: 'profile-a',

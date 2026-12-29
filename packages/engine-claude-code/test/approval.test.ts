@@ -92,7 +92,7 @@ describe("the claude-setup standard's secret files", () => {
     const requestApproval = vi.fn(async () => ({ allowed: true as const, grantedBy: 'policy' }));
     const gate = createGate({ approvals: { requestApproval }, policy, ctx: ctx() });
     const decision = await gate('Read', { file_path: join(ws, '.env') });
-    expect(decision).toEqual({ allow: false, reason: `"Read" was blocked: ${join(ws, '.env')} is a secret file that OtherBench keeps from Claude Code.` });
+    expect(decision).toEqual({ allow: false, reason: `"Read" was blocked: ${join(ws, '.env')} is a secret file that OtherBench keeps from every AI.` });
     expect(requestApproval).not.toHaveBeenCalled();
   });
   it('says to use the full path for a ~ path', async () => {
@@ -516,6 +516,21 @@ describe('auto mode gate', () => {
     const out = await preToolUseHook(gate)(hookInput('Bash', { command: 'npm test' }), 'id', sig());
     expect(out).toEqual({});
     expect(JSON.stringify(out)).not.toContain('defer');
+  });
+
+  it("hands on the folder Claude Code's shell is in, for its shell tools only, and again when canUseTool asks", async () => {
+    const requestApproval = allowing();
+    const gate = createGate({ approvals: { requestApproval }, policy, ctx: ctx(), autoMode: true });
+    const from = (tool: string, args: unknown) => ({ hook_event_name: 'PreToolUse', tool_name: tool, tool_input: args, cwd: '/elsewhere' }) as never;
+    const last = () => (requestApproval.mock.lastCall as unknown[])[3] as ToolContext;
+    await preToolUseHook(gate)(from('Bash', { command: 'ls' }), 'b1', sig());
+    expect(last().shellCwd).toBe('/elsewhere');
+    await canUseToolFor(gate)('Bash', { command: 'ls' }, { toolUseID: 'b1' } as never);
+    expect(last().shellCwd).toBe('/elsewhere');
+    await canUseToolFor(gate)('Bash', { command: 'ls' }, { toolUseID: 'b2' } as never);
+    expect(last().shellCwd).toBeUndefined();
+    await preToolUseHook(gate)(from('Read', { file_path: 'a.txt' }), 'r1', sig());
+    expect(last().shellCwd).toBeUndefined();
   });
 
   it('the hook still allows and denies explicitly in auto mode', async () => {

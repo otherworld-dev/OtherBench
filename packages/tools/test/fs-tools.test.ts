@@ -975,3 +975,139 @@ describe('extra folders (spec 2026-10-07-extra-folders)', () => {
     expect(await readFileTool.execute({ path: join(refs, 'paper.md') }, ctx())).toMatchObject({ error: true, code: 'path_escape' });
   });
 });
+
+/** Whether this machine lets a test make a link to a file (Windows needs Developer Mode or elevation). */
+const canLinkFiles = (() => {
+  const dir = mkdtempSync(join(tmpdir(), 'otherbench-fs-link-'));
+  try {
+    writeFileSync(join(dir, 'a'), 'x');
+    symlinkSync(join(dir, 'a'), join(dir, 'b'), 'file');
+    return true;
+  } catch {
+    return false;
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+})();
+
+describe('secret files are kept from every AI', () => {
+  const TOKEN = 'TOKEN=hunter2';
+  let certs: string;
+  beforeEach(() => {
+    certs = join(ws, '.claude', 'certificates');
+    mkdirSync(join(ws, 'a'));
+    mkdirSync(certs, { recursive: true });
+    // ENV~1 first: made after .env, it could open .env itself where Windows gives files short names.
+    for (const f of ['ENV~1', '.env', 'a/.env.local', '.env.example', '.claude/certificates/k.pem', 'a/ok.txt']) writeFileSync(join(ws, f), `${TOKEN} ${f}\n`);
+    symlinkSync(certs, join(ws, 'certs-link'), 'junction');
+  });
+  const PATHS = ['.env', 'a/.env.local', '.env.example', '.claude/certificates/k.pem', 'certs-link/k.pem', 'ENV~1', 'a/../.env'];
+
+  const refusedEverywhere = async (path: string, c = ctx()) => {
+    for (const result of [
+      await readFileTool.execute({ path }, c),
+      await writeFileTool.execute({ path, content: 'gone' }, c),
+      await editFileTool.execute({ path, oldString: 'hunter2', newString: 'gone' }, c),
+    ]) {
+      expect(result, path).toMatchObject({ error: true, code: 'secret_file' });
+      expect(JSON.stringify(result)).not.toContain('hunter2');
+    }
+  };
+
+  it('refuses to read, write or edit one, without the broker, and changes nothing', async () => {
+    for (const path of PATHS) await refusedEverywhere(path);
+    await refusedEverywhere(join(ws, '.env'));
+    for (const f of ['.env', 'a/.env.local', '.claude/certificates/k.pem', 'ENV~1']) expect(readFileSync(join(ws, f), 'utf8')).toBe(`${TOKEN} ${f}\n`);
+    expect(await readFileTool.execute({ path: '.env' }, ctx())).toMatchObject({ message: '".env" is a secret file that OtherBench keeps from every AI.' });
+  });
+
+  it.runIf(process.platform === 'win32')('refuses it by any spelling Windows opens it by', async () => {
+    for (const path of ['.ENV', '.Env.', '.env::$DATA', '.CLAUDE/Certificates/K.PEM']) await refusedEverywhere(path);
+  });
+
+  it('makes no secret file, nor a folder on the way to one', async () => {
+    for (const path of ['new/deep/.env', '.claude/certificates/sub/n.pem', 'certs-link/sub/n.pem']) {
+      expect(await writeFileTool.execute({ path, content: 'x' }, ctx())).toMatchObject({ code: 'secret_file' });
+    }
+    expect(existsSync(join(ws, 'new'))).toBe(false);
+    expect(existsSync(join(certs, 'sub'))).toBe(false);
+  });
+
+  it.runIf(canLinkFiles)('sees through a link to one', async () => {
+    symlinkSync(join(ws, '.env'), join(ws, 'harmless.txt'), 'file');
+    await refusedEverywhere('harmless.txt');
+    expect(JSON.stringify(await searchFilesTool.execute({ query: 'hunter2', path: '.' }, ctx()))).not.toContain('harmless.txt');
+  });
+
+  it('refuses a second name for one', async () => {
+    linkSync(join(ws, '.env'), join(ws, 'a', 'copy.txt'));
+    const read = await readFileTool.execute({ path: 'a/copy.txt' }, ctx());
+    expect(read).toMatchObject({ error: true, code: 'hard_link' });
+  });
+
+  it('is judged by the open itself as well: before anything is made, and again once the file is open', async () => {
+    const flags = fsConstants.O_RDWR | fsConstants.O_CREAT;
+    const seen: string[] = [];
+    const refuseAt = (n: number) => ({ createParents: true, check: (resolved: string) => { if (seen.push(resolved) === n) throw new Error('judged'); } });
+    await expect(__testing.openVerified(ws, 'certs-link/sub/n.pem', flags, refuseAt(1))).rejects.toThrow('judged');
+    expect(seen).toEqual([join(certs, 'sub', 'n.pem')]);
+    expect(existsSync(join(certs, 'sub'))).toBe(false);
+    seen.length = 0;
+    await expect(__testing.openVerified(ws, 'a/n.txt', flags, refuseAt(2))).rejects.toThrow('judged');
+    expect(existsSync(join(ws, 'a', 'n.txt'))).toBe(false);
+  });
+
+  it('searches never return a line from one, wherever the search starts, and say it was skipped', async () => {
+    const lines = async (args: Record<string, unknown>, c = ctx()) => (await searchFilesTool.execute({ query: 'hunter2', ...args }, c)) as { matches: { path: string }[]; skipped: { path: string; code: string }[] };
+    const all = await lines({});
+    expect(all.matches.map((m) => m.path)).toEqual(['a/ok.txt']);
+    expect(all.skipped.map((s) => [s.path, s.code]).sort()).toEqual([
+      ['.claude/certificates', 'secret_file'], ['.env', 'secret_file'], ['.env.example', 'secret_file'], ['ENV~1', 'secret_file'], ['a/.env.local', 'secret_file'],
+    ]);
+    // The same answer whether or not the text is in there.
+    expect((await lines({ query: 'not in any file' })).skipped).toEqual(all.skipped);
+    expect((await lines({ path: 'a' })).matches.map((m) => m.path)).toEqual(['ok.txt']);
+    expect((await lines({ path: '.claude' })).matches).toEqual([]);
+    for (const glob of ['.env*', '**/.env*', '**/*.pem', 'ENV*']) expect((await lines({ glob })).matches, glob).toEqual([]);
+    for (const c of [ctx({ workspaceRoot: outside, folders: [{ root: ws, access: 'read' }] }), ctx({ workspaceRoot: outside, folders: [{ root: join(ws, 'a'), access: 'read' }, { root: ws, access: 'readwrite' }] })]) {
+      expect((await lines({ path: ws }, c)).matches.map((m) => m.path)).toEqual(['a/ok.txt']);
+    }
+    for (const path of ['.claude/certificates', 'certs-link', '.env', certs]) expect(await searchFilesTool.execute({ path, query: 'hunter2' }, ctx()), path).toMatchObject({ error: true, code: 'secret_file' });
+  });
+
+  it('still names a secret file in a listing and a search by name, but never what the certificates folder holds', async () => {
+    const root = (await listDirTool.execute({}, ctx())) as { entries: { name: string }[] };
+    expect(root.entries.map((e) => e.name)).toEqual(expect.arrayContaining(['.env', '.env.example']));
+    expect(((await listDirTool.execute({ path: '.claude' }, ctx())) as { entries: { name: string }[] }).entries.map((e) => e.name)).toEqual(['certificates']);
+    for (const path of ['.claude/certificates', 'certs-link']) expect(await listDirTool.execute({ path }, ctx())).toMatchObject({ error: true, code: 'secret_file' });
+    const named = (await searchFilesTool.execute({ glob: '**/*' }, ctx())) as { matches: { path: string }[] };
+    expect(named.matches.map((m) => m.path)).toContain('.env');
+    expect(JSON.stringify(named)).not.toContain('k.pem');
+  });
+
+  it('refuses everything in a folder that is itself inside the certificates folder', async () => {
+    for (const c of [ctx({ workspaceRoot: certs }), ctx({ workspaceRoot: outside, folders: [{ root: certs, access: 'readwrite' }] })]) {
+      const at = c.workspaceRoot === certs ? '' : certs;
+      expect(await readFileTool.execute({ path: join(at, 'k.pem') }, c)).toMatchObject({ code: 'secret_file' });
+      expect(await listDirTool.execute({ path: at || '.' }, c)).toMatchObject({ code: 'secret_file' });
+      expect(await searchFilesTool.execute({ path: at || '.', query: 'hunter2' }, c)).toMatchObject({ code: 'secret_file' });
+    }
+  });
+
+  it('works as before in a worktree under .claude, and in a folder whose own name is a short one', async () => {
+    for (const root of [join(ws, '.claude', 'worktrees', 'w'), join(base, 'RUNNER~1')]) {
+      mkdirSync(root, { recursive: true });
+      const c = ctx({ workspaceRoot: root });
+      // A `~1` name counts as a possible setup file, so the broker asks about it as one.
+      expect(await writeFileTool.execute({ path: 'src/my-long-name~1.txt', content: 'hello' }, { ...c, setupApproved: true })).toMatchObject({ bytesWritten: 5 });
+      expect(await readFileTool.execute({ path: join(root, 'src', 'my-long-name~1.txt') }, c)).toMatchObject({ content: 'hello' });
+      expect(await searchFilesTool.execute({ query: 'hello' }, c)).toMatchObject({ matches: [{ path: 'src/my-long-name~1.txt' }], skipped: [] });
+    }
+  });
+
+  it("leaves the viewer's own open alone: the user may look at their file", async () => {
+    const { handle } = await __testing.openVerified(ws, '.env', fsConstants.O_RDONLY);
+    expect(await handle.readFile('utf8')).toContain(TOKEN);
+    await handle.close();
+  });
+});

@@ -9,10 +9,12 @@
  * or matches a grant; a branch only adds refusals and shortcuts, and every
  * call it lets past goes on to the grants and a card in `decide()`.
  */
-import { AGENT_PATH_ARG_KEYS, classifyAgentTool, isProtectedAgentPath } from '../agent-tools.js';
+import { realpathSync } from 'node:fs';
+import { isAbsolute, join, relative, resolve } from 'node:path';
+import { AGENT_PATH_ARG_KEYS, classifyAgentTool, isProtectedAgentPath, isSecretAgentPath, secretPathRefusal, setupFolderTail } from '../agent-tools.js';
 import { confirmPromptsOf } from '../media.js';
 import { canonicalHost, isLocalOrPrivateHost } from '../network-hosts.js';
-import { containPathIn } from '../paths.js';
+import { containPath, containPathIn } from '../paths.js';
 import type { ToolContext, ToolSpec } from '../../ports/tool-provider.js';
 import type { Store } from '../../ports/store.js';
 import type { ToolPolicy } from '../../types/config.js';
@@ -31,6 +33,12 @@ export const SUBAGENT_MEDIA_REFUSAL = "Sub-agents can't generate images or video
 /** A thread tool (question, plan, checklist) called from inside a sub-agent. */
 export const SUBAGENT_THREAD_REFUSAL = "A sub-agent can't ask the user, propose a plan or keep the reply's checklist. Put what you need to say in your answer.";
 
+/** `save_note` called from inside a sub-agent. */
+export const SUBAGENT_NOTE_REFUSAL = "A sub-agent can't save project notes. Put what is worth keeping in your answer.";
+
+/** `save_note` in a chat whose project has no notes folder it may write. */
+export const NO_NOTES_REFUSAL = 'This chat has no project notes folder to save to.';
+
 /** Why a call that acts on a workspace can't go ahead without one, or null when it can. */
 export function workspaceDenial(tool: ToolSpec, ctx: ToolContext): Decision | null {
   // fs/shell tools act ON a workspace; without one configured for this
@@ -45,6 +53,7 @@ export function workspaceDenial(tool: ToolSpec, ctx: ToolContext): Decision | nu
   const agentCategory = tool.source === 'agent' ? classifyAgentTool(tool.name).category : null;
   const needsWorkspace =
     tool.source === 'fs' ||
+    tool.source === 'note' ||
     tool.source === 'shell' ||
     tool.source === 'sandbox' ||
     (agentCategory !== null && agentCategory !== 'web' && agentCategory !== 'internal');
@@ -55,6 +64,27 @@ export function workspaceDenial(tool: ToolSpec, ctx: ToolContext): Decision | nu
     };
   }
   return null;
+}
+
+/**
+ * Why a file tool's call can't go ahead because its path is a secret
+ * (`secretPathRefusal`), or null. Asked before a job's own rules, which allow
+ * writes, and before every shortcut, grant and card, so none can let one
+ * through. fs-tools' `locate` refuses it again when the call runs.
+ */
+export function secretDenial(tool: ToolSpec, args: unknown, ctx: ToolContext): Decision | null {
+  if (tool.source !== 'fs') return null;
+  // A listing or search with no path means the workspace.
+  const raw = stringField(args, 'path') ?? '.';
+  let reason: string | null;
+  try {
+    const { root, path } = containPathIn(ctx.workspaceRoot, ctx.folders ?? [], raw);
+    reason = secretPathRefusal(raw, { root: containPath(root, '.'), path });
+  } catch {
+    // In none of the chat's folders, which the tool refuses: only a secret's own name is refused here, so it gets no card.
+    reason = isSecretAgentPath(raw) ? secretPathRefusal(raw, { root: '', path: raw }) : null;
+  }
+  return reason === null ? null : { kind: 'deny', reason, ...(ctx.job === true ? { job: true as const } : {}) };
 }
 
 /**
@@ -165,6 +195,14 @@ export function sourceDecision(store: Store, tool: ToolSpec, args: unknown, poli
       if (ctx.unattended === true) return { kind: 'deny', reason: UNATTENDED_REASON, unattended: true };
       return null;
 
+    // A project note (`save_note`) outlives the chat and is put in front of
+    // every later one, so it gets no shortcut in either approval mode: a grant
+    // or a card. Never from a sub-agent, whose request carries no notes folder
+    // either.
+    case 'note':
+      if (ctx.subagent || ctx.shownSubagent) return { kind: 'deny', reason: SUBAGENT_NOTE_REFUSAL };
+      return ctx.notesRoot === undefined ? { kind: 'deny', reason: NO_NOTES_REFUSAL } : null;
+
     // Nothing of their own before the read pass and the grants: the host
     // shell is always grant- or ask-gated, MCP has only the policy ceiling and
     // the read pass, and recall gets no shortcut at all (see `decide()`).
@@ -197,13 +235,17 @@ export function askOnMutateReadPass(tool: ToolSpec, policy: ToolPolicy): Decisio
 }
 
 /**
- * A Claude Code file-write call where the workspace-relative `path` (set by the
- * engine's gate, engine-claude-code/src/approval.ts), or any other path key,
- * is Claude Code config.
+ * A file write that would change an AI's setup (`isProtectedAgentPath`),
+ * whichever AI makes it: OtherBench's own file tools
+ * (`isProtectedFsWrite`), or a Claude Code file-write call where the
+ * workspace-relative `path` (set by the engine's gate,
+ * engine-claude-code/src/approval.ts), or any other path key, is setup, by its
+ * name or by where the workspace sits (`isSetupPlace`).
  * A file-write call with no usable `path` cannot be checked, so it counts as
  * protected too (fail closed: ask, store nothing).
  */
-export function isProtectedAgentWrite(tool: ToolSpec, args: unknown): boolean {
+export function isProtectedAgentWrite(tool: ToolSpec, args: unknown, ctx: ToolContext): boolean {
+  if (tool.source === 'fs') return tool.risk !== 'read' && isProtectedFsWrite(args, ctx);
   if (tool.source !== 'agent' || classifyAgentTool(tool.name).category !== 'file-write') return false;
   const path = stringField(args, 'path');
   if (path === null || isProtectedAgentPath(path)) return true;
@@ -211,9 +253,79 @@ export function isProtectedAgentWrite(tool: ToolSpec, args: unknown): boolean {
   // others (`file_path`, `notebook_path`). Any protected one protects the call.
   for (const key of AGENT_PATH_ARG_KEYS) {
     const raw = stringField(args, key);
-    if (raw !== null && isProtectedAgentPath(raw)) return true;
+    if (raw !== null && (isProtectedAgentPath(raw) || leadsToSetup(ctx, raw.trim()) === true)) return true;
   }
   return false;
+}
+
+/**
+ * Whether an fs tool's write is to an AI's setup file, by where the path leads
+ * (what the tool will open) and by how it is written: a link out of
+ * `.claude/commands` is still read from there. A path that can't be judged
+ * (missing, or in none of the chat's folders) counts as one.
+ */
+function isProtectedFsWrite(args: unknown, ctx: ToolContext): boolean {
+  const raw = stringField(args, 'path');
+  return raw === null || raw.trim() === '' || leadsToSetup(ctx, raw) !== false;
+}
+
+/** `isSetupPlace` for a path as a call gave it, or null when it can't be judged: it is in none of the chat's folders. */
+function leadsToSetup(ctx: ToolContext, raw: string): boolean | null {
+  if (!ctx.workspaceRoot) return null;
+  try {
+    const { root, path } = containPathIn(ctx.workspaceRoot, ctx.folders ?? [], raw);
+    return isSetupPlace(ctx.workspaceRoot, root, raw, path);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Whether a path in one of a chat's folders (`folder`: the workspace or an
+ * extra one) is an AI's setup, by where it leads (`path`, links resolved) or
+ * by how it is written (`raw`). The file tools ask it again as they open the
+ * file, about the very path they open.
+ */
+export function isSetupPlace(workspace: string, folder: string, raw: string, path: string): boolean {
+  const written = isAbsolute(raw) ? resolve(raw) : resolve(workspace, raw);
+  return isSetupIn(workspace, folder, path) || isSetupIn(workspace, folder, written);
+}
+
+/**
+ * `isProtectedAgentPath` for an absolute path in one of a chat's folders. In
+ * the workspace it is judged from the last setup folder the workspace is or
+ * sits in (`setupFolderTail`), so everything in a workspace that is a
+ * `.claude/skills` is setup, and a git worktree in `.claude/worktrees/` is
+ * judged by what is in it. An extra folder is judged by its whole path, as Claude
+ * Code's edits there are: `.claude/skills/x` given as a folder is still a
+ * skill. Its own short names are spelled out first; a `~` left after that is
+ * only part of a name.
+ */
+function isSetupIn(workspace: string, folder: string, path: string): boolean {
+  const inWorkspace = placeIn(workspace, path);
+  if (inWorkspace !== null) {
+    return isProtectedAgentPath(join(setupFolderTail(longName(workspace)), inWorkspace));
+  }
+  const inFolder = placeIn(folder, path);
+  return isProtectedAgentPath(inFolder === null ? path : join(longName(folder), inFolder));
+}
+
+/** `path` relative to `root`, given as either its own spelling or its resolved one, or null when it isn't in it. */
+function placeIn(root: string, path: string): string | null {
+  for (const from of [containPath(root, '.'), resolve(root)]) {
+    const rel = relative(from, path);
+    if (!isAbsolute(rel) && !/^\.\.([\\/]|$)/.test(rel)) return rel;
+  }
+  return null;
+}
+
+/** `dir` with links and Windows short names resolved, or as it is when that can't be asked (a `~` in it then still counts as a short name). */
+function longName(dir: string): string {
+  try {
+    return realpathSync.native(dir).replaceAll('~', '-');
+  } catch {
+    return dir;
+  }
 }
 
 /** Whether `path` resolves into one of the chat's read-only extra folders. False when it resolves nowhere. */

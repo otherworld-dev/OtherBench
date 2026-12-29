@@ -21,6 +21,7 @@ export function toolContextFor(req: EngineRequest, signal: AbortSignal = req.sig
     profileId: req.subagent?.parentProfileId ?? req.profile.id,
     workspaceRoot: req.workspaceRoot,
     ...(req.folders && req.folders.length > 0 ? { folders: req.folders } : {}),
+    ...(req.notesRoot !== undefined && !req.subagent ? { notesRoot: req.notesRoot } : {}),
     ...(req.plan ? { plan: req.plan } : {}),
     ...(req.unattended === true ? { unattended: true } : {}),
     // TurnRunner sets autoMode on an unattended request only when its schedule allows it.

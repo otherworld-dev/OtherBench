@@ -1,6 +1,7 @@
 import type { Grant, LiveCall } from './store.js';
 import type { ToolPolicy, ToolSource } from '../types/config.js';
 import type { ResolvedFolder } from '../types/workspace.js';
+import type { SetupWrite } from './setup-watch.js';
 import type { AskAnswerResult, AskInput, AskOutcome, AskReply, PlanGate, UserAsk } from '../types/thread.js';
 import type { MediaProgress } from './media.js';
 export type { AskAnswerResult, AskInput, AskOutcome, AskReply, PlanGate, UserAsk } from '../types/thread.js';
@@ -59,6 +60,13 @@ export interface ToolContext {
    */
   folders?: ResolvedFolder[];
   /**
+   * The project's notes folder, links resolved: where `save_note` writes, and
+   * nothing else does unless the folder is writable anyway. Absent, the tool
+   * is refused. Set only by `toolContextFor`, from `EngineRequest.notesRoot`,
+   * which only `TurnRunner` sets, so a model never names the folder.
+   */
+  notesRoot?: string;
+  /**
    * This reply's plan approval (spec 2026-10-12-thread-cards-design §4), set
    * only while the chat's Plan mode is on. Until it is approved,
    * `PermissionBroker.decide` refuses anything that could change something.
@@ -104,6 +112,22 @@ export interface ToolContext {
    * branch, which allows only a live grant for exactly this call.
    */
   live?: LiveCallRef;
+  /**
+   * A person approved this very call on a card that said it changes an AI's
+   * setup files (`ApprovalRequest.onceOnly`). Set only by
+   * `OtherBenchToolProvider` as it runs an approved fs call, over whatever was
+   * here. Without it the file tools refuse a write that turns out to lead to
+   * such a file once they open it.
+   */
+  setupApproved?: boolean;
+  /** Set with `setupApproved`, also only by `OtherBenchToolProvider`: the file tool says what it wrote, so the setup watch doesn't take it for a surprise. */
+  setupWrote?: (write: SetupWrite) => void;
+  /**
+   * The folder Claude Code's own shell is in now, by Claude Code's word (its
+   * PreToolUse hook's `cwd`): a `cd` there lasts from one call to the next.
+   * Only the git safety rules read it, for Claude Code's own shell tools.
+   */
+  shellCwd?: string;
   signal: AbortSignal;
   /** The model's id for this tool call, when the engine knows it. */
   toolCallId?: string;
@@ -181,6 +205,11 @@ export interface ApprovalRequest {
   summary: string;
   /** Set when a sub-agent's tool call raised this card. */
   subagent?: SubagentTag;
+  /**
+   * The write is to an AI's setup files, asked about every time: the card
+   * offers only "Allow once", and any other yes counts as that and stores no grant.
+   */
+  onceOnly?: true;
 }
 
 /** The human's answer to a previously-issued `ApprovalRequest`, as `PermissionBroker.resolve()` consumes it. */
@@ -238,7 +267,8 @@ export interface ApprovalOptions {
    * Claude Code auto mode: a call the broker would ask about raises no card.
    * A Claude Code tool is handed to its own classifier (`{ deferred: true }`,
    * `isDeferrableInAutoMode`); one of OtherBench's own tools is approved
-   * (grantedBy `auto`). Deny/allow are unaffected, and an unattended run
+   * (grantedBy `auto`), but for the few that ask in auto mode too
+   * (`asksInAutoMode`). Deny/allow are unaffected, and an unattended run
    * still refuses what it would have asked about, unless its schedule allows
    * auto mode (`ToolContext.unattendedAuto`).
    */

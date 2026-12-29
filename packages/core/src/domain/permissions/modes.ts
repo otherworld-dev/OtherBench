@@ -8,7 +8,7 @@
  */
 import { classifyAgentTool } from '../agent-tools.js';
 import { BROWSER_READ_COMMANDS } from '../browser-hosts.js';
-import type { ToolSpec } from '../../ports/tool-provider.js';
+import type { ApprovalRequest, ToolSpec } from '../../ports/tool-provider.js';
 import { PLAN_REFUSAL } from '../thread-tools.js';
 import { stringField } from './fields.js';
 
@@ -24,6 +24,14 @@ export const UNATTENDED_REASON =
   'The browser needs an Always grant for each website it opens, reads or acts on, or the website on the profile\'s site list.';
 
 /**
+ * The same for a write to an AI's setup files (`ApprovalRequest.onceOnly`):
+ * no grant ever covers one, so it must not suggest any.
+ */
+export const SETUP_UNATTENDED_REASON =
+  'Nobody is watching this scheduled run, and this call would change a file that sets up an AI, so it can only run when someone is there to approve it. ' +
+  'It did not run, and nothing can allow it ahead of time. Say in your reply what you wanted to change.';
+
+/**
  * Whether, in Claude Code auto mode, a call the broker would ask about may go
  * to Claude Code's own classifier instead of an OtherBench card (spec
  * 2026-10-03-claude-code-auto-mode-design section 3). Every Claude Code tool
@@ -37,6 +45,20 @@ export const UNATTENDED_REASON =
  */
 export function isDeferrableInAutoMode(tool: ToolSpec, _args: unknown): boolean {
   return tool.source === 'agent';
+}
+
+/**
+ * Whether a call the broker would ask about gets its card in auto mode too (in
+ * an unattended run: is refused), whichever AI is working and whether or not
+ * there is a classifier. Sending work to other chats (spec
+ * 2026-11-06-chat-to-chat-design) asks once per chat, as the maintainer chose,
+ * since text planted in this chat could otherwise set other chats working
+ * unasked. A write to an AI's setup files asks every time: it could make an AI
+ * run commands later. Claude Code's own edit of one still goes to its
+ * classifier, as `isDeferrableInAutoMode` says.
+ */
+export function asksInAutoMode(request: ApprovalRequest): boolean {
+  return request.source === 'chats' || (request.onceOnly === true && request.source !== 'agent');
 }
 
 /**
