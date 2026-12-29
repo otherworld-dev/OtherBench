@@ -655,7 +655,7 @@ class InMemoryProfileRepo implements ProfileRepo {
     private readonly onDelete: (profileId: string) => void = () => {}
   ) {}
   create(p: Profile): Profile {
-    return this.repo.create({ ...p, useGlobalMemory: p.useGlobalMemory ?? true, browserAllowedSites: p.browserAllowedSites ?? [] });
+    return this.repo.create({ ...p, useGlobalMemory: p.useGlobalMemory ?? true, browserAllowedSites: p.browserAllowedSites ?? [], skillsOff: p.skillsOff ?? [] });
   }
   get(id: string): Profile | null {
     return this.repo.get(id);

@@ -497,6 +497,23 @@ describe('sync (Task 50)', () => {
     for (const n of [a, b]) expect(n.store.profiles.get('p1')!.browserAllowedSites).toEqual([]);
   });
 
+  it("a profile's skills switched off travel with it, and a machine that doesn't send them wipes nothing", () => {
+    const a = node('a');
+    const b = node('b');
+    const s = pair(a, b);
+    seedProfile(a);
+    a.store.profiles.update('p1', { skillsOff: ['kuka-rsi', 'commit'] });
+    s.both();
+    expect(b.store.profiles.get('p1')!.skillsOff).toEqual(['kuka-rsi', 'commit']);
+
+    // A row from before the column (the schema version gates sync, so only as a second line).
+    b.store.profiles.update('p1', { name: 'Renamed there', skillsOff: [] });
+    const rows = b.store.sync.changesSince(0, 1000).rows.filter((r) => r.tbl === 'profile');
+    for (const r of rows) if (r.op === 'upsert') delete r.row['skills_off'];
+    a.store.sync.apply(rows);
+    expect(a.store.profiles.get('p1')).toMatchObject({ name: 'Renamed there', skillsOff: ['kuka-rsi', 'commit'] });
+  });
+
   it("app notes travel with their app; the mirror time and the history stay home, and a bad row is refused", () => {
     const a = node('a');
     const b = node('b');

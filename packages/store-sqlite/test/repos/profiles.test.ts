@@ -50,6 +50,7 @@ describe('SqliteProfileRepo', () => {
       archivedAt: null,
       useGlobalMemory: true,
       browserAllowedSites: [],
+      skillsOff: [],
     });
     db.close();
   });
@@ -62,6 +63,19 @@ describe('SqliteProfileRepo', () => {
     expect(repo.get('profile-a')!.browserAllowedSites).toEqual(['example.com', '*.example.org']);
     repo.update('profile-a', { browserAllowedSites: [] });
     expect(repo.get('profile-a')!.browserAllowedSites).toEqual([]);
+    db.close();
+  });
+
+  it('stores the skills switched off, none when it is left out', () => {
+    const db = freshDb();
+    seedConnectionAndModel(db, { connectionId: 'conn-a', modelId: 'model-a' });
+    const repo = new SqliteProfileRepo(db);
+    repo.create(makeProfile({ id: 'profile-a', connectionId: 'conn-a', modelId: 'model-a', skillsOff: ['kuka-rsi'] }));
+    expect(repo.get('profile-a')!.skillsOff).toEqual(['kuka-rsi']);
+    repo.update('profile-a', { name: 'Renamed' });
+    expect(repo.get('profile-a')!.skillsOff).toEqual(['kuka-rsi']);
+    repo.update('profile-a', { skillsOff: [] });
+    expect(repo.get('profile-a')!.skillsOff).toEqual([]);
     db.close();
   });
 

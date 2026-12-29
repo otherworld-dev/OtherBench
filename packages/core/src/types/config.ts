@@ -227,6 +227,8 @@ export interface Profile {
    * `parseAllowedSite` (browser-sites.ts). A grant source the broker consults; never a way past the proxy. Absent = none.
    */
   browserAllowedSites?: string[];
+  /** Names of library skills this profile's chats aren't offered (skills.ts). Absent = none. */
+  skillsOff?: string[];
 }
 
 export interface ResolvedProfile extends Profile {

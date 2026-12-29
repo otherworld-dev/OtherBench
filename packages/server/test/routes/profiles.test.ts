@@ -155,6 +155,21 @@ describe('POST /api/profiles', () => {
     expect((await send('POST', '/api/profiles', { ...basicProfileBody, browserAllowedSites: Array.from({ length: 201 }, (_, i) => `s${i}.example.com`) })).status).toBe(400);
   });
 
+  it('keeps the skills switched off, each once, none when left out, and refuses what is not a skill name', async () => {
+    const send = (method: 'POST' | 'PATCH', path: string, body: unknown) =>
+      app().request(path, { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    const { id, skillsOff } = (await (await send('POST', '/api/profiles', basicProfileBody)).json()) as { id: string; skillsOff: unknown };
+    expect(skillsOff).toEqual([]);
+    const patched = await send('PATCH', `/api/profiles/${id}`, { skillsOff: ['commit', 'kuka-rsi', 'commit'] });
+    expect(((await patched.json()) as { skillsOff: unknown }).skillsOff).toEqual(['commit', 'kuka-rsi']);
+    const renamed = await send('PATCH', `/api/profiles/${id}`, { name: 'Renamed' });
+    expect(((await renamed.json()) as { skillsOff: unknown }).skillsOff).toEqual(['commit', 'kuka-rsi']);
+    for (const bad of ['commit', null, [7], ['../x'], ['Commit'], [''], Array.from({ length: 1001 }, (_, i) => `s${i}`)]) {
+      expect((await send('POST', '/api/profiles', { ...basicProfileBody, skillsOff: bad })).status, JSON.stringify(bad)?.slice(0, 40)).toBe(400);
+      expect((await send('PATCH', `/api/profiles/${id}`, { skillsOff: bad })).status).toBe(400);
+    }
+  });
+
   it('refuses a blocked-site entry that is not a plain hostname or IP address, naming it', async () => {
     const post = (entry: string) =>
       app().request('/api/profiles', {

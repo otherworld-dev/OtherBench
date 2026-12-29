@@ -33,8 +33,12 @@ function node(id: string, now: () => number, file?: string): Node {
 }
 
 /** A connection, model and profile: rows whose columns haven't changed since migration 052, so an old database takes them. */
-function seedProfile(n: Node): void {
+function seedConnection(n: Node): void {
   n.store.connections.create({ id: 'c1', name: 'C', kind: 'mock', baseUrl: null, secretRef: null, extraHeaders: {}, status: 'unknown', statusMessage: null, checkedAt: null });
+}
+
+function seedProfile(n: Node): void {
+  seedConnection(n);
   n.store.models.create({
     id: 'm1', connectionId: 'c1', modelId: 'm', displayName: 'M', source: 'manual', supportsVision: false, supportsTools: false,
     supportsReasoning: false, contextWindow: null, maxOutput: null, priceInPer1m: null, priceOutPer1m: null, priceCachedPer1m: null, currency: 'USD',
@@ -55,7 +59,7 @@ function pull(from: Node, to: Node): void {
 }
 
 const hlcOf = (n: Node, id: string): string => (n.db.prepare('SELECT hlc FROM chat WHERE id = ?').get(id) as { hlc: string }).hlc;
-const profileHlcOf = (n: Node, id: string): string => (n.db.prepare('SELECT hlc FROM profile WHERE id = ?').get(id) as { hlc: string }).hlc;
+const connectionHlcOf = (n: Node, id: string): string => (n.db.prepare('SELECT hlc FROM connection WHERE id = ?').get(id) as { hlc: string }).hlc;
 
 describe('the clock across restarts', () => {
   it('a restart with the wall clock set back still stamps later than what is stored', () => {
@@ -103,14 +107,14 @@ describe('the clock across restarts', () => {
     runMigrations(db, MIGRATIONS.filter((m) => m.version <= 52));
     db.prepare('UPDATE node_self SET id = ?').run('a');
     const old = { id: 'a', db, store: new SqliteStore(db, { now: () => 70_000 }) };
-    // A profile rather than a chat: today's chat store writes columns a database this old doesn't have yet.
-    seedProfile(old);
-    const before = profileHlcOf(old, 'p1');
+    // A connection rather than a chat or a profile: today's stores for those write columns a database this old doesn't have yet.
+    seedConnection(old);
+    const before = connectionHlcOf(old, 'c1');
 
     runMigrations(db);
     const a = { id: 'a', db, store: new SqliteStore(db, { now: () => 10_000 }) };
-    a.store.profiles.update('p1', { name: 'after the upgrade' });
-    expect(compareHlc(profileHlcOf(a, 'p1'), before)).toBeGreaterThan(0);
+    a.store.connections.update('c1', { name: 'after the upgrade' });
+    expect(compareHlc(connectionHlcOf(a, 'c1'), before)).toBeGreaterThan(0);
     db.close();
   });
 

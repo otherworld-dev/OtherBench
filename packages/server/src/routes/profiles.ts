@@ -5,6 +5,7 @@ import { engineTraits } from '@otherbench/core/domain/engine-traits.js';
 import { isGenerationKind } from '@otherbench/core/domain/media.js';
 import { normaliseHost } from '@otherbench/core/domain/browser-hosts.js';
 import { MAX_BROWSER_ALLOWED_SITES, parseAllowedSites } from '@otherbench/core/domain/browser-sites.js';
+import { SKILL_NAME } from '@otherbench/core/domain/skills.js';
 import type { Connection, MediaChoice, MediaPolicy, ModelParams, Profile, ToolPolicy } from '@otherbench/core/types/config.js';
 import { sweepOrphanedBlobs } from '@otherbench/store-sqlite/blob-gc.js';
 import type { Container } from '../container.js';
@@ -27,6 +28,7 @@ interface ProfileBody {
   isDefault?: unknown;
   useGlobalMemory?: unknown;
   browserAllowedSites?: unknown;
+  skillsOff?: unknown;
   archivedAt?: unknown;
 }
 
@@ -45,6 +47,16 @@ function parseAllowedSitesBody(value: unknown): string[] {
   const parsed = parseAllowedSites(value as string[]);
   if (!parsed.ok) throw new HTTPException(400, { message: `"${parsed.entry.trim()}" ${parsed.problem}.` });
   return parsed.sites;
+}
+
+const MAX_SKILLS_OFF = 1000;
+
+/** The skills switched off (Profile.skillsOff), each once. A name needn't be in the library here: a paired machine may have it. */
+function parseSkillsOff(value: unknown): string[] {
+  if (!Array.isArray(value) || value.length > MAX_SKILLS_OFF || !value.every((v): v is string => typeof v === 'string' && SKILL_NAME.test(v))) {
+    throw new HTTPException(400, { message: `"skillsOff" must be a list of at most ${MAX_SKILLS_OFF} skill names.` });
+  }
+  return [...new Set(value)];
 }
 
 function parseParams(value: unknown): ModelParams {
@@ -233,6 +245,7 @@ export function profilesRoutes(container: Container): Hono {
       isDefault: optionalBoolean(body.isDefault, 'isDefault', false),
       useGlobalMemory: optionalBoolean(body.useGlobalMemory, 'useGlobalMemory', true),
       browserAllowedSites: body.browserAllowedSites === undefined ? [] : parseAllowedSitesBody(body.browserAllowedSites),
+      skillsOff: body.skillsOff === undefined ? [] : parseSkillsOff(body.skillsOff),
       archivedAt: null,
     });
     return c.json(created, 201);
@@ -267,6 +280,7 @@ export function profilesRoutes(container: Container): Hono {
     if (body.isDefault !== undefined) patch.isDefault = optionalBoolean(body.isDefault, 'isDefault', false);
     if (body.useGlobalMemory !== undefined) patch.useGlobalMemory = optionalBoolean(body.useGlobalMemory, 'useGlobalMemory', true);
     if (body.browserAllowedSites !== undefined) patch.browserAllowedSites = parseAllowedSitesBody(body.browserAllowedSites);
+    if (body.skillsOff !== undefined) patch.skillsOff = parseSkillsOff(body.skillsOff);
     if (body.archivedAt !== undefined) {
       patch.archivedAt = body.archivedAt === null ? null : Number(body.archivedAt);
     }
