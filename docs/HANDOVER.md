@@ -57,6 +57,7 @@ setup have their own pages (see Where to look).
 - [Chat agenda: topic and action points](features/chat-agenda.md)
 - [Chat notes: your own note on each chat](features/chat-notes.md)
 - [Incognito chats: a blank chat with no memory in or out](features/incognito-chat.md)
+- [Shared rules and notes: AGENTS.md for every AI, and moving a project to it](features/shared-rules.md)
 - [Setup files a command changed: Keep or Undo, and Claude Code held until then](features/setup-changes.md)
 - [Git safety rules: no commits on main, force pushes or private branches on GitHub, for every AI](features/git-rules.md)
 - [Job chats: unattended work under fixed rules](features/jobs.md)

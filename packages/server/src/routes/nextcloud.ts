@@ -3,7 +3,8 @@ import { Hono, type Context } from 'hono';
 import { HTTPException } from 'hono/http-exception';
 import { containPath, PathEscapeError } from '@otherbench/core/domain/paths.js';
 import { parseProjectLinks } from '@otherbench/core/domain/project-links.js';
-import type { NextcloudTestResult, ProjectLinksSuggestion } from '@otherbench/core/types/nextcloud.js';
+import { isRulesPointer } from '@otherbench/core/domain/project-rules.js';
+import type { NextcloudTestResult, ProjectLinks, ProjectLinksSuggestion } from '@otherbench/core/types/nextcloud.js';
 import type { Container } from '../container.js';
 import { folderFromQuery } from '../code/folder-query.js';
 import { CodeRouteError, codeCall } from '../code/route-errors.js';
@@ -17,7 +18,7 @@ import { readJsonBody } from '../validation.js';
 /**
  * `/api/nextcloud` (spec 2026-10-22-nextcloud-tabs): this machine's Nextcloud
  * settings, a connection test, the pickers' boards and collectives, reading
- * an app's project links from its CLAUDE.md, and the Deck card actions.
+ * an app's project links from its AGENTS.md or CLAUDE.md, and the Deck card actions.
  *
  * Like `/api/apps`, these are USER actions on server routes, never model
  * tools, and the router is mounted only on the authed API, never on the peer
@@ -56,9 +57,13 @@ function requireIdList(value: unknown, field: string): number[] {
 const openBoards = (boards: RawBoard[]): RawBoard[] =>
   boards.filter((b) => !b.archived && !(typeof b.deletedAt === 'number' && b.deletedAt > 0));
 
-/** `<folder>/.claude/CLAUDE.md`, else `<folder>/CLAUDE.md`, else null. A file that resolves outside the folder counts as missing. */
-async function readClaudeMd(folder: string): Promise<string | null> {
-  for (const rel of ['.claude/CLAUDE.md', 'CLAUDE.md']) {
+/**
+ * The "Project links" of the first of the folder's rules files that has any: `AGENTS.md`, `.claude/CLAUDE.md`, then
+ * `CLAUDE.md`. One that only points to `AGENTS.md` isn't read as the rules, and a file that resolves outside the folder
+ * counts as missing.
+ */
+async function readProjectLinks(folder: string): Promise<ProjectLinks> {
+  for (const rel of ['AGENTS.md', '.claude/CLAUDE.md', 'CLAUDE.md']) {
     let path: string;
     try {
       path = containPath(folder, rel);
@@ -67,7 +72,9 @@ async function readClaudeMd(folder: string): Promise<string | null> {
       throw err;
     }
     try {
-      return await readFile(path, 'utf8');
+      const text = await readFile(path, 'utf8');
+      const links = isRulesPointer(rel, text) ? NO_LINKS : parseProjectLinks(text);
+      if (Object.values(links).some((value) => value !== null)) return links;
     } catch (err) {
       const code = (err as NodeJS.ErrnoException).code;
       if (code === 'ENOENT' || code === 'ENOTDIR' || code === 'EISDIR') continue;
@@ -75,8 +82,10 @@ async function readClaudeMd(folder: string): Promise<string | null> {
       throw err;
     }
   }
-  return null;
+  return NO_LINKS;
 }
+
+const NO_LINKS: ProjectLinks = { deckBoard: null, collective: null, pagePath: null, bookmarkTag: null };
 
 /** The id of the open board titled `title` (case-insensitive); null when Nextcloud isn't set up, the call fails, or there's no such board. */
 async function boardIdByTitle(container: Container, title: string): Promise<number | null> {
@@ -179,13 +188,12 @@ export function nextcloudRoutes(container: Container): Hono {
     return c.json(await withClient((client) => collectivePagePaths(client, name)));
   });
 
-  /** `GET /detect-links?path=<abs>`: the folder's CLAUDE.md "Project links", with the board resolved to an id when it can be. */
+  /** `GET /detect-links?path=<abs>`: the "Project links" in the folder's rules, with the board resolved to an id when it can be. */
   app.get('/detect-links', async (c) => {
     // Its links are all Nextcloud's, so it answers like every other route while Nextcloud is off.
     nextcloudOnOrThrow(container.store);
     const folder = await folderFromQuery(c.req.query('path'));
-    const text = await readClaudeMd(folder);
-    const links = text === null ? { deckBoard: null, collective: null, pagePath: null, bookmarkTag: null } : parseProjectLinks(text);
+    const links = await readProjectLinks(folder);
     const suggestion: ProjectLinksSuggestion = {
       ...links,
       deckBoardId: links.deckBoard ? await boardIdByTitle(container, links.deckBoard) : null,

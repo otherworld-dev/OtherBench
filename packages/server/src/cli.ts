@@ -18,6 +18,7 @@ import { NewerDatabaseError } from '@otherbench/store-sqlite/migrations/index.js
 import { DatabaseLockedError } from './db-lock.js';
 import { adoptLegacyData, DATA_DIR, DB_NAME, LegacyDataError } from './legacy-data.js';
 import { announceLine, exitOnStdinClose } from './desktop.js';
+import { planMove, runMove } from './shared/move-to-agents.js';
 import { startMemoryLog, whatIsRunning } from './memory-log.js';
 import {
   InvalidTrustProxyError,
@@ -646,9 +647,48 @@ const USAGE = [
   '  otherbench serve [--port <n>] [--host <addr>] [--db <path>] [--token <secret>] [--announce [--desktop-rpc]] [--cors-origin <origin>]... [--peer-port <n>] [--peer-host <addr>]...',
   '              [--public-url https://<host>[:<port>]]... [--tls auto | --tls-cert <file> --tls-key <file>] [--trust-proxy <ip>]...',
   '  otherbench password [--db <path>]',
+  '  otherbench move-rules <folder> [--keep-notes] [--write]',
 ].join('\n');
 
-/** The CLI entry point: `otherbench serve` or `otherbench password`. */
+/** `otherbench move-rules`: prints what moving a project's rules to AGENTS.md would do and, with `--write`, does it. Returns the exit code. */
+async function runMoveRules(argv: string[], stdout: { write(chunk: string): unknown }): Promise<number> {
+  let folder: string | undefined;
+  let keepNotes = false;
+  let write = false;
+  try {
+    // Strict: a mistyped flag must not read as one left out.
+    const { values, positionals } = parseArgs({ args: argv, options: { 'keep-notes': { type: 'boolean' }, write: { type: 'boolean' } }, allowPositionals: true });
+    if (positionals.length === 1) folder = positionals[0];
+    keepNotes = values['keep-notes'] === true;
+    write = values.write === true;
+  } catch (err) {
+    console.error(`Error: ${(err as Error).message}`);
+  }
+  if (!folder) {
+    console.error(USAGE);
+    return 1;
+  }
+  const { steps, problems } = await planMove(folder, { keepNotes });
+  for (const step of steps) stdout.write(`- ${step}\n`);
+  if (problems.length > 0) {
+    console.error(['Nothing was written. Sort these out first:', ...problems.map((p) => `- ${p}`)].join('\n'));
+    return 1;
+  }
+  if (!write) {
+    stdout.write('\nNothing was written. Run it again with --write to do this.\n');
+    return 0;
+  }
+  try {
+    await runMove(folder, { keepNotes });
+  } catch (err) {
+    console.error(`Error: ${(err as Error).message}`);
+    return 1;
+  }
+  stdout.write('\nDone.\n');
+  return 0;
+}
+
+/** The CLI entry point: `otherbench serve`, `otherbench password` or `otherbench move-rules`. */
 export async function main(argv: string[], deps: MainDeps = {}): Promise<void> {
   const exit = deps.exit ?? ((code: number) => { process.exitCode = code; });
   const [command, ...rest] = argv;
@@ -671,6 +711,12 @@ export async function main(argv: string[], deps: MainDeps = {}): Promise<void> {
       }
       throw err;
     }
+    return;
+  }
+
+  if (command === 'move-rules') {
+    const code = await runMoveRules(rest, deps.stdout ?? process.stdout);
+    if (code !== 0) exit(code);
     return;
   }
 

@@ -16,6 +16,11 @@ describe('collectRules', () => {
     expect(rules({ '.claude/CLAUDE.md': 'D' }).files).toEqual(['.claude/CLAUDE.md']);
     // A blank file holds no rules, so it doesn't hide the next one.
     expect(rules({ 'AGENTS.md': ' \n', 'CLAUDE.md': 'C' }).files).toEqual(['CLAUDE.md']);
+    // Only a pointer to an AGENTS.md that isn't there: never the rules itself.
+    expect(rules({ 'CLAUDE.md': '@AGENTS.md\n', '.claude/CLAUDE.md': 'D' }).files).toEqual(['.claude/CLAUDE.md']);
+    expect(rules({ '.claude/CLAUDE.md': '@../AGENTS.md' })).toMatchObject({ text: '', files: [] });
+    // This one points to .claude/AGENTS.md, which nothing else reads.
+    expect(rules({ '.claude/CLAUDE.md': '@AGENTS.md', '.claude/AGENTS.md': 'E' }).files).toEqual(['.claude/CLAUDE.md', '.claude/AGENTS.md']);
   });
 
   it('includes identical text once', () => {

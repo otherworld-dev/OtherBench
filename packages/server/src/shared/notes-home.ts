@@ -5,7 +5,7 @@ import { containPath } from '@otherbench/core/domain/paths.js';
 import { claudeProjectName } from '@otherbench/engine-claude-code/skill-folders.js';
 import { readRuleFile } from './rule-file.js';
 
-const SETTING = 'autoMemoryDirectory';
+export const NOTES_SETTING = 'autoMemoryDirectory';
 
 /**
  * The folder a project's notes are kept in, links resolved: `.agents/memory`
@@ -20,6 +20,11 @@ const SETTING = 'autoMemoryDirectory';
  * would be a file an agent reads as its setup is refused, whoever chose it.
  */
 export function notesHome(i: { workspaceRoot: string; configDir: string }): string | null {
+  return folderInside(i.workspaceRoot, join(i.workspaceRoot, '.agents', 'memory')) ?? claudeNotesHome(i);
+}
+
+/** The same without `.agents/memory`: where Claude Code keeps the project's notes, which only the settings can move. */
+export function claudeNotesHome(i: { workspaceRoot: string; configDir: string }): string | null {
   const project = (file: string): string | null => {
     const dir = settingIn(i.workspaceRoot, file);
     const found = dir === null ? null : folderInside(i.workspaceRoot, dir);
@@ -34,7 +39,6 @@ export function notesHome(i: { workspaceRoot: string; configDir: string }): stri
     return found === null || holdsSetup(found, i) ? null : found;
   };
   return (
-    folderInside(i.workspaceRoot, join(i.workspaceRoot, '.agents', 'memory')) ??
     project('.claude/settings.local.json') ??
     project('.claude/settings.json') ??
     user() ??
@@ -48,7 +52,7 @@ function settingIn(root: string, file: string): string | null {
   if (typeof read === 'string') return null;
   try {
     const settings: unknown = JSON.parse(read.text);
-    const dir = typeof settings === 'object' && settings !== null ? (settings as Record<string, unknown>)[SETTING] : undefined;
+    const dir = typeof settings === 'object' && settings !== null ? (settings as Record<string, unknown>)[NOTES_SETTING] : undefined;
     return typeof dir === 'string' && isAbsolute(dir) ? dir : null;
   } catch {
     return null;
@@ -103,7 +107,8 @@ function folderInside(root: string, dir: string): string | null {
   }
 }
 
-function isWithin(root: string, path: string): boolean {
+/** Whether `path` is somewhere below `root`, by its text alone. */
+export function isWithin(root: string, path: string): boolean {
   const rel = relative(root, path);
   return rel !== '' && !/^\.\.([\\/]|$)/.test(rel) && !isAbsolute(rel);
 }

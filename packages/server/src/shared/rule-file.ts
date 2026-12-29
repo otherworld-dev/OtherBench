@@ -7,14 +7,14 @@ import { containPath } from '@otherbench/core/domain/paths.js';
 const MAX_FILE_BYTES = 1024 * 1024;
 
 /**
- * A rules file's text, and whether that is only its first `MAX_FILE_BYTES`;
+ * A rules file's text (without a byte order mark), its bytes, and whether that is only its first `MAX_FILE_BYTES`;
  * 'absent' when nothing (or a folder) is there; 'refused' when something is,
  * but it is a secret, leads out of `root`, is a second name for a file (a hard
  * link, see core paths.ts), isn't text, can't be read or no longer fits
  * `budget`, which what is read comes out of. `onlyCheck` opens nothing and
  * gives no text.
  */
-export function readRuleFile(root: string, path: string, budget: { left: number } = { left: MAX_FILE_BYTES }, onlyCheck = false): { text: string; cut: boolean } | 'absent' | 'refused' {
+export function readRuleFile(root: string, path: string, budget: { left: number } = { left: MAX_FILE_BYTES }, onlyCheck = false): { text: string; bytes: Buffer; cut: boolean } | 'absent' | 'refused' {
   try {
     lstatSync(join(root, path));
   } catch {
@@ -29,7 +29,7 @@ export function readRuleFile(root: string, path: string, budget: { left: number 
     if (before.isDirectory()) return 'absent';
     // Not a pipe or a device, which could hold the server up.
     if (!before.isFile()) return 'refused';
-    if (onlyCheck) return { text: '', cut: false };
+    if (onlyCheck) return { text: '', bytes: Buffer.alloc(0), cut: false };
     fd = openSync(resolved, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
     const opened = fstatSync(fd, { bigint: true });
     // The file opened is the one that was checked, and the path still leads to it.
@@ -47,7 +47,7 @@ export function readRuleFile(root: string, path: string, budget: { left: number 
     if (read.includes(0)) return 'refused';
     // Fatal: bytes that aren't UTF-8 throw. A file read in part may end in the middle of a character.
     const cut = opened.size > BigInt(length);
-    return { text: new TextDecoder('utf-8', { fatal: true }).decode(read, { stream: cut }), cut };
+    return { text: new TextDecoder('utf-8', { fatal: true }).decode(read, { stream: cut }), bytes: read, cut };
   } catch {
     return 'refused';
   } finally {

@@ -318,6 +318,22 @@ describe('GET /api/nextcloud/detect-links', () => {
     });
   });
 
+  it('reads AGENTS.md first, and a CLAUDE.md that only points to it is not the rules', async () => {
+    await setUp();
+    const dir = folderWith('AGENTS.md', '## Project links\n- Deck board: `Other`\n');
+    writeFileSync(join(dir, 'CLAUDE.md'), '## Project links\n- Deck board: `OtherBench`\n');
+    expect(await json(await detect(dir))).toMatchObject({ deckBoard: 'Other', deckBoardId: 6 });
+    writeFileSync(join(dir, 'CLAUDE.md'), '@AGENTS.md\n');
+    expect(await json(await detect(dir))).toMatchObject({ deckBoard: 'Other', deckBoardId: 6 });
+  });
+
+  it('finds the links in CLAUDE.md when AGENTS.md has none', async () => {
+    await setUp();
+    const dir = folderWith('.claude/CLAUDE.md', CLAUDE_MD);
+    writeFileSync(join(dir, 'AGENTS.md'), '# Rules\nBe brief.\n');
+    expect(await json(await detect(dir))).toMatchObject({ deckBoard: 'OtherBench', deckBoardId: 5 });
+  });
+
   it('falls back to CLAUDE.md at the top of the folder', async () => {
     await setUp();
     const dir = folderWith('CLAUDE.md', '## Project links\n- Deck board: `Other`\n');

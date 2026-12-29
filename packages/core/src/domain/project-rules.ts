@@ -98,7 +98,10 @@ export function collectRules(i: { read: RuleReader; globalRules: string | null; 
     // Its imports are named against the user's config folder, which `read` doesn't reach.
     for (const imported of importsOf(body)) if (looksLikeDocument(imported)) skipped.add(`~/.claude: ${imported}`);
   }
-  const main = MAIN_FILES.find((path) => tidy(i.read(path) ?? '') !== '');
+  const main = MAIN_FILES.find((path) => {
+    const text = tidy(i.read(path) ?? '');
+    return text !== '' && !isRulesPointer(path, text);
+  });
   if (main === AGENTS_MD && i.leaveOutAgentsMd) metAt.set(AGENTS_MD, 0);
   else if (main !== undefined) add(main, null, 0);
   add(LOCAL_FILE, null, 0);
@@ -162,6 +165,15 @@ export function importsOf(text: string): string[] {
     }
   }
   return out;
+}
+
+/**
+ * Whether a rules file only points to the project's `AGENTS.md`: `@AGENTS.md`
+ * at the top, `@../AGENTS.md` in `.claude`. It is never the rules itself.
+ */
+export function isRulesPointer(path: string, text: string): boolean {
+  const line = text.trim();
+  return /^@\S+$/.test(line) && resolveImport(path, line.slice(1)) === AGENTS_MD;
 }
 
 /**

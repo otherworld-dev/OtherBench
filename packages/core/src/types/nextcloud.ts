@@ -85,7 +85,7 @@ export interface NextcloudSettingsView { baseUrl: string | null; user: string | 
 /** Outcome of a connection test, with which Nextcloud apps are installed. */
 export interface NextcloudTestResult { ok: boolean; message: string; apps: { deck: boolean; collectives: boolean; bookmarks: boolean } }
 
-/** The "Project links" section of a CLAUDE.md. */
+/** The "Project links" section of an AGENTS.md or CLAUDE.md. */
 export interface ProjectLinks { deckBoard: string | null; collective: string | null; pagePath: string | null; bookmarkTag: string | null }
 
 /** Project links plus the resolved board id. */
