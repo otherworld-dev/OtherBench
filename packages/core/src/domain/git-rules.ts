@@ -237,8 +237,8 @@ class Judge {
   private charsRead = 0;
   /** An `&&` follows the command being judged, so what comes next runs only if it worked. */
   private mustWork = false;
-  /** A switch in a `fresh` folder that, had `mktemp` failed, could have put the folder before it on main. */
-  private strayMain = false;
+  /** The folders the line went to a `mktemp` one from: had `mktemp` failed, it would still be there. */
+  private readonly beforeTemp = new Set<string>();
 
   constructor(
     private readonly cwd: string | null,
@@ -518,6 +518,7 @@ class Judge {
     const drive = /^([A-Za-z]):/.exec(to.text)?.[1];
     if (!driveToo && to.literal && drive !== undefined && place.dir !== null && !place.dir.toLowerCase().startsWith(`${drive.toLowerCase()}:`)) return;
     goTo(place, await this.folderOrTop(to, shell, place));
+    if (typeof from === 'string' && /\bmktemp\b/.test(to.substitution ?? to.prefix?.substitution ?? '')) this.beforeTemp.add(from);
     if (shell === 'posix' && mustWork && to.substitution !== undefined && this.makesFolder(to.substitution)) {
       place.fresh = 'made';
       place.freshFrom = from;
@@ -717,11 +718,12 @@ class Judge {
     if (args[0]?.text === '--help' || (args.length === 1 && args[0]?.text === '-h')) return null;
     if (place.fresh !== undefined && place.gitDir === undefined) {
       if (sub === 'init' && isPlainInit(args)) place.fresh = 'repo';
-      if (SWITCHING.has(sub) && args.some((w) => !w.literal || MAY_BE_MAIN.test(w.text))) this.strayMain = true;
       // If `mktemp` failed, this runs in the folder before, so it has to be allowed there.
-      if (COMMITTING.has(sub) && place.fresh === 'repo') return this.commit(sub, args, this.strayMain ? null : (place.freshFrom ?? null));
+      if (COMMITTING.has(sub) && place.fresh === 'repo') return this.commit(sub, args, place.freshFrom ?? null);
     }
     const dir = place.gitDir !== undefined ? place.gitDir : place.dir;
+    // Nor is it known then which folder a switch is in: one that may mean main could be in the folder before.
+    if (dir === null && mayMeanMain(sub, args)) for (const from of this.beforeTemp) this.switched.push({ dir: from, kind: 'branch', branch: undefined });
     if (sub === 'push') return this.push(args, dir);
     if (COMMITTING.has(sub)) return this.commit(sub, args, dir);
     await this.noteBranch(sub, args, dir, place.dir, shell);
@@ -957,6 +959,13 @@ function isPlainInit(args: readonly ShellWord[]): boolean {
     else if (!/^(-q|--quiet|-b.+|--initial-branch=.*)$/s.test(text)) return false;
   }
   return true;
+}
+
+/** Whether this could put the branch it is run on, whichever that is, on main. What follows `--` in a checkout is files. */
+function mayMeanMain(sub: string, args: readonly ShellWord[]): boolean {
+  if (!SWITCHING.has(sub)) return false;
+  const files = sub === 'checkout' ? args.findIndex((w) => w.text === '--') : -1;
+  return (files === -1 ? args : args.slice(0, files)).some((w) => !w.literal || MAY_BE_MAIN.test(w.text));
 }
 
 /** `git commit --dry-run`, and not as another option's value, a file, or taken back. */
