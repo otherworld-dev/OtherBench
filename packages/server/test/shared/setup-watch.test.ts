@@ -26,6 +26,7 @@ const paths = (change: SetupChange | null) => change?.files.map((f) => f.path).s
 /** Answers with the version of the change as it is now stored, as a card showing it would. */
 const answer = async (id: string, keep: boolean) => watch.answer(id, keep, (await watch.view(store.get(id)!)).version);
 const AGAIN = 'These files changed again. Look at them once more.';
+const UNCHECKED = "Undone, but OtherBench couldn't check everything in this folder";
 /** Runs one reply whose command does `act`, and gives the change left waiting. */
 async function reply(act: () => void): Promise<SetupChange | null> {
   const id = await begin();
@@ -331,6 +332,21 @@ describe('undo', () => {
     await expect(answer(change!.id, true)).rejects.toThrow(/already/);
   });
 
+  it.each([
+    ['too long to show', Buffer.alloc(256 * 1024 + 1, 'a')],
+    ['not text', Buffer.from([0, 1, 2])],
+  ])('offers none for a deleted file that is %s, and refuses it', async (_name, bytes) => {
+    put('.claude/skills/x/data.bin', bytes);
+    const change = await reply(() => rmSync(join(dir, '.claude/skills/x/data.bin')));
+    const view = await watch.view(change!);
+    expect(view.files).toMatchObject([{ kind: 'deleted', undoable: false, note: "This file isn't text or is too long to show, so it can be kept but can't be put back from here." }]);
+    await expect(watch.answer(change!.id, false, view.version)).rejects.toThrow("Couldn't be undone: .claude/skills/x/data.bin.");
+    expect(existsSync(join(dir, '.claude/skills/x/data.bin'))).toBe(false);
+    expect(store.get(change!.id)?.state).toBe('waiting');
+    await answer(change!.id, true);
+    expect(store.get(change!.id)?.state).toBe('kept');
+  });
+
   it('leaves a file changed again since, says which, and still undoes the others', async () => {
     const change = await reply(() => {
       put('CLAUDE.md', 'evil');
@@ -586,6 +602,57 @@ describe('several changes to one file', () => {
   });
 });
 
+describe('folders that wait for each other', () => {
+  /** Makes every scan of `folder` wait until the returned function is called. */
+  function stall(folder: string): () => void {
+    const inside = watch as unknown as { scan: (folder: string, ...rest: unknown[]) => Promise<unknown> };
+    const real = inside.scan.bind(watch);
+    let go = () => {};
+    const gone = new Promise<void>((resolve) => (go = resolve));
+    vi.spyOn(inside, 'scan').mockImplementation(async (at, ...rest) => {
+      if (at === folder) await gone;
+      return real(at, ...rest);
+    });
+    return go;
+  }
+  const soon = <T>(work: Promise<T>) => Promise.race([work, new Promise<'stuck'>((resolve) => setTimeout(resolve, 1500, 'stuck'))]);
+  const folder = (name: string) => {
+    const path = join(dir, name);
+    put('CLAUDE.md', 'kind', path);
+    return path;
+  };
+
+  it('a stalled folder holds up neither the end nor the answers of one beside it, even with their parent waiting', async () => {
+    const [slow, other] = [folder('slow'), folder('other')];
+    const ids = [await begin('m1', slow), await begin('m2', dir), await begin('m3', other)] as const;
+    for (const at of [slow, other]) put('CLAUDE.md', 'evil', at);
+    const go = stall(slow);
+    const ending = [watch.end(ids[0]), watch.end(ids[1])];
+    expect(await soon(watch.end(ids[2]))).toEqual({ waiting: true, checked: 'all' });
+    expect(await soon(answer(ids[2], true))).toBeUndefined();
+    expect(store.get(ids[2])?.state).toBe('kept');
+    expect(store.get(ids[0])?.state).toBe('open');
+    go();
+    expect(await Promise.all(ending)).toEqual([{ waiting: true, checked: 'all' }, { waiting: true, checked: 'all' }]);
+  });
+
+  it('nested folders still take turns, and none waits for ever', async () => {
+    const [sub, deep] = [folder('sub'), folder('sub/deep')];
+    const ids = [await begin('m1', dir), await begin('m2', sub), await begin('m3', deep)] as const;
+    put('CLAUDE.md', 'evil', deep);
+    const go = stall(dir);
+    const ending = ids.map((id) => watch.end(id));
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    expect(ids.map((id) => store.get(id)?.state)).toEqual(['open', 'open', 'open']);
+    go();
+    await Promise.all(ending);
+    // Answers from the inside out and back, all at once: each also ends what the others list.
+    await Promise.allSettled([ids[2], ids[0], ids[1]].map((id) => answer(id, false)));
+    expect(read('sub/deep/CLAUDE.md')).toBe('kind');
+    expect(watch.heldIn(dir)).toBeNull();
+  });
+});
+
 describe('an answer counts only for what the card showed', () => {
   it('Keep is refused, and shows the new state, when a listed file changed again', async () => {
     const change = await reply(() => put('CLAUDE.md', 'evil'));
@@ -669,8 +736,48 @@ describe('a folder too big to check in full', () => {
     expect(await watch.end(id)).toEqual({ waiting: true, checked: 'top' });
     const change = store.get(id)!;
     expect((await watch.view(change)).checkedAll).toBe(false);
-    await answer(id, false);
+    await expect(answer(id, false)).rejects.toThrow(UNCHECKED);
     expect(existsSync(join(dir, '.claude/settings.json'))).toBe(false);
+  });
+
+  it("stays when undoing another card leaves nothing on its own, as it couldn't check everything", async () => {
+    watch = make(40);
+    put('sub/a.txt', 'x');
+    const first = await begin('m1', join(dir, 'sub'));
+    put('sub/.claude/settings.json', 'PLANTED1');
+    await watch.end(first);
+    const second = await begin('m2');
+    expect(store.get(second)?.checked).toBe('all');
+    put('sub/.claude/settings.json', 'PLANTED2');
+    for (let i = 0; i < 60; i++) put(`many/g${i}.txt`, 'x');
+    put('zzz/.claude/settings.json', '{"hooks":{}}');
+    expect(await watch.end(second)).toEqual({ waiting: true, checked: 'top' });
+    // Refused once, since the second changed the file after this card was made.
+    await expect(answer(first, false)).rejects.toThrow('Changed again since');
+    await answer(first, false);
+    expect(existsSync(join(dir, 'sub/.claude/settings.json'))).toBe(false);
+
+    const left = store.get(second)!;
+    expect(left).toMatchObject({ state: 'waiting', checked: 'top', files: [] });
+    expect((await watch.view(left)).checkedAll).toBe(false);
+    for (const folder of [dir, join(dir, 'zzz')]) expect(await watch.heldIn(folder)).toBe(true);
+    await answer(second, true);
+    expect(watch.heldIn(dir)).toBeNull();
+  });
+
+  it('stays after its own Undo too, until it is kept', async () => {
+    watch = make(40);
+    const id = await begin();
+    put('CLAUDE.md', 'evil');
+    for (let i = 0; i < 60; i++) put(`many/g${i}.txt`, 'x');
+    put('zzz/.claude/settings.json', '{"hooks":{}}');
+    await watch.end(id);
+    await expect(answer(id, false)).rejects.toThrow(UNCHECKED);
+    expect(read('CLAUDE.md')).toBe('be kind\r\n');
+    expect(store.get(id)).toMatchObject({ state: 'waiting', checked: 'top', files: [] });
+    expect(await watch.heldIn(join(dir, 'zzz'))).toBe(true);
+    await answer(id, true);
+    expect(store.get(id)?.state).toBe('kept');
   });
 
   it('never offers to delete a file it may not have seen before', async () => {

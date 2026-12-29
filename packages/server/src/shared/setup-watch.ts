@@ -18,6 +18,8 @@ const MAX_SHOWN_BYTES = 256 * 1024;
 export const SETUP_HELD_MESSAGE = "An AI's command changed files that set up Claude Code in this folder. Keep or undo the changes first.";
 
 export const SETUP_AGAIN_MESSAGE = 'These files changed again. Look at them once more.';
+const UNCHECKED_MESSAGE = "Undone, but OtherBench couldn't check everything in this folder, so other files may have changed too. Look at the files yourself, then choose Keep.";
+const ANSWERED_MESSAGE = 'This has been answered already.';
 export const SETUP_RUNNING_MESSAGE = 'You can answer when the reply in that chat ends.';
 
 /** An answer that couldn't be carried out in full; the change is still waiting. `message` is for the user. */
@@ -33,6 +35,12 @@ interface Undone {
 
 /** What a file counts as having been. */
 type Before = Pick<SetupFile, 'before' | 'beforeHash'>;
+
+/** An answer or an end being carried out in `folder`. */
+interface Turn {
+  folder: string;
+  over: Promise<void>;
+}
 
 /** `change` without its files. */
 type Row = Omit<SetupChange, 'files' | 'rest'>;
@@ -94,8 +102,8 @@ export class SetupWatchService {
   private readonly over = new Set<string>();
   /** Open rows a held chat was told of. */
   private readonly announced = new Set<string>();
-  /** The last answer or end begun: one at a time, or one could store or put back what another has just undone. */
-  private last: Promise<unknown> = Promise.resolve();
+  /** The answers and ends under way: one at a time in overlapping folders, or one could store or put back what another has just undone. */
+  private readonly turns = new Set<Turn>();
 
   constructor(private readonly deps: SetupWatchDeps) {}
 
@@ -162,16 +170,32 @@ export class SetupWatchService {
     return { rel, listed: row?.state === 'waiting' && inFiles !== undefined, known: inFiles ?? row?.rest.find(isIt) };
   }
 
-  /** Runs `act` once every answer and end begun before it is over. */
-  private inTurn<T>(act: () => Promise<T>): Promise<T> {
-    const mine = this.last.then(act);
-    this.last = mine.catch(() => {});
-    return mine;
+  /**
+   * Runs `act` once none is under way in a folder that overlaps `folder`. It waits only for those under way, never for
+   * another that waits, and `act` never takes a turn itself: so no two can wait for each other, and a folder that
+   * doesn't answer holds up only those around and inside it.
+   */
+  private async inTurn<T>(folder: string, act: () => Promise<T>): Promise<T> {
+    for (;;) {
+      const busy = [...this.turns].filter((turn) => overlaps(turn.folder, folder));
+      if (busy.length === 0) break;
+      await Promise.all(busy.map((turn) => turn.over));
+    }
+    let done = (): void => {};
+    const turn: Turn = { folder, over: new Promise<void>((resolve) => (done = resolve)) };
+    this.turns.add(turn);
+    try {
+      return await act();
+    } finally {
+      this.turns.delete(turn);
+      done();
+    }
   }
 
   /** Looks again. What differs waits for the user; with nothing different the row goes. One that can't be ended stays open, for later. */
-  end(id: string): Promise<{ waiting: boolean; checked: SetupChecked }> {
-    return this.inTurn(() => this.endNow(id));
+  async end(id: string): Promise<{ waiting: boolean; checked: SetupChecked }> {
+    const row = this.deps.store.get(id);
+    return row ? this.inTurn(row.folder, () => this.endNow(id)) : { waiting: false, checked: 'all' };
   }
 
   private async endNow(id: string): Promise<{ waiting: boolean; checked: SetupChecked }> {
@@ -342,18 +366,26 @@ export class SetupWatchService {
   async answer(id: string, keep: boolean, version: string): Promise<void> {
     if (this.answering.has(id)) throw new SetupAnswerError('This is being answered already.');
     this.answering.add(id);
+    const touched = new Set<string>();
     try {
-      await this.inTurn(async () => {
+      const folder = this.deps.store.get(id)?.folder;
+      if (folder === undefined) throw new SetupAnswerError(ANSWERED_MESSAGE);
+      await this.inTurn(folder, async () => {
         const change = this.deps.store.get(id);
         if (change?.state === 'open') throw new SetupAnswerError(SETUP_RUNNING_MESSAGE);
-        if (change?.state !== 'waiting') throw new SetupAnswerError('This has been answered already.');
+        if (change?.state !== 'waiting') throw new SetupAnswerError(ANSWERED_MESSAGE);
         if (version !== versionOf(change)) throw new SetupAnswerError(SETUP_AGAIN_MESSAGE);
         if (keep) await this.keep(change);
-        else await this.undo(change);
+        else await this.undo(change, touched);
       });
     } finally {
-      this.answering.delete(id);
-      this.deps.changed();
+      try {
+        // Each in a turn of its own folder, which may be wider than this one's.
+        for (const other of touched) await this.dropIfSame(other);
+      } finally {
+        this.answering.delete(id);
+        this.deps.changed();
+      }
     }
   }
 
@@ -366,25 +398,26 @@ export class SetupWatchService {
     this.deps.store.answer(change.id, 'kept');
   }
 
-  private async undo(change: SetupChange): Promise<void> {
+  /** `touched` is filled with the other changes waiting that listed a file it put back. */
+  private async undo(change: SetupChange, touched: Set<string>): Promise<void> {
     if (change.files.length === 0) throw new SetupAnswerError("OtherBench couldn't check this folder, so there is nothing it can undo. Look at the files yourself, then choose Keep.");
     const again: string[] = [];
     const cannot: string[] = [];
-    const undone: Undone = { removed: [], touched: new Set() };
+    const undone: Undone = { removed: [], touched };
     // By path, so a link in a folder's place goes before the files that belong in that folder.
     for (const file of [...change.files].sort((x, y) => (x.path < y.path ? -1 : 1))) {
       const outcome = await this.undoFile(change, file, undone).catch(() => 'cannot' as const);
       if (outcome === 'done') continue;
       (outcome === 'again' ? again : cannot).push(file.path);
     }
-    for (const id of undone.touched) await this.dropIfSame(id);
     // What is left, and whatever else changed since the card was made.
     const now = await this.look(this.deps.store.get(change.id) ?? change);
-    if (!now.surprise) {
+    if (nothingLeft(now)) {
       this.deps.store.answer(change.id, 'undone');
       return;
     }
     this.deps.store.finish(change.id, now);
+    if (!now.surprise) throw new SetupAnswerError(UNCHECKED_MESSAGE);
     if (again.length + cannot.length === 0) throw new SetupAnswerError(SETUP_AGAIN_MESSAGE);
     const parts = [
       again.length > 0 ? `Changed again since, so not undone: ${again.join(', ')}.` : '',
@@ -393,14 +426,18 @@ export class SetupWatchService {
     throw new SetupAnswerError(`${parts.join(' ')} Put right what you need to yourself, then choose Keep.`);
   }
 
-  /** Ends another waiting change that an Undo left with no difference. */
+  /** Ends another waiting change that an Undo left with no difference, unless it couldn't check everything: the user was told so, and only they can say that is fine. */
   private async dropIfSame(id: string): Promise<void> {
-    const row = this.deps.store.get(id);
-    if (row?.state !== 'waiting') return;
-    const now = await this.look(row);
-    if (!now.surprise) this.deps.store.remove(id);
-    // Nothing it listed is left, but something else has changed since: that is what its card shows now.
-    else if (row.files.length === 0) this.deps.store.finish(id, now);
+    const folder = this.deps.store.get(id)?.folder;
+    if (folder === undefined) return;
+    await this.inTurn(folder, async () => {
+      const row = this.deps.store.get(id);
+      if (row?.state !== 'waiting') return;
+      const now = await this.look(row);
+      if (nothingLeft(now)) this.deps.store.remove(id);
+      // Nothing it listed is left, but something else has changed since, or may have: that is what its card shows now.
+      else if (!now.surprise || row.files.length === 0) this.deps.store.finish(id, now);
+    });
   }
 
   private async undoFile(change: SetupChange, file: SetupFile, undone: Undone): Promise<'done' | 'again' | 'cannot'> {
@@ -450,15 +487,21 @@ export class SetupWatchService {
   }
 }
 
+/** A change that waited is over by itself only when nothing differs and everything was looked at, before (`compare` never gives more than the row had) and now. */
+const nothingLeft = (now: Compared): boolean => !now.surprise && now.checked === 'all';
+
 /** Files that are as they were. One that wasn't there, or may not have been, is nothing to keep. */
 const unchanged = (files: readonly Omit<SetupFile, 'afterHash'>[]): SetupFile[] => files.filter((f) => f.beforeHash !== null && f.beforeHash !== UNSEEN).map((f) => ({ ...f, afterHash: f.beforeHash }));
 
 /** Where a link leads, as text for the card; null for anything else. */
 const linkTarget = (hash: string | null): string | null => (hash?.startsWith('link:') ? cardLine(hash.slice(5).replace(/(?<=[^:\\/])[\\/]$/, ''), 500) : null);
 
+/** A deleted file whose text the card can't show: Undo would put back something the user never saw. */
+const unshownDeleted = (file: SetupFile): boolean => file.afterHash === null && file.before !== null && textOf(file.before) === undefined;
+
 /** A created file can go; anything else needs its old bytes, and a folder in its place is left alone. */
 function undoable(file: SetupFile): boolean {
-  if (file.afterHash === 'folder') return false;
+  if (file.afterHash === 'folder' || unshownDeleted(file)) return false;
   return file.beforeHash === null || file.before !== null;
 }
 
@@ -472,6 +515,7 @@ async function viewFile(folder: string, file: SetupFile): Promise<SetupFileView>
   if (file.beforeHash === UNSEEN) return unshown(`${now && `${now}. `}OtherBench hadn't looked at this file before the command ran, so it ${cannotUndo}.`);
   if (from !== null) return unshown(`${now ? `${now}. It led` : 'This was a link'} to ${from} before. It ${cannotUndo}.`);
   if (to !== null) return unshown(cannotUndo ? `${now}, and ${cannotUndo}.` : `${now}.`);
+  if (unshownDeleted(file)) return unshown("This file isn't text or is too long to show, so it can be kept but can't be put back from here.");
   if (cannotUndo) return unshown(`This file is too big or couldn't be read, so it ${cannotUndo}.`);
   let after: Uint8Array | null = null;
   if (file.afterHash !== null) {
