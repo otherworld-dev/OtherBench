@@ -171,10 +171,10 @@ describe('bringing a job branch up to date', () => {
     expect(sandboxCalls).toEqual([]);
   });
 
-  it('refuses a merge that would write a file the sandbox keeps a job off', async () => {
-    const commit = devCommit('CLAUDE.md', '# new rules\n');
+  it.each(['CLAUDE.md', 'AGENTS.md', 'AGENTS.override.md'])('refuses a merge that would write a file the sandbox keeps a job off: %s', async (file) => {
+    const commit = devCommit(file, '# new rules\n');
     const r = await jg.updateBranch(ask(commit));
-    expect(r).toEqual({ ok: false, note: expect.stringMatching(/would change CLAUDE\.md, which a job's sandbox can't write/) });
+    expect(r).toEqual({ ok: false, note: expect.stringContaining(`would change ${file}, which a job's sandbox can't write`) });
     expect(sandboxCalls).toEqual([]);
     expect(leftovers()).toEqual([]);
   });
@@ -244,6 +244,8 @@ describe('the update recipe', () => {
     expect([...SANDBOX_PROTECTED_PATHS]).toEqual(PROTECTED_PATHS);
     expect(isSandboxProtected('CLAUDE.md')).toBe(true);
     expect(isSandboxProtected('claude.md')).toBe(true);
+    expect(isSandboxProtected('agents.md')).toBe(true);
+    expect(isSandboxProtected('AGENTS.override.md')).toBe(true);
     expect(isSandboxProtected('.vscode/settings.json')).toBe(true);
     expect(isSandboxProtected('.claude/CLAUDE.md')).toBe(false);
     expect(isSandboxProtected('docs/CLAUDE.md')).toBe(false);

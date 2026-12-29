@@ -77,7 +77,10 @@ describe('JobGit on a job folder a job has tampered with', () => {
     expect(git(dest, 'branch', '--show-current').trim()).toBe('test/job1');
     expect(git(dest, 'config', 'user.name').trim()).toBe('Alex');
     // The sandbox's placeholders are never picked up by `git add -A`.
-    expect(readFileSync(join(dest, '.git', 'info', 'exclude'), 'utf8')).toContain('/CLAUDE.md');
+    for (const placeholder of ['CLAUDE.md', 'AGENTS.md', 'AGENTS.override.md']) {
+      expect(readFileSync(join(dest, '.git', 'info', 'exclude'), 'utf8')).toContain(`/${placeholder}\n`);
+      writeFileSync(join(dest, placeholder), '');
+    }
 
     // The job's work, committed as the agent would in the sandbox.
     writeFileSync(join(dest, 'a.txt'), 'one\ntwo\n');

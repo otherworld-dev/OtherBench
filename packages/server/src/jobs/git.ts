@@ -59,6 +59,8 @@ export const SANDBOX_PLACEHOLDERS: readonly string[] = [
   '/.mcp.json',
   '/CLAUDE.md',
   '/CLAUDE.local.md',
+  '/AGENTS.md',
+  '/AGENTS.override.md',
   '/.vscode/',
   '/.idea/',
   '/.claude/',
@@ -395,7 +397,7 @@ export class JobGit {
     await this.must(inDest(['config', 'user.name', name]), 'Setting the commit name');
     await this.must(inDest(['config', 'user.email', email]), 'Setting the commit email');
     // While a sandboxed command runs, the sandbox puts placeholders over the protected paths it keeps the command
-    // off (.gitconfig, .bashrc, CLAUDE.md, .vscode…), which git there sees as new files: kept out of `git add -A`.
+    // off (.gitconfig, .bashrc, CLAUDE.md, AGENTS.md, .vscode…), which git there sees as new files: kept out of `git add -A`.
     appendFileSync(join(gitDir, 'info', 'exclude'), `\n# Sandbox placeholders (OtherBench, job)\n${SANDBOX_PLACEHOLDERS.join('\n')}\n`);
     const baseCommit = (await this.readJob(o.dest, ['rev-parse', '--verify', 'HEAD^{commit}'])).trim();
     if (!COMMIT_ID.test(baseCommit)) throw new JobGitError(`git gave an odd base commit: ${baseCommit.slice(0, 80)}`);
@@ -705,7 +707,7 @@ export class JobGit {
    *   1. On the app's repository (trusted; its working tree, index and local branches are never touched):
    *      `sourceBranch` is fetched from `remote` into a private ref, and the job branch from the job folder (the safe
    *      way round, as `publish` does). `commit` must be on the fetched branch. If the job branch has it already,
-   *      nothing more is done. The merge must not need to write a file the sandbox keeps a job off (CLAUDE.md,
+   *      nothing more is done. The merge must not need to write a file the sandbox keeps a job off (CLAUDE.md, AGENTS.md,
    *      .gitmodules, .vscode…): there it would fail half-way, so it is refused here first.
    *   2. A bundle of what the job folder lacks (`commit`'s history less the job branch's) is made in OtherBench's own
    *      folder and copied into the job folder's `.git` under a new random name.
@@ -886,6 +888,8 @@ export const SANDBOX_PROTECTED_PATHS: readonly string[] = [
   '.mcp.json',
   'CLAUDE.md',
   'CLAUDE.local.md',
+  'AGENTS.md',
+  'AGENTS.override.md',
   '.vscode',
   '.idea',
   '.claude/settings.json',

@@ -153,7 +153,7 @@ describe('JobRunner', () => {
 
   it('uncommitted leaves out untracked sandbox placeholders but keeps a changed tracked .gitmodules', async () => {
     const placeholder = SANDBOX_PLACEHOLDERS[0]!.replace(/^\/|\/$/g, '');
-    const sandbox = new FakeSandbox({ ready: true, result: () => ({ exitCode: 0, output: `?? ${placeholder}\n M .gitmodules\n?? new.txt\n` }) });
+    const sandbox = new FakeSandbox({ ready: true, result: () => ({ exitCode: 0, output: `?? ${placeholder}\n?? AGENTS.md\n?? AGENTS.override.md\n M .gitmodules\n?? new.txt\n` }) });
     const { runner } = setup({ sandbox });
     await expect(runner.uncommitted('c1', FOLDER)).resolves.toEqual({ files: 2, summary: ' M .gitmodules\n?? new.txt' });
     expect(sandbox.requests[0]!.allowedHosts).toEqual([]);
