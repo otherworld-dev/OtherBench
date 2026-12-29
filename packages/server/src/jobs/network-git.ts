@@ -9,8 +9,8 @@ import { win32 } from 'node:path';
  * user's name and password hash. So what git would follow is read here
  * first, as plain files and without git: the `.git` it would find, the
  * folders a `.git` file and `commondir` name, the config files the
- * repository includes and the work tree it names, the objects it borrows,
- * and every link on the way to them.
+ * repository includes, the work tree and the store of refs it names, the
+ * objects it borrows, and every link on the way to them.
  *
  * It finds the repository as git does and stops there. What the user's own
  * config says is theirs. A repository on a share is fine when the folder
@@ -105,15 +105,17 @@ class Check {
     return folder;
   }
 
-  /** A config file's work tree and includes, whether or not an include's condition holds. */
+  /** A config file's work tree, store of refs and includes, whether or not an include's condition holds. */
   private async config(path: string, gitDir: string): Promise<void> {
     const file = this.follow(path);
     if (this.isKnown(file)) return;
     const text = this.read(file);
-    // Reading one properly takes a git; most have neither.
-    if (text === null || !/include|worktree/i.test(text)) return;
+    // Reading one properly takes a git; most have none.
+    if (text === null || !/include|worktree|refstorage/i.test(text)) return;
     for (const [key, value] of await this.options.readConfig(file)) {
       if (key === 'core.worktree') this.follow(value, gitDir);
+      // `files://<folder>`: git reads the branches there. Only the plain name of a format keeps them in the repository.
+      else if (key === 'extensions.refstorage' && value.includes(':')) throw new Error('The repository keeps its branches in a folder of its own choosing.');
       else if (/^include(if\..*)?\.path$/s.test(key)) {
         // `%(prefix)/`, `~name/` and `:(optional)` are git's to expand, and `%(prefix)///host/x` is another machine. No other name read here is expanded.
         if (/^(%\(|:\(|~[^\\/])/.test(value)) throw new Error('The repository includes a file by a name only git can expand.');
