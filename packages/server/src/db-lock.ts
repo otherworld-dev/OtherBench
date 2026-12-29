@@ -83,13 +83,18 @@ const OS_LOCK_WAIT_MS = 250;
 
 /**
  * The operating system's lock for `dbPath`, by way of an empty SQLite file held in an exclusive transaction: Node has
- * no file locks of its own. `busy` when another process has it, null where there is none to be had.
+ * no file locks of its own. (On Linux and macOS such a lock also goes when its process opens and closes the file
+ * by another way, so nothing else may touch it.) `busy` when another process has it, null where there is none to be had.
  */
 function takeOsLock(dbPath: string): DatabaseSync | 'busy' | null {
   let db: DatabaseSync | undefined;
   try {
     db = new DatabaseSync(`${dbPath}.running`, { timeout: OS_LOCK_WAIT_MS });
-    db.exec('BEGIN EXCLUSIVE');
+    // The journal of the transaction in memory, so that no file of it is left behind.
+    db.exec('PRAGMA journal_mode = MEMORY; BEGIN EXCLUSIVE;');
+    // A file we may only read is opened read-only without a word, and there the line above locks nobody out. A write
+    // fails then (never committed, so the file stays empty).
+    db.exec('PRAGMA user_version = 1');
     holding.add(db);
     return db;
   } catch (err) {

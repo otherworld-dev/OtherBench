@@ -113,7 +113,8 @@ loaded from a URL), and the OtherBench server runs as a hidden child process on 
 random loopback port with a per-launch token. Closing the app stops the
 server; so does the app crashing, since the server exits when its stdin
 closes. It uses the same `~/.otherbench/otherbench.db` as `npm run serve`, and only one
-of the two can have it open at a time (`<db>.lock`).
+of the two can have it open at a time (`<db>.lock` says which, `<db>.running` is the
+lock itself).
 
 Extra prerequisites: Rust (stable, via `rustup`) and, on Windows, the MSVC
 Build Tools (C++ workload) plus WebView2 (preinstalled on Windows 11).

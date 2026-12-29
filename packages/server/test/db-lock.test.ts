@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawn } from 'node:child_process';
@@ -80,6 +80,28 @@ describe('acquireDbLock', () => {
     expect(() => acquireDbLock(dbPath, { isAlive: () => false })).toThrow(DatabaseLockedError);
     expect(liveLockHolder(dbPath, () => false)).toBe(process.pid);
     lock!.release();
+  });
+
+  it('goes by the process id where the lock file can only be read, as SQLite then locks nobody out', () => {
+    const running = `${dbPath}.running`;
+    writeFileSync(running, '');
+    chmodSync(running, 0o444);
+    try {
+      const lock = acquireDbLock(dbPath);
+      expect(() => acquireDbLock(dbPath)).toThrow(DatabaseLockedError);
+      expect(liveLockHolder(dbPath)).toBe(process.pid);
+      lock!.release();
+    } finally {
+      chmodSync(running, 0o644);
+    }
+  });
+
+  it('leaves nothing beside the database but its empty lock file', () => {
+    const lock = acquireDbLock(dbPath);
+    expect(readdirSync(dir).sort()).toEqual(['otherbench.db.lock', 'otherbench.db.running']);
+    lock!.release();
+    expect(readdirSync(dir)).toEqual(['otherbench.db.running']);
+    expect(statSync(`${dbPath}.running`).size).toBe(0);
   });
 
   it('can be taken again after a refusal, and after a release', () => {
