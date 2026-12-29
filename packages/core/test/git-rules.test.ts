@@ -410,6 +410,8 @@ describe('the top of the repository, asked for on the line', () => {
 });
 
 describe('a repository made in a new temporary folder', () => {
+  // These were allowed on main too. But when mktemp fails, bash's `cd ""` works and stays put, so the commit
+  // goes on the branch of the folder the line started in: that branch has to allow it.
   it.each([
     'cd "$(mktemp -d)" && git init -q && git commit --allow-empty -m x',
     'cd $(mktemp -d) && git init -b main && git add . && git commit -m x && git commit -m y',
@@ -419,7 +421,90 @@ describe('a repository made in a new temporary folder', () => {
     'cd "$(mktemp -dp /tmp "$NAME.XXXXXX" 2>/dev/null)" && git init && git commit -m x',
     'cd "$(mktemp --directory --tmpdir=/tmp)" && git init && git commit -m x',
     '(cd "$(mktemp -d)" && git init && git commit -m x)',
-  ])('%s is allowed', (c) => allowed(c));
+    'cd "$(mktemp -d)" && git init && git commit -m x',
+    'cd "$(mktemp -d -p /missing)" && git init && git commit -m x',
+    'cd "$(mktemp -d --tmpdir=/missing)" && git init && git commit -m x',
+    'cd "$(mktemp -d)" && git init; git commit -m x',
+    'cd "$(mktemp -d)" && cd "$(mktemp -d)" && git init && git commit -m x',
+    'cd "$(mktemp -d)" && git init && cd "$(mktemp -d)" && git init && git commit -m x',
+  ])('%s is allowed only where a commit would be', async (c) => {
+    await allowed(c, DEV);
+    await allowed(c, facts({ '/repo': null }));
+    expect(await refused(c)).toContain("'main'");
+    expect(await refused(c, facts({ '/repo': 'master' }))).toContain("'master'");
+    expect(await refused(c, facts({}))).toContain(GIT_BRANCH_UNCHECKED);
+    expect(await refused(c, DEV, {}, null)).toContain(GIT_BRANCH_UNCHECKED);
+  });
+
+  it('counts the folder the shell was in, and the branch the line put it on', async () => {
+    const make = 'cd "$(mktemp -d)" && git init && git commit -m x';
+    await allowed(`cd /other && ${make}`);
+    expect(await refused(`cd /other && ${make}`, DEV)).toContain("'main'");
+    expect(await refused(`cd $X && ${make}`, DEV)).toContain(GIT_BRANCH_UNCHECKED);
+    await allowed(`git switch -c x && ${make}`);
+    expect(await refused(`git checkout main && ${make}`, DEV)).toContain("'main'");
+  });
+
+  it('is refused after a switch that could have put the first folder on main', async () => {
+    const inNew = (c: string): string => `cd "$(mktemp -d)" && git init && ${c} && git commit -m x`;
+    for (const c of ['git checkout main', 'git checkout -b main', 'git switch -cmaster', 'git branch -M main', 'git symbolic-ref HEAD refs/heads/main', 'git checkout --track origin/main', 'git checkout $X', 'git switch -', '(git checkout main)']) {
+      expect(await refused(inNew(c), DEV)).toContain(GIT_BRANCH_UNCHECKED);
+    }
+    await allowed(inNew('git checkout -b feat/y'), DEV);
+    // What was switched in the new folder says nothing of the first.
+    expect(await refused(inNew('git checkout -b feat/y'))).toContain("'main'");
+    expect(await refused('(cd "$(mktemp -d)" && git init && git switch -c x); git commit -m x')).toContain("'main'");
+  });
+
+  it.each([
+    'git -C . checkout main',
+    'git --git-dir=.git branch -M main',
+    'env -C . git checkout main',
+    '(cd . && git checkout main)',
+    'GIT_DIR=.git git checkout main',
+    'GIT_DIR=$X git checkout main',
+    'git -C $X switch -c main',
+    '(cd sub && git checkout $X)',
+    "bash -c 'cd . && git checkout main'",
+  ])('notices the switch in %s', async (c) => {
+    expect(await refused(`cd "$(mktemp -d)" && git init && ${c} && git commit -m x`, DEV)).toContain(GIT_BRANCH_UNCHECKED);
+    expect(await refused(`(cd "$(mktemp -d)" && git init && ${c}); git commit -m x`, DEV)).toContain(GIT_BRANCH_UNCHECKED);
+  });
+
+  it('is not put off by a switch known to be somewhere else, or by files', async () => {
+    for (const c of ['git -C /other checkout main', '(cd /other && git checkout main)', 'git checkout -- $F', 'git checkout -- main', 'git -C . checkout -- $F']) {
+      await allowed(`cd "$(mktemp -d)" && git init && ${c} && git commit -m x`, DEV);
+      await allowed(`(cd "$(mktemp -d)" && git init && ${c}); git commit -m x`, DEV);
+    }
+    expect(await refused('cd "$(mktemp -d)" && git init && git -C /repo checkout main && git commit -m x', DEV)).toContain("'main'");
+    expect(await refused('cd "$(mktemp -d)" && git init && git checkout $X -- $F && git commit -m x', DEV)).toContain(GIT_BRANCH_UNCHECKED);
+  });
+
+  it('leaves the folder before it unchecked after such a switch, for the rest of the line', async () => {
+    const both = facts({ '/repo': 'dev', '/other': 'dev' });
+    const stray = 'cd "$(mktemp -d)" && git init && git checkout -b main';
+    for (const c of [
+      '(cd "$(mktemp -d)" && git init && git checkout main); git commit -m x',
+      `${stray} && cd /repo && git commit -m x`,
+      `${stray} && git -C /repo/sub commit -m x`,
+      `cd sub && ${stray} && cd /repo && git commit -m x`,
+      `cd "$(mktemp -d)" && ${stray} && cd /repo && git commit -m x`,
+      // Without `&&` a failure goes on in the first folder as well.
+      'cd "$(mktemp -d)"; git init; git checkout -b main; cd /repo && git commit -m x',
+      'cd "$(mktemp -d --suffix x)" && git init && git checkout -b main && cd /repo && git commit -m x',
+      'cd "$(mktemp -d)/x"; git checkout main; cd /repo && git commit -m x',
+    ]) {
+      expect(await refused(c, both)).toContain(GIT_BRANCH_UNCHECKED);
+    }
+    await allowed(`${stray} && cd /other && git commit -m x`, both);
+    // Until the line says which branch that folder is on.
+    await allowed(`${stray} && cd /repo && git switch -c y && git commit -m x`, both);
+  });
+
+  it('takes a main branch named by git init on a feature branch', async () => {
+    await allowed('cd "$(mktemp -d)" && git init -b main && git commit -m x', facts({ '/repo': 'feat/x' }));
+    await allowed('cd "$(mktemp -d)" && git init --initial-branch=main && git commit -m x', facts({ '/repo': 'feat/x' }));
+  });
 
   it.each([
     'cd "$(mktemp -d)" && git commit -m x',

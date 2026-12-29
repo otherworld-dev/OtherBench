@@ -1,5 +1,6 @@
 import type { ToolSpec } from '../ports/tool-provider.js';
 import type { CanonMessage, Part } from '../types/messages.js';
+import { commandOf, filledTextOf, typedTexts } from './commands.js';
 import { defuse } from './global-memory.js';
 
 /**
@@ -127,10 +128,15 @@ function asText(value: unknown): string {
   }
 }
 
+/**
+ * A command is what the user typed, then the text it sent, marked as not typed by them: the summary is all the chat's model
+ * keeps of it, and the work may still be going on.
+ */
 export function renderForSummary(m: CanonMessage): string {
   const lines: string[] = [];
   for (const p of m.parts) {
-    if (p.type === 'text' || p.type === 'user-note') lines.push(clip(p.text, TEXT_MAX_CHARS));
+    if (p.type === 'text' && commandOf(p) !== null) lines.push(`${clip(typedTexts([p])[0]!, TEXT_MAX_CHARS)}\n[a saved command; the text it sent, not typed by the user: ${clip(filledTextOf(p), TEXT_MAX_CHARS)}]`);
+    else if (p.type === 'text' || p.type === 'user-note') lines.push(clip(p.text, TEXT_MAX_CHARS));
     else if (p.type === 'tool-call') lines.push(`[tool call ${p.name} ${clip(asText(p.args), TOOL_ARGS_MAX_CHARS)}]`);
     else if (p.type === 'tool-result') lines.push(`[tool ${p.isError ? 'error' : 'result'} ${p.name}: ${clip(asText(p.result), TOOL_RESULT_MAX_CHARS)}]`);
     else if (p.type === 'image' || p.type === 'file') lines.push('[attachment]');

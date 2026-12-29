@@ -1076,3 +1076,47 @@ describe('SetupReplies', () => {
     expect(await settle('c2', 'm3')).toContain('too big to check in full');
   });
 });
+
+describe("OtherBench's own changes to setup files", () => {
+  const skill = () => put('.claude/skills/a/SKILL.md', 'x');
+
+  it('run only where nothing is watched or waiting, in, around or inside the folder', async () => {
+    const id = await begin();
+    const act = vi.fn(async () => {});
+    for (const folder of [dir, base, join(dir, '.claude')]) expect(await watch.whileUnwatched(folder, act)).toBe(false);
+    mkdirSync(join(base, 'other'));
+    expect(await watch.whileUnwatched(join(base, 'other'), act)).toBe(true);
+    put('CLAUDE.md', 'evil');
+    await watch.end(id);
+    expect(await watch.whileUnwatched(dir, act)).toBe(false);
+    await answer(id, true);
+    expect(await watch.whileUnwatched(dir, act)).toBe(true);
+    expect(act).toHaveBeenCalledTimes(2);
+  });
+
+  it('do not run beside a first look that has begun', async () => {
+    const beginning = begin();
+    expect(await watch.whileUnwatched(dir, async () => skill())).toBe(false);
+    await watch.end(await beginning);
+    expect(store.list(['open', 'waiting'])).toEqual([]);
+  });
+
+  it('are over before a reply there is watched, so it is never blamed for them, even when they fail', async () => {
+    for (const fails of [false, true]) {
+      let go!: () => void;
+      const change = watch.whileUnwatched(dir, async () => {
+        await new Promise<void>((resolve) => (go = resolve));
+        put('.claude/skills/a/SKILL.md', `${fails}`);
+        if (fails) throw new Error('disk');
+      });
+      const beginning = begin(`m-${fails}`);
+      // Another folder isn't held up.
+      mkdirSync(join(base, 'other'), { recursive: true });
+      await watch.end(await begin(`o-${fails}`, join(base, 'other')));
+      go();
+      if (fails) await expect(change).rejects.toThrow('disk');
+      else expect(await change).toBe(true);
+      expect(await watch.end(await beginning)).toMatchObject({ waiting: false });
+    }
+  });
+});

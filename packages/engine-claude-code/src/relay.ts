@@ -177,7 +177,7 @@ export function relayServerTool(name: string, spec: ToolSpec, current: CurrentRe
           if (screened.forged) console.warn(`[claude-code relay] a "${spec.name}" result carried a reference to a stored image; removed.`);
           return { content: screened.result as CallToolResult['content'] };
         }
-        return { content: [{ type: 'text', text: JSON.stringify(out) }] };
+        return { content: [{ type: 'text', text: typeof out === 'string' ? out : JSON.stringify(out) }] };
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err);
         // The tool provider answers a computer call's every failure itself, so this is not reached for one. Were it,

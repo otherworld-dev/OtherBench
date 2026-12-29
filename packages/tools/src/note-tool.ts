@@ -139,7 +139,7 @@ async function saveNote(home: string, note: Note, isNew: boolean): Promise<unkno
     try {
       // Two names for one file would have been refused as a hard link or a link; this is that check on the files themselves.
       if (target.dev === index.dev && target.ino === index.ino) throw new ToctouGuardError(note.file);
-      if (isNew && target.existed) throw new ArgsError(`${note.file} was made by something else while this save was being approved, so nothing was written. Read it, keep what still holds, and call ${SAVE_NOTE} again to replace it.`);
+      if (isNew && target.existed) throw new ArgsError(`${note.file} was made while this save was being approved, so nothing was written. Read it, keep what still holds, and call ${SAVE_NOTE} again to replace it.`);
       const oldNote = await readWhole(target);
       checkHome(home);
       try {

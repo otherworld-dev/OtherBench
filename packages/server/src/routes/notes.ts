@@ -5,9 +5,10 @@ import { COMMAND_MID_REPLY } from '@otherbench/core/domain/notes.js';
 import type { ResolvedProfile } from '@otherbench/core/types/config.js';
 import type { NoteAttachment } from '@otherbench/core/types/messages.js';
 import type { Container } from '../container.js';
+import { engineCommands } from '../engine-commands.js';
+import { typedChatCommand } from '../library/chat-commands.js';
 import { resolveProfile } from '../profile-resolution.js';
 import { requireNonEmptyString, readJsonBody } from '../validation.js';
-import { engineCommands } from './commands.js';
 import { contextCommandOf, getChatOrThrow, isPlainObject, parseProfileIds, workspaceRefusal } from './turns.js';
 import { engineTraits } from '@otherbench/core/domain/engine-traits.js';
 
@@ -54,12 +55,13 @@ function parseAttachments(container: Container, chatId: string, value: unknown):
 }
 
 /**
- * Whether a note's text is a command, which can't be sent while a reply
- * runs: /clear or /compact, or, for a Claude Code profile, a `/name` its
- * Claude Code lists (asked only when the text starts with one). The same
- * rule as the composer's (`isCommandText`), so it doesn't matter whether the
- * composer had loaded the chat's list. A list that can't be had counts as
- * none, as the composer's menu then has only OtherBench's own commands.
+ * Whether a note's text is a command of Claude Code's, which can't be sent
+ * while a reply runs: /clear, /compact, or a `/name` that it lists. The
+ * library's commands are not looked for here (`typedChatCommand`). Claude Code
+ * is asked only when it is to answer and the text starts with a `/name`. This
+ * is the composer's rule too (`isCommandText`), so it doesn't matter whether
+ * the composer had loaded the chat's list. A list that can't be had counts as
+ * empty.
  */
 async function isCommandNote(container: Container, chatId: string, text: string, profiles: ResolvedProfile[]): Promise<boolean> {
   if (contextCommandOf([{ type: 'text', text }], profiles)) return true;
@@ -101,6 +103,8 @@ export function notesRoutes(container: Container): Hono {
 
     const notes = container.notes;
     if (!notes?.isBusy(chatId)) return c.json({ kind: 'idle' }, 409);
+    const ours = await typedChatCommand(container, chatId, text, profiles);
+    if (ours !== null) return c.json({ kind: 'command', error: 'refused' in ours ? ours.refused : COMMAND_MID_REPLY }, 409);
     if (await isCommandNote(container, chatId, text, profiles)) return c.json({ kind: 'command', error: COMMAND_MID_REPLY }, 409);
 
     // Checked again after the awaits above, with nothing awaited between here and the note being held:

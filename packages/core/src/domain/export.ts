@@ -1,5 +1,6 @@
 import type { Attachment, Chat, UsageRecord } from '../ports/store.js';
 import type { CanonMessage, Part } from '../types/messages.js';
+import { commandOf, filledTextOf, typedTexts } from './commands.js';
 import { actionSummary } from './computer-apps.js';
 import { activePath, extendToTip, isCompareSet, siblingsOf } from './tree.js';
 
@@ -91,7 +92,8 @@ const COMPUTER_TOOL_NAME = /^(?:mcp__otherbench_[0-9a-f]+__)?computer$/;
 function partToMarkdown(part: Part, attachmentName: (id: string) => string | null): string {
   switch (part.type) {
     case 'text':
-      return part.text;
+      if (commandOf(part) === null) return part.text;
+      return `${typedTexts([part])[0]!}\n\n<details>\n<summary>What was sent</summary>\n\n${filledTextOf(part)}\n\n</details>`;
     case 'user-note':
       return [`**You:** ${part.text}`, ...part.attachments.map((a) => `*[${a.mime.startsWith('image/') ? 'Image' : 'File'}: ${a.filename}]*`)].join('\n\n');
     case 'reasoning':

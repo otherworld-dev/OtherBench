@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PermissionBroker, SETUP_UNATTENDED_REASON, UNATTENDED_REASON } from '@otherbench/core/domain/permissions.js';
@@ -1081,6 +1081,117 @@ describe("a write to an AI's setup files", () => {
     expect(await s.provider.requestApproval(edit, { path: 'AGENTS.md' }, policy(), ctx({ unattended: true }))).toEqual({ allowed: false, reason: SETUP_UNATTENDED_REASON });
     expect(SETUP_UNATTENDED_REASON).not.toMatch(/Always grant/);
     expect(s.store.audit.list('chat-1').map((a) => a.grantedBy)).toEqual(['deny:unattended', 'deny:unattended']);
+  });
+});
+
+describe("a write into OtherBench's own library", () => {
+  /** The chat's folder is `ws`; the data folder is `ws/.data`, or where `at` says. */
+  async function setup(at = join(ws, '.data'), over: Partial<ToolContext> = {}) {
+    mkdirSync(join(at, 'library', 'skills', 'a'), { recursive: true });
+    writeFileSync(join(at, 'library', 'skills', 'a', 'SKILL.md'), 'old');
+    const store = new InMemoryStore();
+    const broker = new PermissionBroker(store, { library: join(at, 'library') });
+    const provider = new OtherBenchToolProvider(store, broker, emptyMcp);
+    for (const toolName of ['write_file', 'edit_file']) store.grants.create({ id: `g-${toolName}`, chatId: null, profileId: 'profile-1', toolName, source: 'fs', scope: 'always', constraint: null, expiresAt: null });
+    const cards: ApprovalRequest[] = [];
+    let choice: ApprovalChoice = { choice: 'once' };
+    provider.onApprovalEvent((e) => {
+      if (e.type !== 'request') return;
+      cards.push(e.request);
+      provider.resolveApproval(e.request.id, choice);
+    });
+    const tools = await provider.listTools(policy());
+    const write = (path: string, more: Partial<ToolContext> = {}) => tools.find((t) => t.name === 'write_file')!.execute({ path, content: 'new' }, ctx({ ...over, ...more }));
+    const edit = (path: string) => tools.find((t) => t.name === 'edit_file')!.execute({ path, oldString: 'old', newString: 'new' }, ctx(over));
+    return { store, broker, provider, cards, write, edit, answer: (next: ApprovalChoice) => (choice = next), file: join(at, 'library', 'skills', 'a', 'SKILL.md') };
+  }
+
+  it('asks each time, whatever was granted and answered, and nothing else in the folder does', async () => {
+    const s = await setup();
+    s.answer({ choice: 'always', constraint: { pathPrefix: '.data' } });
+    for (let n = 1; n <= 2; n++) {
+      expect(await s.write('.data/library/skills/a/SKILL.md')).toMatchObject({ bytesWritten: 3 });
+      expect(s.cards).toHaveLength(n);
+    }
+    expect(s.cards[0]).toMatchObject({ onceOnly: true });
+    expect(s.store.grants.list()).toHaveLength(2);
+    writeFileSync(s.file, 'old');
+    await s.edit('.data/library/skills/a/SKILL.md');
+    expect(s.cards).toHaveLength(3);
+    s.answer({ choice: 'deny' });
+    expect(await s.write('.data/library/commands/x.md')).toMatchObject({ code: 'approval_denied' });
+    expect(await s.write('.data/library')).toMatchObject({ code: 'approval_denied' });
+    expect(s.cards).toHaveLength(5);
+    for (const path of ['.data/other.md', '.data/library-notes.md', 'library/skills/a/SKILL.md']) expect(await s.write(path)).toMatchObject({ bytesWritten: 3 });
+    expect(s.cards).toHaveLength(5);
+  });
+
+  it('asks in Auto and is refused with nobody there, in a job always', async () => {
+    const s = await setup();
+    s.answer({ choice: 'deny' });
+    const spec = (await s.provider.listTools(policy())).find((t) => t.name === 'write_file')!;
+    const args = { path: '.data/library/skills/a/SKILL.md', content: 'x' };
+    expect(await s.provider.requestApproval(spec, args, policy(), ctx(), { deferAsk: true })).toMatchObject({ allowed: false });
+    expect(s.cards).toHaveLength(1);
+    expect(await s.write(args.path, { unattended: true })).toMatchObject({ code: 'approval_unavailable', message: SETUP_UNATTENDED_REASON });
+    expect(s.broker.decide(spec, args, policy(), ctx({ job: true }))).toMatchObject({ kind: 'deny', job: true });
+    expect(s.broker.decide(spec, { path: 'src.md', content: 'x' }, policy(), ctx({ job: true }))).toMatchObject({ kind: 'allow' });
+    expect(readFileSync(s.file, 'utf8')).toBe('old');
+  });
+
+  it('counts an extra folder, a chat in the library itself, a link and a library that is not there yet', async () => {
+    const outside = mkdtempSync(join(tmpdir(), 'otherbench-library-'));
+    try {
+      const data = join(outside, 'data');
+      const s = await setup(data, { folders: [{ root: outside, access: 'readwrite' }] });
+      s.answer({ choice: 'deny' });
+      const asked = async (path: string, more: Partial<ToolContext> = {}): Promise<boolean> => {
+        const before = s.cards.length;
+        await s.write(path, more);
+        return s.cards.length > before;
+      };
+      expect(await asked(join(data, 'library', 'skills', 'a', 'x.md'))).toBe(true);
+      expect(await asked('x.md', { workspaceRoot: join(data, 'library', 'skills', 'a') })).toBe(true);
+      symlinkSync(join(data, 'library', 'skills'), join(ws, 'notes'), 'junction');
+      symlinkSync(data, join(outside, 'also-data'), 'junction');
+      expect(await asked('notes/a/x.md')).toBe(true);
+      expect(await asked(join(outside, 'also-data', 'library', 'x.md'))).toBe(true);
+      expect(await asked(join(outside, 'also-data', 'x.md'))).toBe(false);
+      // A link in the library that leads out of it is still read from there.
+      mkdirSync(join(outside, 'plain'));
+      symlinkSync(join(outside, 'plain'), join(data, 'library', 'out'), 'junction');
+      expect(await asked(join(data, 'library', 'out', 'x.md'))).toBe(true);
+      expect(await asked(join(outside, 'plain', 'x.md'))).toBe(false);
+      rmSync(join(data, 'library'), { recursive: true });
+      expect(await asked(join(data, 'library', 'skills', 'planted', 'SKILL.md'))).toBe(true);
+    } finally {
+      rmSync(outside, { recursive: true, force: true });
+    }
+  });
+
+  it.runIf(process.platform === 'win32')('counts every way Windows spells the folder', async () => {
+    const s = await setup();
+    s.answer({ choice: 'deny' });
+    const paths = ['.DATA/Library/x.md', '.data./library/x.md', '.data/library./x.md', '.data/library /x.md', '.data\\library::$INDEX_ALLOCATION\\x.md', '.data/x/.. /library/x.md', join(ws, '.data', 'LIBRARY', 'x.md').replace(/^./, (c) => c.toLowerCase())];
+    for (const [n, path] of paths.entries()) {
+      await s.write(path);
+      expect(s.cards.length, path).toBe(n + 1);
+    }
+  });
+
+  it('is refused at the open when the folder came to lead there while an ordinary card waited', async () => {
+    const s = await setup();
+    s.store.grants.delete('g-write_file');
+    mkdirSync(join(ws, 'plain'));
+    symlinkSync(join(ws, 'plain'), join(ws, 'notes'), 'junction');
+    s.provider.onApprovalEvent((e) => {
+      if (e.type !== 'resolved') return;
+      rmSync(join(ws, 'notes'));
+      symlinkSync(join(ws, '.data', 'library'), join(ws, 'notes'), 'junction');
+    });
+    // Nothing its turn sends says where the library is, or isn't.
+    expect(await s.write('notes/x.md', { setupApproved: true, library: null })).toMatchObject({ code: 'setup_file' });
+    expect(existsSync(join(ws, '.data', 'library', 'x.md'))).toBe(false);
   });
 });
 

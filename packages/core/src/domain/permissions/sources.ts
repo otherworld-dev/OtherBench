@@ -22,10 +22,12 @@ import { browserDecision } from './browser.js';
 import { computerDecision } from './computer.js';
 import type { Decision } from './decision.js';
 import { stringField } from './fields.js';
+import { isInLibrary } from './library-place.js';
 import { UNATTENDED_REASON } from './modes.js';
 import { SUBAGENT_CHATS_REFUSAL } from '../chat-sends.js';
 import { STATUS_TOOL, SUBAGENT_STATUS_REFUSAL } from '../chat-status-tool.js';
 import { AGENDA_TOOL, SUBAGENT_AGENDA_REFUSAL } from '../chat-agenda-tool.js';
+import { PROPOSE_COMMAND_TOOL, SUBAGENT_COMMAND_REFUSAL, UNATTENDED_COMMAND_REFUSAL } from '../propose-command.js';
 
 /** A media call made from inside a sub-agent, or a helper Claude Code's own agent started. */
 export const SUBAGENT_MEDIA_REFUSAL = "Sub-agents can't generate images or video.";
@@ -38,6 +40,9 @@ export const SUBAGENT_NOTE_REFUSAL = "A sub-agent can't save project notes. Put 
 
 /** `save_note` in a chat whose project has no notes folder it may write. */
 export const NO_NOTES_REFUSAL = 'This chat has no project notes folder to save to.';
+
+/** `load_skill` in a reply that has no skills. */
+export const NO_SKILLS_REFUSAL = 'This chat has no skills to load.';
 
 /** Why a call that acts on a workspace can't go ahead without one, or null when it can. */
 export function workspaceDenial(tool: ToolSpec, ctx: ToolContext): Decision | null {
@@ -157,9 +162,14 @@ export function sourceDecision(store: Store, tool: ToolSpec, args: unknown, poli
     // status either (spec 2026-11-15-chat-done-status-design); the other
     // thread tools keep the helper rule they had.
     case 'thread':
-      if (ctx.subagent) return { kind: 'deny', reason: SUBAGENT_THREAD_REFUSAL };
+      if (ctx.subagent) return { kind: 'deny', reason: tool.name === PROPOSE_COMMAND_TOOL ? SUBAGENT_COMMAND_REFUSAL : SUBAGENT_THREAD_REFUSAL };
       if (ctx.shownSubagent && tool.name === STATUS_TOOL) return { kind: 'deny', reason: SUBAGENT_STATUS_REFUSAL };
       if (ctx.shownSubagent && tool.name === AGENDA_TOOL) return { kind: 'deny', reason: SUBAGENT_AGENDA_REFUSAL };
+      // A proposed command is saved by a click on its own card, so there has to be someone, and in the chat itself.
+      if (tool.name === PROPOSE_COMMAND_TOOL) {
+        if (ctx.shownSubagent) return { kind: 'deny', reason: SUBAGENT_COMMAND_REFUSAL };
+        if (ctx.unattended === true) return { kind: 'deny', reason: UNATTENDED_COMMAND_REFUSAL, unattended: true };
+      }
       return { kind: 'allow', grantedBy: 'policy' };
 
     // Sub-agents (spec 2026-10-12-api-subagents-design): the call itself has
@@ -203,6 +213,11 @@ export function sourceDecision(store: Store, tool: ToolSpec, args: unknown, poli
       if (ctx.subagent || ctx.shownSubagent) return { kind: 'deny', reason: SUBAGENT_NOTE_REFUSAL };
       return ctx.notesRoot === undefined ? { kind: 'deny', reason: NO_NOTES_REFUSAL } : null;
 
+    // Loading a skill (`load_skill`) reads one the user keeps in the library, or allowed for this project, so it needs no
+    // card. Only a reply `TurnRunner` gave skills has any, and never a sub-agent's call.
+    case 'skill':
+      return ctx.subagent || ctx.shownSubagent || ctx.skills === undefined ? { kind: 'deny', reason: NO_SKILLS_REFUSAL } : { kind: 'allow', grantedBy: 'policy' };
+
     // Nothing of their own before the read pass and the grants: the host
     // shell is always grant- or ask-gated, MCP has only the policy ceiling and
     // the read pass, and recall gets no shortcut at all (see `decide()`).
@@ -243,9 +258,12 @@ export function askOnMutateReadPass(tool: ToolSpec, policy: ToolPolicy): Decisio
  * name or by where the workspace sits (`isSetupPlace`).
  * A file-write call with no usable `path` cannot be checked, so it counts as
  * protected too (fail closed: ask, store nothing).
+ *
+ * `library` is OtherBench's own library of skills and commands, wherever the
+ * data folder is: a write into it counts as well (`isInLibrary`).
  */
-export function isProtectedAgentWrite(tool: ToolSpec, args: unknown, ctx: ToolContext): boolean {
-  if (tool.source === 'fs') return tool.risk !== 'read' && isProtectedFsWrite(args, ctx);
+export function isProtectedAgentWrite(tool: ToolSpec, args: unknown, ctx: ToolContext, library: string | null): boolean {
+  if (tool.source === 'fs') return tool.risk !== 'read' && isProtectedFsWrite(args, ctx, library);
   if (tool.source !== 'agent' || classifyAgentTool(tool.name).category !== 'file-write') return false;
   const path = stringField(args, 'path');
   if (path === null || isProtectedAgentPath(path)) return true;
@@ -253,7 +271,10 @@ export function isProtectedAgentWrite(tool: ToolSpec, args: unknown, ctx: ToolCo
   // others (`file_path`, `notebook_path`). Any protected one protects the call.
   for (const key of AGENT_PATH_ARG_KEYS) {
     const raw = stringField(args, key);
-    if (raw !== null && (isProtectedAgentPath(raw) || leadsToSetup(ctx, raw.trim()) === true)) return true;
+    if (raw === null) continue;
+    if (isProtectedAgentPath(raw) || leadsToSetup(ctx, raw.trim(), library) === true) return true;
+    // Also one of Claude Code's own folders, which the context doesn't name.
+    if (library !== null && isInLibrary(library, [resolve(ctx.workspaceRoot ?? '.', raw.trim())])) return true;
   }
   return false;
 }
@@ -264,17 +285,17 @@ export function isProtectedAgentWrite(tool: ToolSpec, args: unknown, ctx: ToolCo
  * `.claude/commands` is still read from there. A path that can't be judged
  * (missing, or in none of the chat's folders) counts as one.
  */
-function isProtectedFsWrite(args: unknown, ctx: ToolContext): boolean {
+function isProtectedFsWrite(args: unknown, ctx: ToolContext, library: string | null): boolean {
   const raw = stringField(args, 'path');
-  return raw === null || raw.trim() === '' || leadsToSetup(ctx, raw) !== false;
+  return raw === null || raw.trim() === '' || leadsToSetup(ctx, raw, library) !== false;
 }
 
 /** `isSetupPlace` for a path as a call gave it, or null when it can't be judged: it is in none of the chat's folders. */
-function leadsToSetup(ctx: ToolContext, raw: string): boolean | null {
+function leadsToSetup(ctx: ToolContext, raw: string, library: string | null): boolean | null {
   if (!ctx.workspaceRoot) return null;
   try {
     const { root, path } = containPathIn(ctx.workspaceRoot, ctx.folders ?? [], raw);
-    return isSetupPlace(ctx.workspaceRoot, root, raw, path);
+    return isSetupPlace(ctx.workspaceRoot, root, raw, path, library);
   } catch {
     return null;
   }
@@ -282,13 +303,13 @@ function leadsToSetup(ctx: ToolContext, raw: string): boolean | null {
 
 /**
  * Whether a path in one of a chat's folders (`folder`: the workspace or an
- * extra one) is an AI's setup, by where it leads (`path`, links resolved) or
- * by how it is written (`raw`). The file tools ask it again as they open the
+ * extra one) is an AI's setup, or in OtherBench's own `library`, by where it
+ * leads (`path`, links resolved) or by how it is written (`raw`). The file tools ask it again as they open the
  * file, about the very path they open.
  */
-export function isSetupPlace(workspace: string, folder: string, raw: string, path: string): boolean {
+export function isSetupPlace(workspace: string, folder: string, raw: string, path: string, library: string | null): boolean {
   const written = isAbsolute(raw) ? resolve(raw) : resolve(workspace, raw);
-  return isSetupIn(workspace, folder, path) || isSetupIn(workspace, folder, written);
+  return isSetupIn(workspace, folder, path) || isSetupIn(workspace, folder, written) || (library !== null && isInLibrary(library, [path, written]));
 }
 
 /**

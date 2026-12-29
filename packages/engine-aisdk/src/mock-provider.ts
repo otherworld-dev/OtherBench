@@ -8,7 +8,9 @@ import type {
 } from '@otherbench/core/ports/chat-engine.js';
 import { SUBAGENT_TOOL_NAME } from '@otherbench/core/domain/parts.js';
 import { toolContextFor } from '@otherbench/core/domain/tool-context.js';
+import { PROPOSE_COMMAND_TOOL } from '@otherbench/core/domain/propose-command.js';
 import { ASK_TOOL, PLAN_APPROVED, PLAN_TOOL, TODO_TOOL, UNATTENDED_PLAN, STOPPED_ASK, type TodoItem } from '@otherbench/core/domain/thread-tools.js';
+import { LOAD_SKILL } from '@otherbench/core/domain/skills.js';
 import type { Connection } from '@otherbench/core/types/config.js';
 import type { CanonMessage, Part } from '@otherbench/core/types/messages.js';
 import type { Usage } from '@otherbench/core/types/usage.js';
@@ -263,7 +265,9 @@ function firstHeading(snapshot: string): string | null {
  * artifact `dash` whose one call reads `<tool>` (spec 2026-10-12-live-artifacts),
  * checked before `#artifact`. `#artifact` -> an
  * `artifact` create through the real tool when offered (Deck #896), then
- * "I made the artifact.". `#recall <query>` -> a `recall` search for the
+ * "I made the artifact.". `#skill <name>` -> a `load_skill` call for that skill
+ * through the real tool when offered, then what it says, or why it wasn't
+ * loaded. `#recall <query>` -> a `recall` search for the
  * rest of that line through the real tool when offered, then the titles of
  * the chats it found. `#run <command>` -> a `run_command` call with the
  * rest of that line through the real tool when offered, then its output
@@ -350,6 +354,11 @@ export class MockChatEngine implements ChatEngine {
       return;
     }
 
+    if (prompt.includes('#propose-command')) {
+      yield* this.streamProposeCommandTurn(req, tokensIn);
+      return;
+    }
+
     if (prompt.includes('#plan')) {
       yield* this.streamPlanTurn(req, tokensIn);
       return;
@@ -381,6 +390,15 @@ export class MockChatEngine implements ChatEngine {
     const send = /#send[ \t]+(\S+)[ \t]+([^\r\n]+)/.exec(prompt);
     if (send) {
       yield* this.streamSendTurn(req, send[1]!, send[2]!.trim(), tokensIn);
+      return;
+    }
+
+    const skill = /#skill[ \t]+(\S+)/.exec(prompt);
+    if (skill) {
+      const result = yield* this.callTool(req, LOAD_SKILL, { name: skill[1]! });
+      if (result === null) return;
+      const { instructions, message } = JSON.parse(result) as { instructions?: string; message?: string };
+      yield* this.answer(req, instructions === undefined ? `The skill wasn't loaded: ${message}` : `The skill says: ${instructions}`, tokensIn);
       return;
     }
 
@@ -573,6 +591,15 @@ export class MockChatEngine implements ChatEngine {
     const result = yield* this.callTool(req, ASK_TOOL, args);
     if (result === null) return;
     yield* this.answer(req, `You said: ${result}`, tokensIn);
+  }
+
+  /** `#propose-command <name>`: one command through the real propose_command tool, then what it said. */
+  private async *streamProposeCommandTurn(req: EngineRequest, tokensIn: number): AsyncGenerator<EngineEvent> {
+    const name = /#propose-command[ \t]+(\S+)/.exec(extractPromptText(req.messages))?.[1] ?? 'release-notes';
+    const instructions = 'Write release notes for $ARGUMENTS.\n\n1. Read the commits since the last tag.\n2. Group them as New, Fixed and Changed.\n3. Leave out anything only a developer would notice.';
+    const result = yield* this.callTool(req, PROPOSE_COMMAND_TOOL, { name, description: 'Write release notes from the commits', instructions });
+    if (result === null) return;
+    yield* this.answer(req, `The command was ${result}`, tokensIn);
   }
 
   /**

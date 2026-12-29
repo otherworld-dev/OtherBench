@@ -24,8 +24,8 @@ const dir = mkdtempSync(join(tmpdir(), 'otherbench-bundle-smoke-'));
 const token = randomBytes(32).toString('hex');
 
 const child = spawn(process.execPath, [bundle, 'serve', '--port', '0', '--announce', '--db', join(dir, 'otherbench.db')], {
-  // No Cowork folder: the import check reads only the export it writes.
-  env: { ...process.env, OTHERBENCH_TOKEN: token, OTHERBENCH_COWORK_ROOT: '' },
+  // No Cowork folder: the import check reads only the export it writes. No Claude folder: no skill is copied to the real one.
+  env: { ...process.env, OTHERBENCH_TOKEN: token, OTHERBENCH_COWORK_ROOT: '', CLAUDE_CONFIG_DIR: join(dir, 'claude') },
   stdio: ['pipe', 'pipe', 'inherit'],
 });
 

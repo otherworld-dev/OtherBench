@@ -6,7 +6,8 @@ import { AGENDA_TOOL, failedAgendaCalls } from '@otherbench/core/domain/chat-age
 import { ChatStatusCard } from './ChatStatusCard.js';
 import type { CanonMessage, Part, SubagentStatus } from '@otherbench/core/types/messages.js';
 import type { MediaProgress } from '@otherbench/core/ports/media.js';
-import { contextLineOf } from '@otherbench/core/domain/context-lines.js';
+import { commandOf, typedCommand, typedTexts } from '@otherbench/core/domain/commands.js';
+import { contextLineOf, namesCommand } from '@otherbench/core/domain/context-lines.js';
 import { editDiffOf } from '../lib/editDiff.js';
 import { formatStamp } from '../lib/relativeTime.js';
 import { isSandboxResult } from '../lib/sandbox.js';
@@ -21,16 +22,19 @@ import { HandoverCard } from './HandoverCard.js';
 import { canCarryOn } from '@otherbench/core/domain/engine-traits.js';
 import { isHandoverRequest } from '@otherbench/core/domain/handover.js';
 import { useOtherBenchStore } from '../state/store.js';
+import { CommandText, commandPartOf } from './CommandText.js';
 import { ContextLine } from './ContextLine.js';
 import { AuthedImage } from './AuthedImage.js';
 import { EditDiff } from './EditDiff.js';
 import { GeneratedMedia, GenerationFailure, generationFailure, GenerationProgress, hasGeneratedMedia, isGenerationTool } from './GeneratedMedia.js';
 import { BrowserHandoverCard } from './BrowserHandoverCard.js';
+import { CommandCard } from './CommandCard.js';
 import { GenerationCard } from './GenerationCard.js';
 import { ChatLinkBadge } from './ChatLinkBadge.js';
 import { ChatSendCard } from './ChatSendCard.js';
 import { MarkdownBody } from './MarkdownBody.js';
 import { TextWithNoteOffers } from './AppNoteCards.js';
+import { failedSaveReason, PROPOSE_COMMAND_TOOL } from '@otherbench/core/domain/propose-command.js';
 import { hasNoteOffer } from '@otherbench/core/domain/app-notes.js';
 import { PlanCard } from './PlanCard.js';
 import { QuestionCard } from './QuestionCard.js';
@@ -38,6 +42,7 @@ import { formatDuration, SubagentCard, subagentDisplayStatus } from './SubagentC
 import { useNow } from '../lib/useNow.js';
 import { TodoChecklist } from './TodoChecklist.js';
 import { UserNoteBlock } from './UserNoteBlock.js';
+import { UserText } from './UserText.js';
 import { artifactOutcomeOf, isArtifactTool, toolPath } from '../viewer/paths.js';
 import { browserCallLabel, browserPageOf, displayLines, oneLine } from '../viewer/browser.js';
 import { useViewer } from '../viewer/ViewerContext.js';
@@ -351,46 +356,6 @@ function ToolResultBlock({ name, result, isError, scope }: { name: string; resul
   );
 }
 
-/** A user message longer than this shows its start, folded: past this many lines, or characters for one long line. */
-const USER_TEXT_LINES = 40;
-const USER_TEXT_CHARS = 4000;
-
-/** The start a long user message is folded to, or null when it's short enough to show whole. */
-export function userTextPreview(text: string): string | null {
-  const lines = text.split('\n');
-  if (lines.length <= USER_TEXT_LINES && text.length <= USER_TEXT_CHARS) return null;
-  return lines.slice(0, USER_TEXT_LINES).join('\n').slice(0, USER_TEXT_CHARS);
-}
-
-/**
- * A user message's plain text, folded when it's long. A pasted log of 2,500 lines laid out at 60,000px and froze the
- * window for over 100ms each time its chat opened; its start says what it is, and the rest is a click away.
- * `reveal` opens it (find going to a match in the folded part), and it stays open after, as if Show all was clicked.
- */
-function UserText({ text, reveal }: { text: string; reveal: boolean }): JSX.Element {
-  const [open, setOpen] = useState(reveal);
-  const [revealed, setRevealed] = useState(reveal);
-  if (reveal !== revealed) {
-    setRevealed(reveal);
-    if (reveal) setOpen(true);
-  }
-  const preview = userTextPreview(text);
-  if (preview === null) return <>{text}</>;
-  const lines = text.split('\n').length;
-  const size = lines > USER_TEXT_LINES ? `${lines.toLocaleString()} lines` : `${text.length.toLocaleString()} characters`;
-  return (
-    <>
-      {open ? text : preview}
-      {!open && '…'}
-      <span data-find-skip="" className="mt-1 block">
-        <button type="button" onClick={() => setOpen(!open)} className="btn px-2 py-0.5 text-xs">
-          {open ? 'Show less' : `Show all (${size})`}
-        </button>
-      </span>
-    </>
-  );
-}
-
 function renderPart(part: Part, key: number, scope: ToolImageScope): JSX.Element | null {
   switch (part.type) {
     case 'text':
@@ -695,6 +660,15 @@ function renderParts(parts: Part[], ctx: RenderContext): JSX.Element[] {
         const failure = generationFailure(p.result);
         if (failure) addCard(<GenerationFailure key={`failure-${p.id}`} failure={failure} />);
       }
+      const unsaved = p.type === 'tool-result' && p.name === PROPOSE_COMMAND_TOOL ? failedSaveReason(p.result) : null;
+      if (unsaved !== null) {
+        // Save was clicked on its card, which is gone by now.
+        addCard(
+          <p key={`command-${p.id}`} data-testid="command-not-saved" role="status" className="my-1 text-xs text-[var(--danger)] [overflow-wrap:anywhere]">
+            {`The command wasn't saved. ${unsaved}`}
+          </p>
+        );
+      }
       if (p.type === 'tool-result' && !p.isError && CHAT_SENDS_TOOL_NAME.test(p.name) && scope && !sendCardShown) {
         sendCardShown = true;
         addCard(
@@ -788,6 +762,25 @@ function BranchSwitcher({ branch }: { branch: BranchInfo }): JSX.Element {
 
 type AttachmentPart = Extract<Part, { type: 'image' | 'file' }>;
 
+/** The command an edited message was made from, once the chat's `/` list says that it is gone; null until then, or when it can't say. */
+function useGoneCommand(message: CanonMessage, profileId: string | undefined): string | null {
+  const name = message.parts.map(commandOf).find((command) => command !== null)?.name ?? null;
+  const { chatId } = message;
+  const [gone, setGone] = useState<string | null>(null);
+  useEffect(() => {
+    if (name === null || profileId === undefined) return;
+    let left = false;
+    api.chats.commands(chatId, profileId).then(
+      ({ commands, warning, unknown }) => !left && setGone(warning === undefined && unknown !== true && !namesCommand(`/${name}`, commands) ? name : null),
+      () => undefined
+    );
+    return () => {
+      left = true;
+    };
+  }, [chatId, profileId, name]);
+  return gone;
+}
+
 /**
  * Inline editor for a user message: its text in a textarea, plus its
  * attachment chips (removable -- only from this edit; the original message
@@ -802,15 +795,14 @@ function MessageEditor({
   editing: NonNullable<MessageProps['editing']>;
 }): JSX.Element {
   const [text, setText] = useState(() =>
-    message.parts
-      .map((p) => (p.type === 'text' ? p.text : ''))
-      .filter(Boolean)
-      .join('\n')
+    // A command as it was typed: sent again, it is filled in afresh.
+    typedTexts(message.parts).filter(Boolean).join('\n')
   );
   const [attachments, setAttachments] = useState<AttachmentPart[]>(() =>
     message.parts.filter((p): p is AttachmentPart => p.type === 'image' || p.type === 'file')
   );
   const trimmed = text.trim();
+  const goneCommand = useGoneCommand(message, editing.profileId);
   const canSave = !editing.busy && (trimmed.length > 0 || attachments.length > 0);
 
   function save(): void {
@@ -866,6 +858,7 @@ function MessageEditor({
       <div data-testid="edit-profile-note" className="text-xs text-[var(--text-muted)]">
         {editing.profileName ? `Answered by ${editing.profileName}.` : 'Answered by the chat profile.'}
         {editing.compareNote && ' This was a compare prompt; the edit goes to one profile only.'}
+        {goneCommand !== null && typedCommand(text)?.name === goneCommand && ` /${goneCommand} is no longer a command here.`}
       </div>
     </div>
   );
@@ -914,6 +907,8 @@ export interface MessageProps {
     busy?: boolean;
     /** The profile that will answer the edit. */
     profileName?: string;
+    /** Its id, to look up whether the command this was made from is still there. */
+    profileId?: string;
     /** The original was a compare turn's prompt: the edit goes to ONE profile. */
     compareNote?: boolean;
   };
@@ -999,6 +994,7 @@ export const Message = memo(function Message({
   const userAttachmentParts = isUser
     ? message.parts.filter((p): p is Extract<Part, { type: 'image' | 'file' }> => p.type === 'image' || p.type === 'file')
     : [];
+  const commandPart = isUser ? commandPartOf(message.parts) : null;
   const todos = isUser ? null : latestTodos(message.parts);
   // Not on a reply that failed or was stopped: its row says so, and the card would say Done.
   // Nor at all while the tool is switched off: an earlier reply's status isn't drawn either.
@@ -1058,7 +1054,9 @@ export const Message = memo(function Message({
       // The message's text, which find in the chat searches (lib/findInDom.ts): all of it for a user, the top-level text blocks of a reply.
       <div data-message-body="" className={isUser ? 'whitespace-pre-wrap text-sm [overflow-wrap:anywhere]' : ''}>
         {isUser
-          ? <UserText text={message.parts.map((p) => (p.type === 'text' ? p.text : '')).join('\n')} reveal={showAllText} />
+          ? commandPart
+            ? <CommandText part={commandPart} reveal={showAllText} />
+            : <UserText text={message.parts.map((p) => (p.type === 'text' ? p.text : '')).join('\n')} reveal={showAllText} />
           : renderParts(message.parts, { pendingApprovals, replyStreaming: message.status === 'streaming', ...(progressByCall ? { progress: progressByCall } : {}), askingTools: new Set(pendingAsks.flatMap((a) => (a.kind === 'generation' ? [a.toolName] : []))), scope: { chatId: message.chatId, messageId: message.id } })}
         {message.status === 'streaming' && <span className="streaming-caret" aria-label="streaming" />}
       </div>
@@ -1101,6 +1099,8 @@ export const Message = memo(function Message({
               <GenerationCard key={ask.id} ask={ask} profileName={label} onAnswer={onAnswerAsk} />
             ) : ask.kind === 'browser' ? (
               <BrowserHandoverCard key={ask.id} ask={ask} profileName={label} onAnswer={onAnswerAsk} />
+            ) : ask.kind === 'command' ? (
+              <CommandCard key={ask.id} ask={ask} profileName={label} onAnswer={onAnswerAsk} />
             ) : (
               <PlanCard key={ask.id} ask={ask} profileName={label} onAnswer={onAnswerAsk} />
             )

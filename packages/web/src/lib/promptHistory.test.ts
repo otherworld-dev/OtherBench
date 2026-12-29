@@ -27,6 +27,11 @@ describe('promptHistory', () => {
     expect(promptHistory(messages, 'u5')).toEqual(['same', 'line one\nline two', 'same']);
   });
 
+  it('gives a command back as it was typed', () => {
+    const sent: CanonMessage = { ...msg('u1', null, 'user'), parts: [{ type: 'text', text: '[Command /release]\nInstructions for v1', command: { name: 'release', args: 'v1' } }] };
+    expect(promptHistory(byId(sent), 'u1')).toEqual(['/release v1']);
+  });
+
   it('is empty with no tail, and stops at a parent that is not loaded', () => {
     expect(promptHistory(byId(msg('u1', null, 'user', 'x')), null)).toEqual([]);
     expect(promptHistory(byId(msg('u2', 'missing', 'user', 'only')), 'u2')).toEqual(['only']);

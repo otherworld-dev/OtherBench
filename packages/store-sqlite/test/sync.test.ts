@@ -242,6 +242,22 @@ describe('sync (Task 50)', () => {
     expect(latest(a)).toBe(aLog);
   });
 
+  it("what was typed for a command travels with its text, and both are searched for on each machine", () => {
+    const a = node('a');
+    const b = node('b');
+    seedProfile(a);
+    chat(a, 'c');
+    // An older version keeps a text part's `type` and `text` and reads no further, so it shows the whole text.
+    const parts: CanonMessage['parts'] = [{ type: 'text', text: '[Command /release]\nInstructions for v1', command: { name: 'release', args: 'v1' } }];
+    message(a, 'm1', 'c', null, { parts });
+    pair(a, b).aToB();
+    expect(b.store.messages.get('m1')!.parts).toEqual(parts);
+    for (const n of [a, b]) {
+      expect(n.store.messages.searchText('/release v1', 5)).toHaveLength(1);
+      expect(n.store.messages.searchText('Instructions', 5)).toMatchObject([{ messageId: 'm1', snippet: expect.not.stringContaining('[Command') as string }]);
+    }
+  });
+
   // Peers on different schema versions refuse to sync (server peer/syncer.ts), so an older build never
   // meets this column in practice; this pins the fallback if that gate relaxes: upsert writes only known columns.
   it("when a reply stopped travels with it, so a paired machine orders Needs you the same; an older build takes the reply without it", () => {
@@ -495,6 +511,23 @@ describe('sync (Task 50)', () => {
     b.store.profiles.update('p1', { browserAllowedSites: [] });
     s.both();
     for (const n of [a, b]) expect(n.store.profiles.get('p1')!.browserAllowedSites).toEqual([]);
+  });
+
+  it("a profile's skills switched off travel with it, and a machine that doesn't send them wipes nothing", () => {
+    const a = node('a');
+    const b = node('b');
+    const s = pair(a, b);
+    seedProfile(a);
+    a.store.profiles.update('p1', { skillsOff: ['kuka-rsi', 'commit'] });
+    s.both();
+    expect(b.store.profiles.get('p1')!.skillsOff).toEqual(['kuka-rsi', 'commit']);
+
+    // A row from before the column (the schema version gates sync, so only as a second line).
+    b.store.profiles.update('p1', { name: 'Renamed there', skillsOff: [] });
+    const rows = b.store.sync.changesSince(0, 1000).rows.filter((r) => r.tbl === 'profile');
+    for (const r of rows) if (r.op === 'upsert') delete r.row['skills_off'];
+    a.store.sync.apply(rows);
+    expect(a.store.profiles.get('p1')).toMatchObject({ name: 'Renamed there', skillsOff: ['kuka-rsi', 'commit'] });
   });
 
   it("app notes travel with their app; the mirror time and the history stay home, and a bad row is refused", () => {

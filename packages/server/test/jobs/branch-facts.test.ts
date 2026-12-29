@@ -107,6 +107,16 @@ describe('JobGit.branchFacts', () => {
     for (const env of seen) expect(env).toMatchObject({ GIT_NO_LAZY_FETCH: '1', GIT_ALLOW_PROTOCOL: 'none' });
   });
 
+  it("says in its own words that a folder isn't a repository, whatever git's language", async () => {
+    const seen: Record<string, string>[] = [];
+    const run: NonNullable<JobGitOptions['run']> = async (_command, _args, o) => {
+      seen.push(o.env ?? {});
+      return { code: 128, stdout: '', stderr: 'fatal: not a git repository (or any of the parent directories): .git', timedOut: false, truncated: false };
+    };
+    await expect(new JobGit({ root: join(tmp, 'own5'), branchPrefix: 'job', run }).branchFacts().root!(tmp)).rejects.toMatchObject({ message: `${tmp} isn't a git repository.` });
+    expect(seen.at(-1)).toMatchObject({ LC_ALL: 'C' });
+  });
+
   it('passes the signal on to every git it starts', async () => {
     const seen: (AbortSignal | undefined)[] = [];
     const run: NonNullable<JobGitOptions['run']> = async (_command, _args, o) => (seen.push(o.signal), { code: 0, stdout: 'refs/heads/x', stderr: '', timedOut: false, truncated: false });
@@ -241,6 +251,50 @@ describe.runIf(process.platform === 'win32')('a repository that points at anothe
     fakeRepo(join(dir, '.git'), config);
     writeFileSync(join(dir, '.git', 'more.inc'), `[include]\n\tpath = ${SHARE}/config\n`);
     await refusesAll(dir);
+  });
+
+  it.each(['%(prefix)///otherbench.invalid/share/c', '%(prefix)/etc/x.inc', '%(prefix)', '~someone/x.inc', '~someone', '~someone//otherbench.invalid/share/c', ':(optional)//otherbench.invalid/share/c'])(
+    'an include only git can expand: %s',
+    async (path) => {
+      for (const section of ['include', 'includeIf "gitdir:~/x/"', 'includeIf "onbranch:none"']) {
+        const dir = own();
+        fakeRepo(join(dir, '.git'), `[${section}]\n\tpath = "${path}"\n`);
+        asked = [];
+        for (const ask of [() => guarded.hasHead(dir), () => guarded.branch(dir)]) await expect(ask()).rejects.toThrow('includes a file');
+        expect(asked).toEqual([]);
+        expect(await gitRuleRefusal('git commit -m x', dir, guarded)).toContain("couldn't check");
+      }
+    }
+  );
+
+  it('a work tree with such a name, which git takes as it is written', async () => {
+    for (const path of ['%(prefix)/x', '~someone/x', './~x']) {
+      const dir = own();
+      fakeRepo(join(dir, '.git'), `[core]\n\tworktree = "${path}"\n[include]\n\tpath = "./%(prefix)/x.inc"\n`);
+      await asksAll(dir);
+    }
+  });
+
+  it('refs kept in a folder the config names', async () => {
+    const store = join(tmp, 'refs-elsewhere').replace(/\\/g, '/');
+    for (const value of [`files://${store}`, `reftable://${store}`, store]) {
+      for (const config of [`[extensions]\n\trefStorage = ${value}\n`, `[EXTENSIONS]\n\tREFSTORAGE = "${value}"\n`]) {
+        for (const file of ['config', 'config.worktree', 'more.inc']) {
+          const dir = own();
+          fakeRepo(join(dir, '.git'), file === 'more.inc' ? '[include]\n\tpath = more.inc\n' : '');
+          writeFileSync(join(dir, '.git', file), config, { flag: 'a' });
+          asked = [];
+          for (const ask of [() => guarded.hasHead(dir), () => guarded.branch(dir)]) await expect(ask()).rejects.toThrow('keeps its branches');
+          expect(asked).toEqual([]);
+          expect(await gitRuleRefusal('git commit -m x', dir, guarded)).toContain("couldn't check");
+        }
+      }
+    }
+    for (const value of ['files', 'reftable']) {
+      const dir = own();
+      fakeRepo(join(dir, '.git'), `[extensions]\n\trefStorage = ${value}\n`);
+      await asksAll(dir);
+    }
   });
 
   it("a work tree's own config, and the objects it borrows", async () => {

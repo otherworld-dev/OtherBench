@@ -16,11 +16,13 @@ import { HistorySummaryLine } from '../components/HistorySummaryLine.js';
 import { ComputerBanner } from '../components/ComputerBanner.js';
 import { UnreachableBanner } from '../components/UnreachableBanner.js';
 import { GuidedBanner } from '../components/GuidedBanner.js';
+import { ProjectSkillsLine } from '../components/ProjectSkillsLine.js';
 import { IncognitoBanner } from '../components/IncognitoBanner.js';
 import { ElsewhereWorking } from '../components/ElsewhereWorking.js';
 import { BackgroundHelpers } from '../components/BackgroundHelpers.js';
 import { WorkspacePrompt } from '../components/WorkspacePrompt.js';
-import { Message, userTextPreview } from '../components/Message.js';
+import { foldedTextOf } from '../components/CommandText.js';
+import { Message } from '../components/Message.js';
 import { VariantTabs } from '../components/VariantTabs.js';
 import { MESSAGE_CHANGED, NotSentError, REPLY_RUNNING } from '../components/sendFailure.js';
 import { isBackgroundRunning, useSwitchQuestion } from '../components/useSwitchQuestion.js';
@@ -30,7 +32,7 @@ import { WaitingNotes } from '../components/WaitingNotes.js';
 import { api, ApiError } from '../state/api.js';
 import { escapeStopsReply } from '../lib/escapeStopsReply.js';
 import { toast } from '../lib/toasts.js';
-import { findMatches, firstMatchFrom, isFindShortcut, isMacPlatform, messageFindText, stepMatch, type FindMatch } from '../lib/chatFind.js';
+import { findMatches, firstMatchFrom, isFindShortcut, isMacPlatform, stepMatch, type FindMatch } from '../lib/chatFind.js';
 import { findRoots, locateMatch, showFindHighlight } from '../lib/findInDom.js';
 import { clampWindow, windowFor, type DrawnWindow } from '../lib/threadWindow.js';
 import { chatMessagesOf, useChatExtras, useChatMessages } from '../state/chatMessages.js';
@@ -154,6 +156,7 @@ interface ThreadMessageProps {
   canRegenerate: boolean;
   /** The inline editor is open on this message, and what it says about who answers. */
   editing: boolean;
+  editProfileId: string | undefined;
   editProfileName: string | undefined;
   editCompareNote: boolean;
   actions: ThreadMessageActions;
@@ -175,6 +178,7 @@ const ThreadMessage = memo(function ThreadMessage({
   actionsDisabled,
   canRegenerate,
   editing,
+  editProfileId,
   editProfileName,
   editCompareNote,
   actions,
@@ -187,9 +191,9 @@ const ThreadMessage = memo(function ThreadMessage({
   const editState = useMemo(
     () =>
       editing
-        ? { onSave: (parts: Part[]) => actions.saveEdit(id, parts), onCancel: actions.cancelEdit, busy: actionsDisabled, profileName: editProfileName, compareNote: editCompareNote }
+        ? { onSave: (parts: Part[]) => actions.saveEdit(id, parts), onCancel: actions.cancelEdit, busy: actionsDisabled, profileId: editProfileId, profileName: editProfileName, compareNote: editCompareNote }
         : undefined,
-    [editing, actionsDisabled, editProfileName, editCompareNote, actions, id]
+    [editing, actionsDisabled, editProfileId, editProfileName, editCompareNote, actions, id]
   );
   const onReopenVariants = useCallback(() => actions.reopenVariants(parentId), [actions, parentId]);
   const onRegenerate = useCallback(() => actions.regenerate(id), [actions, id]);
@@ -431,7 +435,7 @@ export function Thread({ chat }: { chat: Chat | null }): JSX.Element {
   const findTarget = findIndex >= 0 ? matches[findIndex] : undefined;
   // A long user message is drawn folded; one whose match is past the fold is drawn open.
   const findMessage = findTarget ? searchPath[findTarget.index] : undefined;
-  const findPreview = findMessage?.role === 'user' ? userTextPreview(messageFindText(findMessage)) : null;
+  const findPreview = findMessage?.role === 'user' ? foldedTextOf(findMessage) : null;
   const unfoldId = findTarget && findPreview !== null && findTarget.start + findQuery.length > findPreview.length ? findTarget.messageId : null;
   const sectionRef = useRef<HTMLElement | null>(null);
   const findInputRef = useRef<HTMLInputElement | null>(null);
@@ -697,7 +701,7 @@ export function Thread({ chat }: { chat: Chat | null }): JSX.Element {
       // The edit stays open, with its text, until it has gone.
       if (askToStop(err, profile.name, original, blockedByReply, () => send(true))) return;
       console.error('[otherbench-web] failed to send edited message:', err);
-      setSwitchError("Couldn't send the edited message. Please try again.");
+      setSwitchError(err instanceof ApiError && err.kind === 'command' ? err.message : "Couldn't send the edited message. Please try again.");
     } finally {
       setEditBusy(false);
     }
@@ -922,6 +926,7 @@ export function Thread({ chat }: { chat: Chat | null }): JSX.Element {
                         // A compact's reply can't be redone in place (the server refuses it): /compact is sent again instead.
                         canRegenerate={m.role === 'assistant' && m.parentId !== null && !compare && contextLineOf(messageById.get(m.parentId) ?? m)?.kind !== 'compact'}
                         editing={editingId === m.id}
+                        editProfileId={editingId === m.id ? editProfile(m)?.id : undefined}
                         editProfileName={editingId === m.id ? editProfile(m)?.name : undefined}
                         editCompareNote={editingId === m.id && isCompareSet(childrenOf(chatMessages, m.id))}
                         actions={messageActions}
@@ -985,6 +990,7 @@ export function Thread({ chat }: { chat: Chat | null }): JSX.Element {
           <UnreachableBanner chat={chat} />
           <GuidedBanner chat={chat} />
           <IncognitoBanner chat={chat} />
+          <ProjectSkillsLine chat={chat} />
           <ElsewhereWorking chat={chat} />
           <BackgroundHelpers chatId={chat.id} onResolveApproval={resolveApproval} />
           <WorkspacePrompt chat={chat} />

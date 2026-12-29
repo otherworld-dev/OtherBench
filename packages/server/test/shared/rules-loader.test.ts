@@ -6,6 +6,7 @@ import { INCOGNITO_LOCK } from '@otherbench/core/domain/chat-lock.js';
 import { TurnRunner, type TurnRunnerOptions } from '@otherbench/core/domain/turn.js';
 import type { EngineEvent } from '@otherbench/core/ports/chat-engine.js';
 import { toolContextFor } from '@otherbench/core/domain/tool-context.js';
+import type { Skill } from '@otherbench/core/domain/skills.js';
 import type { ToolSpec } from '@otherbench/core/ports/tool-provider.js';
 import { FakeChatEngine, FakeToolProvider, InMemoryStore } from '@otherbench/core/testing/fakes.js';
 import type { ResolvedProfile, ToolPolicy, ToolSource } from '@otherbench/core/types/config.js';
@@ -152,6 +153,36 @@ describe('loadProjectFiles', () => {
   });
 });
 
+const skill = (name: string, description = `About ${name}.`): Skill => ({ name, description, license: null, level: 'machine', folder: `/lib/${name}`, hash: 'h' });
+
+// The list gives way first, then the notes, then the rules (those two: notes-home.test.ts).
+it.each([[8192, 6144], [32_768, 24_576]])('keeps rules, notes and skills together to a quarter of a %i-token window, the skills giving way first', (window, share) => {
+  const notes = join(ws, '.agents', 'memory');
+  const skills = Array.from({ length: 60 }, (_, i) => skill(`s${i}`, 'd'.repeat(200)));
+  const loadWith = (contextWindow: number | null, given: Skill[] = skills) => loadProjectFiles({ workspaceRoot: ws, configDir: config, userRules: false, leaveOutAgentsMd: false, readsFiles: true, contextWindow, skills: given })!;
+  put(ws, 'AGENTS.md', 'r'.repeat(share / 3));
+  put(notes, 'MEMORY.md', 'n'.repeat(share / 3));
+  const r = loadWith(window);
+  expect(r.prompt).toContain('r'.repeat(share / 3));
+  expect(r.prompt).toContain('n'.repeat(share / 3));
+  expect(r.notice).toBeNull();
+  const whole = `${r.prompt}\n\n${r.skills!.prompt}`;
+  expect(whole.length).toBeLessThanOrEqual(share);
+  expect(whole.length).toBeGreaterThan(share - 500);
+  expect(r.skills!.notice).toMatch(/^\d+ of 60 skills were left out of the list: rules, notes and skills share a quarter of this model's context window\.$/);
+  // The rules and notes are just as they would be without any.
+  put(ws, 'AGENTS.md', 'r'.repeat(share));
+  const full = loadWith(window);
+  expect(full.prompt).toBe(loadWith(window, []).prompt);
+  expect(full.skills).toEqual({ prompt: '', names: skills.map((s) => s.name), projectNames: [], notice: "The skills were left out: a quarter of this model's context window has no room for them beside the rules and notes." });
+  // A wrong name is answered with the names there are, those the list has no line for first.
+  const inList = (name: string): boolean => r.skills!.prompt.includes(`- ${name}: `);
+  expect(inList(r.skills!.names[0]!)).toBe(false);
+  expect(inList(r.skills!.names.at(-1)!)).toBe(true);
+  expect([...r.skills!.names].sort()).toEqual(skills.map((s) => s.name).sort());
+  expect(loadWith(null).skills!.prompt.length).toBeLessThanOrEqual(12_000);
+});
+
 describe('a turn', () => {
   const finish: EngineEvent = { type: 'finish', usage: { tokensIn: 1, tokensOut: 1, tokensCached: 0, tokensReasoning: 0 }, finishReason: 'stop' };
   function profile(kind: string, agentUserSettings?: boolean, fs: ToolPolicy['fs'] = 'read', model: unknown = null): ResolvedProfile {
@@ -210,13 +241,14 @@ describe('a turn', () => {
       await turn({ user: true, options: { jobFolderFor: () => ws, jobAppContextFor: () => true } }),
       await turn({ user: true, chat: { workspace: null }, options: { guidedFor: () => guided } }),
       await turn({ user: true, chat: { workspace: null, locked: INCOGNITO_LOCK } }),
-      await turn({ user: true, chat: { workspace: null } }),
     ];
-    for (const t of none) {
+    // Asked for a chat with no folder too, for the skills on this machine: no rules or notes come with them.
+    const noFolder = await turn({ user: true, chat: { workspace: null } });
+    for (const t of [...none, noFolder]) {
       expect(t.requests).toHaveLength(1);
-      expect(t.projectFiles).not.toHaveBeenCalled();
       expect(t.prompt).not.toMatch(/PROJECT-RULE|GLOBAL-RULE|# Project rules/);
     }
+    for (const t of none) expect(t.projectFiles).not.toHaveBeenCalled();
   });
 
   it('says once in the chat that the rules were cut', async () => {
@@ -304,6 +336,68 @@ describe('a turn', () => {
         expect(t.requests[0]!.notesRoot).toBeUndefined();
         expect(t.requests[0]!.folders).toBeUndefined();
       }
+    });
+  });
+
+  describe('with skills', () => {
+    const spec = (name: string, source: ToolSource, risk: ToolSpec['risk'] = 'read'): ToolSpec => ({ name, description: '', parameters: { type: 'object', properties: {} }, risk, source, execute: async () => null });
+    const skills = [skill('a'), skill('b')];
+    const options = (more: TurnRunnerOptions = {}, given: Skill[] = skills, contextWindow: number | null = null): TurnRunnerOptions => ({
+      toolProvider: new FakeToolProvider({ tools: [spec('read_file', 'fs'), spec('load_skill', 'skill')] }),
+      projectFiles: async (i) => loadProjectFiles({ workspaceRoot: i.workspaceRoot, configDir: config, userRules: false, leaveOutAgentsMd: false, readsFiles: true, contextWindow, skills: given }),
+      ...more,
+    });
+    const names = (t: Awaited<ReturnType<typeof turn>>): string[] => t.requests[0]!.tools.map((tool) => tool.name);
+
+    it('puts the list after the rules and offers load_skill, in a chat with no folder too', async () => {
+      const t = await turn({ options: options() });
+      expect(t.prompt).toMatch(/PROJECT-RULE\n\n# Skills\n[^]*\n- a: About a\.\n- b: About b\./);
+      expect(names(t)).toEqual(['read_file', 'load_skill']);
+      expect(toolContextFor(t.requests[0]!).skills).toMatchObject({ names: ['a', 'b'] });
+      const bare = await turn({ chat: { workspace: null }, options: options() });
+      expect(bare.prompt).toMatch(/^PROFILE-PROMPT\n\n# Skills\n/);
+      expect(names(bare)).toContain('load_skill');
+    });
+
+    it('gives none to Claude Code, a job, a guided or incognito chat, a model without tools, or when there are none', async () => {
+      const guided = { chat: { chatId: 'chat', addonId: 'a', addonName: 'A', instructions: 'I', unattended: false, data: [], tools: [], endedReason: null, createdAt: 1 }, tools: [] };
+      const none = [
+        await turn({ kind: 'claude_code', options: options() }),
+        await turn({ options: options({ jobFolderFor: () => ws }) }),
+        await turn({ options: options({ jobFolderFor: () => ws, jobAppContextFor: () => true }) }),
+        await turn({ chat: { workspace: null }, options: options({ guidedFor: () => guided }) }),
+        await turn({ chat: { workspace: null, locked: INCOGNITO_LOCK }, options: options() }),
+        await turn({ model: { supportsTools: false }, options: options() }),
+        await turn({ options: options({}, []) }),
+        // Nothing to load them with.
+        await turn({ options: options({ toolProvider: new FakeToolProvider({ tools: [spec('read_file', 'fs')] }) }) }),
+      ];
+      for (const [n, t] of none.entries()) {
+        expect(t.requests, `${n}`).toHaveLength(1);
+        expect(t.prompt, `${n}`).not.toContain('# Skills');
+        expect(names(t), `${n}`).not.toContain('load_skill');
+        expect(t.requests[0]!.skills, `${n}`).toBeUndefined();
+        expect(t.notices, `${n}`).toEqual([[]]);
+      }
+    });
+
+    it('says once in the chat how many were left out', async () => {
+      const many = Array.from({ length: 40 }, (_, i) => skill(`s${i}`, 'd'.repeat(1000)));
+      const t = await turn({ turns: 2, options: options({}, many) });
+      expect(t.notices).toEqual([['29 of 40 skills were left out of the list, which holds 12,000 characters.'], []]);
+    });
+
+    it("says once in the chat that the skills couldn't be read", async () => {
+      const problem = "The skills couldn't be read in time, so this reply was written without them.";
+      const failing = (tools: ToolSpec[]): TurnRunnerOptions => ({
+        toolProvider: new FakeToolProvider({ tools }),
+        projectFiles: async (i) => loadProjectFiles({ workspaceRoot: i.workspaceRoot, configDir: config, userRules: false, leaveOutAgentsMd: false, readsFiles: true, contextWindow: null, skills: [], skillsProblem: problem }),
+      });
+      const t = await turn({ turns: 2, options: failing([spec('load_skill', 'skill')]) });
+      expect(t.notices).toEqual([[problem], []]);
+      expect(names(t)).toEqual([]);
+      // Nothing to miss where there would be no skills anyway.
+      expect((await turn({ options: failing([spec('read_file', 'fs')]) })).notices).toEqual([[]]);
     });
   });
 });

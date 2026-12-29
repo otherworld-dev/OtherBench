@@ -47,7 +47,7 @@ export type AppEvent =
    */
   | { type: 'chat-send-held'; chatId: string; sendId: string; machine: string; reason: string }
   /** `at`: when the card started waiting (ms), stamped by the server's event bus if the emitter didn't. */
-  | { type: 'approval-requested'; chatId: string; messageId: string; requestId: string; toolName: string; kind?: 'question' | 'plan' | 'generation' | 'browser'; at?: number }
+  | { type: 'approval-requested'; chatId: string; messageId: string; requestId: string; toolName: string; kind?: 'question' | 'plan' | 'generation' | 'browser' | 'command'; at?: number }
   | { type: 'approval-resolved'; chatId: string; requestId: string }
   /** A chat moved to another Claude account after the first hit its usage limit. `from`/`to` are display names; `resetsAt` is ms epoch. */
   | { type: 'claude-account-switched'; chatId: string; from: string; to: string; resetsAt: number | null; midReply: boolean }
@@ -103,6 +103,10 @@ export type AppEvent =
   | { type: 'terminals-changed'; appId: string }
   /** The Overview's GitHub and Deck check started or finished, or something was ticked off: re-read it (spec 2026-10-26-overview-design). */
   | { type: 'overview-changed' }
+  /** A skill was switched on or off for a profile: re-read that profile, as each window holds its own. */
+  | { type: 'profile-changed'; profileId: string }
+  /** What is offered of skills or commands changed (a project's allowed or taken back, a command saved or deleted): re-read what a chat has, and what waits. */
+  | { type: 'project-skills-changed' }
   /** GitHub or Nextcloud was turned on or off (Settings, Features): re-read the settings, as each window holds its own. */
   | { type: 'settings-changed' }
   /** Something an add-on shows changed (docs/features/addons.md): its settings page re-reads. */
@@ -124,7 +128,7 @@ export interface PendingApprovalSummary {
   requestId: string;
   toolName: string;
   /** Set for a question or plan card (spec 2026-10-12-thread-cards-design); absent for a tool approval. */
-  kind?: 'question' | 'plan' | 'generation' | 'browser';
+  kind?: 'question' | 'plan' | 'generation' | 'browser' | 'command';
   /**
    * When the card started waiting (ms), so the sidebar's Needs you list keeps a chat's place across reloads. Always
    * set by the server; optional only so older objects type-check.

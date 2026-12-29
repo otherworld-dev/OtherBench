@@ -1,3 +1,4 @@
+import { typedTexts } from '@otherbench/core/domain/commands.js';
 import type { CanonMessage } from '@otherbench/core/types/messages.js';
 
 /**
@@ -14,7 +15,7 @@ export function promptHistory(messages: Readonly<Record<string, CanonMessage>>, 
     const message = messages[id];
     if (!message) break;
     if (message.role === 'user') {
-      const text = message.parts.flatMap((p) => (p.type === 'text' ? [p.text] : [])).join('\n');
+      const text = typedTexts(message.parts).join('\n');
       if (text.trim() && out.at(-1) !== text) out.push(text);
     }
     id = message.parentId;

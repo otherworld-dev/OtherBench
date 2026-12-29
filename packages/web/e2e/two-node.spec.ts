@@ -43,7 +43,8 @@ async function start(m: typeof PC): Promise<void> {
   const child = spawn(
     process.execPath,
     ['../server/dist/cli.js', 'serve', '--port', String(m.port), '--db', join(dir, 'otherbench.db'), '--peer-port', String(m.peerPort), '--peer-host', '127.0.0.1'],
-    { cwd: webDir, stdio: 'ignore' }
+    // Each its own Claude folder, never the real one: a server copies skills there.
+    { cwd: webDir, stdio: 'ignore', env: { ...process.env, CLAUDE_CONFIG_DIR: join(dir, 'claude') } }
   );
   servers.set(m.name, child);
   await healthy(m);

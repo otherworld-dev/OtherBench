@@ -15,7 +15,8 @@ the answer. Chat mode only. Design: `docs/superpowers/specs/2026-12-16-incognito
   list); `listedOnly` is true for it, so no project instructions, project memory, app notes or extra folders either.
   The turn's profile has `recall` and `chatMessages` switched off, so neither the recall tool nor `message_chats` is
   offered, by OtherBench's own tool list, Claude Code's OtherBench server or the relay; its sub-agents get no recall
-  (`noRecall`). The profile's own system prompt and other tools (MCP, web, artifacts) stay. With no folder, a Claude
+  (`noRecall`). It is offered no [skills](skills-and-commands.md) and no
+  `propose_command`. This machine's own `/` commands do work, as you type those yourself. The profile's own system prompt and other tools (MCP, web, artifacts) stay. With no folder, a Claude
   Code profile runs it as a clean chat: no setting sources, so no CLAUDE.md, skills or Claude Code memory folder.
   `TurnRunner` refuses to run one that somehow has a folder.
 - **Nothing comes out.** Both memory summarisers skip every locked chat (and `memoryExcluded` ones). Recall neither

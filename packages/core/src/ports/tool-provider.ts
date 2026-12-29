@@ -27,6 +27,25 @@ export interface SubagentHost {
   run(input: unknown, ctx: ToolContext): Promise<unknown>;
 }
 
+/** What `load_skill` needs of the reply it runs in (domain/reply-skills.ts). */
+export interface ReplySkills {
+  /** The skills this reply may load, for the answer to a name that isn't one. */
+  readonly names: readonly string[];
+  /** Those of `names` that were the project's own when the reply began. */
+  readonly projectNames: ReadonlySet<string>;
+  /** Those its profile has switched off. */
+  readonly off: ReadonlySet<string>;
+  /** The reply's own tools, so a skill's text can be told which of them does what. */
+  readonly tools: readonly Pick<ToolSpec, 'name' | 'source'>[];
+  /**
+   * Lets the file tools read a loaded skill's folder until the reply ends, and only that folder: 'added', or 'own'
+   * when it is in one of the chat's folders already. 'closed' when it can't be, as in a chat with no folder.
+   */
+  open(folder: string): 'own' | 'added' | 'closed';
+  /** The folders added so far; one that has since become a link to somewhere else is dropped. */
+  folders(): ResolvedFolder[];
+}
+
 export type RiskClass = 'read' | 'mutate' | 'execute';
 
 /**
@@ -66,6 +85,11 @@ export interface ToolContext {
    * which only `TurnRunner` sets, so a model never names the folder.
    */
   notesRoot?: string;
+  /**
+   * The reply's skills: what `load_skill` may load. Absent, the tool is refused. Set only by `toolContextFor`, from
+   * `EngineRequest.skills`, which only `TurnRunner` sets, never for a job, guided or incognito chat or a sub-agent.
+   */
+  skills?: ReplySkills;
   /**
    * This reply's plan approval (spec 2026-10-12-thread-cards-design §4), set
    * only while the chat's Plan mode is on. Until it is approved,
@@ -120,6 +144,8 @@ export interface ToolContext {
    * such a file once they open it.
    */
   setupApproved?: boolean;
+  /** OtherBench's own library, which a file tool's write may be led into as an AI's setup files. Set only by `OtherBenchToolProvider`. */
+  library?: string | null;
   /** Set with `setupApproved`, also only by `OtherBenchToolProvider`: the file tool says what it wrote, so the setup watch doesn't take it for a surprise. */
   setupWrote?: (write: SetupWrite) => void;
   /**

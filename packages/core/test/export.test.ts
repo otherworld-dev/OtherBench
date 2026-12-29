@@ -38,6 +38,14 @@ describe('shownPath', () => {
 });
 
 describe('chatToMarkdown', () => {
+  it('writes a command as it was typed, with what was sent beneath', () => {
+    const sent = msg({ id: 'u1', createdAt: 1, parts: [{ type: 'text', text: '[Command /release]\nRelease v1 now', command: { name: 'release', args: 'v1' } }] });
+    const text = chatToMarkdown(chat({ headMessageId: 'u1' }), [sent], [], AT);
+    expect(text).toContain('## You\n\n/release v1\n\n<details>\n<summary>What was sent</summary>\n\nRelease v1 now\n\n</details>');
+    expect(text).not.toContain('[Command');
+    expect(chatToJson(chat({ headMessageId: 'u1' }), [sent], [], [], AT).messages).toEqual([sent]);
+  });
+
   it('writes a title, the export line, and each shown message under who wrote it', () => {
     const ms = [msg({ id: 'u1', createdAt: 1, parts: [{ type: 'text', text: 'Hello?' }] }), msg({ id: 'a1', createdAt: 2, parentId: 'u1', role: 'assistant', producedBy: by('Claude'), parts: [{ type: 'text', text: 'Hi.' }] })];
     expect(chatToMarkdown(chat({ headMessageId: 'a1' }), ms, [], AT)).toBe(

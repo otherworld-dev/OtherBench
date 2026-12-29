@@ -4,6 +4,7 @@ import type { ChatEngine, EngineEvent, EngineRequest } from '../src/ports/chat-e
 import type { Connection, FsMode, ModelInfo, ResolvedProfile } from '../src/types/config.js';
 import type { CanonMessage, Part } from '../src/types/messages.js';
 import { FakeChatEngine, FakeToolProvider, InMemoryStore } from '../src/testing/fakes.js';
+import { INCOGNITO_LOCK } from '../src/domain/chat-lock.js';
 import { ClaudeAccountUnavailableError, InvalidAttachmentReferenceError, RegenerateError, TurnRunner, type TurnEvent } from '../src/domain/turn.js';
 import type { ClaudeAccountRef } from '../src/types/claude-accounts.js';
 import { toolContextFor } from '../src/domain/tool-context.js';
@@ -3381,5 +3382,24 @@ describe('TurnRunner and the chat agenda', () => {
     other.chats.create({ id: 'chat-1', title: 'T (continued)', profileId: 'profile-1', headMessageId: null, workspaceRoot: null, pinned: false, archivedAt: null });
     other.messages.create({ id: 'h', chatId: 'chat-1', parentId: null, role: 'assistant', parts: [{ type: 'handover', direction: 'from', chatId: 'old', title: 'T' }, { type: 'text', text: 'summary' }], status: 'complete', error: null, producedBy: null });
     expect(names(await turn(other, 'h'))).toContain('set_chat_agenda');
+  });
+});
+
+describe('TurnRunner and propose_command', () => {
+  const spec = { name: 'propose_command', description: '', parameters: { type: 'object', properties: {} }, risk: 'mutate' as const, source: 'thread' as const, execute: async () => null };
+  const finish: EngineEvent = { type: 'finish', usage: { tokensIn: 1, tokensOut: 1, tokensCached: 0, tokensReasoning: 0 }, finishReason: 'stop' };
+
+  it.each([
+    [{}, true],
+    [{ locked: INCOGNITO_LOCK }, false],
+  ])('a chat with %j is offered it: %s', async (over, offered) => {
+    const store = new InMemoryStore();
+    store.chats.create({ id: 'chat-1', title: 'T', profileId: 'profile-1', headMessageId: null, workspaceRoot: null, pinned: false, archivedAt: null, ...over });
+    const engine = new FakeChatEngine([finish]);
+    const result = await new TurnRunner(store, engine, { toolProvider: new FakeToolProvider({ tools: [spec] }) }).run({
+      chatId: 'chat-1', parentId: null, userParts: [{ type: 'text', text: 'go' }], profiles: [makeResolvedProfile()],
+    });
+    await vi.waitFor(() => expect(store.messages.get(result.assistantMessageIds[0]!)!.status).toBe('complete'));
+    expect(engine.requests[0]!.tools.some((t) => t.name === 'propose_command')).toBe(offered);
   });
 });

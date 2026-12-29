@@ -28,7 +28,7 @@ The guided rule (core `permissions/guided.ts`) comes first in `PermissionBroker.
 - every other call in a guided chat is refused and audited as `deny:guided`, whatever its source: OtherBench's own tools, Claude Code's (internal ones too), MCP, or an add-on tool this chat wasn't given;
 - an `'addon'` tool anywhere but a guided chat is refused.
 
-OtherBench's own status tool (`set_chat_status`) isn't offered in a guided chat either (decided 2026-11-28). A tool's name is lower case words joined by single `_`, so none can pass for an MCP tool, and a chat has 1 to 8 tools.
+OtherBench's own status tool (`set_chat_status`) isn't offered in a guided chat either (decided 2026-11-28). Nor are [skills](skills-and-commands.md), and a `/` command of the user's isn't filled in there: it goes as typed. A tool's name is lower case words joined by single `_`, so none can pass for an MCP tool, and a chat has 1 to 8 tools.
 
 ## Claude Code in a guided chat
 

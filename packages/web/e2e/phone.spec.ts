@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, writeFileSync } from 'node:fs';
+import { rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
@@ -24,8 +25,9 @@ test.beforeEach(() => {
   writeFileSync(join(workspaceRoot, 'notes.txt'), 'PHONE LAYOUT CHECK PASSED');
 });
 
-test.afterEach(() => {
-  rmSync(workspaceRoot, { recursive: true, force: true });
+// Not rmSync: its retries don't help on a folder a process still stands in.
+test.afterEach(async () => {
+  await rm(workspaceRoot, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
 });
 
 async function seed(request: import('@playwright/test').APIRequestContext, chatTitle: string): Promise<void> {

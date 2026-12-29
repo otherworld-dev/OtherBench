@@ -9,7 +9,7 @@ import type { ClaudeEffort, Connection, ResolvedProfile } from '../types/config.
 import type { PlanUsage, Usage } from '../types/usage.js';
 import type { ResolvedFolder } from '../types/workspace.js';
 import type { PlanGate } from '../types/thread.js';
-import type { SubagentHost, SubagentTag, ToolSpec } from './tool-provider.js';
+import type { ReplySkills, SubagentHost, SubagentTag, ToolSpec } from './tool-provider.js';
 
 /**
  * Loads the bytes of an image a tool result in the history refers to.
@@ -154,6 +154,8 @@ export interface EngineRequest {
   guided?: { tools: readonly string[]; relay: ToolSpec[] };
   /** The project's notes folder when this turn may save notes there (`ToolContext.notesRoot`). Set only by `TurnRunner`, never on a sub-agent's request. */
   notesRoot?: string;
+  /** The skills this turn may load (`ToolContext.skills`). Set only by `TurnRunner`, never on a sub-agent's request. */
+  skills?: ReplySkills;
   /**
    * A handover summary (the message answered holds a `handover-request` part): the Claude Code engine sends its
    * fixed prompt and refuses every tool call, so the reply can never stop on a card. Other engines ignore it.

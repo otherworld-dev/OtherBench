@@ -9,6 +9,7 @@ import { useComputerUseAvailable } from '../../lib/computerUse.js';
 import { isGenerationKind } from '@otherbench/core/domain/media.js';
 import { EngineDefaultsSection } from './EngineDefaultsSection.js';
 import { GenerationSection, generationProblem, type GenerationState } from './GenerationSection.js';
+import { ProfileSkills } from './SkillSwitch.js';
 import { schedulesDeletedLine, useProfileScheduleCount } from '../schedules/useScheduleCount.js';
 import { engineTraits } from '@otherbench/core/domain/engine-traits.js';
 
@@ -737,6 +738,8 @@ function ProfileForm({ profile, mcpServers, mcpServersFailed, onSaved, onDeleted
           model you don&rsquo;t want to send that to.
         </p>
       </div>
+
+      {profile && <ProfileSkills profile={profile} />}
 
       <label className="flex items-center gap-1.5 text-sm">
         <input type="checkbox" aria-label="Default profile" checked={isDefault} onChange={(e) => setIsDefault(e.target.checked)} />

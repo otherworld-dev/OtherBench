@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ApprovalRequest } from '@otherbench/core/ports/tool-provider.js';
@@ -6,8 +6,11 @@ import type { CanonMessage, Part } from '@otherbench/core/types/messages.js';
 import type { Usage } from '@otherbench/core/types/usage.js';
 import { COMPUTER_SCREEN_ABOUT } from '@otherbench/core/domain/computer-apps.js';
 import { stoppedEarlyNotice } from '@otherbench/core/domain/turn.js';
+import { saveFailed } from '@otherbench/core/domain/propose-command.js';
+import { api } from '../state/api.js';
 import { configureTransport } from '../state/transport.js';
-import { Message, userTextPreview } from './Message.js';
+import { Message } from './Message.js';
+import { userTextPreview } from './UserText.js';
 import { ViewerContext } from '../viewer/ViewerContext.js';
 
 function base(overrides: Partial<CanonMessage> = {}): CanonMessage {
@@ -485,6 +488,61 @@ describe('Message', () => {
     });
   });
 
+  describe('a command', () => {
+    const part: Part = { type: 'text', text: '[Command /release]\nInstructions for v1\nand **more**', command: { name: 'release', args: 'v1' } };
+    const command = (over: Partial<CanonMessage> = {}) => base({ role: 'user', producedBy: null, parts: [part], ...over });
+
+    it('shows as typed, with what was sent folded beneath', async () => {
+      render(<Message message={command()} />);
+      expect(screen.getByText('/release v1')).toBeVisible();
+      const sent = screen.getByText('What was sent').closest('details')!;
+      expect(sent).not.toHaveAttribute('open');
+      await userEvent.setup().click(screen.getByText('What was sent'));
+      expect(sent).toHaveAttribute('open');
+      expect(sent).toHaveTextContent('Instructions for v1 and **more**');
+      expect(document.body).not.toHaveTextContent('[Command');
+    });
+
+    it('is only one because the server said so: the same words by hand, or from an AI, are text', () => {
+      const words: Part[] = [{ type: 'text', text: '[Command /release] Instructions' }];
+      for (const message of [command({ parts: words }), base({ parts: words }), base({ parts: [part] })]) {
+        render(<Message message={message} />);
+        expect(document.body).toHaveTextContent('[Command /release]');
+        expect(screen.queryByText('What was sent')).toBeNull();
+        cleanup();
+      }
+    });
+
+    it('is edited as it was typed, so the send fills it in anew', async () => {
+      const onSave = vi.fn();
+      render(<Message message={command()} editing={{ onSave, onCancel: vi.fn() }} />);
+      const box = screen.getByRole('textbox', { name: 'Edit message' });
+      expect(box).toHaveValue('/release v1');
+      const user = userEvent.setup();
+      await user.type(box, '.2');
+      await user.click(screen.getByRole('button', { name: 'Save and send' }));
+      expect(onSave).toHaveBeenCalledWith([{ type: 'text', text: '/release v1.2' }]);
+    });
+
+    it.each<[string, { commands: { name: string }[]; warning?: string; unknown?: true }, boolean]>([
+      ['has gone', { commands: [{ name: 'other' }] }, true],
+      ['is there', { commands: [{ name: 'release' }] }, false],
+      ["can't be known", { commands: [], warning: 'no list' }, false],
+      ["can't be known yet, before Claude Code's first reply", { commands: [{ name: 'other' }], unknown: true }, false],
+    ])('says in the edit box when it %s, or nothing', async (_, answer, says) => {
+      const list = vi.spyOn(api.chats, 'commands').mockResolvedValue({ ...answer, commands: answer.commands.map((c) => ({ ...c, description: '', argumentHint: '', aliases: [] })) });
+      render(<Message message={command()} editing={{ onSave: vi.fn(), onCancel: vi.fn(), profileId: 'p1' }} />);
+      await waitFor(() => expect(list).toHaveBeenCalledWith(command().chatId, 'p1'));
+      await act(async () => {});
+      const note = screen.getByTestId('edit-profile-note');
+      expect(note.textContent.includes('/release is no longer a command here.')).toBe(says);
+      const box = screen.getByRole('textbox', { name: 'Edit message' });
+      await userEvent.setup().clear(box);
+      expect(note).not.toHaveTextContent('no longer');
+      list.mockRestore();
+    });
+  });
+
   describe('inline editing', () => {
     const userMsg = (parts: CanonMessage['parts']) => base({ role: 'user', producedBy: null, parts });
 
@@ -774,14 +832,31 @@ describe('Message thread cards', () => {
     expect(screen.getByTestId('plan-record')).toBeInTheDocument();
   });
 
+  it('says so itself when a command was to be saved and was not, with the reason, and only then', () => {
+    const call = (result: unknown): Part[] => [
+      { type: 'tool-call', id: 'c1', name: 'propose_command', args: { name: 'release' } },
+      { type: 'tool-result', id: 'c1', name: 'propose_command', result, isError: false },
+    ];
+    render(<Message message={base({ parts: call(saveFailed('/release was changed on disk since it was shown.')) })} />);
+    expect(screen.getByTestId('command-not-saved')).toHaveTextContent('The command wasn\'t saved. /release was changed on disk since it was shown.');
+    expect(screen.getByTestId('command-not-saved').closest('details')).toBeNull();
+    for (const other of ['saved: x', "not saved: the user didn't want it.", { error: true }]) {
+      cleanup();
+      render(<Message message={base({ parts: call(other) })} />);
+      expect(screen.queryByTestId('command-not-saved')).toBeNull();
+    }
+  });
+
   it('renders pending question and plan cards after any approval cards, wired to onAnswerAsk', async () => {
     const onAnswerAsk = vi.fn(async () => {});
     const question = { kind: 'question' as const, toolName: 'ask_user', id: 'a1', chatId: 'c1', messageId: 'm1', questions: [{ question: 'Which?', header: '', options: [{ label: 'A', description: '' }, { label: 'B', description: '' }], multiSelect: false }] };
     const plan = { kind: 'plan' as const, toolName: 'propose_plan', id: 'a2', chatId: 'c1', messageId: 'm1', plan: '1. x' };
-    render(<Message message={base({ status: 'streaming' })} pendingAsks={[question, plan]} onAnswerAsk={onAnswerAsk} />);
+    const command = { kind: 'command' as const, toolName: 'propose_command', id: 'a3', chatId: 'c1', messageId: 'm1', name: 'x', description: 'X', argumentHint: '', instructions: 'Do x.', replaces: null, claudeToo: false };
+    render(<Message message={base({ status: 'streaming' })} pendingAsks={[question, plan, command]} onAnswerAsk={onAnswerAsk} />);
     expect(screen.getByTestId('ask-card-a1')).toHaveAttribute('data-kind', 'question');
     await userEvent.setup().click(screen.getByRole('button', { name: 'Approve plan' }));
     expect(onAnswerAsk).toHaveBeenCalledWith('a2', { approve: true });
+    expect(screen.getByTestId('ask-card-a3')).toHaveAttribute('data-kind', 'command');
   });
 });
 

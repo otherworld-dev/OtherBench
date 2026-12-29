@@ -82,6 +82,15 @@ describe('ConversationStrip', () => {
     expect(screen.getByRole('button', { name: 'Show conversation outline' })).toHaveAttribute('aria-expanded', 'false');
   });
 
+  it('names a command by what was typed', async () => {
+    useOtherBenchStore.getState().loadMessages('chat-1', [msg('u1', { role: 'user', parts: [{ type: 'text', text: '[Command /release]\nInstructions for v1', command: { name: 'release', args: 'v1' } }] })], null);
+    renderFor('u1');
+    expect(screen.getByRole('region', { name: 'Conversation' })).toHaveTextContent('/release v1');
+    await open();
+    expect(screen.getByTestId('outline-u1')).toHaveTextContent('/release v1');
+    expect(document.body).not.toHaveTextContent('Instructions');
+  });
+
   it('uses the singular for one prompt', () => {
     useOtherBenchStore.getState().loadMessages('chat-1', [user('u1', null, 'only')], null);
     renderFor('u1');

@@ -66,6 +66,7 @@ export function checkPolicy(tool: ToolSpec, policy: ToolPolicy): string | null {
     case 'chats':
       return policy.chatMessages === false ? CHAT_MESSAGES_OFF_REASON : null;
     case 'thread':
+    case 'skill':
       return null;
     case 'subagent':
       return policy.subagents === true ? null : 'Sub-agents are turned off for this profile.';

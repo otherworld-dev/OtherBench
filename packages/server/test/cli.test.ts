@@ -324,6 +324,17 @@ describe('runServe desktop mode', () => {
     expect(deps.createContainer.mock.calls[0]![0]).toMatchObject({ secretsPassphrase: 'pass' });
   });
 
+  it("gives the container this machine's Claude folder, for the copies of the skills library", async () => {
+    const deps = fakeDeps();
+    vi.stubEnv('CLAUDE_CONFIG_DIR', join(tmpdir(), 'otherbench-cli-claude'));
+    try {
+      await runServe(['--port', '0'], { ...deps, ...fakeStdio() }, { PATH: '/bin' });
+    } finally {
+      vi.unstubAllEnvs();
+    }
+    expect(deps.createContainer.mock.calls[0]![0]).toMatchObject({ claudeConfigDir: join(tmpdir(), 'otherbench-cli-claude') });
+  });
+
   it('passes no secrets passphrase to the container when none is set', async () => {
     const deps = fakeDeps();
     const io = fakeStdio();

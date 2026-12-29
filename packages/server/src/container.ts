@@ -6,6 +6,7 @@ import { mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { query } from '@anthropic-ai/claude-agent-sdk';
+import { engineOfMessage } from '@otherbench/core/domain/engine-traits.js';
 import { claudeConfigDir } from '@otherbench/core/domain/claude-config-dir.js';
 import { runArtifactCommand } from '@otherbench/core/domain/artifacts.js';
 import { CHAT_STATUS_OFFERED } from '@otherbench/core/domain/chat-status-tool.js';
@@ -77,7 +78,7 @@ import { startTurn } from './turn-start.js';
 import { TurnGate } from './turn-gate.js';
 import { realFolderPath } from './real-folder.js';
 import { SetupReplies } from './shared/setup-replies.js';
-import { SetupWatchService } from './shared/setup-watch.js';
+import { overlaps, SetupWatchService } from './shared/setup-watch.js';
 import { ChatSendService } from './chat-sends/service.js';
 import { peerChatSendRemote } from './chat-sends/remote.js';
 import { createAppChat } from './routes/chats.js';
@@ -99,6 +100,14 @@ import { OverviewService } from './overview/service.js';
 import { githubOf } from './routes/apps.js';
 import { toolImageSaver } from './tool-images.js';
 import { loadProjectFiles } from './shared/rules-loader.js';
+import { createClaudeCopies, type ClaudeCopies } from './library/claude-copies-service.js';
+import { createSkillLibrary } from './library/skills.js';
+import type { SkillLibrary } from '@otherbench/core/domain/skills.js';
+import { createSkillImport, type SkillImport } from './library/import.js';
+import { createCommandLibrary, type CommandLibrary } from './library/commands.js';
+import { createCommandShelf, type LibraryCommands } from './library/command-shelf.js';
+import { createProjectTrust, type ProjectTrust } from './library/trust.js';
+import { createTurnSkills } from './library/turn-skills.js';
 import { killTree } from './terminal/kill-tree.js';
 import { killTerminalsOfGoneApps, TerminalManager } from './terminal/manager.js';
 import { loadNodePty } from './terminal/node-pty.js';
@@ -177,6 +186,14 @@ export interface Container {
   chatSends?: ChatSendService;
   /** Setup files a command changed, waiting for Keep or Undo (docs/features/setup-changes.md). */
   setupWatch?: SetupWatchService;
+  /** The skills library. Always set by `createContainer`; optional so route tests can build a Container without one. */
+  skills?: SkillsService;
+  /** The commands library: this machine's and each project's. Set and optional as `skills` is. */
+  commands?: CommandLibrary;
+  /** This machine's own commands, to change. */
+  commandShelf?: LibraryCommands;
+  /** Claude Code's copies of the skills library: `sync()` after any change to it. Absent when `ContainerOptions.claudeConfigDir` isn't given. */
+  claudeCopies?: ClaudeCopies;
   /**
    * Import from claude.ai (spec 2026-10-09-claude-import-design). Always set
    * by `createContainer`; optional so route tests can build a Container
@@ -305,6 +322,15 @@ export function withoutOwnPorts(ports: readonly number[], own: readonly (number 
   return { ports: ports.filter((p) => !mine.has(p)), dropped: ports.filter((p) => mine.has(p)) };
 }
 
+/** The skills library behind Settings, Skills (routes/library.ts). */
+export interface SkillsService {
+  library: SkillLibrary;
+  imports: SkillImport;
+  /** Which projects' own skills may be used. */
+  trust: ProjectTrust;
+  dataDir: string;
+}
+
 export interface ContainerOptions {
   dbPath: string;
   secretsPath: string;
@@ -316,6 +342,12 @@ export interface ContainerOptions {
   peerPort?: number;
   /** Addresses the peer listener binds (default every interface). */
   peerHosts?: string[];
+  /**
+   * This machine's own Claude config folder, where Claude Code's copies of the skills library are kept; with it, those
+   * of the other Claude accounts and of the projects allowed. Only cli.ts and tests of the copies give it. Without it,
+   * or with a `:memory:` database, no Claude folder is ever written to.
+   */
+  claudeConfigDir?: string;
   /** Keepalive and idle limits for streams (defaults in stream/sse.ts); tests shorten them. */
   streamTimings?: StreamTimings;
   /** The port the API ends up on (cli.ts knows it after binding); the sandbox's self-test checks the VM can't reach it. */
@@ -404,6 +436,34 @@ export async function resolveSecretsPassphrase(secretsPath: string, given?: stri
  * database (which, with an add-on to stop first, is after `close()` returns),
  * or straight away if startup fails part-way.
  */
+/** Whether a chat with a reply or background work under way has a folder that is `folder`, or is around or in it. */
+function replyIn(container: Container, folder: string): boolean {
+  const { events, store } = container;
+  const busy = new Set([...(events?.runningTurns() ?? []), ...(events?.backgroundChats() ?? [])].map((running) => running.chatId));
+  const resolve = workspaceResolver(container);
+  const real = realFolderPath(folder);
+  return [...busy].some((id) => {
+    const chat = store.chats.get(id);
+    return [chat?.workspace ?? null, ...(chat?.folders ?? []).map((extra) => extra.workspace)].some((workspace) => {
+      const found = resolve(workspace);
+      return found.status === 'ok' && overlaps(realFolderPath(found.root), real);
+    });
+  });
+}
+
+/**
+ * Whether Claude Code is at work on this machine, on any account: a chat's account can change while something it left
+ * running goes on, so they aren't told apart. A reply on a paired machine reads that one's folders.
+ */
+function claudeReplyRunning({ events, store, remoteRuns }: Container): boolean {
+  if ((events?.backgroundChats() ?? []).length > 0) return true;
+  return (events?.runningTurns() ?? []).some(({ messageId }) => {
+    if (remoteRuns?.messageNode(messageId) !== undefined) return false;
+    const message = store.messages.get(messageId);
+    return message !== undefined && message !== null && engineOfMessage(message, (id) => store.connections.get(id)?.kind ?? null) === 'claude_code';
+  });
+}
+
 /** The desktop shell's version when it started this server; otherwise this package's (a checkout run). */
 function appVersion(): string {
   const fromShell = process.env['OTHERBENCH_APP_VERSION'];
@@ -513,9 +573,11 @@ async function openContainer(options: ContainerOptions, onStoreClosed: () => voi
   }
 
   // Before anything below can start Claude Code: a reply the last run never finished may have changed its setup files.
+  let retryCopies = (): void => {};
   const setupWatch = new SetupWatchService({
     store: store.setupChanges,
     changed: () => events.emit({ type: 'setup-changes-changed' }),
+    ended: () => retryCopies(),
     log: (message) => console.warn(`[otherbench-server] ${message}`),
   });
   await setupWatch.recover();
@@ -533,11 +595,11 @@ async function openContainer(options: ContainerOptions, onStoreClosed: () => voi
   if (allowLoopbackPorts.length > 0) {
     console.warn(`[otherbench-server] OTHERBENCH_BROWSER_ALLOW_LOOPBACK_PORTS is set: the model's browser may reach 127.0.0.1 on port(s) ${allowLoopbackPorts.join(', ')}. This is for tests only.`);
   }
-  const broker = new PermissionBroker(store, { allowLoopbackPorts });
+  const dataDir = options.dbPath === ':memory:' ? join(tmpdir(), `otherbench-data-${process.pid}`) : dirname(options.dbPath);
+  const broker = new PermissionBroker(store, { allowLoopbackPorts, library: join(dataDir, 'library') });
   const mcpManager = new McpServerManager(store, secrets);
   announceMcpChanges(events, mcpManager);
   // Next to the database, like its attachments; a :memory: database (tests) uses the temp folder.
-  const dataDir = options.dbPath === ':memory:' ? join(tmpdir(), `otherbench-data-${process.pid}`) : dirname(options.dbPath);
   const sandbox = await createSandbox({ store, dataDir, serverPort: options.serverPort ?? (() => null) });
   // Job chats' git (docs/features/jobs.md): OtherBench's own folder beside the database, holding the empty hooks folder.
   const jobGitRoot = join(dataDir, 'job-git');
@@ -622,7 +684,18 @@ async function openContainer(options: ContainerOptions, onStoreClosed: () => voi
     list: async (ctx) => (chatSends ? chatSends.list(ctx) : { chats: [], apps: [] }),
     send: async (ctx, targets) => (chatSends ? chatSends.send(ctx, targets) : { refused: 'OtherBench is still starting. Try again in a moment.' }),
   };
-  const toolProvider = new OtherBenchToolProvider(store, broker, mcpManager, { sandbox, browser, media, chats, setupWatch: setupReplies, gitFacts: jobGit.branchFacts(), ...(computer ? { computer } : {}) });
+  const trust = createProjectTrust(store.settings);
+  const skillLibrary = createSkillLibrary({ dataDir, trust });
+  const skillImport = createSkillImport({ dataDir, settings: store.settings });
+  // Read once now, with nothing waiting on it, so the first reply doesn't have to read every file; first what an import
+  // that was cut off had moved out of the way goes back.
+  const settled = options.dbPath === ':memory:' ? Promise.resolve() : skillImport.settle();
+  void settled.then(() => skillLibrary.list(null)).catch((err: unknown) => console.error('[otherbench-server] could not read the skills library:', err));
+  const turnSkills = createTurnSkills(skillLibrary);
+  // Claude's folders are looked in for the names of its commands only once someone changes or proposes one.
+  const claudeDirs = (): string[] => [...(options.claudeConfigDir === undefined ? [] : [options.claudeConfigDir]), ...(claudeAccounts?.list() ?? []).map((account) => account.configDir)];
+  const commandShelf = createCommandShelf({ dataDir, claudeDirs, changed: () => events.emit({ type: 'project-skills-changed' }) });
+  const toolProvider = new OtherBenchToolProvider(store, broker, mcpManager, { skills: skillLibrary, commands: commandShelf, sandbox, browser, media, chats, setupWatch: setupReplies, gitFacts: jobGit.branchFacts(), ...(computer ? { computer } : {}) });
   const claudeScratchRoot =
     options.dbPath === ':memory:' ? mkdtempSync(join(tmpdir(), 'otherbench-claude-scratch-')) : join(dirname(options.dbPath), 'claude-scratch');
   // Built after the engine, which reads it only once a request is made.
@@ -728,9 +801,11 @@ async function openContainer(options: ContainerOptions, onStoreClosed: () => voi
     saveToolImage: toolImageSaver(store, blobStore),
     // A chat's Claude Code turns run on its account, moving off a limited main.
     claudeAccountFor: (chatId) => accounts.resolveForTurn(chatId),
-    // An engine that doesn't read the folder's AGENTS.md or CLAUDE.md itself gets them in its prompt.
-    projectFiles: async ({ profile, workspaceRoot }) =>
-      loadProjectFiles({ workspaceRoot, configDir: claudeConfigDir(process.env), userRules: profile.toolPolicy.agentUserSettings === true, leaveOutAgentsMd: false, readsFiles: profile.toolPolicy.fs !== 'off', contextWindow: profile.model?.contextWindow ?? null }),
+    // An engine that doesn't read the folder's AGENTS.md or CLAUDE.md itself gets them in its prompt, with the skills it may load.
+    projectFiles: async ({ profile, workspaceRoot }) => {
+      const { skills, problem } = profile.model?.supportsTools === false ? { skills: [], problem: null } : await turnSkills(workspaceRoot, profile.skillsOff ?? []);
+      return loadProjectFiles({ workspaceRoot, configDir: claudeConfigDir(process.env), userRules: profile.toolPolicy.agentUserSettings === true, leaveOutAgentsMd: false, readsFiles: profile.toolPolicy.fs !== 'off', contextWindow: profile.model?.contextWindow ?? null, skills, skillsProblem: problem });
+    },
   });
   const streamRegistry = new StreamRegistry(turnRunner, store);
   events.attach(turnRunner, store);
@@ -845,6 +920,9 @@ async function openContainer(options: ContainerOptions, onStoreClosed: () => voi
     peerInfluence,
     engine,
     setupWatch,
+    skills: { library: skillLibrary, imports: skillImport, trust, dataDir },
+    commands: createCommandLibrary({ dataDir, trust }),
+    commandShelf,
     claudeAccounts: accounts,
     claudeLogin,
     registry,
@@ -898,6 +976,7 @@ async function openContainer(options: ContainerOptions, onStoreClosed: () => voi
       step(() => computer?.dispose());
       // Every chat's browser, the Chromium process and its proxy. Not awaited (close is synchronous).
       step(() => void browser.closeAll().catch((err: unknown) => console.error('[otherbench-server] error closing the model browser:', err)));
+      step(() => container.claudeCopies?.stop());
       // Any Claude sign-in, status read or logout still running.
       step(() => claudeLogin.dispose());
       // Claude Code processes kept alive between replies.
@@ -935,7 +1014,7 @@ async function openContainer(options: ContainerOptions, onStoreClosed: () => voi
       }
       if (failures.length > 0) throw failures[0];
     },
-    settled: () => Promise.all([sandboxClosed, terminalsClosed]).then(() => undefined),
+    settled: () => Promise.all([sandboxClosed, terminalsClosed, container.claudeCopies?.settled()]).then(() => undefined),
   };
   // Exactly once per container -- see subscribeAutoTitle's doc comment for
   // why calling it more than once would be a bug (duplicate title-gen races).
@@ -1119,6 +1198,36 @@ async function openContainer(options: ContainerOptions, onStoreClosed: () => voi
   closeEngineChatsThatAreGone(events, engine, (chatId) => store.chats.get(chatId) !== null);
   // Auto switched on a chat applies to its running Claude Code at once, as in VS Code.
   followChatSettings(events, engine);
+
+  // Claude Code's copies of the skills library, now and after each change to it. Nothing waits for them.
+  const mainClaudeDir = options.claudeConfigDir;
+  if (mainClaudeDir !== undefined && options.dbPath !== ':memory:') {
+    const copies = createClaudeCopies({
+      library: {
+        async list(root) {
+          // A skill an import had moved out of the way when it was cut off is there still, only not in its place: like one
+          // that can't be read, so its copy stays.
+          const cutOff = await skillImport.settle();
+          const found = await skillLibrary.list(root);
+          return { ...found, problems: [...found.problems, ...cutOff.map(({ name, problem }) => ({ folder: join(dataDir, 'library', 'skills', name), problem }))] };
+        },
+      },
+      dataDir,
+      configDirs: () => [mainClaudeDir, ...accounts.list().map((account) => account.configDir)],
+      trusted: () => trust.folders(),
+      watch: setupWatch,
+      replyIn: (folder) => replyIn(container, folder),
+      claudeReply: () => claudeReplyRunning(container),
+      log: (message) => console.warn(`[otherbench-server] ${message}`),
+    });
+    container.claudeCopies = copies;
+    // After the event's other listeners, by when the reply is no longer among those running.
+    retryCopies = () => void setTimeout(() => copies.replyEnded(), 0);
+    events.subscribe((e) => {
+      if (e.type === 'turn-finished' || e.type === 'background-tasks' || e.type === 'setup-changes-changed') retryCopies();
+    });
+    void copies.sync();
+  }
 
   // Add-ons installed by hand in <data dir>/addons (docs/features/addons.md), last, so each can use everything above.
   // One that fails is listed with why; it never stops the server starting.

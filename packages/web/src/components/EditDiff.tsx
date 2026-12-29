@@ -16,8 +16,9 @@ const MARK = { add: '+', del: '−', ctx: ' ', gap: ' ' } as const;
  * every chat outside the "Used N tools" fold. It is what the call asked for: a failed
  * result marks it so, and one with no result yet is pending. Text is rendered as text, never HTML.
  * It starts folded to its header (path and counts) unless `defaultOpen`; the header expands it.
+ * `wrap` breaks long lines instead of scrolling sideways: for text, not code.
  */
-export function EditDiff({ info, status = 'applied', defaultOpen = false }: { info: EditDiffInfo; status?: EditDiffStatus; defaultOpen?: boolean }): JSX.Element {
+export function EditDiff({ info, status = 'applied', defaultOpen = false, wrap = false }: { info: EditDiffInfo; status?: EditDiffStatus; defaultOpen?: boolean; wrap?: boolean }): JSX.Element {
   return (
     <details
       data-testid="edit-diff"
@@ -40,13 +41,13 @@ export function EditDiff({ info, status = 'applied', defaultOpen = false }: { in
           sit far below this box and stretch the thread's scroller with empty space. */}
       <div className="relative max-h-72 overflow-auto font-mono">
         {info.lines.map((l, i) => (
-          <div key={i} data-diff={l.kind} className={`flex whitespace-pre px-2 ${ROW[l.kind]}`}>
+          <div key={i} data-diff={l.kind} className={`flex px-2 ${wrap ? 'whitespace-pre-wrap [overflow-wrap:anywhere]' : 'whitespace-pre'} ${ROW[l.kind]}`}>
             <span aria-hidden="true" className="w-4 shrink-0 select-none">
               {MARK[l.kind]}
             </span>
             {l.kind === 'add' && <span className="sr-only">added</span>}
             {l.kind === 'del' && <span className="sr-only">removed</span>}
-            <span>{l.kind === 'gap' ? '…' : l.text}</span>
+            <span className={wrap ? 'min-w-0' : undefined}>{l.kind === 'gap' ? '…' : l.text}</span>
           </div>
         ))}
         {info.truncated !== undefined && <div className="px-2 text-[var(--text-muted)]">{`+${info.truncated} more lines`}</div>}

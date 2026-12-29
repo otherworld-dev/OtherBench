@@ -618,7 +618,8 @@ of work landed after that plan closed out:
   Code turn and its summary shows in the thread. The thread draws a line as a
   separator reading `Context cleared` or `Context compacted`; earlier messages
   stay above it. In the composer, typing `/` with a Claude Code profile selected
-  opens a menu of `/clear` and `/compact` at once, plus the chat's own commands
-  once known; ArrowDown/Enter or Tab fills the box without sending, and Enter
-  again sends. Tests: `web/e2e/slash-commands.spec.ts` (the mock records no
+  opens a menu of `/clear` and `/compact` at once, plus Claude Code's own commands
+  once known. ArrowDown/Enter or Tab fills the box without sending, and Enter
+  again sends. OtherBench's own commands are in the menu on every AI
+  ([Skills and commands](skills-and-commands.md)). Tests: `web/e2e/slash-commands.spec.ts` (the mock records no
   requests, so it reads the last reply's recorded input tokens).

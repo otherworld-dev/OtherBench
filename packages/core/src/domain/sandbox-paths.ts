@@ -133,6 +133,11 @@ export function planMounts(chats: readonly (readonly MountNeed[])[]): PlannedMou
     .sort((a, b) => depth(a.linuxPath) - depth(b.linuxPath) || a.linuxPath.localeCompare(b.linuxPath));
 }
 
+/** A chat's extra folders without those added for the file tools only: the project's notes and a loaded skill's. One the user added too stays. */
+export function sandboxFolders(folders: readonly ResolvedFolder[]): ResolvedFolder[] {
+  return folders.filter((f) => f.notes !== true && f.skill !== true);
+}
+
 /**
  * The system-prompt block for a profile whose shell runs in the sandbox but
  * whose file access is off: the sandbox gives its commands none of the chat's
@@ -154,7 +159,7 @@ export function sandboxPrompt(fs: FsMode, workspaceRoot: string, folders: readon
 /**
  * The system-prompt block for a profile whose shell runs in the sandbox (with
  * file access): what run_command is, and where the workspace and each extra
- * folder are in it. The notes folder isn't given to the sandbox, so not named.
+ * folder are in it. One the sandbox isn't given isn't named.
  * `canonical` gives a folder's real path (its on-disk case), which is where
  * the sandbox mounts it: the VM's paths are case-sensitive, so a folder typed
  * in another case must still be announced at the path that exists there.
@@ -171,6 +176,6 @@ export function sandboxFoldersPrompt(workspaceRoot: string, folders: readonly Re
     '# Sandbox',
     "run_command runs bash in a Linux sandbox, not on this machine. This chat's folders appear there under /mnt/<drive>/...; nothing else from this machine is there, and Windows programs aren't available. Reaching a host that isn't on the allowlist asks the user first.",
     `- The workspace ${workspaceRoot} ${where(workspaceRoot)} (commands start there).`,
-    ...folders.filter((f) => f.notes !== true).map((f) => `- ${f.root} ${where(f.root)}${f.access === 'read' ? ' (read-only)' : ''}.`),
+    ...sandboxFolders(folders).map((f) => `- ${f.root} ${where(f.root)}${f.access === 'read' ? ' (read-only)' : ''}.`),
   ].join('\n');
 }

@@ -22,7 +22,14 @@ export function isClearName(name: string): boolean {
   return CLEAR_NAMES.has(name.toLowerCase());
 }
 
-export type CommandRow = { name: string; description: string; argumentHint: string; aliases: string[] };
+export type CommandRow = {
+  name: string;
+  description: string;
+  argumentHint: string;
+  aliases: string[];
+  /** On one from the commands library (domain/commands.ts): whose it is. */
+  library?: 'machine' | 'project';
+};
 
 /** OtherBench's own commands, shown beside the ones Claude Code reports. */
 export const OWN_COMMANDS: readonly CommandRow[] = [
@@ -56,7 +63,11 @@ export function commandNameOf(text: string): string | null {
  * reply runs by this.
  */
 export function isCommandText(text: string, commands: readonly CommandRow[]): boolean {
-  if (parseContextCommand(text)) return true;
+  return parseContextCommand(text) !== null || namesCommand(text, commands);
+}
+
+/** The same without /clear and /compact, which only a chat on Claude Code has. */
+export function namesCommand(text: string, commands: readonly CommandRow[]): boolean {
   const name = commandNameOf(text);
   return name !== null && commands.some((c) => [c.name, ...c.aliases].some((n) => n.toLowerCase() === name));
 }

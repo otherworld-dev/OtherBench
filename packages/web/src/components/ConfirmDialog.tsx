@@ -73,7 +73,7 @@ export function ConfirmDialog({ title, message, confirmLabel, onConfirm, onCance
           {title}
         </p>
         {message && (
-          <p id={messageId} className="mt-1 text-sm text-[var(--text-muted)]">
+          <p id={messageId} className="mt-1 text-sm text-[var(--text-muted)] [overflow-wrap:anywhere]">
             {message}
           </p>
         )}

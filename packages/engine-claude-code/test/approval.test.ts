@@ -835,6 +835,39 @@ describe('createGate and the helpers of a reply', () => {
     ]);
   });
 
+  it("asks about every edit of Claude's in OtherBench's own library, whatever was granted", async () => {
+    const data = join(ws, 'data');
+    const outside = mkdtempSync(join(tmpdir(), 'otherbench-cc-library-'));
+    try {
+      mkdirSync(join(data, 'library', 'skills', 'a'), { recursive: true });
+      symlinkSync(join(data, 'library', 'skills'), join(ws, 'linked'), 'junction');
+      symlinkSync(join(data, 'library'), join(outside, 'memory'), 'junction');
+      const store = new InMemoryStore();
+      for (const toolName of ['Write', 'Edit', 'NotebookEdit']) store.grants.create({ id: toolName, chatId: null, profileId: 'p', toolName, source: 'agent', scope: 'always', constraint: null, expiresAt: null });
+      const broker = new PermissionBroker(store, { library: join(data, 'library') });
+      const requestApproval = vi.fn(async (spec: ToolSpec, args: unknown, p: ToolPolicy, c: ToolContext) => {
+        const d = broker.decide(spec, args, p, c);
+        if (d.kind === 'ask') {
+          expect(d.request.onceOnly).toBe(true);
+          broker.resolve(d.request.id, { choice: 'chat' });
+        }
+        return d.kind === 'allow' ? { allowed: true as const, grantedBy: d.grantedBy } : { allowed: false as const, reason: d.kind === 'deny' ? d.reason : 'asked' };
+      });
+      const gate = createGate({ approvals: { requestApproval }, policy, ctx: ctx(), claudeFolders: [{ root: join(outside, 'memory'), access: 'readwrite' }] });
+      const ask = { allow: false, reason: 'asked' };
+      const paths = [join(data, 'library', 'skills', 'a', 'SKILL.md'), 'data/library/commands/x.md', join(ws, 'linked', 'a', 'SKILL.md'), join(outside, 'memory', 'skills', 'a', 'SKILL.md')];
+      for (const file_path of paths) {
+        expect(await gate('Write', { file_path, content: 'x' }, undefined), file_path).toEqual(ask);
+        expect(await gate('Edit', { file_path, old_string: 'a', new_string: 'b' }, undefined), file_path).toEqual(ask);
+      }
+      expect(await gate('NotebookEdit', { notebook_path: join(data, 'library', 'x.ipynb'), new_source: 'x' }, undefined)).toEqual(ask);
+      expect(await gate('Write', { file_path: join(data, 'notes.md'), content: 'x' }, undefined)).toEqual({ allow: true });
+      expect(store.grants.list()).toHaveLength(3);
+    } finally {
+      rmSync(outside, { recursive: true, force: true });
+    }
+  });
+
   it("refuses a helper's set_chat_status through the real broker, and allows the reply's own", async () => {
     const broker = new PermissionBroker(new InMemoryStore());
     const requestApproval = vi.fn(async (spec: ToolSpec, args: unknown, p: ToolPolicy, c: ToolContext) => {
@@ -865,6 +898,18 @@ describe('createGate and the helpers of a reply', () => {
     const gate = createGate({ approvals: { requestApproval }, policy, ctx: { ...ctx(), shownSubagent: tag } });
     await gate('mcp__otherbench_x__generate_image', {}, undefined, { own: relayMedia, toolUseId: 'c1', agentId: 'agent-7' });
     expect((requestApproval.mock.calls[0]![3] as ToolContext).shownSubagent).toEqual(tag);
+  });
+});
+
+describe('createGate: a helper proposing a command', () => {
+  it('waits to learn whose propose_command call it is, as only the chat itself may propose one', async () => {
+    const requestApproval = vi.fn().mockResolvedValue({ allowed: true });
+    const backgroundOwner = vi.fn(async () => ({ callId: 'task-0', label: 'earlier helper' }));
+    const relay = { name: 'propose_command', description: '', parameters: {}, risk: 'mutate' as const, source: 'thread' as const, execute: async () => null };
+    const policy: ToolPolicy = { fs: 'off', shell: false, mcpServerIds: [], approvalMode: 'ask_on_mutate' };
+    const gate = createGate({ approvals: { requestApproval }, policy, ctx: { chatId: 'c', messageId: 'm', profileId: 'p', workspaceRoot: null, signal: new AbortController().signal }, helpers: new HelperRegistry(), backgroundOwner });
+    await gate('mcp__otherbench_x__propose_command', {}, undefined, { own: { relay }, toolUseId: 'bg' });
+    expect((requestApproval.mock.calls[0]![3] as ToolContext).shownSubagent).toMatchObject({ callId: 'task-0' });
   });
 });
 

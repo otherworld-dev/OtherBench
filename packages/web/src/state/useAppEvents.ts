@@ -90,6 +90,22 @@ function refreshApps(): void {
     });
 }
 
+let lastProfileRead: Promise<void> = Promise.resolve();
+
+/** A profile changed on this machine, maybe in another window. One read after the other, so the last one has the last of it. */
+function refreshProfile(id: string): void {
+  lastProfileRead = lastProfileRead
+    .then(async () => useOtherBenchStore.getState().upsertProfile(await api.profiles.get(id)))
+    .catch((err: unknown) => console.error('[otherbench-web] failed to reload a profile:', err));
+}
+
+/** Every profile again, after what may have been missed; in the same queue, so an older answer never lands last. */
+function refreshProfiles(): void {
+  lastProfileRead = lastProfileRead
+    .then(async () => useOtherBenchStore.getState().setProfiles(await api.profiles.list()))
+    .catch((err: unknown) => console.error('[otherbench-web] failed to reload the profiles:', err));
+}
+
 /** The window holding `chatId` (desktop/windows.ts), which a notification about it opens and whose focus hides it. */
 function windowOfChat(chatId: string | null): 'main' | 'code' {
   const { chats, undocked } = useOtherBenchStore.getState();
@@ -130,6 +146,8 @@ export function useAppEvents(): void {
         emitAppEventsHello();
         // Missed a switch while disconnected, or this is start-up.
         refreshFeatures();
+        // A `profile-changed` may have been missed too, which would leave an old skill switch on show.
+        refreshProfiles();
         // And what paired machines said meanwhile (replies running, cards waiting, a session controlling one): the
         // `peer-activity` events that would have re-read it may have been missed too.
         refreshMachines();
@@ -143,6 +161,7 @@ export function useAppEvents(): void {
         emitAppEvent(event);
         if (event.type === 'sync-applied') refreshAfterSync();
         if (event.type === 'apps-changed') refreshApps();
+        if (event.type === 'profile-changed') refreshProfile(event.profileId);
         if (event.type === 'chat-sends-changed') refreshWaitingOnChats();
         if (event.type === 'setup-changes-changed') refreshSetupChats();
         if (event.type === 'settings-changed') refreshFeatures();

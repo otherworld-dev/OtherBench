@@ -341,7 +341,12 @@ export class JobGit {
         const r = await ask(dir, signal, ['symbolic-ref', '--quiet', 'HEAD'], [1]);
         return r.code === 0 ? r.stdout.trim().replace(/^refs\/heads\//, '') : null;
       },
-      root: async (dir, signal) => (await ask(dir, signal, ['rev-parse', '--show-toplevel'])).stdout.trim(),
+      root: async (dir, signal) => {
+        const r = await inFolder(dir, signal, ['rev-parse', '--show-toplevel'], { LC_ALL: 'C' });
+        if (/not a git repository/i.test(r.stderr)) throw new JobGitError(`${dir} isn't a git repository.`);
+        if (r.code !== 0) throw new JobGitError(`git rev-parse failed: ${r.stderr.trim()}`);
+        return r.stdout.trim();
+      },
       hasBranch: async (dir, name, signal) => {
         if (!isSafeBranchName(name)) return false;
         const refs = (await ask(dir, signal, ['for-each-ref', '--format=%(refname)', `refs/heads/${name}`, `refs/remotes/*/${name}`])).stdout.split(/\r?\n/);

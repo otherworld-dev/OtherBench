@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
-import { HANDOVER_NO_REGENERATE } from '@otherbench/core/domain/handover.js';
+import { HANDOVER_NO_REGENERATE, HANDOVER_NOT_CLAUDE_CODE } from '@otherbench/core/domain/handover.js';
 import { TurnRunner } from '@otherbench/core/domain/turn.js';
 import type { EngineEvent, EngineRequest } from '@otherbench/core/ports/chat-engine.js';
 import { FakeChatEngine, FakeSecretStore, InMemoryStore } from '@otherbench/core/testing/fakes.js';
@@ -258,6 +258,31 @@ describe('POST /api/chats/:id/handover', () => {
     expect(res.status).toBe(400);
     expect(requests).toHaveLength(0);
     expect(container.handover!.isRunning('chat-1')).toBe(false);
+  });
+
+  it("retries a failed summary only while its profile still runs on Claude Code", async () => {
+    summaryEnd = { kind: 'unknown', message: 'cut off', retryable: true };
+    const res = await post('chat-1', { messageId: 'a1' });
+    const { assistantMessageIds } = (await res.json()) as { assistantMessageIds: [string] };
+    const summary = assistantMessageIds[0];
+    await vi.waitFor(() => expect(container.store.messages.get(summary)?.status).toBe('error'));
+    await vi.waitFor(() => expect(container.handover!.isRunning('chat-1')).toBe(false));
+    container.store.connections.create({ id: 'api', name: 'API', kind: 'anthropic', baseUrl: null, secretRef: null, extraHeaders: {}, status: 'unknown', statusMessage: null, checkedAt: null });
+    container.store.profiles.update('p1', { connectionId: 'api' });
+    const retry = () => createApp(container).request(`/api/messages/${summary}/retry`, { method: 'POST' });
+
+    const refused = await retry();
+    expect(refused.status).toBe(400);
+    expect(await refused.json()).toEqual({ error: HANDOVER_NOT_CLAUDE_CODE });
+    expect(requests).toHaveLength(1);
+    expect(container.store.messages.get(summary)?.status).toBe('error');
+
+    container.store.profiles.update('p1', { connectionId: 'cc' });
+    summaryEnd = 'complete';
+    expect((await retry()).status).toBe(202);
+    await vi.waitFor(() => expect(container.store.messages.get(summary)?.status).toBe('complete'));
+    expect(requests).toHaveLength(2);
+    expect(requests[1]!.handover).toBe(true);
   });
 
   it("can't regenerate the summary reply", async () => {

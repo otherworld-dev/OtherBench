@@ -1,5 +1,6 @@
 import type { DatabaseSync } from 'node:sqlite';
 import { agentStatusOf, STATUS_TOOL } from '@otherbench/core/domain/chat-status-tool.js';
+import { searchableTexts } from '@otherbench/core/domain/commands.js';
 import { asksUser, QUESTION_TAIL } from '@otherbench/core/domain/overview.js';
 import type { MessageOrigin, MessageOutline, MessageRepo } from '@otherbench/core/ports/store.js';
 import type { ChatHead } from '@otherbench/core/types/overview.js';
@@ -63,12 +64,10 @@ const MAX_PATH_DEPTH = 10_000;
  * text on every write and the triggers index that plain column instead.
  * Non-text parts (images, tool calls, tool results) are deliberately excluded
  * so that e.g. a file path in a tool-call argument is not searchable prose.
+ * A command is found by what was typed as well as by what it was filled in to.
  */
 export function deriveSearchText(parts: Part[]): string {
-  return parts
-    .filter((p): p is Extract<Part, { type: 'text' }> => p.type === 'text')
-    .map((p) => p.text)
-    .join('\n');
+  return searchableTexts(parts).join('\n');
 }
 
 /**

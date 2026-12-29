@@ -1,5 +1,6 @@
 import type { MemoryAuthor, ProjectMemory } from '../ports/store.js';
 import type { CanonMessage, Part } from '../types/messages.js';
+import { typedTexts } from './commands.js';
 import { activePath, extendToTip } from './tree.js';
 
 // Project memory (spec docs/superpowers/specs/2026-10-03-project-memory-design.md):
@@ -264,12 +265,13 @@ function toolTarget(args: unknown): string {
   return typeof value === 'string' ? ` ${value.length > 120 ? `${cutEnd(value, 117)}...` : value}` : '';
 }
 
+/** A command shows as it was typed: its instructions are not the user's words. */
 function messageText(parts: Part[]): string {
   const succeeded = new Map<string, boolean>();
   for (const p of parts) if (p.type === 'tool-result') succeeded.set(p.id, !p.isError);
   const lines: string[] = [];
   for (const p of parts) {
-    if (p.type === 'text') lines.push(p.text);
+    if (p.type === 'text') lines.push(...typedTexts([p]));
     else if (p.type === 'tool-call') lines.push(`[tool ${p.name}${toolTarget(p.args)} -> ${succeeded.get(p.id) === false ? 'error' : 'ok'}]`);
     else if (p.type === 'image' || p.type === 'file') lines.push('[attachment]');
   }

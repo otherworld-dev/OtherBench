@@ -41,7 +41,11 @@ export interface UserNotePart {
 }
 
 export type Part =
-  | { type: 'text'; text: string }
+  /**
+   * `command`: on a user's message made from one of OtherBench's commands (domain/commands.ts), what was typed; `text`
+   * is what it was filled in to, which every model is sent. Set by the turns route alone, never taken from a client.
+   */
+  | { type: 'text'; text: string; command?: { name: string; args: string } }
   | UserNotePart
   | { type: 'reasoning'; text: string }
   | ({ type: 'image'; attachmentId: string; mime: string } & PendingMark)

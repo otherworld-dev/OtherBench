@@ -25,7 +25,7 @@ import { isProtectedAgentWrite } from './sources.js';
  * each choice means; this throws (and stores nothing) for an answer that
  * can't be stored as sent.
  */
-export function persistAnswer(store: Store, pending: PendingRequest, choice: ApprovalChoice): void {
+export function persistAnswer(store: Store, pending: PendingRequest, choice: ApprovalChoice, library: string | null): void {
   // Only grantLive makes live grants (spec 2026-10-12-live-artifacts). The
   // route already drops unknown constraint keys; this is defence in depth.
   if (choice.choice === 'always' && choice.constraint?.live !== undefined) {
@@ -46,7 +46,7 @@ export function persistAnswer(store: Store, pending: PendingRequest, choice: App
   // 'chat'/'always' act like 'once', and decide() never matches a grant for
   // such a write either. `onceOnly` is what decide() found, `isProtected...`
   // what is there now: a link may have changed while the card waited.
-  if (pending.onceOnly === true || isProtectedAgentWrite(pending.tool, pending.args, pending.ctx)) return;
+  if (pending.onceOnly === true || isProtectedAgentWrite(pending.tool, pending.args, pending.ctx, library)) return;
 
   // Computer use of an app that isn't provably ordinary (a shell, Explorer,
   // a script host, anything unknown) is only ever allowed once. Its card offers

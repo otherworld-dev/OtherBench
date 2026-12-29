@@ -1,4 +1,5 @@
-import { useId, useState, type JSX, type KeyboardEvent } from 'react';
+import { useCallback, useId, useRef, useState, type JSX, type KeyboardEvent } from 'react';
+import { ConfirmDialog } from '../components/ConfirmDialog.js';
 import { Overlay } from '../components/Overlay.js';
 import { isDesktop } from '../desktop/bridge.js';
 import { useAddons } from '../state/addons.js';
@@ -19,12 +20,14 @@ import { ModelsPanel } from './settings/ModelsPanel.js';
 import { ProfilesPanel } from './settings/ProfilesPanel.js';
 import { MemoryPanel } from './settings/MemoryPanel.js';
 import { ImportPanel } from './settings/ImportPanel.js';
+import { CommandsPanel } from './settings/CommandsPanel.js';
+import { SkillsPanel } from './settings/SkillsPanel.js';
 import { SandboxPanel } from './settings/SandboxPanel.js';
 import { AddonsPanel } from './settings/AddonsPanel.js';
 import { DesktopRemoteAccess } from './settings/DesktopRemoteAccess.js';
 import { RemoteAccessPanel } from './settings/RemoteAccessPanel.js';
 
-type Tab = 'connections' | 'claudeAccounts' | 'models' | 'profiles' | 'memory' | 'locations' | 'machines' | 'mcpServers' | 'features' | 'nextcloud' | 'sandbox' | 'addons' | 'import' | 'appearance' | 'remote' | 'desktop' | 'notifications';
+type Tab = 'connections' | 'claudeAccounts' | 'models' | 'profiles' | 'memory' | 'skills' | 'commands' | 'locations' | 'machines' | 'mcpServers' | 'features' | 'nextcloud' | 'sandbox' | 'addons' | 'import' | 'appearance' | 'remote' | 'desktop' | 'notifications';
 
 const TAB_LABEL: Record<Tab, string> = {
   connections: 'Connections',
@@ -32,6 +35,8 @@ const TAB_LABEL: Record<Tab, string> = {
   models: 'Models',
   profiles: 'Profiles',
   memory: 'Memory',
+  skills: 'Skills',
+  commands: 'Commands',
   locations: 'Locations',
   machines: 'Machines',
   mcpServers: 'MCP Servers',
@@ -62,6 +67,17 @@ export interface SettingsViewProps {
  */
 export function SettingsView({ onClose }: SettingsViewProps): JSX.Element {
   const [tab, setTab] = useState<Tab>('connections');
+  // A form in the shown panel holds text that isn't saved: leaving it asks first.
+  const unsaved = useRef(false);
+  const onUnsaved = useCallback((now: boolean) => {
+    unsaved.current = now;
+  }, []);
+  const [leaving, setLeaving] = useState<{ go: () => void; from: HTMLElement | null } | null>(null);
+  const leave = (go: () => void): void => {
+    if (unsaved.current) setLeaving({ go, from: document.activeElement instanceof HTMLElement ? document.activeElement : null });
+    else go();
+  };
+  const close = (): void => leave(onClose);
   const signInMode = useAuthStore((s) => s.mode === 'login');
   const nextcloud = useFeatures((s) => s.nextcloud);
   const addons = useAddons();
@@ -86,12 +102,15 @@ export function SettingsView({ onClose }: SettingsViewProps): JSX.Element {
     const next = tabs[to];
     if (next === undefined) return;
     e.preventDefault();
-    setTab(next);
-    e.currentTarget.querySelectorAll<HTMLElement>('[role="tab"]')[to]?.focus();
+    const list = e.currentTarget;
+    leave(() => {
+      setTab(next);
+      list.querySelectorAll<HTMLElement>('[role="tab"]')[to]?.focus();
+    });
   }
 
   return (
-    <Overlay label="Settings" testId="settings-view" onEscape={onClose}>
+    <Overlay label="Settings" testId="settings-view" onEscape={close}>
       <div className="flex items-center justify-between gap-2 border-b border-[var(--border)] px-4 py-3">
         {/* The tabs wrap rather than push ✕ off the screen in a narrow window or at a large text size. */}
         <div className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1">
@@ -108,7 +127,7 @@ export function SettingsView({ onClose }: SettingsViewProps): JSX.Element {
                 // One Tab stop for the list: the arrow keys move within it. Focus starts here when Settings opens.
                 tabIndex={tab === t ? 0 : -1}
                 {...(tab === t ? { 'data-autofocus': '' } : {})}
-                onClick={() => setTab(t)}
+                onClick={() => t !== tab && leave(() => setTab(t))}
                 className={`label-caps rounded-sm px-2.5 py-1 ${tab === t ? 'text-[var(--text)] shadow-[inset_0_-2px_0_var(--accent)]' : 'text-[var(--text-muted)] hover:bg-[var(--bg-sunken)]'}`}
               >
                 {TAB_LABEL[t]}
@@ -116,7 +135,7 @@ export function SettingsView({ onClose }: SettingsViewProps): JSX.Element {
             ))}
           </div>
         </div>
-        <button type="button" aria-label="Close settings" onClick={onClose} className="shrink-0 rounded border border-[var(--border)] px-2 py-1 text-xs">
+        <button type="button" aria-label="Close settings" onClick={close} className="shrink-0 rounded border border-[var(--border)] px-2 py-1 text-xs">
           ✕
         </button>
       </div>
@@ -127,6 +146,8 @@ export function SettingsView({ onClose }: SettingsViewProps): JSX.Element {
         {tab === 'models' && <ModelsPanel />}
         {tab === 'profiles' && <ProfilesPanel />}
         {tab === 'memory' && <MemoryPanel />}
+        {tab === 'skills' && <SkillsPanel />}
+        {tab === 'commands' && <CommandsPanel onUnsaved={onUnsaved} />}
         {tab === 'locations' && <LocationsPanel />}
         {tab === 'machines' && <MachinesPanel />}
         {tab === 'mcpServers' && <McpServersPanel />}
@@ -140,6 +161,23 @@ export function SettingsView({ onClose }: SettingsViewProps): JSX.Element {
         {tab === 'desktop' && <DesktopPanel />}
         {tab === 'notifications' && <BrowserNotificationsPanel />}
       </div>
+      {leaving && (
+        <ConfirmDialog
+          title="Discard changes?"
+          message="What you typed will be lost."
+          confirmLabel="Discard"
+          onCancel={() => {
+            const { from } = leaving;
+            setLeaving(null);
+            setTimeout(() => from?.isConnected && from.focus(), 0);
+          }}
+          onConfirm={async () => {
+            unsaved.current = false;
+            setLeaving(null);
+            leaving.go();
+          }}
+        />
+      )}
     </Overlay>
   );
 }

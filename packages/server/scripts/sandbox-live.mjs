@@ -21,7 +21,9 @@ const workspace = mkdtempSync(join(tmpdir(), 'otherbench-sandbox-live-ws-'));
 const token = randomBytes(32).toString('hex');
 
 const child = spawn(process.execPath, [join(serverDir, 'dist', 'cli.js'), 'serve', '--port', '0', '--announce', '--db', join(dir, 'otherbench.db')], {
-  env: { ...process.env, OTHERBENCH_TOKEN: token },
+  // The Claude Code part needs the real login, so the real Claude folder. The scratch library is empty, so no skill is
+  // copied there. Without that part, a folder that isn't there.
+  env: { ...process.env, OTHERBENCH_TOKEN: token, ...(process.env.OTHERBENCH_SANDBOX_LIVE_CLAUDE === '0' ? { CLAUDE_CONFIG_DIR: join(dir, 'claude') } : {}) },
   stdio: ['pipe', 'pipe', 'inherit'],
 });
 const exited = new Promise((resolve) => child.once('exit', resolve));

@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { chatLockOf } from '@otherbench/core/domain/chat-lock.js';
-import { continuedTitle, isHandoverRequest, summaryOf } from '@otherbench/core/domain/handover.js';
+import { continuedTitle, HANDOVER_NOT_CLAUDE_CODE, isHandoverRequest, summaryOf } from '@otherbench/core/domain/handover.js';
 import { isCompareSet } from '@otherbench/core/domain/tree.js';
 import type { NewChat } from '@otherbench/core/ports/store.js';
 import type { CanonMessage, MessageStatus } from '@otherbench/core/types/messages.js';
@@ -84,7 +84,7 @@ export class HandoverService {
       // The profile that wrote the reply: its session is the one that holds the chat.
       const profile = await resolveProfile(this.container, message.producedBy.profileId);
       // Only Claude Code's engine runs a handover with every tool refused; a profile moved to a model API since would not.
-      if (engineTraits(profile.connection).engine !== 'claude_code') throw new HandoverError(400, "That reply's profile no longer runs on Claude Code, so it can't write the handover.", 'not_a_reply');
+      if (engineTraits(profile.connection).engine !== 'claude_code') throw new HandoverError(400, HANDOVER_NOT_CLAUDE_CODE, 'not_a_reply');
       result = await startTurn(this.container, { chatId, parentId: messageId, userParts: [{ type: 'handover-request' }], profiles: [profile] }, claim ?? undefined);
     } catch (err) {
       this.running.delete(chatId);

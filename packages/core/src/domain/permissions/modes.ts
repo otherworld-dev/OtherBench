@@ -9,6 +9,7 @@
 import { classifyAgentTool } from '../agent-tools.js';
 import { BROWSER_READ_COMMANDS } from '../browser-hosts.js';
 import type { ApprovalRequest, ToolSpec } from '../../ports/tool-provider.js';
+import { PROPOSE_COMMAND_TOOL } from '../propose-command.js';
 import { PLAN_REFUSAL } from '../thread-tools.js';
 import { stringField } from './fields.js';
 
@@ -63,8 +64,8 @@ export function asksInAutoMode(request: ApprovalRequest): boolean {
 
 /**
  * Whether a call may run while its reply's plan is still unapproved (spec
- * 2026-10-12-thread-cards-design §2): OtherBench's own thread, artifact and
- * recall tools; read-risk fs and MCP tools; and Claude Code's file-read,
+ * 2026-10-12-thread-cards-design §2): OtherBench's own thread, artifact,
+ * recall and skill tools; read-risk fs and MCP tools; and Claude Code's file-read,
  * web and internal tools; and the browser's reads of the page that is already
  * open. Everything else, including any source added later, is refused: the
  * default is false on purpose.
@@ -91,9 +92,12 @@ export function allowedWhilePlanning(tool: ToolSpec, args?: unknown): boolean {
     // the plan can say what it needs to look at.
     case 'computer':
       return false;
+    // What the user saves from its card is a change like any other.
     case 'thread':
+      return tool.name !== PROPOSE_COMMAND_TOOL;
     case 'artifact':
     case 'recall':
+    case 'skill':
       return true;
     // Starting a sub-agent changes nothing by itself, so a planning reply may
     // send one to look around. This is only safe because the sub-agent's own

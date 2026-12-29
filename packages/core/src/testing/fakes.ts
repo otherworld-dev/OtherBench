@@ -106,6 +106,7 @@ import type {
 } from '../ports/store.js';
 import type { Peer } from '../types/peer.js';
 import type { Location, LocationPath, NodeInfo } from '../types/workspace.js';
+import { searchableTexts } from '../domain/commands.js';
 import { asksUser, QUESTION_TAIL } from '../domain/overview.js';
 import type { GuidedChat } from '../domain/guided.js';
 import { releaseCommandHash, type ReleaseCommand, type ReleaseCommandFields } from '../domain/release-commands.js';
@@ -393,7 +394,7 @@ export class FakeToolProvider implements ToolProvider {
     if (policy.shell) raw.push(...this.tools.filter((t) => t.source === (runsShellInSandbox(policy) ? 'sandbox' : 'shell')));
     if (policy.artifacts !== false) raw.push(...this.tools.filter((t) => t.source === 'artifact'));
     if (policy.recall !== false) raw.push(...this.tools.filter((t) => t.source === 'recall'));
-    raw.push(...this.tools.filter((t) => t.source === 'thread'));
+    raw.push(...this.tools.filter((t) => t.source === 'thread' || t.source === 'skill'));
     if (policy.subagents === true) raw.push(...this.tools.filter((t) => t.source === 'subagent'));
     for (const id of policy.mcpServerIds) {
       const server = this.mcpServers.find((s) => s.id === id);
@@ -655,7 +656,7 @@ class InMemoryProfileRepo implements ProfileRepo {
     private readonly onDelete: (profileId: string) => void = () => {}
   ) {}
   create(p: Profile): Profile {
-    return this.repo.create({ ...p, useGlobalMemory: p.useGlobalMemory ?? true, browserAllowedSites: p.browserAllowedSites ?? [] });
+    return this.repo.create({ ...p, useGlobalMemory: p.useGlobalMemory ?? true, browserAllowedSites: p.browserAllowedSites ?? [], skillsOff: p.skillsOff ?? [] });
   }
   get(id: string): Profile | null {
     return this.repo.get(id);
@@ -1791,10 +1792,7 @@ class InMemoryMessageRepo implements MessageRepo {
 
     const results: { messageId: string; chatId: string; snippet: string }[] = [];
     for (const m of this.byId.values()) {
-      const text = m.parts
-        .filter((p): p is Extract<Part, { type: 'text' }> => p.type === 'text')
-        .map((p) => p.text)
-        .join(' ');
+      const text = searchableTexts(m.parts).join(' ');
       const lower = text.toLowerCase();
       if (!words.every((w) => lower.includes(w))) continue;
 

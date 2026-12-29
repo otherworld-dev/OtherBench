@@ -2,7 +2,7 @@ import { useLayoutEffect, useRef, useState, type Dispatch, type JSX, type RefObj
 import type { Chat } from '@otherbench/core/ports/store.js';
 import type { Part } from '@otherbench/core/types/messages.js';
 import type { Profile } from '@otherbench/core/types/config.js';
-import { isCommandText, type CommandRow } from '@otherbench/core/domain/context-lines.js';
+import { isCommandText, namesCommand, type CommandRow } from '@otherbench/core/domain/context-lines.js';
 import { COMMAND_MID_REPLY } from '@otherbench/core/domain/notes.js';
 import { CLIENT_ID } from '../lib/clientId.js';
 import { toast } from '../lib/toasts.js';
@@ -106,7 +106,7 @@ export function useComposerSend({
     // Claude Code chat with no folder is a clean chat and may send.
     if (folderUnresolved || elsewhereUnreachable) return;
     // A message sent while a reply runs waits for it or goes into it; a command can't.
-    if (busy && claudeCodeProfiles.length > 0 && isCommandText(trimmed, commands)) {
+    if (busy && (claudeCodeProfiles.length > 0 ? isCommandText(trimmed, commands) : namesCommand(trimmed, commands))) {
       setSendError(COMMAND_MID_REPLY);
       return;
     }

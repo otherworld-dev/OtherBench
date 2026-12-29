@@ -141,6 +141,7 @@ const CARD_STATUS: Record<NonNullable<PendingApprovalSummary['kind']> | 'tool', 
   plan: 'plan',
   generation: 'generate',
   browser: 'browser',
+  command: 'approve',
 };
 
 /** The chats the user is reading: on screen while the window has focus, and not under a phone's Tabs screen. */

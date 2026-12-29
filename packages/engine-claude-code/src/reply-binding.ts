@@ -3,6 +3,7 @@ import { RECALL_TOOL } from '@otherbench/core/domain/recall.js';
 import { PLAN_TOOL, runPlanCommand } from '@otherbench/core/domain/thread-tools.js';
 import { runStatusCommand, STATUS_TOOL } from '@otherbench/core/domain/chat-status-tool.js';
 import { AGENDA_TOOL, runAgendaCommand } from '@otherbench/core/domain/chat-agenda-tool.js';
+import { PROPOSE_COMMAND_TOOL } from '@otherbench/core/domain/propose-command.js';
 import { toolContextFor } from '@otherbench/core/domain/tool-context.js';
 import type { EngineRequest } from '@otherbench/core/ports/chat-engine.js';
 import type { AskInput, ToolContext, ToolSpec } from '@otherbench/core/ports/tool-provider.js';
@@ -49,8 +50,9 @@ export async function prepareReply(
   // runs in the sandbox, and the browser when it is on, relayed through the
   // same server (relay.ts). A clean chat has no folder for a command to run
   // in, so it gets no run_command; it does get the browser, which needs none.
+  // propose_command only where TurnRunner offers it (not in a job or an incognito chat).
   // A guided chat relays its own add-on tools and nothing else (docs/features/guided-chats.md): never the profile's.
-  const relayed = req.guided !== undefined ? req.guided.relay.filter((s) => s.source === 'addon') : deps.relayTools ? (await deps.relayTools(profile.toolPolicy)).filter((s) => !(clean && s.source === 'sandbox')) : [];
+  const relayed = req.guided !== undefined ? req.guided.relay.filter((s) => s.source === 'addon') : deps.relayTools ? (await deps.relayTools(profile.toolPolicy)).filter((s) => !(clean && s.source === 'sandbox') && !(s.name === PROPOSE_COMMAND_TOOL && s.source === 'thread' && !req.tools.some((t) => t.name === PROPOSE_COMMAND_TOOL))) : [];
   const relay = buildRelay(relayed);
   const own: OtherBenchServerSwitches = {
     artifacts: artifactTool !== undefined && profile.toolPolicy.artifacts !== false,

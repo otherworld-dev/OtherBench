@@ -1,4 +1,4 @@
-import { cleanup, render, screen, waitFor, within } from '@testing-library/react';
+import { cleanup, render, screen, waitFor, within, fireEvent } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Connection, ModelInfo, Profile } from '@otherbench/core/types/config.js';
@@ -11,13 +11,14 @@ vi.mock('../../state/api.js', async (importOriginal) => {
   return {
     ...actual,
     api: {
-      profiles: { list: vi.fn(), create: vi.fn(), get: vi.fn(), patch: vi.fn(), delete: vi.fn() },
+      profiles: { list: vi.fn(), create: vi.fn(), get: vi.fn(), patch: vi.fn(), delete: vi.fn(), switchSkill: vi.fn() },
       mcpServers: { list: vi.fn() },
       sandbox: { status: vi.fn() },
       computer: { status: vi.fn() },
       connections: { mediaModels: vi.fn() },
       mediaWorkflows: { list: vi.fn() },
       schedules: { list: vi.fn() },
+      library: { skills: async () => ({ skills: [{ name: 'tidy' }], canChange: true, problems: [], replacedFolder: '/replaced' }) },
     },
   };
 });
@@ -523,6 +524,25 @@ describe('ProfilesPanel', () => {
     await user.click(screen.getByRole('button', { name: /^save$/i }));
 
     await waitFor(() => expect(mockedCreate).toHaveBeenCalledWith(expect.objectContaining({ params: {} })));
+  });
+
+  it('switches a skill on its own, keeping what is typed in the form, and leaves skills out of the form’s own save', async () => {
+    useOtherBenchStore.getState().setConnections([makeConnection()]);
+    useOtherBenchStore.getState().setModels([makeModel()]);
+    const profile = makeProfile({ name: 'Reviewer' });
+    useOtherBenchStore.getState().setProfiles([profile]);
+    mockedPatch.mockImplementation(async (_id, body) => ({ ...profile, ...(body as Partial<Profile>) }));
+    vi.mocked(api.profiles.switchSkill).mockResolvedValue({ ...profile, skillsOff: ['tidy'] });
+    render(<ProfilesPanel />);
+    fireEvent.click(screen.getByTestId('profile-row-profile-1'));
+    fireEvent.change(screen.getByRole('textbox', { name: 'Profile name' }), { target: { value: 'Half typed' } });
+    fireEvent.click(await screen.findByRole('checkbox', { name: 'Use tidy in Reviewer' }));
+    await waitFor(() => expect(screen.getByRole('checkbox', { name: 'Use tidy in Reviewer' })).not.toBeChecked());
+    expect(api.profiles.switchSkill).toHaveBeenCalledExactlyOnceWith(profile.id, 'tidy', true);
+    expect(screen.getByRole('textbox', { name: 'Profile name' })).toHaveValue('Half typed');
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(mockedPatch).toHaveBeenCalledTimes(1));
+    expect(mockedPatch.mock.calls[0]![1]).not.toHaveProperty('skillsOff');
   });
 
   it('editing an existing profile pre-fills its fields (name, params, tool policy)', async () => {

@@ -82,6 +82,7 @@ export type FsMode = 'off' | 'read' | 'readwrite';
  * (ComfyUI, A1111, an OpenAI-style images API).
  * `'chats'` is sending work to other chats (spec 2026-11-06-chat-to-chat-design).
  * `'note'` is `save_note`, which keeps a note in the project's notes folder (`ToolContext.notesRoot`).
+ * `'skill'` is `load_skill`, which gives a skill's instructions to an engine without skills of its own (`ToolContext.skills`).
  * `'addon'` is a tool an add-on gave a guided chat it made (docs/features/guided-chats.md): allowed only in
  * that chat, by the broker's guided rule, and refused everywhere else.
  */
@@ -101,6 +102,7 @@ export type ToolSource =
   | 'media'
   | 'chats'
   | 'note'
+  | 'skill'
   | 'addon';
 
 /** How much Claude Code thinks before and while it answers (the Agent SDK's `effort`), lowest first. */
@@ -227,6 +229,8 @@ export interface Profile {
    * `parseAllowedSite` (browser-sites.ts). A grant source the broker consults; never a way past the proxy. Absent = none.
    */
   browserAllowedSites?: string[];
+  /** Names of library skills this profile's chats aren't offered (skills.ts). Absent = none. */
+  skillsOff?: string[];
 }
 
 export interface ResolvedProfile extends Profile {

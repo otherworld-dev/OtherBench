@@ -352,7 +352,10 @@ describe('problems, with nothing written', () => {
     put('sub/CLAUDE.md', RULES);
     commit('CLAUDE.md', 'sub/CLAUDE.md');
     expect((await planMove(join(repo, 'sub'), opts())).problems.join()).toMatch(/top folder/);
-    expect((await planMove(configDir, opts())).problems.join()).toMatch(/top folder|isn't a git repository/);
+    // The temp folder may itself be in a repository. In git's own words in neither case.
+    const outside = (await planMove(configDir, opts())).problems.join();
+    expect(outside).toMatch(/isn't the top folder of its git repository|isn't a git repository/);
+    expect(outside).not.toMatch(/fatal|rev-parse/);
     expect((await planMove(join(tmp, 'gone'), opts())).problems.join()).toMatch(/no folder/);
     git('worktree', 'add', '-q', join(tmp, 'wt'));
     expect((await planMove(join(tmp, 'wt'), opts())).problems.join()).toMatch(/worktree/);

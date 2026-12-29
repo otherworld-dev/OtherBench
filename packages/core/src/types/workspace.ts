@@ -30,6 +30,8 @@ export interface ResolvedFolder {
   access: FolderAccess;
   /** The project's notes folder, added for the file tools (`withNotesFolder`) and not by the user: the sandbox isn't given it. */
   notes?: true;
+  /** A loaded skill's folder, added for the file tools until the reply ends (`ReplySkills`): the sandbox isn't given it either. */
+  skill?: true;
 }
 
 /** API only: an extra folder as it is on the machine that runs the chat. */
