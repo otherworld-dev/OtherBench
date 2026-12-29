@@ -7,9 +7,9 @@ describe('skillsPrompt', () => {
   it('lists each skill on a line, the project ones first', () => {
     expect(skillsPrompt([skill('a'), skill('z', { level: 'project' })])).toEqual({
       text: '# Skills\nBefore a task a skill covers, load it with load_skill and follow it.\n\n- z: About z.\n- a: About a.',
-      leftOut: 0,
+      leftOut: [],
     });
-    expect(skillsPrompt([])).toEqual({ text: '', leftOut: 0 });
+    expect(skillsPrompt([])).toEqual({ text: '', leftOut: [] });
   });
 
   it('leaves out whole lines over the limit, and says how many last', () => {
@@ -20,8 +20,10 @@ describe('skillsPrompt', () => {
     const lines = text.split('\n').slice(3);
     expect(lines[0]).toBe('- own: About own.');
     for (const line of lines.slice(1, -1)) expect(line).toMatch(/^- s\d+: d{500}$/);
-    expect(lines.length - 1 + leftOut).toBe(101);
-    expect(lines.at(-1)).toContain(`${leftOut} more skills`);
+    expect(lines.length - 1 + leftOut.length).toBe(101);
+    expect(lines.at(-1)).toContain(`${leftOut.length} more skills`);
+    expect(leftOut).toContain('s99');
+    expect(leftOut).not.toContain('own');
   });
 
   it('never goes over a smaller limit, nor over its own', () => {
@@ -30,7 +32,7 @@ describe('skillsPrompt', () => {
       const { text, leftOut } = skillsPrompt(three, limit);
       expect(text.length).toBeLessThanOrEqual(limit);
       // Nothing to offer is no block at all.
-      expect(text === '').toBe(leftOut === 3);
+      expect(text === '').toBe(leftOut.length === 3);
     }
     const many = Array.from({ length: 30 }, (_, i) => skill(`s${i}`, { description: 'd'.repeat(1000) }));
     expect(skillsPrompt(many, 1_000_000).text.length).toBeLessThanOrEqual(SKILLS_PROMPT_LIMIT);

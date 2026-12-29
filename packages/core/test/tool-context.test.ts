@@ -97,7 +97,7 @@ describe('toolContextFor', () => {
   it("adds the folders of skills loaded so far, but never to a sub-agent's call", () => {
     const own = [{ root: '/x', access: 'read' as const }];
     const loaded: ResolvedFolder[] = [];
-    const skills = { names: [], off: new Set<string>(), tools: [], open: () => 'added' as const, folders: () => loaded };
+    const skills = { names: [], projectNames: new Set<string>(), off: new Set<string>(), tools: [], open: () => 'added' as const, folders: () => loaded };
     const req = request({ folders: own, skills });
     expect(toolContextFor(req).folders).toEqual(own);
     loaded.push({ root: '/lib/a', access: 'read', skill: true });

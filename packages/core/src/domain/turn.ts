@@ -778,7 +778,7 @@ export class TurnRunner {
       const tools = offered.filter((t) => !(t.source === 'note' && notesRoot === undefined) && !(t.source === 'skill' && skillsBlock === '') && !(t.source === 'thread' && ((t.name === PLAN_TOOL && !planMode) || (t.name === AGENDA_TOOL && !agenda))));
       // One gate per reply: compare variants, retries and the next message each start closed.
       const plan = planMode && tools.some((t) => t.source === 'thread' && t.name === PLAN_TOOL) ? createPlanGate() : undefined;
-      const skills = offeredSkills && skillsBlock !== '' ? createReplySkills({ names: offeredSkills.names, off: profile.skillsOff ?? [], tools, workspaceRoot, folders }) : undefined;
+      const skills = offeredSkills && skillsBlock !== '' ? createReplySkills({ names: offeredSkills.names, projectNames: offeredSkills.projectNames, off: profile.skillsOff ?? [], tools, workspaceRoot, folders }) : undefined;
       const canRecall = tools.some((t) => t.source === 'recall');
       const prompts = this.prompts;
       // A job chat can sit in an app (so the Code tab lists it there), but its prompt gets none of the app's notes or

@@ -48,23 +48,27 @@ const moreLine = (n: number): string => `- ${n} more ${n === 1 ? "skill isn't" :
 
 /**
  * The skills a reply is offered, as a block of the system prompt of at most `limit` characters: a line each, a
- * project's own first. One that doesn't fit is left out whole and counted in the last line. '' when none fits.
+ * project's own first. One that doesn't fit is left out whole and counted in the last line; `leftOut` are their
+ * names. '' when none fits.
  */
-export function skillsPrompt(skills: Skill[], limit: number = SKILLS_PROMPT_LIMIT): { text: string; leftOut: number } {
+export function skillsPrompt(skills: Skill[], limit: number = SKILLS_PROMPT_LIMIT): { text: string; leftOut: string[] } {
   const ordered = [...skills.filter((skill) => skill.level === 'project'), ...skills.filter((skill) => skill.level !== 'project')];
   const lines = ordered.map((skill) => `- ${skill.name}: ${skill.description}`);
   const max = Math.min(limit, SKILLS_PROMPT_LIMIT);
-  if (lines.length === 0) return { text: '', leftOut: 0 };
+  if (lines.length === 0) return { text: '', leftOut: [] };
   const whole = [SKILLS_HEAD, ...lines].join('\n');
-  if (whole.length <= max) return { text: whole, leftOut: 0 };
+  if (whole.length <= max) return { text: whole, leftOut: [] };
   let left = max - SKILLS_HEAD.length - moreLine(lines.length).length - 1;
-  const kept = lines.filter((line) => {
-    if (line.length + 1 > left) return false;
+  const leftOut: string[] = [];
+  const kept = lines.filter((line, i) => {
+    if (line.length + 1 > left) {
+      leftOut.push(ordered[i]!.name);
+      return false;
+    }
     left -= line.length + 1;
     return true;
   });
-  const leftOut = lines.length - kept.length;
-  return { text: kept.length === 0 ? '' : [SKILLS_HEAD, ...kept, moreLine(leftOut)].join('\n'), leftOut };
+  return { text: kept.length === 0 ? '' : [SKILLS_HEAD, ...kept, moreLine(leftOut.length)].join('\n'), leftOut };
 }
 
 /**

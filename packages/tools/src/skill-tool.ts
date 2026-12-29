@@ -35,6 +35,8 @@ export function loadSkillTool(library: Pick<SkillLibrary, 'find'>): ToolSpec {
       const found = await library.find(ctx.workspaceRoot, name.trim());
       if (found === null || skills.off.has(found.skill.name)) return toolError('unknown_skill', unknown(name, skills));
       const { skill, body } = found;
+      // The project's own changed, so this machine's of that name stands in for it, or the other way round: not what was offered.
+      if (skills.names.includes(skill.name) && skills.projectNames.has(skill.name) !== (skill.level === 'project')) return toolError('unknown_skill', unknown(name, skills));
       const place = skills.open(skill.folder);
       const canRead = place !== 'closed' && skills.tools.some((tool) => tool.name === 'read_file');
       const kept = cutText(body, MAX_INSTRUCTIONS);
@@ -42,7 +44,7 @@ export function loadSkillTool(library: Pick<SkillLibrary, 'find'>): ToolSpec {
         name: skill.name,
         folder: skill.folder,
         instructions: kept === body ? body : `${kept}\n\n${cutLine(kept, body, join(skill.folder, 'SKILL.md'), canRead)}`,
-        note: noteFor(body, skills, place, canRead),
+        note: noteFor(body, ctx, skills, place, canRead),
       };
     },
   };
@@ -62,10 +64,12 @@ function cutLine(kept: string, body: string, file: string, canRead: boolean): st
   return `[Cut here: these are the first ${size(kept.length)} of ${size(body.length)} characters. ${canRead ? `Read on with read_file in ${file}, from line ${line}.` : `The rest is in ${file}, which can't be opened in this chat.`}]`;
 }
 
-function noteFor(body: string, skills: ReplySkills, place: ReturnType<ReplySkills['open']>, canRead: boolean): string {
-  const command = skills.tools.find((tool) => tool.name === 'run_command');
+function noteFor(body: string, ctx: ToolContext, skills: ReplySkills, place: ReturnType<ReplySkills['open']>, canRead: boolean): string {
+  // With no folder run_command is offered, but refuses every command.
+  const tools = skills.tools.filter((tool) => tool.name !== 'run_command' || ctx.workspaceRoot !== null);
+  const command = tools.find((tool) => tool.name === 'run_command');
   return [
-    engineSkillNote(new Set(skills.tools.map((tool) => tool.name))),
+    engineSkillNote(new Set(tools.map((tool) => tool.name))),
     canRead ? `Open its other files with read_file, by their full path in its folder.${place === 'added' ? ' The folder can be read until this reply ends; load the skill again in a later one.' : ''}` : "Its other files can't be opened in this chat.",
     // The sandbox has the chat's own folders, and none of them with file access off.
     ...(command?.source === 'sandbox' && (place !== 'own' || !canRead) ? ["Its scripts can't run here: commands run in a sandbox that doesn't have its folder."] : []),

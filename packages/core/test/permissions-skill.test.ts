@@ -8,7 +8,7 @@ import type { ToolPolicy } from '../src/types/config.js';
 
 const LOAD: ToolSpec = { name: 'load_skill', description: '', parameters: {}, risk: 'read', source: 'skill', execute: async () => null };
 const policy = (over: Partial<ToolPolicy> = {}): ToolPolicy => ({ fs: 'off', shell: false, mcpServerIds: [], approvalMode: 'ask_on_mutate', ...over });
-const skills = createReplySkills({ names: ['a'], off: [], tools: [], workspaceRoot: null, folders: [] });
+const skills = createReplySkills({ names: ['a'], projectNames: [], off: [], tools: [], workspaceRoot: null, folders: [] });
 const ctx = (over: Partial<ToolContext> = {}): ToolContext => ({ chatId: 'c', messageId: 'm', profileId: 'p', workspaceRoot: null, skills, signal: new AbortController().signal, ...over });
 
 describe('PermissionBroker and load_skill', () => {

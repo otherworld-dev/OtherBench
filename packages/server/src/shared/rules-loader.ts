@@ -25,11 +25,12 @@ const characters = (n: number): string => `${n.toLocaleString('en-GB')} characte
  * profile has file reading, for what the prompt says about opening a note.
  * `contextWindow` is the model's, in tokens, or null when it isn't known: all
  * three together keep to a quarter of it. The skills give way first, then the notes.
+ * `skillsProblem` is said in the chat when it has no skills because they couldn't be read.
  */
-export function loadProjectFiles(i: Omit<LoadInput, 'workspaceRoot'> & { workspaceRoot: string | null; contextWindow: number | null; skills?: Skill[] }): ProjectFiles | null {
+export function loadProjectFiles(i: Omit<LoadInput, 'workspaceRoot'> & { workspaceRoot: string | null; contextWindow: number | null; skills?: Skill[]; skillsProblem?: string | null }): ProjectFiles | null {
   const share = i.contextWindow !== null && i.contextWindow > 0 ? Math.floor(i.contextWindow * WINDOW_SHARE) * CHARS_PER_TOKEN : Infinity;
   const files = i.workspaceRoot === null ? null : loadRulesAndNotes({ ...i, workspaceRoot: i.workspaceRoot }, share);
-  const skills = loadSkills(i.skills ?? [], share - (files && files.prompt !== '' ? files.prompt.length + 2 : 0));
+  const skills = loadSkills(i.skills ?? [], i.skillsProblem ?? null, share - (files && files.prompt !== '' ? files.prompt.length + 2 : 0));
   return skills === null ? files : { prompt: '', notice: null, ...files, skills };
 }
 
@@ -41,15 +42,16 @@ interface LoadInput {
   readsFiles: boolean;
 }
 
-/** The skills as a list of at most `room` characters, or null when there are none. */
-function loadSkills(skills: Skill[], room: number): OfferedSkills | null {
-  if (skills.length === 0) return null;
+/** The skills as a list of at most `room` characters; null when there are none and no `problem` to tell the chat of. */
+function loadSkills(skills: Skill[], problem: string | null, room: number): OfferedSkills | null {
+  if (skills.length === 0) return problem === null ? null : { prompt: '', names: [], projectNames: [], notice: problem };
   const { text, leftOut } = skillsPrompt(skills, room);
-  const names = skills.map((skill) => skill.name);
-  if (leftOut === 0) return { prompt: text, names, notice: null };
-  if (text === '') return { prompt: '', names, notice: "The skills were left out: a quarter of this model's context window has no room for them beside the rules and notes." };
+  const projectNames = skills.filter((skill) => skill.level === 'project').map((skill) => skill.name);
+  const names = [...leftOut, ...skills.map((skill) => skill.name).filter((name) => !leftOut.includes(name))];
+  if (leftOut.length === 0) return { prompt: text, names, projectNames, notice: null };
+  if (text === '') return { prompt: '', names, projectNames, notice: "The skills were left out: a quarter of this model's context window has no room for them beside the rules and notes." };
   const why = room < SKILLS_PROMPT_LIMIT ? `: ${SHARED_WINDOW}` : `, which holds ${characters(SKILLS_PROMPT_LIMIT)}`;
-  return { prompt: text, names, notice: `${leftOut} of ${skills.length} skills were left out of the list${why}.` };
+  return { prompt: text, names, projectNames, notice: `${leftOut.length} of ${skills.length} skills were left out of the list${why}.` };
 }
 
 /** The rules and notes in at most `share` characters. */

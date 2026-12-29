@@ -174,7 +174,12 @@ it.each([[8192, 6144], [32_768, 24_576]])('keeps rules, notes and skills togethe
   put(ws, 'AGENTS.md', 'r'.repeat(share));
   const full = loadWith(window);
   expect(full.prompt).toBe(loadWith(window, []).prompt);
-  expect(full.skills).toEqual({ prompt: '', names: skills.map((s) => s.name), notice: "The skills were left out: a quarter of this model's context window has no room for them beside the rules and notes." });
+  expect(full.skills).toEqual({ prompt: '', names: skills.map((s) => s.name), projectNames: [], notice: "The skills were left out: a quarter of this model's context window has no room for them beside the rules and notes." });
+  // A wrong name is answered with the names there are, those the list has no line for first.
+  const inList = (name: string): boolean => r.skills!.prompt.includes(`- ${name}: `);
+  expect(inList(r.skills!.names[0]!)).toBe(false);
+  expect(inList(r.skills!.names.at(-1)!)).toBe(true);
+  expect([...r.skills!.names].sort()).toEqual(skills.map((s) => s.name).sort());
   expect(loadWith(null).skills!.prompt.length).toBeLessThanOrEqual(12_000);
 });
 
@@ -380,6 +385,19 @@ describe('a turn', () => {
       const many = Array.from({ length: 40 }, (_, i) => skill(`s${i}`, 'd'.repeat(1000)));
       const t = await turn({ turns: 2, options: options({}, many) });
       expect(t.notices).toEqual([['29 of 40 skills were left out of the list, which holds 12,000 characters.'], []]);
+    });
+
+    it("says once in the chat that the skills couldn't be read", async () => {
+      const problem = "The skills couldn't be read in time, so this reply was written without them.";
+      const failing = (tools: ToolSpec[]): TurnRunnerOptions => ({
+        toolProvider: new FakeToolProvider({ tools }),
+        projectFiles: async (i) => loadProjectFiles({ workspaceRoot: i.workspaceRoot, configDir: config, userRules: false, leaveOutAgentsMd: false, readsFiles: true, contextWindow: null, skills: [], skillsProblem: problem }),
+      });
+      const t = await turn({ turns: 2, options: failing([spec('load_skill', 'skill')]) });
+      expect(t.notices).toEqual([[problem], []]);
+      expect(names(t)).toEqual([]);
+      // Nothing to miss where there would be no skills anyway.
+      expect((await turn({ options: failing([spec('read_file', 'fs')]) })).notices).toEqual([[]]);
     });
   });
 });

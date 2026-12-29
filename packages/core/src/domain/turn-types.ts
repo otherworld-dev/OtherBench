@@ -103,7 +103,10 @@ export interface ProjectFiles {
 export interface OfferedSkills {
   /** The list for the system prompt, after `ProjectFiles.prompt`; '' when there is no room for any, and then none is offered. */
   prompt: string;
+  /** Those the list had no room for first. */
   names: string[];
+  /** Those of `names` that are the project's own. */
+  projectNames: string[];
   /** A line for the chat when the list was shortened, or null. */
   notice: string | null;
 }

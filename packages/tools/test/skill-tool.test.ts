@@ -48,7 +48,7 @@ const library: Pick<SkillLibrary, 'find'> = {
 };
 
 /** One reply: its tools, gated as an API engine gets them, each call with a context made as an engine makes it. */
-async function reply(o: { policy?: Partial<ToolPolicy>; off?: string[]; workspaceRoot?: string | null; sandbox?: FakeSandbox } = {}) {
+async function reply(o: { policy?: Partial<ToolPolicy>; off?: string[]; project?: string[]; workspaceRoot?: string | null; sandbox?: FakeSandbox } = {}) {
   const store = new InMemoryStore();
   store.chats.create({ id: 'c', title: 'T', profileId: 'p', headMessageId: null, workspace: null, pinned: false, archivedAt: null });
   const sandbox = o.sandbox ?? new FakeSandbox({ ready: true });
@@ -57,7 +57,7 @@ async function reply(o: { policy?: Partial<ToolPolicy>; off?: string[]; workspac
   provider.onApprovalEvent((e) => events.push(e));
   const tools = await provider.listTools({ fs: 'read', shell: false, mcpServerIds: [], approvalMode: 'ask_on_mutate', ...o.policy });
   const workspaceRoot = o.workspaceRoot === undefined ? ws : o.workspaceRoot;
-  const skills = createReplySkills({ names: ['a', 'b'].filter((name) => !o.off?.includes(name)), off: o.off ?? [], tools, workspaceRoot, folders: [] });
+  const skills = createReplySkills({ names: ['a', 'b'].filter((name) => !o.off?.includes(name)), projectNames: o.project ?? [], off: o.off ?? [], tools, workspaceRoot, folders: [] });
   const req = { profile: { id: 'p' }, tools, chatId: 'c', messageId: 'm', workspaceRoot, skills, signal: new AbortController().signal } as unknown as EngineRequest;
   const ctx = (): ToolContext => toolContextFor(req);
   const call = async (name: string, args: unknown): Promise<Record<string, unknown>> => (await (tools.find((t) => t.name === name) as ToolSpec).execute(args, ctx())) as Record<string, unknown>;
@@ -131,6 +131,18 @@ describe('load_skill', () => {
     expect(r.ctx()).not.toHaveProperty('folders');
   });
 
+  it('says a skill changed when the one of that name now is of another level', async () => {
+    // The project's own 'a' was offered; it changed, so this machine's 'a' is what `find` gives.
+    const r = await reply({ project: ['a'] });
+    const result = await r.load('a');
+    expect(failed(result)).toBe(true);
+    expect(result['message']).toMatch(/changed or removed since this reply began/);
+    expect(r.ctx()).not.toHaveProperty('folders');
+    expect(await r.load('b')).toMatchObject({ name: 'b' });
+    add('b', 'Theirs.', join(ws, '.agents', 'skills'));
+    expect((await r.load('b'))['message']).toMatch(/changed/);
+  });
+
   it('cuts long instructions, and names the file and line to read on from', async () => {
     const body = Array.from({ length: 7000 }, (_, i) => `line ${i}`.padEnd(9)).join('\n');
     writeFileSync(join(root(), 'a', 'SKILL.md'), body);
@@ -153,6 +165,18 @@ describe('load_skill', () => {
       expect(result['note']).not.toContain('read_file');
     }
     expect((await reply({ workspaceRoot: null })).ctx()).not.toHaveProperty('folders');
+  });
+
+  it("doesn't name run_command in a chat with no folder, where every command is refused", async () => {
+    for (const shellRuns of ['host', 'sandbox'] as const) {
+      const r = await reply({ policy: { shell: true, shellRuns }, workspaceRoot: null });
+      expect(r.tools.map((t) => t.name)).toContain('run_command');
+      const { note } = await r.load('a');
+      expect(note).not.toContain('run_command');
+      expect(note).toContain("You can't run commands here");
+      expect(note).not.toContain("Its scripts can't run here");
+    }
+    expect((await (await reply({ policy: { shell: true } })).load('a'))['note']).toContain('use run_command');
   });
 
   it("keeps a machine skill's folder out of the sandbox, and says its scripts can't run there", async () => {

@@ -2,12 +2,14 @@ import type { Skill, SkillLibrary, SkillList } from '@otherbench/core/domain/ski
 
 /** How long a reply waits for the list. */
 const WAIT_MS = 3000;
+const NOT_READ = "The skills couldn't be read in time, so this reply was written without them.";
 
 /**
  * The skills a reply is offered: the library's as they are now, but those its profile has switched off. A reply never
- * fails or waits long over them. When they can't be read in time it goes ahead with none, and the log says so.
+ * fails or waits long over them. When they can't be read in time it goes ahead with none; the log says why, and
+ * `problem` is for the chat.
  */
-export function createTurnSkills(library: Pick<SkillLibrary, 'list'>, waitMs = WAIT_MS): (workspaceRoot: string | null, off: readonly string[]) => Promise<Skill[]> {
+export function createTurnSkills(library: Pick<SkillLibrary, 'list'>, waitMs = WAIT_MS): (workspaceRoot: string | null, off: readonly string[]) => Promise<{ skills: Skill[]; problem: string | null }> {
   /** Looks that took too long and are still going, so a disk that hangs isn't asked again by every reply. */
   const late = new Map<string | null, Promise<SkillList>>();
   return async (workspaceRoot, off) => {
@@ -15,7 +17,7 @@ export function createTurnSkills(library: Pick<SkillLibrary, 'list'>, waitMs = W
     let timer: NodeJS.Timeout | undefined;
     try {
       const list = await Promise.race([looking, new Promise<null>((resolve) => (timer = setTimeout(() => resolve(null), waitMs)))]);
-      if (list !== null) return list.skills.filter((skill) => !off.includes(skill.name));
+      if (list !== null) return { skills: list.skills.filter((skill) => !off.includes(skill.name)), problem: null };
       console.error(`[otherbench-server] the skills library took over ${waitMs} ms to read, so a reply went ahead without skills.`);
       if (!late.has(workspaceRoot)) {
         late.set(workspaceRoot, looking);
@@ -27,6 +29,6 @@ export function createTurnSkills(library: Pick<SkillLibrary, 'list'>, waitMs = W
     } finally {
       clearTimeout(timer);
     }
-    return [];
+    return { skills: [], problem: NOT_READ };
   };
 }

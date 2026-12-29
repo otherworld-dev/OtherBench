@@ -31,6 +31,8 @@ export interface SubagentHost {
 export interface ReplySkills {
   /** The skills this reply may load, for the answer to a name that isn't one. */
   readonly names: readonly string[];
+  /** Those of `names` that were the project's own when the reply began. */
+  readonly projectNames: ReadonlySet<string>;
   /** Those its profile has switched off. */
   readonly off: ReadonlySet<string>;
   /** The reply's own tools, so a skill's text can be told which of them does what. */
