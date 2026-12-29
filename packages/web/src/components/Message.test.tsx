@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ApprovalRequest } from '@otherbench/core/ports/tool-provider.js';
@@ -6,6 +6,7 @@ import type { CanonMessage, Part } from '@otherbench/core/types/messages.js';
 import type { Usage } from '@otherbench/core/types/usage.js';
 import { COMPUTER_SCREEN_ABOUT } from '@otherbench/core/domain/computer-apps.js';
 import { stoppedEarlyNotice } from '@otherbench/core/domain/turn.js';
+import { api } from '../state/api.js';
 import { configureTransport } from '../state/transport.js';
 import { Message } from './Message.js';
 import { userTextPreview } from './UserText.js';
@@ -520,6 +521,23 @@ describe('Message', () => {
       await user.type(box, '.2');
       await user.click(screen.getByRole('button', { name: 'Save and send' }));
       expect(onSave).toHaveBeenCalledWith([{ type: 'text', text: '/release v1.2' }]);
+    });
+
+    it.each<[string, { commands: { name: string }[]; warning?: string }, boolean]>([
+      ['has gone', { commands: [{ name: 'other' }] }, true],
+      ['is there', { commands: [{ name: 'release' }] }, false],
+      ["can't be known", { commands: [], warning: 'no list' }, false],
+    ])('says in the edit box when it %s, or nothing', async (_, answer, says) => {
+      const list = vi.spyOn(api.chats, 'commands').mockResolvedValue({ ...answer, commands: answer.commands.map((c) => ({ ...c, description: '', argumentHint: '', aliases: [] })) });
+      render(<Message message={command()} editing={{ onSave: vi.fn(), onCancel: vi.fn(), profileId: 'p1' }} />);
+      await waitFor(() => expect(list).toHaveBeenCalledWith(command().chatId, 'p1'));
+      await act(async () => {});
+      const note = screen.getByTestId('edit-profile-note');
+      expect(note.textContent.includes('/release is no longer a command here.')).toBe(says);
+      const box = screen.getByRole('textbox', { name: 'Edit message' });
+      await userEvent.setup().clear(box);
+      expect(note).not.toHaveTextContent('no longer');
+      list.mockRestore();
     });
   });
 

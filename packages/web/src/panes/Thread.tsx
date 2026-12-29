@@ -156,6 +156,7 @@ interface ThreadMessageProps {
   canRegenerate: boolean;
   /** The inline editor is open on this message, and what it says about who answers. */
   editing: boolean;
+  editProfileId: string | undefined;
   editProfileName: string | undefined;
   editCompareNote: boolean;
   actions: ThreadMessageActions;
@@ -177,6 +178,7 @@ const ThreadMessage = memo(function ThreadMessage({
   actionsDisabled,
   canRegenerate,
   editing,
+  editProfileId,
   editProfileName,
   editCompareNote,
   actions,
@@ -189,9 +191,9 @@ const ThreadMessage = memo(function ThreadMessage({
   const editState = useMemo(
     () =>
       editing
-        ? { onSave: (parts: Part[]) => actions.saveEdit(id, parts), onCancel: actions.cancelEdit, busy: actionsDisabled, profileName: editProfileName, compareNote: editCompareNote }
+        ? { onSave: (parts: Part[]) => actions.saveEdit(id, parts), onCancel: actions.cancelEdit, busy: actionsDisabled, profileId: editProfileId, profileName: editProfileName, compareNote: editCompareNote }
         : undefined,
-    [editing, actionsDisabled, editProfileName, editCompareNote, actions, id]
+    [editing, actionsDisabled, editProfileId, editProfileName, editCompareNote, actions, id]
   );
   const onReopenVariants = useCallback(() => actions.reopenVariants(parentId), [actions, parentId]);
   const onRegenerate = useCallback(() => actions.regenerate(id), [actions, id]);
@@ -924,6 +926,7 @@ export function Thread({ chat }: { chat: Chat | null }): JSX.Element {
                         // A compact's reply can't be redone in place (the server refuses it): /compact is sent again instead.
                         canRegenerate={m.role === 'assistant' && m.parentId !== null && !compare && contextLineOf(messageById.get(m.parentId) ?? m)?.kind !== 'compact'}
                         editing={editingId === m.id}
+                        editProfileId={editingId === m.id ? editProfile(m)?.id : undefined}
                         editProfileName={editingId === m.id ? editProfile(m)?.name : undefined}
                         editCompareNote={editingId === m.id && isCompareSet(childrenOf(chatMessages, m.id))}
                         actions={messageActions}

@@ -6,8 +6,8 @@ import { AGENDA_TOOL, failedAgendaCalls } from '@otherbench/core/domain/chat-age
 import { ChatStatusCard } from './ChatStatusCard.js';
 import type { CanonMessage, Part, SubagentStatus } from '@otherbench/core/types/messages.js';
 import type { MediaProgress } from '@otherbench/core/ports/media.js';
-import { typedTexts } from '@otherbench/core/domain/commands.js';
-import { contextLineOf } from '@otherbench/core/domain/context-lines.js';
+import { commandOf, typedCommand, typedTexts } from '@otherbench/core/domain/commands.js';
+import { contextLineOf, namesCommand } from '@otherbench/core/domain/context-lines.js';
 import { editDiffOf } from '../lib/editDiff.js';
 import { formatStamp } from '../lib/relativeTime.js';
 import { isSandboxResult } from '../lib/sandbox.js';
@@ -751,6 +751,25 @@ function BranchSwitcher({ branch }: { branch: BranchInfo }): JSX.Element {
 
 type AttachmentPart = Extract<Part, { type: 'image' | 'file' }>;
 
+/** The command an edited message was made from, once the chat's `/` list says that it is gone; null until then, or when it can't say. */
+function useGoneCommand(message: CanonMessage, profileId: string | undefined): string | null {
+  const name = message.parts.map(commandOf).find((command) => command !== null)?.name ?? null;
+  const { chatId } = message;
+  const [gone, setGone] = useState<string | null>(null);
+  useEffect(() => {
+    if (name === null || profileId === undefined) return;
+    let left = false;
+    api.chats.commands(chatId, profileId).then(
+      ({ commands, warning }) => !left && setGone(warning === undefined && !namesCommand(`/${name}`, commands) ? name : null),
+      () => undefined
+    );
+    return () => {
+      left = true;
+    };
+  }, [chatId, profileId, name]);
+  return gone;
+}
+
 /**
  * Inline editor for a user message: its text in a textarea, plus its
  * attachment chips (removable -- only from this edit; the original message
@@ -772,6 +791,7 @@ function MessageEditor({
     message.parts.filter((p): p is AttachmentPart => p.type === 'image' || p.type === 'file')
   );
   const trimmed = text.trim();
+  const goneCommand = useGoneCommand(message, editing.profileId);
   const canSave = !editing.busy && (trimmed.length > 0 || attachments.length > 0);
 
   function save(): void {
@@ -827,6 +847,7 @@ function MessageEditor({
       <div data-testid="edit-profile-note" className="text-xs text-[var(--text-muted)]">
         {editing.profileName ? `Answered by ${editing.profileName}.` : 'Answered by the chat profile.'}
         {editing.compareNote && ' This was a compare prompt; the edit goes to one profile only.'}
+        {goneCommand !== null && typedCommand(text)?.name === goneCommand && ` /${goneCommand} is no longer a command here.`}
       </div>
     </div>
   );
@@ -875,6 +896,8 @@ export interface MessageProps {
     busy?: boolean;
     /** The profile that will answer the edit. */
     profileName?: string;
+    /** Its id, to look up whether the command this was made from is still there. */
+    profileId?: string;
     /** The original was a compare turn's prompt: the edit goes to ONE profile. */
     compareNote?: boolean;
   };
