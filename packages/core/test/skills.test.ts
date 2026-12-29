@@ -30,9 +30,26 @@ describe('parseSkill', () => {
     ['quoted only at the start', 'description: "Plan" things', '"Plan" things'],
     ['folded', 'description: >\n  Use this\n  when planning.\n\n  Always.\nlicense: MIT', 'Use this when planning. Always.'],
     ['folded and stripped', 'description: >-\n  Use this\n  when planning.', 'Use this when planning.'],
+    ['escaped with eight digits', String.raw`description: "Say \U0001F600 or \uD83D\uDE00, not \U00110000 or \UFFFFFFFF"`, 'Say 😀 or 😀, not \uFFFD or \uFFFD'],
+    ['after a comment', 'description: # what it is for\n  # and more\n  Use this\n  # not this\n  when #4 is due. # kept', 'Use this when #4 is due. # kept'],
+    ['quoted, after a comment', 'description: # c\n  "Use # this"\n  # not this', 'Use # this'],
+    ['quoted, with a line that only looks like a comment', 'description: "Use\n  # this"', 'Use # this'],
+    ['folded, with a line that only looks like a comment', 'description: >\n  Use\n  # this', 'Use # this'],
     ['literal', 'description: | # as written\n  Use this\n  name: not-a-key', 'Use this name: not-a-key'],
   ])('reads a description that is %s', (_, header, expected) => {
     expect(description(header)).toBe(expected);
+  });
+
+  it('ends an unquoted name or licence at a comment, and no other', () => {
+    expect(parseSkill(file('name: a # the name\nlicense: MIT\t# see LICENSE\ndescription: b # c'))).toMatchObject({ name: 'a', license: 'MIT', description: 'b # c' });
+    expect(parseSkill(file('name: "a" # the name\nlicense: "MIT # 2"\ndescription: b'))).toMatchObject({ name: 'a', license: 'MIT # 2' });
+    expect(parseSkill(file('name: a\nlicense: MIT#2\ndescription: b'))).toMatchObject({ license: 'MIT#2' });
+    expect(parseSkill(file('name: a\nlicense: # none yet\ndescription: b'))).toMatchObject({ license: null });
+  });
+
+  it('reads a quoted key, and one with a space before its colon', () => {
+    expect(parseSkill(file(`"name": a\n'description' : b\nlicense : MIT\nname: other`))).toMatchObject({ name: 'a', description: 'b', license: 'MIT' });
+    expect(parseSkill(file(`"name: a\ndescription: b`))).toHaveProperty('problem');
   });
 
   it('makes a description one clean line of a bounded length', () => {
@@ -62,7 +79,7 @@ describe('parseSkill', () => {
 
   it('is quick with a long file of nothing much', () => {
     const started = Date.now();
-    for (const text of [`---\nname: a\ndescription: ${' '.repeat(1_000_000)}x`, `---\n${' '.repeat(1_000_000)}`, `---\ndescription: "${'\\'.repeat(1_000_000)}\n---`, '---\n'.repeat(250_000)]) parseSkill(text);
+    for (const text of [`---\nname: a\ndescription: ${' '.repeat(1_000_000)}x`, `---\n${' '.repeat(1_000_000)}`, `---\ndescription: "${'\\'.repeat(1_000_000)}\n---`, '---\n'.repeat(250_000), `---\nname: a${' '.repeat(1_000_000)}x\nb${' '.repeat(1_000_000)}x\n---`]) parseSkill(text);
     expect(Date.now() - started).toBeLessThan(5000);
   });
 });

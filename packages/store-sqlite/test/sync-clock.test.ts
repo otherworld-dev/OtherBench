@@ -32,7 +32,7 @@ function node(id: string, now: () => number, file?: string): Node {
   return { id, db, store: new SqliteStore(db, { now }) };
 }
 
-/** A connection, model and profile: rows whose columns haven't changed since migration 052, so an old database takes them. */
+/** A connection: its columns haven't changed since migration 052, so an old database takes one. */
 function seedConnection(n: Node): void {
   n.store.connections.create({ id: 'c1', name: 'C', kind: 'mock', baseUrl: null, secretRef: null, extraHeaders: {}, status: 'unknown', statusMessage: null, checkedAt: null });
 }

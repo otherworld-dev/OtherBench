@@ -12,6 +12,8 @@ const MB = 1024 * 1024;
 export const SKILL_LIMITS = { entries: 1000, depth: 8, fileBytes: MB, bytes: 20 * MB, libraryEntries: 5000, libraryBytes: 100 * MB } as const;
 /** A file changed this recently may change again without its times moving on (a coarse clock), so what was read of it isn't kept. */
 const SETTLE_MS = 3000;
+/** How many of a library's files are open at once. */
+const READS_AT_ONCE = 12;
 /** How many libraries' reads are kept. */
 const MAX_CACHED = 50;
 
@@ -131,45 +133,53 @@ async function scanLibrary(i: ScanInput): Promise<Scan> {
   try {
     if (!(await isThere(i.base, i.parts))) return result;
     const started = i.now();
-    const { seen, all, problem } = await lookThrough(folder);
-    const lines: string[] = [];
+    const { seen, missed, problem } = await lookThrough(folder);
+    // Worked out once. If the base is moved or made a link meanwhile, its files no longer resolve to here and are refused.
+    const at: ReadFrom = { base: i.base, real: containPath(i.base, '.'), parts: i.parts, turn: turns(READS_AT_ONCE) };
     let bytes = 0;
-    for (const item of seen) {
-      let why = item.problem;
-      let read: Read | null = null;
-      if (why === null) {
+    const reads = await Promise.all(
+      seen.map(async (item): Promise<Read | string> => {
+        // Up to the first wait this runs item by item, so what is over the limit is always the last of them.
+        if (item.problem !== null) return item.problem;
         bytes += sizeOf(item);
-        if (bytes > SKILL_LIMITS.libraryBytes) why = `The library is over ${SKILL_LIMITS.libraryBytes / MB} MB, so this wasn't read.`;
-      }
-      if (why === null) {
+        if (bytes > SKILL_LIMITS.libraryBytes) return `The library is over ${SKILL_LIMITS.libraryBytes / MB} MB, so this wasn't read.`;
         const stamp = stampOf(item.entries, true);
         const kept = item.name === i.fresh ? undefined : i.before.get(item.name);
         try {
-          read = kept?.stamp === stamp ? kept.read : await readItem(i, item);
+          const read = kept?.stamp === stamp ? kept.read : await readItem(at, item);
           const keep: Read = read.parsed && 'body' in read.parsed ? { ...read, parsed: { ...read.parsed, body: '' } } : read;
           if (settled(item.entries, started)) i.after.set(item.name, { stamp, read: keep });
+          return read;
         } catch (err) {
-          why = err instanceof ReadProblem ? err.message : "It couldn't be read.";
+          return err instanceof ReadProblem ? err.message : "It couldn't be read.";
         }
-      }
+      })
+    );
+    const lines: string[] = [];
+    for (const [n, item] of seen.entries()) {
+      const read = reads[n]!;
       // What wasn't read still counts by its sizes and times, so a change to it is a change to the library.
-      lines.push(JSON.stringify(read ? ['read', item.name, read.hash] : ['seen', item.name, stampOf(item.entries, false)]));
+      lines.push(JSON.stringify(typeof read === 'string' ? ['seen', item.name, stampOf(item.entries, false)] : ['read', item.name, read.hash]));
       // A loose file, or a hidden folder such as .git, isn't meant as a skill.
       if (item.entries[0]!.kind === 'file' || item.name.startsWith('.')) continue;
       const path = join(folder, item.name);
-      const skill = why === null && read ? skillOf(item.name, read) : { problem: why ?? "It couldn't be read." };
+      const skill = typeof read === 'string' ? { problem: read } : skillOf(item.name, read);
       if ('problem' in skill) {
         result.problems.push({ folder: path, problem: skill.problem });
         continue;
       }
-      result.skills.push({ name: skill.name, description: skill.description, license: skill.license, level: i.level, folder: path, hash: read!.hash });
+      result.skills.push({ name: skill.name, description: skill.description, license: skill.license, level: i.level, folder: path, hash: (read as Read).hash });
       if (item.name === i.fresh) result.body = skill.body;
     }
-    if (all) result.hash = sha256(lines.join('\n'));
+    // One that couldn't even be looked at once isn't among `seen`.
+    for (const { name, problem: why } of missed) if (!name.startsWith('.') && !seen.some((item) => item.name === name)) result.problems.push({ folder: join(folder, name), problem: why });
+    if (missed.length === 0 && problem === null) result.hash = sha256(lines.join('\n'));
     else if (i.level === 'project') {
       // Nobody can allow what can't be told apart from its next version.
       result.skills = [];
-      result.problems.push({ folder, problem: problem ?? "Some of this folder can't be looked through, so none of the project's skills are offered." });
+      const [first] = missed;
+      const why = first ? ` ${JSON.stringify(cardLine(first.name, 100))}: ${first.problem}` : '';
+      result.problems.push({ folder, problem: problem ?? `Some of this folder can't be looked through, so none of the project's skills are offered.${why}` });
     } else if (problem !== null) result.problems.push({ folder, problem });
   } catch (err) {
     return { folder, skills: [], problems: [{ folder, problem: err instanceof ReadProblem ? err.message : "This folder couldn't be read." }], hash: null, body: null };
@@ -195,16 +205,16 @@ async function isThere(base: string, parts: string[]): Promise<boolean> {
 }
 
 /**
- * Everything directly in the library folder, by name, each looked through to the bottom. `all` is false when some of
- * it couldn't be, and `problem` says why when it is the library itself and not one skill.
+ * Everything directly in the library folder, by name, each looked through to the bottom. `missed` are those that
+ * couldn't be and why, and `problem` says why when it is the library itself and not one skill.
  */
-async function lookThrough(folder: string): Promise<{ seen: Seen[]; all: boolean; problem: string | null }> {
+async function lookThrough(folder: string): Promise<{ seen: Seen[]; missed: { name: string; problem: string }[]; problem: string | null }> {
   const seen: Seen[] = [];
   const tooMany = `There are over ${SKILL_LIMITS.libraryEntries.toLocaleString('en-GB')} files here, too many to look through.`;
   let left: number = SKILL_LIMITS.libraryEntries;
-  let all = true;
+  const missed: { name: string; problem: string }[] = [];
   const names = await namesIn(folder, left);
-  if (names === null) return { seen, all: false, problem: tooMany };
+  if (names === null) return { seen, missed, problem: tooMany };
   for (const name of names) {
     const entries: Entry[] = [];
     let problem: string | null = null;
@@ -229,9 +239,9 @@ async function lookThrough(folder: string): Promise<{ seen: Seen[]; all: boolean
         level = next;
       }
     } catch (err) {
-      all = false;
-      if (err instanceof NotAllSeen && err.whole) return { seen, all, problem: tooMany };
+      if (err instanceof NotAllSeen && err.whole) return { seen, missed, problem: tooMany };
       problem = err instanceof NotAllSeen ? err.message : "Some of it couldn't be looked at.";
+      missed.push({ name, problem });
     }
     if (entries.length === 0) continue;
     entries.sort((a, b) => order(a.path, b.path));
@@ -240,7 +250,7 @@ async function lookThrough(folder: string): Promise<{ seen: Seen[]; all: boolean
     seen.push(item);
     left -= entries.length;
   }
-  return { seen, all, problem: null };
+  return { seen, missed, problem: null };
 }
 
 /** The names in a folder, sorted, or null when there are more than `max`: it isn't listed to the end. */
@@ -270,31 +280,71 @@ function refusal(entry: Entry): string | null {
   return entry.stat.size > BigInt(SKILL_LIMITS.fileBytes) ? `${path} is over 1 MB.` : null;
 }
 
+/** Where one scan reads from. */
+interface ReadFrom {
+  base: string;
+  /** `base` with links resolved. */
+  real: string;
+  parts: string[];
+  /** Runs a read when it is its turn, so only so many files are open and in memory. */
+  turn: <T>(run: () => Promise<T>) => Promise<T>;
+}
+
+/** Runs at most `max` at once, the rest in the order they came. */
+function turns(max: number): ReadFrom['turn'] {
+  let running = 0;
+  const waiting: (() => void)[] = [];
+  return async (run) => {
+    if (running >= max) await new Promise<void>((go) => waiting.push(go));
+    else running++;
+    try {
+      return await run();
+    } finally {
+      // The place goes straight to the next one waiting.
+      const next = waiting.shift();
+      if (next) next();
+      else running--;
+    }
+  };
+}
+
 /** Reads every file of one item for its hash, and what its SKILL.md says. */
-async function readItem(i: ScanInput, item: Seen): Promise<Read> {
-  const lines: string[] = [];
+async function readItem(from: ReadFrom, item: Seen): Promise<Read> {
   let parsed: Read['parsed'] = null;
   // The item's own name is left out of the hash, which is of what is in the folder.
   const inside = item.entries[0]!.kind === 'file' ? 0 : item.name.length + 1;
-  for (const entry of item.entries) {
-    if (entry.kind !== 'file') continue;
-    const bytes = await readFileOf(i.base, [...i.parts, ...entry.path.split('/')], entry.stat);
-    const path = entry.path.slice(inside);
-    lines.push(JSON.stringify([path, sha256(bytes)]));
-    if (path === 'SKILL.md') parsed = parseBytes(bytes);
-  }
+  let failed = false;
+  const lines = await Promise.all(
+    item.entries
+      .filter((entry) => entry.kind === 'file')
+      .map((entry) =>
+        from.turn(async () => {
+          // One that can't be read refuses the whole item, so the rest needn't be.
+          if (failed) return '';
+          try {
+            const bytes = await readFileOf(from, [...from.parts, ...entry.path.split('/')], entry.stat);
+            const path = entry.path.slice(inside);
+            if (path === 'SKILL.md') parsed = parseBytes(bytes);
+            return JSON.stringify([path, sha256(bytes)]);
+          } catch (err) {
+            failed = true;
+            throw err;
+          }
+        })
+      )
+  );
   return { hash: sha256(lines.join('\n')), parsed };
 }
 
 /** The bytes of the very file that was looked at: a link or another file put there since is refused. */
-async function readFileOf(base: string, parts: string[], looked: BigIntStats): Promise<Buffer> {
+async function readFileOf({ base, real }: ReadFrom, parts: string[], looked: BigIntStats): Promise<Buffer> {
   const path = join(base, ...parts);
   const changed = (): ReadProblem => new ReadProblem('It changed while it was being read.');
   const same = (stat: BigIntStats): boolean =>
     stat.isFile() && stat.nlink === 1n && stat.dev === looked.dev && stat.ino === looked.ino && stat.size === looked.size && stat.mtimeNs === looked.mtimeNs && stat.ctimeNs === looked.ctimeNs;
   const file = await open(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
   try {
-    if (!same(await file.stat({ bigint: true })) || containPath(base, path) !== join(containPath(base, '.'), ...parts)) throw changed();
+    if (!same(await file.stat({ bigint: true })) || containPath(base, path) !== join(real, ...parts)) throw changed();
     const bytes = Buffer.alloc(Number(looked.size));
     let length = 0;
     while (length < bytes.length) {

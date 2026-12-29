@@ -55,28 +55,44 @@ export function parseSkill(text: string): { name: string; description: string; l
   return { name, description, license: cardLine(header.get('license'), MAX_LICENSE) || null, body: lines.slice(end + 1).join('\n') };
 }
 
+/** The keys whose plain value ends at a comment, as YAML has it. A plain description keeps its ` #`. */
+const ENDS_AT_COMMENT = new Set(['name', 'license']);
+
 /** The header's own keys (not indented ones), the first of each, with their values on one line. */
 function headerValues(lines: string[]): Map<string, string> {
   const values = new Map<string, string>();
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i]!;
-    const key = /^([A-Za-z][\w-]*):(?=[ \t]|$)/.exec(line)?.[1];
-    if (key === undefined) continue;
-    const first = line.slice(key.length + 1).trim();
+    const found = /^(["']?)([A-Za-z][\w-]*)\1[ \t]*:(?=[ \t]|$)/.exec(line);
+    if (found === null) continue;
+    const key = found[2]!;
+    const first = line.slice(found[0].length).trim();
     const rest: string[] = [];
     while (i + 1 < lines.length && /^(?:[ \t]|$)/.test(lines[i + 1]!)) rest.push(lines[++i]!.trim());
     if (values.has(key)) continue;
     const isBlock = /^[>|][-+\d]{0,2}(?:\s+#.*)?$/.test(first);
-    const joined = (isBlock ? rest : [first, ...rest]).filter((part) => part !== '').join(' ');
-    values.set(key, isBlock ? joined : unquoted(joined));
+    values.set(key, isBlock ? onOneLine(rest) : valueOf([first, ...rest], ENDS_AT_COMMENT.has(key)));
   }
   return values;
 }
 
-/** `text` without the quotes around it and a comment after them; as it is when it isn't quoted as a whole. */
-function unquoted(text: string): string {
+const onOneLine = (parts: string[]): string => parts.filter((part) => part !== '').join(' ');
+const isComment = (part: string): boolean => part.startsWith('#');
+
+/** A plain or quoted value from its lines, without the comments around it. */
+function valueOf(parts: string[], endsAtComment: boolean): string {
+  const start = parts.findIndex((part) => part !== '' && !isComment(part));
+  if (start === -1) return '';
+  const quoted = unquoted(onOneLine(parts.slice(start)));
+  if (quoted !== null) return quoted;
+  const plain = parts.slice(start).filter((part) => !isComment(part));
+  return onOneLine(endsAtComment ? plain.map((part) => part.slice(0, /\s#/.exec(part)?.index).trimEnd()) : plain);
+}
+
+/** `text` without the quotes around it and a comment after them, or null when it isn't quoted as a whole. */
+function unquoted(text: string): string | null {
   const quote = text[0];
-  if (quote !== '"' && quote !== "'") return text;
+  if (quote !== '"' && quote !== "'") return null;
   let end = 1;
   for (; end < text.length; end++) {
     if (quote === '"' && text[end] === '\\') end++;
@@ -84,12 +100,13 @@ function unquoted(text: string): string {
     else if (text[end] === quote) break;
   }
   const after = text.slice(end + 1).trim();
-  if (end >= text.length || (after !== '' && !after.startsWith('#'))) return text;
+  if (end >= text.length || (after !== '' && !isComment(after))) return null;
   const inside = text.slice(1, end);
   if (quote === "'") return inside.replaceAll("''", "'");
-  return inside.replace(/\\(?:u([0-9a-fA-F]{4})|x([0-9a-fA-F]{2})|(.))/gs, (_, u: string | undefined, x: string | undefined, c: string) => {
-    const code = u ?? x;
-    if (code !== undefined) return String.fromCharCode(parseInt(code, 16));
-    return 'nrt'.includes(c) ? ' ' : c;
+  return inside.replace(/\\(?:U([0-9a-fA-F]{8})|u([0-9a-fA-F]{4})|x([0-9a-fA-F]{2})|(.))/gs, (_, U: string | undefined, u: string | undefined, x: string | undefined, c: string) => {
+    const hex = U ?? u ?? x;
+    if (hex === undefined) return 'nrt'.includes(c) ? ' ' : c;
+    const code = parseInt(hex, 16);
+    return code > 0x10ffff ? '\ufffd' : String.fromCodePoint(code);
   });
 }

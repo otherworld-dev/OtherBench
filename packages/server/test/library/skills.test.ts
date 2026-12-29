@@ -7,11 +7,20 @@ import { createProjectTrust } from '../../src/library/trust.js';
 
 /** Every file opened, to tell a cached answer from a read, and that nothing behind a link is read. */
 const opened = vi.hoisted((): string[] => []);
+/** How many files are open now, and the most there were at once. */
+const most = vi.hoisted(() => ({ now: 0, open: 0 }));
 vi.mock('node:fs/promises', async (original) => {
   const real = await original<typeof import('node:fs/promises')>();
-  const open: typeof real.open = (path, ...rest) => {
+  const open: typeof real.open = async (path, ...rest) => {
     opened.push(String(path));
-    return real.open(path, ...rest);
+    most.open = Math.max(most.open, ++most.now);
+    const file = await real.open(path, ...rest).catch((err: unknown) => {
+      most.now--;
+      throw err;
+    });
+    const close = file.close.bind(file);
+    file.close = () => close().finally(() => most.now--);
+    return file;
   };
   return { ...real, open, default: { ...real, open } };
 });
@@ -26,6 +35,7 @@ beforeEach(() => {
   mkdirSync(dataDir);
   mkdirSync(project);
   opened.length = 0;
+  most.now = most.open = 0;
 });
 afterEach(() => rmSync(tmp, { recursive: true, force: true }));
 
@@ -170,6 +180,20 @@ describe("a project's skills", () => {
   });
 });
 
+describe('reading', () => {
+  it('opens at most 16 files at once, more than one, and hashes them in the same order each time', async () => {
+    for (let s = 0; s < 5; s++) {
+      addSkill(machineRoot(), `s${s}`);
+      for (let i = 0; i < 20; i++) put(join(machineRoot(), `s${s}`, `f${i}`), `${s} ${i}`);
+    }
+    const first = await library().list(null);
+    expect(first.skills).toHaveLength(5);
+    expect(most.open).toBeGreaterThan(1);
+    expect(most.open).toBeLessThanOrEqual(16);
+    expect(await library().list(null)).toEqual(first);
+  });
+});
+
 describe('the cache', () => {
   // As seen a minute from now, when what was just written is no longer recent.
   const later = (): number => Date.now() + 60_000;
@@ -272,6 +296,15 @@ describe('a problem', () => {
     const { skills, notAllowed, problems } = await library().list(project);
     expect([skills, notAllowed]).toEqual([[], null]);
     expect(problems.map((p) => p.folder)).toEqual([join(projectRoot(), 'huge'), projectRoot()]);
+    expect(problems[1]!.problem).toMatch(/"huge".*too many files/);
+  });
+
+  it('names a hidden folder that stops them being checked, and why', async () => {
+    addSkill(projectRoot(), 'a');
+    put(join(projectRoot(), '.deep', ...Array.from({ length: SKILL_LIMITS.depth + 1 }, () => 'd'), 'x'), '');
+    const { skills, notAllowed, problems } = await library().list(project);
+    expect([skills, notAllowed]).toEqual([[], null]);
+    expect(problems).toEqual([{ folder: projectRoot(), problem: expect.stringMatching(/"\.deep".*too deep/) as string }]);
   });
 
   it('is a file where the library should be', async () => {
