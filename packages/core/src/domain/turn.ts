@@ -776,8 +776,10 @@ export class TurnRunner {
       const offeredSkills = offered.some((t) => t.source === 'skill') ? projectFiles?.skills : undefined;
       const skillsBlock = offeredSkills?.prompt ?? '';
       // save_note only where there is a notes folder it may write. propose_command never where what is said is not to
-      // outlive the chat (incognito), nor in a job or a handover's summary.
-      const tools = offered.filter((t) => !(t.source === 'note' && notesRoot === undefined) && !(t.source === 'skill' && skillsBlock === '') && !(t.source === 'thread' && ((t.name === PLAN_TOOL && !planMode) || (t.name === AGENDA_TOOL && !agenda) || (t.name === PROPOSE_COMMAND_TOOL && (job || incognito || handover)))));
+      // outlive the chat (incognito), nor in a job. A handover's summary keeps it: Claude Code's tools are part of what a
+      // live process is known by, so without it a big chat would start another and lose its prompt cache; its gate
+      // refuses every call there anyway.
+      const tools = offered.filter((t) => !(t.source === 'note' && notesRoot === undefined) && !(t.source === 'skill' && skillsBlock === '') && !(t.source === 'thread' && ((t.name === PLAN_TOOL && !planMode) || (t.name === AGENDA_TOOL && !agenda) || (t.name === PROPOSE_COMMAND_TOOL && (job || incognito)))));
       // One gate per reply: compare variants, retries and the next message each start closed.
       const plan = planMode && tools.some((t) => t.source === 'thread' && t.name === PLAN_TOOL) ? createPlanGate() : undefined;
       const skills = offeredSkills && skillsBlock !== '' ? createReplySkills({ names: offeredSkills.names, projectNames: offeredSkills.projectNames, off: profile.skillsOff ?? [], tools, workspaceRoot, folders }) : undefined;

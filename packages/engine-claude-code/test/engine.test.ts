@@ -22,6 +22,7 @@ import type { ToolSpec } from '@otherbench/core/ports/tool-provider.js';
 import { createPlanGate, PLAN_REFUSAL } from '@otherbench/core/domain/thread-tools.js';
 import { PermissionBroker, SUBAGENT_MEDIA_REFUSAL, UNATTENDED_REASON } from '@otherbench/core/domain/permissions.js';
 import { FakeToolProvider, InMemoryStore } from '@otherbench/core/testing/fakes.js';
+import { TurnRunner } from '@otherbench/core/domain/turn.js';
 import { CLEAR_ON_ITS_OWN, NOTHING_TO_COMPACT } from '@otherbench/core/domain/context-lines.js';
 import { HANDOVER_PROMPT, NOTHING_TO_HAND_OVER } from '@otherbench/core/domain/handover.js';
 import { MAX_REQUEST_ATTACHMENT_BYTES } from '@otherbench/core/domain/request-budget.js';
@@ -1265,6 +1266,27 @@ describe('ClaudeCodeChatEngine relayed MCP tools', () => {
       if (offered) expect(result).toEqual({ content: [{ type: 'text', text: 'not saved: x' }] });
       e.dispose();
     }
+  });
+
+  it('hands a chat over in the process its last reply left, propose_command and all', async () => {
+    const spec: ToolSpec = { name: 'propose_command', description: 'd', parameters: { type: 'object' }, risk: 'mutate', source: 'thread', execute: async () => 'not saved: x' };
+    const mcpServer = vi.fn((name: string) => ({ type: 'sdk', name, instance: {} }) as never);
+    const { query, starts } = liveQuery(async function* () { yield init('sess-1'); yield delta('Hello'); yield success(); });
+    const toolProvider = new FakeToolProvider({ tools: [spec] });
+    const e = new ClaudeCodeChatEngine({ query, approvals: toolProvider, listEndpointModels: async () => [], baseEnv: { PATH: '/bin' }, relayTools: () => [spec], mcpServer });
+    const store = new InMemoryStore();
+    store.chats.create({ id: 'chat', title: 'T', profileId: 'p', headMessageId: null, workspaceRoot: ws, pinned: false, archivedAt: null });
+    const runner = new TurnRunner(store, e, { toolProvider });
+    // What the runner offers is what decides it, so the replies go through it.
+    const reply = async (parentId: string | null, userParts: CanonMessage['parts']): Promise<string> => {
+      const { assistantMessageIds: [id] } = await runner.run({ chatId: 'chat', parentId, userParts, profiles: [profile()] });
+      await vi.waitFor(() => expect(store.messages.get(id!)!.status).toBe('complete'));
+      return id!;
+    };
+    await reply(await reply(null, [{ type: 'text', text: 'hi' }]), [{ type: 'handover-request' }]);
+    expect(starts[0]!.prompts.map((p) => (p.message as { content: unknown }).content)).toContainEqual([{ type: 'text', text: HANDOVER_PROMPT }]);
+    expect(starts).toHaveLength(1);
+    e.dispose();
   });
 
   it("reports a relayed call under the API model's name", async () => {
