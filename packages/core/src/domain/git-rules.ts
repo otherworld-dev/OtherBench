@@ -157,6 +157,8 @@ interface Place {
   gitDir?: string | null;
   /** `dir` is unknown, but it is a folder `mktemp -d` just made (`made`), or a repository `git init` then made in it (`repo`). */
   fresh?: 'made' | 'repo' | undefined;
+  /** With `fresh`: the folder the shell is still in if `mktemp` failed, since `cd ""` works and stays put. */
+  freshFrom?: string | null;
   /** The folder the shell was in when this command began: where its substitutions run, whatever `git -C` or `env -C` say. */
   shellDir?: string | null;
   /** What `pushd` put aside. Never changed in place, so a copy of a Place is a copy. */
@@ -188,6 +190,9 @@ interface Switched {
 
 const MAX_SCRIPTS = 6;
 const MAIN = /^(main|master)$/i;
+/** A word that could take a branch switch to main: its name, also after an option or a remote's, or the branch before. */
+const MAY_BE_MAIN = /^(-|@\{-\d+\})$|(^|\/|^-.*)(main|master)$/i;
+const SWITCHING: ReadonlySet<string> = new Set(['checkout', 'switch', 'branch', 'symbolic-ref']);
 const COMMITTING: ReadonlySet<string> = new Set(['commit', 'cherry-pick', 'revert', 'am', 'merge']);
 const JUDGED: ReadonlySet<string> = new Set([...COMMITTING, 'push', 'checkout', 'switch', 'branch', 'init', 'worktree', 'symbolic-ref']);
 /** git's own options that take the next word as their value. */
@@ -232,6 +237,8 @@ class Judge {
   private charsRead = 0;
   /** An `&&` follows the command being judged, so what comes next runs only if it worked. */
   private mustWork = false;
+  /** A switch in a `fresh` folder that, had `mktemp` failed, could have put the folder before it on main. */
+  private strayMain = false;
 
   constructor(
     private readonly cwd: string | null,
@@ -489,6 +496,7 @@ class Judge {
 
   private async changeFolder(args: readonly ShellWord[], shell: ShellKind, place: Place): Promise<void> {
     const { mustWork } = this;
+    const from = place.fresh === undefined ? place.dir : place.freshFrom;
     const rest = shell === 'powershell' ? powerShellFolder(args) : [...args];
     let driveToo = shell !== 'cmd';
     while (shell !== 'powershell' && rest.length > 0) {
@@ -510,7 +518,10 @@ class Judge {
     const drive = /^([A-Za-z]):/.exec(to.text)?.[1];
     if (!driveToo && to.literal && drive !== undefined && place.dir !== null && !place.dir.toLowerCase().startsWith(`${drive.toLowerCase()}:`)) return;
     goTo(place, await this.folderOrTop(to, shell, place));
-    if (shell === 'posix' && mustWork && to.substitution !== undefined && this.makesFolder(to.substitution)) place.fresh = 'made';
+    if (shell === 'posix' && mustWork && to.substitution !== undefined && this.makesFolder(to.substitution)) {
+      place.fresh = 'made';
+      place.freshFrom = from;
+    }
   }
 
   /** `folder` from where `place` is, or for `$(git rev-parse --show-toplevel)`, with or without a folder after it, the top of the repository the shell is in. */
@@ -544,8 +555,8 @@ class Judge {
 
   /**
    * `mktemp -d` alone, told only where and with what name: the folder it prints
-   * is new and empty. With any other option it may make or print none
-   * (`--dry-run`), and `cd ""` stays where it is.
+   * is new and empty, if it worked. With any other option it may make or print
+   * none (`--dry-run`) even then.
    */
   private makesFolder(source: string): boolean {
     const plain = withoutErrors(source).trim();
@@ -706,7 +717,9 @@ class Judge {
     if (args[0]?.text === '--help' || (args.length === 1 && args[0]?.text === '-h')) return null;
     if (place.fresh !== undefined && place.gitDir === undefined) {
       if (sub === 'init' && isPlainInit(args)) place.fresh = 'repo';
-      if (COMMITTING.has(sub) && place.fresh === 'repo') return null;
+      if (SWITCHING.has(sub) && args.some((w) => !w.literal || MAY_BE_MAIN.test(w.text))) this.strayMain = true;
+      // If `mktemp` failed, this runs in the folder before, so it has to be allowed there.
+      if (COMMITTING.has(sub) && place.fresh === 'repo') return this.commit(sub, args, this.strayMain ? null : (place.freshFrom ?? null));
     }
     const dir = place.gitDir !== undefined ? place.gitDir : place.dir;
     if (sub === 'push') return this.push(args, dir);
