@@ -34,6 +34,7 @@ import { DesktopDoor } from './remote/desktop-door.js';
 import { checkSignIn, loginPathFor, startSignIn, type SignIn } from './remote/startup.js';
 import { PushService } from './push/service.js';
 import { expiryWarning, TlsFileWatcher } from './remote/tls.js';
+import { claudeConfigDir } from '@otherbench/core/domain/claude-config-dir.js';
 import { isServerOnlyEnvVar } from '@otherbench/core/domain/child-env.js';
 
 /** Arbitrary default port for `otherbench serve`; overridable with `--port`. */
@@ -359,6 +360,7 @@ export interface ServeDeps {
     apiPort?: number;
     peerPort?: number;
     peerHosts?: string[];
+    claudeConfigDir?: string;
     serverPort?: () => number | null;
     computer?: ComputerDriver;
   }) => Promise<Container>;
@@ -462,6 +464,7 @@ export async function runServe(
     apiPort: options.port,
     ...(options.peerPort !== undefined ? { peerPort: options.peerPort } : {}),
     peerHosts: options.peerHosts,
+    claudeConfigDir: claudeConfigDir(process.env),
     serverPort: () => (boundPort > 0 ? boundPort : null),
     ...(desktop ? { computer: desktop, hostConfirm: desktop } : {}),
   });

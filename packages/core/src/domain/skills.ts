@@ -2,6 +2,7 @@
  * Skills (docs/superpowers spec 2026-12-26-switchable-engines-design, 6.3): one library for every AI, in the open
  * Agent Skills form, a folder with a `SKILL.md`. Pure (no Node imports): the server reads the files.
  */
+import { isSecretAgentPath, pathSegments } from './agent-tools.js';
 import { cardLine } from './card-text.js';
 import { SUBAGENT_TOOL_NAME } from './parts.js';
 import { ASK_TOOL } from './thread-tools.js';
@@ -38,6 +39,15 @@ export const SKILL_NAME = /^[a-z0-9][a-z0-9-]{0,63}$/;
 /** The most the Agent Skills form allows. */
 export const MAX_SKILL_DESCRIPTION = 1024;
 const MAX_LICENSE = 200;
+
+/**
+ * Whether a path in a skill's folder may hold a secret: a `.env` or `.env.*`, a `certificates` folder, or a key or
+ * certificate file. Such a file is never copied or imported with the skill.
+ */
+export function isSecretSkillPath(path: string): boolean {
+  const segments = pathSegments(path);
+  return isSecretAgentPath(path) || segments.some((s) => s === '.env' || s.startsWith('.env.') || s === 'certificates') || /\.(?:pem|key|p12|pfx|crt|cer)$/.test(segments.at(-1) ?? '');
+}
 
 /** The tool that loads one (tools/src/skill-tool.ts), for an engine that has no skills of its own. */
 export const LOAD_SKILL = 'load_skill';

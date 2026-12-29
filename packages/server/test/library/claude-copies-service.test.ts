@@ -1,0 +1,250 @@
+import { execFileSync } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { InMemoryStore } from '@otherbench/core/testing/fakes.js';
+import { COPY_MARKER } from '../../src/library/claude-copies.js';
+import { createClaudeCopies, type ClaudeCopies, type ClaudeCopiesDeps } from '../../src/library/claude-copies-service.js';
+import { createSkillLibrary } from '../../src/library/skills.js';
+import { createProjectTrust } from '../../src/library/trust.js';
+import { SetupWatchService } from '../../src/shared/setup-watch.js';
+
+let tmp: string;
+let data: string;
+let main: string;
+let work: string;
+let project: string;
+let busy: boolean;
+let logs: string[];
+let store: InMemoryStore;
+let watch: SetupWatchService;
+beforeEach(() => {
+  tmp = realpathSync.native(mkdtempSync(join(tmpdir(), 'otherbench-copies-service-')));
+  data = join(tmp, 'data');
+  main = join(tmp, 'claude');
+  work = join(tmp, 'claude-work');
+  project = join(tmp, 'Project');
+  for (const dir of [data, main, work, project]) mkdirSync(dir);
+  busy = false;
+  logs = [];
+  store = new InMemoryStore();
+  watch = new SetupWatchService({ store: store.setupChanges, changed: () => {} });
+});
+afterEach(() => rmSync(tmp, { recursive: true, force: true }));
+
+function put(path: string, content: string): void {
+  mkdirSync(dirname(path), { recursive: true });
+  writeFileSync(path, content);
+}
+const text = (name: string, body = 'Do it.'): string => `---\nname: ${name}\ndescription: About ${name}.\n---\n${body}`;
+const add = (name: string, body?: string): void => put(join(data, 'library', 'skills', name, 'SKILL.md'), text(name, body));
+const addOwn = (name: string, body?: string): void => put(join(project, '.agents', 'skills', name, 'SKILL.md'), text(name, body));
+const namesIn = (dir: string): string[] => (existsSync(join(dir, 'skills')) ? readdirSync(join(dir, 'skills')).sort() : []);
+const inProject = (): string[] => namesIn(join(project, '.claude'));
+
+function service(more: Partial<ClaudeCopiesDeps> = {}) {
+  const trust = createProjectTrust(store.settings);
+  const library = createSkillLibrary({ dataDir: data, trust });
+  const copies: ClaudeCopies = createClaudeCopies({ library, dataDir: data, owner: 'me', configDirs: () => [main, work], trusted: () => trust.folders(), watch, replyIn: () => busy, log: (m) => logs.push(m), ...more });
+  const stateOf = (dir: string) => {
+    const found = copies.states().find((s) => s.folder.toLowerCase() === join(dir, 'skills').toLowerCase());
+    return found && { states: Object.fromEntries(found.states), problems: found.problems.map((p) => p.problem) };
+  };
+  const allow = async (): Promise<void> => {
+    const { notAllowed } = await library.list(project);
+    trust.allow(notAllowed!.folder, notAllowed!.hash);
+  };
+  return { copies, stateOf, allow };
+}
+const git = (...args: string[]): void => void execFileSync('git', ['-C', project, ...args], { stdio: 'ignore' });
+function repository(ignore = '.claude/\n'): void {
+  git('init', '-q');
+  mkdirSync(join(project, '.claude'));
+  put(join(project, '.gitignore'), ignore);
+}
+
+describe("this machine's skills", () => {
+  it('are copied to each Claude config folder, one given twice only once, and none made', async () => {
+    add('a');
+    const { copies, stateOf } = service({ configDirs: () => [main, work, main, join(tmp, 'none')] });
+    await copies.sync();
+    expect([namesIn(main), namesIn(work)]).toEqual([['a'], ['a']]);
+    expect(existsSync(join(tmp, 'none'))).toBe(false);
+    expect(copies.states()).toHaveLength(3);
+    expect(stateOf(main)).toEqual({ states: { a: 'copied' }, problems: [] });
+    expect(stateOf(join(tmp, 'none'))).toEqual({ states: { a: 'off' }, problems: [] });
+    expect(logs).toEqual([]);
+  });
+
+  it("follow each folder's own plugins as they come and go", async () => {
+    add('a');
+    const plugin = join(main, 'plugins', 'cache', 'm', 'p', '1');
+    put(join(plugin, 'skills', 'a', 'SKILL.md'), text('a'));
+    put(join(main, 'plugins', 'installed_plugins.json'), JSON.stringify({ version: 2, plugins: { 'p@m': [{ scope: 'user', installPath: plugin }] } }));
+    const on = (value: boolean): void => put(join(main, 'settings.json'), JSON.stringify({ enabledPlugins: { 'p@m': value } }));
+    const { copies, stateOf } = service();
+    for (const value of [false, true, false]) {
+      on(value);
+      await copies.sync();
+      expect(stateOf(main)!.states).toEqual({ a: value ? 'from-plugin' : 'copied' });
+      expect(namesIn(main)).toEqual(value ? [] : ['a']);
+      expect(namesIn(work)).toEqual(['a']);
+    }
+  });
+
+  it('keep their copies while the skill, or the library, only cannot be read', async () => {
+    add('a');
+    add('b');
+    const { copies, stateOf } = service();
+    await copies.sync();
+    put(join(data, 'library', 'skills', 'a', 'SKILL.md'), 'no header');
+    await copies.sync();
+    expect(namesIn(main)).toEqual(['a', 'b']);
+    const broken = service({ library: { list: async () => ({ skills: [], notAllowed: null, problems: [{ folder: join(data, 'library', 'skills'), problem: 'x' }] }) } });
+    await broken.copies.sync();
+    expect(namesIn(main)).toEqual(['a', 'b']);
+    expect(broken.stateOf(main)!.problems).toEqual([expect.stringContaining("couldn't be read")]);
+    const failing = service({ library: { list: async () => Promise.reject(new Error('disk gone')) } });
+    await failing.copies.sync();
+    expect(namesIn(main)).toEqual(['a', 'b']);
+    expect(logs.at(-1)).toContain("couldn't be kept up to date");
+    expect(stateOf(main)).toBeDefined();
+  });
+
+  it("replace the user's own on their click, in every Claude folder that has one", async () => {
+    add('a');
+    for (const dir of [main, work]) put(join(dir, 'skills', 'a', 'SKILL.md'), `mine in ${dir}`);
+    const { copies, stateOf } = service();
+    await copies.sync();
+    expect(stateOf(main)!.states).toEqual({ a: 'own-copy' });
+    await copies.replaceOwnCopy('a');
+    expect(stateOf(main)!.states).toEqual({ a: 'copied' });
+    expect(readFileSync(join(work, 'skills', 'a', 'SKILL.md'), 'utf8')).toBe(text('a'));
+    const kept = readdirSync(join(data, 'library', 'replaced'));
+    expect(kept).toHaveLength(2);
+    expect(kept.map((name) => readFileSync(join(data, 'library', 'replaced', name, 'SKILL.md'), 'utf8')).sort()).toEqual([`mine in ${main}`, `mine in ${work}`].sort());
+    await expect(copies.replaceOwnCopy('a')).rejects.toThrow(/no copy of your own/);
+    // Not in the library: nothing would take its place.
+    put(join(main, 'skills', 'other', 'SKILL.md'), 'mine');
+    await expect(copies.replaceOwnCopy('other')).rejects.toThrow(/no skill "other"/);
+    await expect(copies.replaceOwnCopy('../x')).rejects.toThrow(/no skill/);
+    expect(namesIn(main)).toEqual(['a', 'other']);
+  });
+
+  it('start nothing more once stopped', async () => {
+    add('a');
+    const { copies } = service();
+    const under = copies.sync();
+    copies.stop();
+    await under;
+    await copies.settled();
+    await copies.sync();
+    expect(namesIn(main)).toEqual([]);
+  });
+});
+
+describe("a project's skills", () => {
+  it('are copied to its .claude/skills once allowed, and go when they change until allowed again', async () => {
+    repository();
+    addOwn('own');
+    add('a');
+    const { copies, stateOf, allow } = service();
+    await copies.sync(project);
+    expect(inProject()).toEqual([]);
+    await allow();
+    await copies.sync();
+    expect(inProject()).toEqual(['own']);
+    expect(namesIn(main)).toEqual(['a']);
+    expect(stateOf(join(project, '.claude'))).toEqual({ states: { own: 'copied' }, problems: [] });
+    addOwn('own', 'Other instructions.');
+    await copies.sync();
+    expect(inProject()).toEqual([]);
+    await allow();
+    await copies.sync();
+    expect(readFileSync(join(project, '.claude', 'skills', 'own', 'SKILL.md'), 'utf8')).toContain('Other instructions.');
+  });
+
+  it.each([
+    // Not left to there being no repository around the temp folder.
+    ["can't say", null],
+    ['ignores no such folder', 'node_modules/\n'],
+    ['shows some of what would be there', '.claude/skills/**\n!.claude/skills/**/\n!*.md\n'],
+    ['would show another file there', '.claude/skills/**/SKILL.md\n.claude/skills/**/.otherbench-copy.json\n'],
+  ])('are not copied where git %s', async (_what, ignore) => {
+    if (ignore === null) {
+      mkdirSync(join(project, '.claude'));
+      put(join(project, '.git'), 'gitdir: nowhere');
+    }
+    else repository(ignore);
+    addOwn('own');
+    const { copies, stateOf, allow } = service();
+    await allow();
+    await copies.sync();
+    expect(inProject()).toEqual([]);
+    expect(stateOf(join(project, '.claude'))).toEqual({ states: { own: 'off' }, problems: [expect.stringContaining("Git doesn't ignore")] });
+  });
+
+  it('are kept up to date where the copy already carries the marker, ignored or not, and the own ones left', async () => {
+    repository();
+    addOwn('own');
+    addOwn('kept');
+    put(join(project, '.claude', 'skills', 'kept', 'SKILL.md'), 'mine');
+    const { copies, stateOf, allow } = service();
+    await allow();
+    await copies.sync();
+    put(join(project, '.gitignore'), '');
+    addOwn('own', 'Newer.');
+    addOwn('new');
+    await allow();
+    await copies.sync();
+    expect(readFileSync(join(project, '.claude', 'skills', 'own', 'SKILL.md'), 'utf8')).toContain('Newer.');
+    expect(existsSync(join(project, '.claude', 'skills', 'own', COPY_MARKER))).toBe(true);
+    expect(stateOf(join(project, '.claude'))!.states).toEqual({ own: 'copied', kept: 'own-copy', new: 'off' });
+    expect(readFileSync(join(project, '.claude', 'skills', 'kept', 'SKILL.md'), 'utf8')).toBe('mine');
+  });
+
+  it('make no .claude folder', async () => {
+    git('init', '-q');
+    put(join(project, '.gitignore'), '.claude/\n');
+    addOwn('own');
+    const { copies, allow } = service();
+    await allow();
+    await copies.sync();
+    expect(existsSync(join(project, '.claude'))).toBe(false);
+  });
+
+  it('wait for a reply running there, and are then copied', async () => {
+    repository();
+    addOwn('own');
+    const { copies, allow } = service();
+    await allow();
+    busy = true;
+    await copies.sync();
+    expect(inProject()).toEqual([]);
+    busy = false;
+    copies.replyEnded();
+    await copies.settled();
+    expect(inProject()).toEqual(['own']);
+  });
+
+  it('are never put down to a reply that is being watched, nor written while a change waits for an answer', async () => {
+    repository();
+    addOwn('own');
+    const { copies, allow } = service();
+    await allow();
+    const id = await watch.begin({ chatId: 'c', messageId: 'm', folder: project });
+    await copies.sync();
+    expect(inProject()).toEqual([]);
+    put(join(project, 'CLAUDE.md'), 'changed by a command');
+    expect(await watch.end(id)).toMatchObject({ waiting: true });
+    copies.replyEnded();
+    await copies.settled();
+    expect(inProject()).toEqual([]);
+    const change = store.setupChanges.get(id)!;
+    await watch.answer(id, true, (await watch.view(change)).version);
+    copies.replyEnded();
+    await copies.settled();
+    expect(inProject()).toEqual(['own']);
+  });
+});

@@ -83,6 +83,8 @@ export default defineConfig({
       env: {
         ...(process.env as Record<string, string>),
         OTHERBENCH_COWORK_ROOT: coworkDir,
+        // Not there, so the server never copies a skill to the real one, nor reads its login.
+        CLAUDE_CONFIG_DIR: join(dbDir, 'claude'),
         OTHERBENCH_CLAUDE_DESKTOP_CONFIG: desktopConfig,
         OTHERBENCH_SANDBOX: 'fake',
         // The model's browser may reach the fixture site on 127.0.0.1 (tests only).

@@ -25,6 +25,7 @@ describe('project trust', () => {
     trust.allow(commands, 'h3');
     trust.allow(skills, 'h2');
     expect([trust.allowed(skills, 'h1'), trust.allowed(skills, 'h2'), trust.allowed(commands, 'h3')]).toEqual([false, true, true]);
+    expect(trust.folders().map((folder) => folder.toLowerCase())).toEqual([commands, skills].map((folder) => folder.toLowerCase()));
     // Kept, not held in memory.
     expect(createProjectTrust(store).allowed(skills, 'h2')).toBe(true);
   });

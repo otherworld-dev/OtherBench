@@ -216,42 +216,100 @@ async function lookThrough(folder: string): Promise<{ seen: Seen[]; missed: { na
   const names = await namesIn(folder, left);
   if (names === null) return { seen, missed, problem: tooMany };
   for (const name of names) {
-    const entries: Entry[] = [];
-    let problem: string | null = null;
-    const room = Math.min(left, SKILL_LIMITS.entries);
-    const add = async (paths: string[]): Promise<Entry[]> => {
-      if (entries.length + paths.length > room) throw new NotAllSeen(`It has too many files: over ${SKILL_LIMITS.entries.toLocaleString('en-GB')}.`, room < SKILL_LIMITS.entries);
-      const found = await Promise.all(paths.map((path) => look(folder, path)));
-      entries.push(...found);
-      for (const entry of found) problem ??= refusal(entry);
-      return found;
-    };
+    let looked: { item: Seen; all: boolean };
     try {
-      let level = (await add([name])).filter((entry) => entry.kind === 'folder');
-      for (let depth = 0; level.length > 0; depth++) {
-        if (depth > SKILL_LIMITS.depth) throw new NotAllSeen(`Its folders go too deep: over ${SKILL_LIMITS.depth}.`);
-        const next: Entry[] = [];
-        for (const dir of level) {
-          const inside = await namesIn(join(folder, dir.path), room - entries.length);
-          if (inside === null) throw new NotAllSeen(`It has too many files: over ${SKILL_LIMITS.entries.toLocaleString('en-GB')}.`, room < SKILL_LIMITS.entries);
-          next.push(...(await add(inside.map((child) => `${dir.path}/${child}`))).filter((entry) => entry.kind === 'folder'));
-        }
-        level = next;
-      }
+      looked = await lookInto(folder, name, left);
     } catch (err) {
-      if (err instanceof NotAllSeen && err.whole) return { seen, missed, problem: tooMany };
-      problem = err instanceof NotAllSeen ? err.message : "Some of it couldn't be looked at.";
-      missed.push({ name, problem });
+      if (err instanceof NotAllSeen) return { seen, missed, problem: tooMany };
+      throw err;
     }
-    if (entries.length === 0) continue;
-    entries.sort((a, b) => order(a.path, b.path));
-    const item = { name, entries, problem };
-    if (problem === null && sizeOf(item) > SKILL_LIMITS.bytes) item.problem = `It is over ${SKILL_LIMITS.bytes / MB} MB.`;
+    const { item, all } = looked;
+    if (!all) missed.push({ name, problem: item.problem! });
+    if (item.entries.length === 0) continue;
     seen.push(item);
-    left -= entries.length;
+    left -= item.entries.length;
   }
   return { seen, missed, problem: null };
 }
+
+/**
+ * One thing in `folder`, looked through to the bottom. Not `all`: something in it couldn't be looked at, and its
+ * `problem` says why. Throws a `NotAllSeen` when it is `left`, what the library may still hold, that was passed.
+ */
+async function lookInto(folder: string, name: string, left: number): Promise<{ item: Seen; all: boolean }> {
+  const entries: Entry[] = [];
+  let problem: string | null = null;
+  let all = true;
+  const room = Math.min(left, SKILL_LIMITS.entries);
+  const add = async (paths: string[]): Promise<Entry[]> => {
+    if (entries.length + paths.length > room) throw new NotAllSeen(`It has too many files: over ${SKILL_LIMITS.entries.toLocaleString('en-GB')}.`, room < SKILL_LIMITS.entries);
+    const found = await Promise.all(paths.map((path) => look(folder, path)));
+    entries.push(...found);
+    for (const entry of found) problem ??= refusal(entry);
+    return found;
+  };
+  try {
+    let level = (await add([name])).filter((entry) => entry.kind === 'folder');
+    for (let depth = 0; level.length > 0; depth++) {
+      if (depth > SKILL_LIMITS.depth) throw new NotAllSeen(`Its folders go too deep: over ${SKILL_LIMITS.depth}.`);
+      const next: Entry[] = [];
+      for (const dir of level) {
+        const inside = await namesIn(join(folder, dir.path), room - entries.length);
+        if (inside === null) throw new NotAllSeen(`It has too many files: over ${SKILL_LIMITS.entries.toLocaleString('en-GB')}.`, room < SKILL_LIMITS.entries);
+        next.push(...(await add(inside.map((child) => `${dir.path}/${child}`))).filter((entry) => entry.kind === 'folder'));
+      }
+      level = next;
+    }
+  } catch (err) {
+    if (err instanceof NotAllSeen && err.whole) throw err;
+    problem = err instanceof NotAllSeen ? err.message : "Some of it couldn't be looked at.";
+    all = false;
+  }
+  entries.sort((a, b) => order(a.path, b.path));
+  const item: Seen = { name, entries, problem };
+  if (problem === null && sizeOf(item) > SKILL_LIMITS.bytes) item.problem = `It is over ${SKILL_LIMITS.bytes / MB} MB.`;
+  return { item, all };
+}
+
+/** A file of a skill, by its path in the skill's folder with forward slashes. */
+export interface SkillFile {
+  path: string;
+  bytes: Buffer;
+  executable: boolean;
+}
+
+/**
+ * Every file of the one folder at `parts` below `base`, read as the library reads its skills: no link on the way or in
+ * it, no second name for a file, within the limits, and each the very file that was looked at. `folders` are the
+ * folders in it. `refuse` is asked of each path first: with one refused, nothing is read. A problem is in words.
+ */
+export async function readSkillFolder(base: string, parts: string[], refuse: (path: string) => boolean = () => false): Promise<{ files: SkillFile[]; folders: string[] } | { problem: string }> {
+  try {
+    if (!(await isThere(base, parts))) return { problem: 'It is gone.' };
+    const outer = parts.slice(0, -1);
+    const name = parts.at(-1)!;
+    const { item } = await lookInto(join(base, ...outer), name, SKILL_LIMITS.entries);
+    if (item.problem !== null) return { problem: item.problem };
+    const inside = item.entries.filter((entry) => entry.path !== name).map((entry) => ({ ...entry, inside: entry.path.slice(name.length + 1) }));
+    const refused = inside.find((entry) => refuse(entry.inside));
+    if (refused) return { problem: `${cardLine(refused.inside, 200)} may hold a secret.` };
+    const from: ReadFrom = { base, real: containPath(base, '.'), parts: outer, turn: turns(READS_AT_ONCE) };
+    const files = await Promise.all(
+      inside
+        .filter((entry) => entry.kind === 'file')
+        .map((entry) => from.turn(async () => ({ path: entry.inside, bytes: await readFileOf(from, [...outer, ...entry.path.split('/')], entry.stat), executable: (entry.stat.mode & 0o111n) !== 0n })))
+    );
+    return { files, folders: inside.filter((entry) => entry.kind === 'folder').map((entry) => entry.inside) };
+  } catch (err) {
+    return { problem: err instanceof ReadProblem ? err.message : "It couldn't be read." };
+  }
+}
+
+/** `Skill.hash` of these files, in any order. */
+export function hashSkillFiles(files: readonly Pick<SkillFile, 'path' | 'bytes'>[]): string {
+  return sha256([...files].sort((a, b) => order(a.path, b.path)).map((file) => fileLine(file.path, file.bytes)).join('\n'));
+}
+const fileLine = (path: string, bytes: Buffer): string => JSON.stringify([path, sha256(bytes)]);
 
 /** The names in a folder, sorted, or null when there are more than `max`: it isn't listed to the end. */
 async function namesIn(folder: string, max: number): Promise<string[] | null> {
@@ -325,7 +383,7 @@ async function readItem(from: ReadFrom, item: Seen): Promise<Read> {
             const bytes = await readFileOf(from, [...from.parts, ...entry.path.split('/')], entry.stat);
             const path = entry.path.slice(inside);
             if (path === 'SKILL.md') parsed = parseBytes(bytes);
-            return JSON.stringify([path, sha256(bytes)]);
+            return fileLine(path, bytes);
           } catch (err) {
             failed = true;
             throw err;

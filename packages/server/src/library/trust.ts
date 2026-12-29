@@ -9,6 +9,8 @@ import type { SettingsRepo } from '@otherbench/core/ports/store.js';
 export interface ProjectTrust {
   allowed(folder: string, hash: string): boolean;
   allow(folder: string, hash: string): void;
+  /** Every folder allowed at some time, as it was then or not: in lower case on Windows. */
+  folders(): string[];
 }
 
 const KEY = 'projectLibraryTrust';
@@ -32,6 +34,7 @@ export function createProjectTrust(settings: Pick<SettingsRepo, 'getValue' | 'se
       all.set(key, hash);
       settings.setValue(KEY, Object.fromEntries([...all].slice(-MAX_TRUSTED_FOLDERS)));
     },
+    folders: () => [...read().keys()],
   };
 }
 

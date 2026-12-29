@@ -68,8 +68,27 @@ const isInside = (outer: string, inner: string): boolean => {
   return rel === '' || (rel !== '..' && !rel.startsWith(`..${sep}`) && !isAbsolute(rel));
 };
 
+/** Runs `act` while it is among `turns`. */
+async function during<T>(turns: Set<Turn>, folder: string, act: () => Promise<T>): Promise<T> {
+  let done = (): void => {};
+  const turn: Turn = { folder, over: new Promise<void>((resolve) => (done = resolve)) };
+  turns.add(turn);
+  try {
+    return await act();
+  } finally {
+    turns.delete(turn);
+    done();
+  }
+}
+
+/** Those of `turns` now under way near `folder`, to wait for, or null when there are none. */
+function busyNear(turns: ReadonlySet<Turn>, folder: string): Promise<unknown> | null {
+  const busy = [...turns].filter((turn) => overlaps(turn.folder, folder));
+  return busy.length === 0 ? null : Promise.all(busy.map((turn) => turn.over));
+}
+
 /** One folder is the other, or is somewhere in it. Both with links resolved. */
-const overlaps = (a: string, b: string): boolean => isInside(a, b) || isInside(b, a);
+export const overlaps = (a: string, b: string): boolean => isInside(a, b) || isInside(b, a);
 
 const byKey = (files: readonly SetupFile[]): SetupFiles => new Map(files.map((f) => [pathKey(f.path), f]));
 
@@ -102,6 +121,8 @@ export class SetupWatchService {
   private readonly over = new Set<string>();
   /** Open rows a held chat was told of. */
   private readonly announced = new Set<string>();
+  /** OtherBench's own changes to setup files under way: no first look starts near one, or a reply would be blamed for it. */
+  private readonly own = new Set<Turn>();
   /** The answers and ends under way: one at a time in overlapping folders, or one could store or put back what another has just undone. */
   private readonly turns = new Set<Turn>();
 
@@ -110,6 +131,7 @@ export class SetupWatchService {
   /** Stores every setup file in `folder` as it is now, before anything can change one. Throws when that can't be done. */
   async begin(i: { chatId: string; messageId: string; folder: string }): Promise<string> {
     const folder = realFolderPath(i.folder);
+    for (let busy = busyNear(this.own, folder); busy !== null; busy = busyNear(this.own, folder)) await busy;
     const look = { folder, count: [] as ((id: string) => void)[] };
     this.looking.add(look);
     try {
@@ -176,20 +198,21 @@ export class SetupWatchService {
    * doesn't answer holds up only those around and inside it.
    */
   private async inTurn<T>(folder: string, act: () => Promise<T>): Promise<T> {
-    for (;;) {
-      const busy = [...this.turns].filter((turn) => overlaps(turn.folder, folder));
-      if (busy.length === 0) break;
-      await Promise.all(busy.map((turn) => turn.over));
-    }
-    let done = (): void => {};
-    const turn: Turn = { folder, over: new Promise<void>((resolve) => (done = resolve)) };
-    this.turns.add(turn);
-    try {
-      return await act();
-    } finally {
-      this.turns.delete(turn);
-      done();
-    }
+    for (let busy = busyNear(this.turns, folder); busy !== null; busy = busyNear(this.turns, folder)) await busy;
+    return during(this.turns, folder, act);
+  }
+
+  /**
+   * Runs `act`, a change OtherBench itself makes to setup files in `folder`, unless a reply is being watched or a
+   * change waits for an answer near there: false then, and nothing was run. A reply that is to be watched there
+   * meanwhile waits for `act`, so no card ever blames it for the change.
+   */
+  async whileUnwatched(folder: string, act: () => Promise<void>): Promise<boolean> {
+    const real = realFolderPath(folder);
+    // Checked and entered in one step.
+    if (this.near(folder, ['open', 'waiting']).length > 0 || [...this.looking].some((look) => overlaps(look.folder, real)) || busyNear(this.turns, real) !== null) return false;
+    await during(this.own, real, act);
+    return true;
   }
 
   /** Looks again. What differs waits for the user; with nothing different the row goes. One that can't be ended stays open, for later. */
