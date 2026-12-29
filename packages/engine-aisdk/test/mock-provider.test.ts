@@ -246,6 +246,19 @@ describe('MockChatEngine', () => {
     });
   });
 
+  describe('#skill trigger', () => {
+    const text = (events: EngineEvent[]) => events.filter((e) => e.type === 'text-delta').map((e) => (e as { text: string }).text).join('');
+
+    it('#skill loads that skill through the real tool, then says what it says, or why it was not loaded', async () => {
+      const execute = vi.fn(async (args: unknown) => ((args as { name: string }).name === 'tidy' ? { name: 'tidy', instructions: 'Tidy up.' } : { error: true, code: 'unknown_skill', message: 'There is no such skill.' }));
+      const tool: ToolSpec = { name: 'load_skill', description: '', parameters: {}, risk: 'read', source: 'skill', execute };
+      const answer = async (prompt: string, tools: ToolSpec[]) => text(await drain(new MockChatEngine({ sleep: fakeSleep() }).stream(makeRequest(prompt, { tools }))));
+      expect(await answer('#skill tidy please', [tool])).toBe('The skill says: Tidy up.');
+      expect(await answer('#skill other', [tool])).toBe("The skill wasn't loaded: There is no such skill.");
+      expect(await answer('#skill tidy', [])).toBe("The skill wasn't loaded: No load_skill tool was offered.");
+    });
+  });
+
   describe('#recall trigger', () => {
     it('#recall searches with the rest of the line through the real tool, then names the chats it found', async () => {
       const execute = vi.fn(async () => ({ projects: [], chats: [{ chatId: 'c1', title: 'Staging box', date: '2026-10-01', role: 'user', messageId: 'm1', snippet: 'zebrafish' }] }));
