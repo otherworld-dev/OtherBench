@@ -114,7 +114,11 @@ class Check {
     if (text === null || !/include|worktree/i.test(text)) return;
     for (const [key, value] of await this.options.readConfig(file)) {
       if (key === 'core.worktree') this.follow(value, gitDir);
-      else if (/^include(if\..*)?\.path$/s.test(key)) await this.config(this.path(value.replace(/^~(?=[\\/])/, () => homedir()), win32.dirname(file)), gitDir);
+      else if (/^include(if\..*)?\.path$/s.test(key)) {
+        // `%(prefix)/`, `~name/` and `:(optional)` are git's to expand, and `%(prefix)///host/x` is another machine. No other name read here is expanded.
+        if (/^(%\(|:\(|~[^\\/])/.test(value)) throw new Error('The repository includes a file by a name only git can expand.');
+        await this.config(this.path(value.replace(/^~(?=[\\/])/, () => homedir()), win32.dirname(file)), gitDir);
+      }
     }
   }
 

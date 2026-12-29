@@ -253,7 +253,7 @@ describe('save_note through the provider', () => {
     writeFileSync(join(home, 'b.md'), '# Theirs');
     const indexBefore = index();
     provider.resolveApproval(requests[3]!.id, { choice: 'once' });
-    expect(await late).toMatchObject({ error: true, message: expect.stringContaining('b.md') });
+    expect(await late).toMatchObject({ error: true, message: expect.stringContaining('b.md was made while this save was being approved') });
     expect(readFileSync(join(home, 'b.md'), 'utf8')).toBe('# Theirs');
     expect(index()).toBe(indexBefore);
     const replacing = tool.execute({ file: 'b.md', content: '# Mine', summary: 'y' }, ctx());

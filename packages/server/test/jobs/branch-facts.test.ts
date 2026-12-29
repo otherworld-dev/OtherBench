@@ -243,6 +243,28 @@ describe.runIf(process.platform === 'win32')('a repository that points at anothe
     await refusesAll(dir);
   });
 
+  it.each(['%(prefix)///otherbench.invalid/share/c', '%(prefix)/etc/x.inc', '%(prefix)', '~someone/x.inc', '~someone', '~someone//otherbench.invalid/share/c', ':(optional)//otherbench.invalid/share/c'])(
+    'an include only git can expand: %s',
+    async (path) => {
+      for (const section of ['include', 'includeIf "gitdir:~/x/"', 'includeIf "onbranch:none"']) {
+        const dir = own();
+        fakeRepo(join(dir, '.git'), `[${section}]\n\tpath = "${path}"\n`);
+        asked = [];
+        for (const ask of [() => guarded.hasHead(dir), () => guarded.branch(dir)]) await expect(ask()).rejects.toThrow('includes a file');
+        expect(asked).toEqual([]);
+        expect(await gitRuleRefusal('git commit -m x', dir, guarded)).toContain("couldn't check");
+      }
+    }
+  );
+
+  it('a work tree with such a name, which git takes as it is written', async () => {
+    for (const path of ['%(prefix)/x', '~someone/x', './~x']) {
+      const dir = own();
+      fakeRepo(join(dir, '.git'), `[core]\n\tworktree = "${path}"\n[include]\n\tpath = "./%(prefix)/x.inc"\n`);
+      await asksAll(dir);
+    }
+  });
+
   it("a work tree's own config, and the objects it borrows", async () => {
     const dir = own();
     fakeRepo(join(dir, '.git'));
