@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { existsSync, linkSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, linkSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -143,7 +143,8 @@ describe('keeping AGENTS.md as private as the file was', () => {
     put('CLAUDE.md', RULES);
     const { steps, problems } = await plan();
     expect(problems).toEqual([]);
-    expect(steps[0]).toMatch(/\.gitignore/);
+    expect(steps[0]).toMatch(/\.git\/info\/exclude/);
+    expect(steps[1]).toMatch(/\.gitignore/);
     expect(steps.join('\n')).toMatch(/\.gitignore.*commit/);
     await expect(runMove(repo, { configDir, onStep: (step) => {
       if (!/^Write AGENTS\.md/.test(step)) return;
@@ -194,13 +195,45 @@ describe('keeping AGENTS.md as private as the file was', () => {
     expect(ignored('AGENTS.md')).toBe(true);
   });
 
-  it('writes no line when AGENTS.md is ignored already', async () => {
+  it('leaves .gitignore alone when it ignores AGENTS.md already, and still puts the line in .git/info/exclude', async () => {
     put('.gitignore', '*.md\n');
     put('CLAUDE.md', RULES);
-    const exclude = text('.git/info/exclude');
     await move({ keepNotes: true });
-    expect(text('.git/info/exclude')).toBe(exclude);
+    expect(lines('.git/info/exclude').filter((l) => l === '/AGENTS.md')).toHaveLength(1);
     expect(text('.gitignore')).toBe('*.md\n');
+  });
+
+  it.each([['the line it named CLAUDE.md with', 'CLAUDE.md\n'], ['a wider pattern', '*.md\n']])('stays hidden on a branch whose .gitignore lacks what hid it here: %s', async (_what, onDev) => {
+    put('.gitignore', 'CLAUDE.md\n');
+    commit('.gitignore');
+    git('checkout', '-q', '-b', 'dev');
+    put('.gitignore', onDev);
+    if (onDev !== 'CLAUDE.md\n') commit('.gitignore');
+    put('CLAUDE.md', RULES);
+    await move();
+    if (git('status', '--porcelain') !== '') commit('.gitignore');
+    git('checkout', '-q', 'main');
+    expect(text('.gitignore')).toBe('CLAUDE.md\n');
+    expect(git('status', '--porcelain', '-uall')).toBe('');
+  });
+
+  it('says .gitignore is left to commit on a run after a stop too, until it is committed', async () => {
+    put('.gitignore', 'CLAUDE.md\n');
+    commit('.gitignore');
+    put('CLAUDE.md', RULES);
+    await expect(runMove(repo, { configDir, onStep: (step) => {
+      if (/^Write AGENTS\.md/.test(step)) throw new Error('stop here');
+    } })).rejects.toThrow(/stop here/);
+    expect((await plan()).steps.join('\n')).toMatch(/line in \.gitignore is left for you to commit/);
+    commit('.gitignore');
+    expect((await plan()).steps.join('\n')).not.toMatch(/left for you to commit/);
+  });
+
+  it('works with a .gitignore that is not plain text', async () => {
+    put('.gitignore', Buffer.from('CLAUDE.md\n# caf\u00e9\n', 'latin1'));
+    put('CLAUDE.md', RULES);
+    await move();
+    expect(lines('.git/info/exclude')).toContain('/AGENTS.md');
   });
 
   it('refuses when a rule keeps AGENTS.md from being ignored', async () => {
@@ -210,14 +243,24 @@ describe('keeping AGENTS.md as private as the file was', () => {
     await refused(/!AGENTS\.md/);
   });
 
+  it('refuses when a ! rule in the .gitignore that names CLAUDE.md would show AGENTS.md', async () => {
+    put('.gitignore', 'CLAUDE.md\n!AGENTS.md\n');
+    put('CLAUDE.md', RULES);
+    await refused(/!AGENTS\.md/);
+  });
+
   it('stops with only the line written when git still does not ignore it', async () => {
     writeFileSync(join(repo, '.git/info/exclude'), 'CLAUDE.md\n');
     put('CLAUDE.md', RULES);
     let first = true;
-    await expect(runMove(repo, { configDir, onStep: () => {
+    const said = await runMove(repo, { configDir, onStep: () => {
       if (first) put('.gitignore', '!AGENTS.md\n');
       first = false;
-    } })).rejects.toThrow(/still doesn't ignore AGENTS\.md/);
+    } }).then(() => '', (err: unknown) => (err as Error).message);
+    expect(said).toMatch(/The line \/AGENTS\.md is in \.git\/info\/exclude, but git still doesn't ignore AGENTS\.md\. Nothing else was changed\./);
+    expect(said).not.toMatch(/Nothing was changed/);
+    expect(said.split('Not done:')[1]).not.toMatch(/Add the line \/AGENTS\.md/);
+    expect(lines('.git/info/exclude')).toContain('/AGENTS.md');
     expect(has('AGENTS.md')).toBe(false);
     expect(text('CLAUDE.md')).toBe(RULES);
   });
@@ -267,6 +310,23 @@ describe('problems, with nothing written', () => {
   it.each([['CLAUDE.md', '@AGENTS.md'], ['CLAUDE.md', '@AGENTS.md\n'], ['.claude/CLAUDE.md', '@../AGENTS.md\r\n']])('%s is already a pointer', async (file, pointer) => {
     put(file, pointer);
     await refused(/already only points to AGENTS\.md/);
+  });
+  it('objects only a partial clone lacks, which are never fetched', async () => {
+    const origin = join(tmp, 'origin');
+    put('CLAUDE.md', RULES);
+    commit('CLAUDE.md');
+    git('config', 'uploadpack.allowFilter', 'true');
+    git('config', 'uploadpack.allowAnySHA1InWant', 'true');
+    renameSync(repo, origin);
+    execFileSync('git', ['clone', '-q', '--no-checkout', '--filter=blob:none', `file:///${origin.replaceAll('\\', '/')}`, repo], { cwd: tmp, stdio: 'pipe' });
+    git('read-tree', 'HEAD');
+    // Its own config allows every way of fetching.
+    git('config', 'protocol.file.allow', 'always');
+    put('CLAUDE.md', RULES);
+    const missing = (): string => git('rev-list', '--objects', '--missing=print', 'HEAD');
+    expect(missing()).toMatch(/^\?/m);
+    await refused(/git cat-file failed/);
+    expect(missing()).toMatch(/^\?/m);
   });
   it('text that is not UTF-8, is binary or is empty', async () => {
     put('CLAUDE.md', Buffer.from([0x63, 0xe9, 0x0a]));
@@ -320,7 +380,7 @@ describe('moving the notes', () => {
     await move();
     expect(text('.agents/memory/MEMORY.md')).toBe('- [A](a.md)\n');
     expect(readFileSync(join(repo, '.agents/memory/more/b.bin'))).toEqual(Buffer.from([0, 1, 2, 255]));
-    expect(lines('.git/info/exclude')).toContain('.agents/memory/');
+    expect(lines('.git/info/exclude')).toContain('/.agents/memory/');
     expect(notesSetting()).toBe(join(repo, '.agents', 'memory'));
     expect(has('.claude/memory')).toBe(false);
     expect(text('.claude/moved-memory/a.md')).toBe('note a');
@@ -340,6 +400,61 @@ describe('moving the notes', () => {
       }
     } });
     expect(seen.findIndex((s) => /^Copy the notes/.test(s))).toBeGreaterThan(seen.findIndex((s) => s.includes('.agents/memory/ to')));
+  });
+
+  it.each([
+    ['.claude/memory', '*.md\n.claude/\n'],
+    ['.claude/memory', '*.md\n!README.md\n.claude/\n'],
+    ['.claude/memory', 'CLAUDE.md\nMEMORY.md\n.claude/memory/\n.claude/settings.local.json\n'],
+    ['notes', '*.md\n/notes/\n.claude/\n'],
+  ])('git shows none of the notes in %s, whatever hid some of them before: %j', async (from, ignore) => {
+    put('.gitignore', ignore);
+    commit('.gitignore');
+    put('CLAUDE.md', RULES);
+    for (const file of ['MEMORY.md', 'README.md', 'data.json', 'sub/x.json']) put(`${from}/${file}`, 'private');
+    setNotes('.claude/settings.local.json', join(repo, ...from.split('/')));
+    await runMove(repo, { configDir, onStep: () => expect(git('status', '--porcelain', '-uall')).not.toMatch(/memory|notes/) });
+    const moved = from === 'notes' ? 'moved-notes' : '.claude/moved-memory';
+    for (const root of ['.agents/memory', moved]) expect(text(`${root}/sub/x.json`)).toBe('private');
+    expect(git('status', '--porcelain', '-uall').replace(' M .gitignore\n', '')).toBe('');
+    expect(lines('.git/info/exclude')).toEqual(expect.arrayContaining(['/.agents/memory/', `/${moved}/`]));
+    // Nor on a branch without that .gitignore.
+    git('checkout', '-q', '-f', '--orphan', 'bare');
+    rmSync(join(repo, '.gitignore'));
+    expect(git('status', '--porcelain', '-uall')).not.toMatch(/memory|notes/);
+  });
+
+  it.each([
+    ['the folder', '/.claude/memory/\nCLAUDE.md\n!memory/\n'],
+    ['one kind of file, with the folder shown', '*\n!.agents/\n!memory/\n!*.json\n'],
+  ])('refuses when a ! rule shows %s', async (_what, ignore) => {
+    put('.gitignore', ignore);
+    commit('.gitignore');
+    put('CLAUDE.md', RULES);
+    put('.claude/memory/a.json', 'private');
+    setNotes('.claude/settings.local.json', join(repo, '.claude', 'memory'));
+    await refused(/!.*keeps git from ignoring \.agents\/memory/);
+  });
+
+  it('stops before the copy when a ! rule appears after the plan', async () => {
+    privateProject();
+    await expect(runMove(repo, { configDir, onStep: (step) => {
+      if (/^Copy the notes/.test(step)) put('.gitignore', `${text('.gitignore')}!memory/\n`);
+    } })).rejects.toThrow(/doesn't ignore.*\.agents\/memory/);
+    expect(has('.agents')).toBe(false);
+  });
+
+  it('refuses private notes beside files git tracks in .agents/memory, and says so for shared ones', async () => {
+    privateProject();
+    put('.agents/memory/MEMORY.md', '- [A](a.md)\n');
+    commit('.agents/memory/MEMORY.md');
+    put('.agents/memory/a.md', 'note a');
+    put('.agents/memory/more/b.bin', Buffer.from([0, 1, 2, 255]));
+    await refused(/[Gg]it tracks files in \.agents\/memory/);
+    commit('.claude/memory');
+    const { steps, problems } = await plan();
+    expect(problems).toEqual([]);
+    expect(steps.join('\n')).toMatch(/Git tracks files in \.agents\/memory/);
   });
 
   it('leaves them alone with keepNotes', async () => {
@@ -386,6 +501,25 @@ describe('moving the notes', () => {
     expect(has('.claude/settings.local.json')).toBe(false);
     expect(text('moved-notes/a.md')).toBe('x');
     expect(ignored('moved-notes/a.md')).toBe(true);
+  });
+
+  it('moves only the notes once the rules are moved, then has nothing to do', async () => {
+    privateProject();
+    await move({ keepNotes: true });
+    const { steps, problems } = await plan();
+    expect(problems).toEqual([]);
+    expect(steps.join('\n')).toMatch(/rules are already in AGENTS\.md/);
+    expect(steps.join('\n')).not.toMatch(/Write AGENTS|Replace CLAUDE/);
+    await move();
+    expect(text('AGENTS.md')).toBe(RULES);
+    expect(text('CLAUDE.md')).toBe('@AGENTS.md');
+    expect(text('.agents/memory/a.md')).toBe('note a');
+    expect(text('.claude/moved-memory/a.md')).toBe('note a');
+    expect(git('status', '--porcelain', '-uall')).toBe(' M .gitignore\n');
+    const before = snapshot();
+    expect((await plan()).steps.join('\n')).toMatch(/nothing to do/i);
+    await move();
+    expect(snapshot()).toEqual(before);
   });
 
   it('has nothing to do when there are no notes', async () => {
@@ -462,6 +596,33 @@ describe('stopping halfway', () => {
     // Two moves a round, each a few dozen git calls.
   }, 120_000);
 
+  /** Stops a move of `privateProject` with only the old folder's rename left of the notes. */
+  async function stopBeforeRename(): Promise<void> {
+    privateProject();
+    await expect(runMove(repo, { configDir, onStep: (step) => {
+      if (/^Rename/.test(step)) throw new Error('power cut');
+    } })).rejects.toThrow(/power cut/);
+  }
+
+  it('names the notes that differ instead of renaming the old folder on a later run', async () => {
+    await stopBeforeRename();
+    put('.claude/memory/a.md', 'written meanwhile');
+    put('.claude/memory/new.md', 'written meanwhile');
+    await refused(/differ.*: a\.md, new\.md/);
+    expect(has('.claude/memory')).toBe(true);
+  });
+
+  it('can still finish the rename after a run with keepNotes', async () => {
+    await stopBeforeRename();
+    await move({ keepNotes: true });
+    expect(text('CLAUDE.md')).toBe('@AGENTS.md');
+    expect(has('.claude/memory')).toBe(true);
+    await move();
+    expect(has('.claude/memory')).toBe(false);
+    expect(text('.claude/moved-memory/a.md')).toBe('note a');
+    expect(has('.git/otherbench-move')).toBe(false);
+  });
+
   it('clears half-written copies a killed run left', async () => {
     privateProject();
     put('.git/otherbench-move/tmp/notes/a.md', 'half');
@@ -519,6 +680,18 @@ describe('otherbench move-rules', () => {
     expect(await run(repo, '--keep-notes', '--write')).toMatchObject({ code: 0 });
     expect(text('CLAUDE.md')).toBe('@AGENTS.md');
     expect(has('.claude/memory')).toBe(true);
+  });
+  it('exits 0 and says there is nothing to do when all is moved', async () => {
+    put('CLAUDE.md', '@AGENTS.md');
+    put('AGENTS.md', RULES);
+    for (const args of [[repo], [repo, '--write']]) {
+      const before = snapshot();
+      const r = await run(...args);
+      expect(r).toMatchObject({ code: 0, err: '' });
+      expect(r.out).toMatch(/nothing to do/i);
+      expect(r.out).not.toMatch(/--write|Done\./);
+      expect(snapshot()).toEqual(before);
+    }
   });
   it('exits 1 on problems, with or without --write, and on a wrong call', async () => {
     put('CLAUDE.md', RULES);

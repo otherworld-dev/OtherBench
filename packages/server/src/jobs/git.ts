@@ -104,6 +104,12 @@ const DIFFSTAT_TEXT_MAX = 20_000;
 const MINUTE = 60_000;
 /** The publish step's push and its ls-remote reads. */
 const PUSH_TIMEOUT_MS = 120_000;
+/**
+ * For git that only reads a repository, whoever's it is: a partial clone doesn't fetch what it lacks, and should an
+ * older git not know that setting, no protocol is allowed (none is called "none"). The repository's own config can
+ * outrank `protocol.allow`, but not this.
+ */
+export const NO_FETCH_ENV: Readonly<Record<string, string>> = { GIT_NO_LAZY_FETCH: '1', GIT_ALLOW_PROTOCOL: 'none' };
 /** One question for the git safety rules; a command waits for it. */
 const FACTS_TIMEOUT_MS = 10_000;
 /** The base branch's fetch from the app's remote. */
@@ -308,13 +314,13 @@ export class JobGit {
   /**
    * What the git safety rules ask about the folder a command runs in (docs/features/git-rules.md). Any folder, trusted
    * or not: every call is the hardened kind, and none of these reads the working tree or runs a hook, an alias or
-   * fsmonitor, nor starts in a repository that leads to another machine (network-git.ts). Throws when git can't say, a
+   * fsmonitor, fetches anything, nor starts in a repository that leads to another machine (network-git.ts). Throws when git can't say, a
    * missing folder included. `signal` stops the git that is running.
    */
   branchFacts(): GitFacts {
     const inFolder = async (dir: string, signal: AbortSignal | undefined, args: string[], env: Record<string, string> = {}): Promise<RunResult> => {
       await refuseNetworkGit(dir, { readConfig: (file) => this.readConfig(file, signal), linkTarget: this.linkTarget });
-      return this.exec(['-C', dir, ...args], { timeoutMs: FACTS_TIMEOUT_MS, env, signal });
+      return this.exec(['-C', dir, ...args], { timeoutMs: FACTS_TIMEOUT_MS, env: { ...NO_FETCH_ENV, ...env }, signal });
     };
     const ask = async (dir: string, signal: AbortSignal | undefined, args: string[], okCodes: number[] = []): Promise<RunResult> => {
       const r = await inFolder(dir, signal, args);

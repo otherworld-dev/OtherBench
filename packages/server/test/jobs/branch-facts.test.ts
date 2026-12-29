@@ -91,6 +91,22 @@ describe('JobGit.branchFacts', () => {
     expect(await gitRuleRefusal(top, join(tmp, 'missing'), facts)).toContain("couldn't check");
   });
 
+  it('never lets git fetch what a partial clone lacks', async () => {
+    const seen: Record<string, string>[] = [];
+    const run: NonNullable<JobGitOptions['run']> = async (_command, args, o) => {
+      if (!args.includes('config')) seen.push(o.env ?? {});
+      return { code: 0, stdout: 'refs/heads/x', stderr: '', timedOut: false, truncated: false };
+    };
+    const asked = new JobGit({ root: join(tmp, 'own4'), branchPrefix: 'job', run }).branchFacts();
+    await asked.hasHead(repo);
+    await asked.branch(repo);
+    await asked.root!(repo);
+    await asked.hasBranch!(repo, 'x');
+    expect(seen).toHaveLength(4);
+    // No protocol is called "none", and unlike protocol.allow the repository's config can't outrank it.
+    for (const env of seen) expect(env).toMatchObject({ GIT_NO_LAZY_FETCH: '1', GIT_ALLOW_PROTOCOL: 'none' });
+  });
+
   it('passes the signal on to every git it starts', async () => {
     const seen: (AbortSignal | undefined)[] = [];
     const run: NonNullable<JobGitOptions['run']> = async (_command, _args, o) => (seen.push(o.signal), { code: 0, stdout: 'refs/heads/x', stderr: '', timedOut: false, truncated: false });

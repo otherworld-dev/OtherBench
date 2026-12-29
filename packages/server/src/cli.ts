@@ -668,12 +668,13 @@ async function runMoveRules(argv: string[], stdout: { write(chunk: string): unkn
     console.error(USAGE);
     return 1;
   }
-  const { steps, problems } = await planMove(folder, { keepNotes });
+  const { steps, problems, idle } = await planMove(folder, { keepNotes });
   for (const step of steps) stdout.write(`- ${step}\n`);
   if (problems.length > 0) {
     console.error(['Nothing was written. Sort these out first:', ...problems.map((p) => `- ${p}`)].join('\n'));
     return 1;
   }
+  if (idle) return 0;
   if (!write) {
     stdout.write('\nNothing was written. Run it again with --write to do this.\n');
     return 0;

@@ -6,7 +6,7 @@ import { isProtectedAgentPath, secretPathRefusal } from '@otherbench/core/domain
 import { claudeConfigDir } from '@otherbench/core/domain/claude-config-dir.js';
 import { containPath, PathEscapeError } from '@otherbench/core/domain/paths.js';
 import { importsOf, isRulesPointer } from '@otherbench/core/domain/project-rules.js';
-import { claudeNotesHome, isWithin, NOTES_SETTING } from './notes-home.js';
+import { claudeNotesHome, isNetworkPath, isWithin, NOTES_SETTING, userNotesSetting } from './notes-home.js';
 import { ProjectGit } from './project-git.js';
 import { readRuleFile } from './rule-file.js';
 
@@ -34,6 +34,9 @@ const EXCLUDE = '.git/info/exclude';
 /** The command's own folder. `tmp` in it holds what is being made ready; `OLD_NOTES` names a notes folder still to be renamed. */
 const WORK = '.git/otherbench-move';
 const OLD_NOTES = `${WORK}/old-notes`;
+/** The lines that hide the new files. In `.git/info/exclude`, so they hold on every branch, whatever its .gitignore says. */
+const AGENTS_LINE = `/${AGENTS}`;
+const NOTES_LINE = `/${NOTES}/`;
 const BACKUP = 'If you back up only .claude, AGENTS.md and .agents/memory are outside that backup.';
 
 export interface MoveOptions {
@@ -48,6 +51,9 @@ export interface MoveOptions {
 /** Why the project can't be moved as it is. Nothing has been written. */
 class Problem extends Error {}
 
+/** A step that wrote what it says, and then found it isn't enough. */
+class NotEnough extends Error {}
+
 /** One line of the plan. One without `run` is something for the user to know or do. */
 interface Step {
   text: string;
@@ -60,10 +66,12 @@ interface Context {
   configDir: string;
 }
 
-/** What moving the project in `folder` would do, in order, and what stands in the way. Writes nothing in it. */
-export async function planMove(folder: string, o: MoveOptions = {}): Promise<{ steps: string[]; problems: string[] }> {
-  return withPlan(folder, o, ({ steps, problems }) => ({ steps: steps.map((s) => s.text), problems }));
+/** What moving the project in `folder` would do, in order, and what stands in the way. Writes nothing in it. `idle` when all of it is moved already. */
+export async function planMove(folder: string, o: MoveOptions = {}): Promise<{ steps: string[]; problems: string[]; idle: boolean }> {
+  return withPlan(folder, o, ({ steps, problems }) => ({ steps: steps.map((s) => s.text), problems, idle: isIdle(steps, problems) }));
 }
+
+const isIdle = (steps: Step[], problems: string[]): boolean => problems.length === 0 && steps.every((s) => s.run === undefined);
 
 /** Moves the project. Throws with nothing written when the plan has a problem, or says what was and wasn't done when a step fails. */
 export async function runMove(folder: string, o: MoveOptions = {}): Promise<void> {
@@ -78,8 +86,10 @@ export async function runMove(folder: string, o: MoveOptions = {}): Promise<void
         await step.run?.();
         done++;
       }
-      clearWork(root, true);
+      // Notes left where they are may still have an old folder to rename: what names it is kept.
+      clearWork(root, o.keepNotes !== true);
     } catch (err) {
+      const last = err instanceof NotEnough ? work[done] : undefined;
       try {
         clearWork(root, false);
       } catch {
@@ -88,9 +98,9 @@ export async function runMove(folder: string, o: MoveOptions = {}): Promise<void
       const list = (title: string, some: Step[]): string[] => (some.length === 0 ? [] : [title, ...some.map((s) => `- ${s.text}`)]);
       throw new Error(
         [
-          `Stopped: ${messageOf(err)}`,
-          ...(done === 0 ? ['Nothing was changed before that.'] : list('Done before that:', work.slice(0, done))),
-          ...list('Not done:', work.slice(done)),
+          `Stopped: ${messageOf(err)}${last && done === 0 ? ' Nothing else was changed.' : ''}`,
+          ...(done > 0 ? list('Done before that:', work.slice(0, done)) : last ? [] : ['Nothing was changed before that.']),
+          ...list('Not done:', work.slice(last ? done + 1 : done)),
           'The project still works as it is. Run the command again to finish, or to see what is in the way.',
         ].join('\n'),
         { cause: err }
@@ -138,11 +148,8 @@ async function makePlan(c: Context, keepNotes: boolean): Promise<Plan> {
   };
   const rules = await part(() => planRules(c));
   const notes = keepNotes ? { ignore: [], move: [], after: [{ text: 'The notes stay where they are.' }] } : await part(() => planNotes(c));
-  return {
-    root: c.root,
-    steps: [...rules.ignore, ...notes.ignore, ...notes.move, ...rules.move, ...rules.after, ...notes.after, { text: BACKUP }],
-    problems,
-  };
+  const steps = [...rules.ignore, ...notes.ignore, ...notes.move, ...rules.move, ...rules.after, ...notes.after];
+  return { root: c.root, steps: [...steps, { text: isIdle(steps, problems) ? 'There is nothing to do.' : BACKUP }], problems };
 }
 
 interface PartPlan {
@@ -167,7 +174,8 @@ async function checkRepository({ root, git }: Context): Promise<void> {
   if (dotGit?.isFile()) throw new Problem(`${root} is a git worktree or submodule. Run this on the project's main folder.`);
   if (dotGit?.isSymbolicLink()) throw new Problem(`${root}'s .git is a link, so OtherBench won't write there.`);
   const top = await git.top();
-  if (!samePath(top, root)) throw new Problem(`${root} isn't the top folder of its git repository. That is ${top}.`);
+  // Git may name a mapped drive by its share.
+  if (!samePath(top, root) && !samePath(top, realpathSync.native(root))) throw new Problem(`${root} isn't the top folder of its git repository. That is ${top}.`);
   if (!dotGit?.isDirectory() || existsSync(join(root, '.git', 'commondir'))) throw new Problem(`${root}'s .git isn't an ordinary one, so OtherBench won't write there.`);
 }
 
@@ -181,7 +189,10 @@ async function planRules(c: Context): Promise<PartPlan> {
   if (found.length > 1) throw new Problem('There are both a CLAUDE.md and a .claude/CLAUDE.md. Make them one file first.');
   const bytes = read(root, file) ?? Buffer.alloc(0);
   const text = bytes.toString('utf8');
-  if (isRulesPointer(file, text) || /^@(\.\.\/)?AGENTS\.md$/.test(text.trim())) throw new Problem(`${file} already only points to AGENTS.md.`);
+  if (isRulesPointer(file, text) && read(root, AGENTS) !== null) {
+    return { ignore: [], move: [], after: [{ text: `The rules are already in AGENTS.md, and ${file} points there.` }] };
+  }
+  if (isRulesPointer(file, text) || /^@(\.\.\/)?AGENTS\.md$/.test(text.trim())) throw new Problem(`${file} already only points to AGENTS.md, but not to one that is there.`);
   if (text.trim() === '') throw new Problem(`${file} is empty.`);
   const broken = file === 'CLAUDE.md' ? [] : importsThatWouldChange(root, dirname(file), text);
   if (broken.length > 0) throw new Problem(`${file} imports files by a path from its own folder, which would name another file from the top folder: ${broken.join(', ')}. Take those lines out first, and add them to AGENTS.md afterwards, written from the top folder.`);
@@ -193,19 +204,22 @@ async function planRules(c: Context): Promise<PartPlan> {
   if (existing !== null && !existing.equals(bytes)) throw new Problem('There is already an AGENTS.md with other text.');
 
   const isPrivate = state === 'untracked';
-  const rule = await git.rule(AGENTS);
   const ignore: Step[] = [];
   const after: Step[] = [];
   if (isPrivate) {
     const own = await git.rule(file);
-    if (rule?.ignores !== true) {
-      const where = await ignoreFileFor(c, file, own?.ignores === true ? own : null);
-      ignore.push(ignoreStep(c, { file: where, line: `/${AGENTS}`, probe: AGENTS, rule }));
-      if (where === GITIGNORE) after.push({ text: 'The new line in .gitignore is left for you to commit.' });
+    // First, and always: a .gitignore is another one, or an older one, on another branch.
+    ignore.push(...(await hide(c, AGENTS_LINE, AGENTS, () => [AGENTS])));
+    const rule = await git.rule(AGENTS);
+    const alsoThere = !(rule?.source === GITIGNORE && rule.ignores) && own?.ignores === true && (await namedInGitignore(c, file, own));
+    if (alsoThere) ignore.push(addLine(c, GITIGNORE, AGENTS_LINE, AGENTS, () => [AGENTS]));
+    if (alsoThere || (await lineLeftToCommit(c))) {
+      after.push({ text: 'The new line in .gitignore is left for you to commit.' });
     }
     if (own?.ignores !== true) after.push({ text: `Git neither tracks nor ignores ${file}, so its text is treated as private: git won't list AGENTS.md. To share it, take its line out of ${EXCLUDE} and add it.` });
   } else {
     after.push({ text: `Git will show ${file} as changed and AGENTS.md as a new file. Add and commit both yourself.` });
+    const rule = await git.rule(AGENTS);
     if (rule?.ignores === true) after.push({ text: `An ignore rule (${rule.pattern} in ${rule.source}) hides AGENTS.md from git, so adding it takes git add -f AGENTS.md.` });
   }
 
@@ -218,7 +232,7 @@ async function planRules(c: Context): Promise<PartPlan> {
             text: `Write AGENTS.md with the text of ${file}, unchanged.`,
             run: async () => {
               if (!read(root, file)?.equals(bytes)) throw new Error(`${file} changed since the plan was made.`);
-              if (isPrivate && !(await git.ignores(AGENTS))) throw new Error("Git doesn't ignore AGENTS.md any more.");
+              if (isPrivate) await mustBeHidden(git, AGENTS, [AGENTS]);
               await write(root, AGENTS, bytes, null);
             },
           },
@@ -248,38 +262,72 @@ function importsThatWouldChange(root: string, folder: string, text: string): str
   return [...new Set(relativeOnes)].filter((path) => there(join(folder, path)) || there(path)).map((path) => `@${path}`);
 }
 
+// ---- Ignore lines ----
+
 /**
- * The ignore file the line for AGENTS.md goes in: the project's own
- * `.gitignore` when it is what names the old file and only that file, else
- * `.git/info/exclude`. A `.gitignore` with changes of the user's is left alone.
+ * Whether the project's own `.gitignore` is what names the old file, and only that file: AGENTS.md then gets a line
+ * there too, beside the one in `.git/info/exclude`. A `.gitignore` with changes of the user's is left alone.
  */
-async function ignoreFileFor({ root, git }: Context, file: string, rule: { source: string; pattern: string } | null): Promise<string> {
-  const names = rule?.pattern.replace(/^(\*\*)?\//, '').toLowerCase();
-  if (rule?.source !== GITIGNORE || (names !== file.toLowerCase() && names !== 'claude.md')) return EXCLUDE;
+async function namedInGitignore({ root, git }: Context, file: string, rule: { source: string; pattern: string }): Promise<boolean> {
+  const names = rule.pattern.replace(/^(\*\*)?\//, '').toLowerCase();
+  if (rule.source !== GITIGNORE || (names !== file.toLowerCase() && names !== 'claude.md')) return false;
   try {
     const bytes = read(root, GITIGNORE);
-    return bytes !== null && (await git.state(GITIGNORE, bytes)) !== 'changed' ? GITIGNORE : EXCLUDE;
+    return bytes !== null && (await git.state(GITIGNORE, bytes)) !== 'changed';
   } catch (err) {
-    if (err instanceof Problem) return EXCLUDE;
+    if (err instanceof Problem) return false;
     throw err;
   }
 }
 
-/** Adds one line to an ignore file, then checks that git ignores `probe`. `rule` is what decides about `probe` now. */
-function ignoreStep({ root, git }: Context, i: { file: string; line: string; probe: string; rule: { source: string; pattern: string; ignores: boolean } | null }): Step {
-  // Every .gitignore outranks .git/info/exclude; a line at the end of the same file wins.
-  if (i.rule?.ignores === false && i.file !== i.rule.source) throw new Problem(`The rule ${i.rule.pattern} in ${i.rule.source} keeps git from ignoring ${i.probe}. Take it out first.`);
-  read(root, i.file);
+/** Whether an earlier run's line in `.gitignore` isn't committed yet. */
+async function lineLeftToCommit({ root, git }: Context): Promise<boolean> {
+  try {
+    return hasLine(root, GITIGNORE, AGENTS_LINE) && !linesOf(await git.committed(GITIGNORE)).includes(AGENTS_LINE);
+  } catch (err) {
+    // A link, or not plain text: no run wrote in it.
+    if (err instanceof Problem) return false;
+    throw err;
+  }
+}
+
+const linesOf = (text: string | null): string[] => (text ?? '').split(/\r?\n/);
+const hasLine = (root: string, file: string, line: string): boolean => linesOf(read(root, file)?.toString('utf8') ?? null).includes(line);
+
+/**
+ * The step that puts `line` in `.git/info/exclude`, none when it is there. That git ignores a path already is no reason
+ * to leave the line out: what does so may match one name, or be on one branch. Every .gitignore outranks this file, so
+ * a `!` rule there can still show one of `paths`: a problem.
+ */
+async function hide(c: Context, line: string, what: string, paths: () => string[]): Promise<Step[]> {
+  const written = hasLine(c.root, EXCLUDE, line);
+  for (const path of await c.git.visible(paths(), [line])) {
+    const rule = await c.git.rule(path);
+    const shows = rule?.ignores === false ? rule : null;
+    // The new line goes after it in the same file, and the last one wins.
+    if (shows?.source === EXCLUDE && !written) continue;
+    throw new Problem(`${shows ? `The rule ${shows.pattern} in ${shows.source}` : 'A rule that starts with ! in an ignore file'} keeps git from ignoring ${what}. Take it out first.`);
+  }
+  return written ? [] : [addLine(c, EXCLUDE, line, what, paths)];
+}
+
+/** Adds one line to an ignore file, then checks that git ignores all of `paths`. */
+function addLine({ root, git }: Context, file: string, line: string, what: string, paths: () => string[]): Step {
+  read(root, file);
   return {
-    text: `Add the line ${i.line} to ${i.file}, so git ignores it.`,
+    text: `Add the line ${line} to ${file}, so git ignores it.`,
     run: async () => {
-      const before = read(root, i.file);
+      const before = read(root, file);
       const old = before?.toString('utf8') ?? '';
       const eol = old.includes('\r\n') ? '\r\n' : '\n';
-      await write(root, i.file, Buffer.concat([before ?? Buffer.alloc(0), Buffer.from(`${old === '' || old.endsWith('\n') ? '' : eol}${i.line}${eol}`)]), before);
-      if (!(await git.ignores(i.probe))) throw new Error(`The line ${i.line} is in ${i.file}, but git still doesn't ignore ${i.probe}. Nothing was written after it.`);
+      await write(root, file, Buffer.concat([before ?? Buffer.alloc(0), Buffer.from(`${old === '' || old.endsWith('\n') ? '' : eol}${line}${eol}`)]), before);
+      if ((await git.visible(paths())).length > 0) throw new NotEnough(`The line ${line} is in ${file}, but git still doesn't ignore ${what}.`);
     },
   };
+}
+
+async function mustBeHidden(git: ProjectGit, what: string, paths: string[]): Promise<void> {
+  if ((await git.visible(paths)).length > 0) throw new Error(`Git doesn't ignore everything in ${what} any more.`);
 }
 
 // ---- The notes ----
@@ -301,20 +349,31 @@ async function planNotes(c: Context): Promise<PartPlan> {
   const inGit = await git.tracked(NOTES);
   if (there === null && inGit.length > 0) throw new Problem(`Git tracks files in ${NOTES}, which isn't there. Commit or restore them first.`);
   if (there !== null && old !== null && pending === null && !holdsAll(old.path, target)) throw new Problem(`${NOTES} holds different notes from ${shown(old)}. Make them one folder first, or use --keep-notes.`);
-  if (old !== null) listNotes(old.path);
-
-  const ignore: Step[] = [];
-  const hide = async (folder: string, line: string): Promise<void> => {
-    const probe = `${folder}/MEMORY.md`;
-    const rule = await git.rule(probe);
-    if (rule?.ignores !== true) ignore.push(ignoreStep(c, { file: EXCLUDE, line, probe, rule }));
-  };
-  if (inGit.length === 0) await hide(NOTES, `${NOTES}/`);
+  if (old !== null && pending !== null) {
+    const differ = differing(old.path, target);
+    if (differ.length > 0) throw new Problem(`The notes in ${shown(old)} and ${NOTES} differ: ${someOf(differ)}. ${NOTES} is the one in use. Copy what is missing into it, then delete ${shown(old)}.`);
+  }
 
   const move: Step[] = [];
   const after: Step[] = [];
+  if (inGit.length > 0) {
+    if (old !== null && (await anyPrivate(git, old))) throw new Problem(`Git tracks files in ${NOTES}, and the notes in ${shown(old)} are private. Take ${NOTES} out of git first, or use --keep-notes.`);
+    after.push({ text: `Git tracks files in ${NOTES}, so it gets no ignore line, and git will show new notes there.` });
+  }
+  // Every note by its name in `folder`, and one no pattern was written for.
+  const namesIn = (folder: string): string[] => [...listNotes(old?.path ?? target).map((n) => `${folder}/${n.path}`), `${folder}/${randomBytes(8).toString('hex')}`];
+  const notesHidden = async (): Promise<void> => {
+    if (inGit.length === 0) await mustBeHidden(git, NOTES, namesIn(NOTES));
+  };
+  const ignore = inGit.length === 0 ? await hide(c, NOTES_LINE, NOTES, () => namesIn(NOTES)) : [];
   if (there === null && old !== null) {
-    move.push({ text: `Copy the notes in ${shown(old)} to ${NOTES} and compare every file.`, run: () => copyNotes(root, old.path, target) });
+    move.push({
+      text: `Copy the notes in ${shown(old)} to ${NOTES} and compare every file.`,
+      run: async () => {
+        await notesHidden();
+        await copyNotes(root, old.path, target);
+      },
+    });
   }
   const moved = old?.inside != null ? freeName(root, old.inside) : null;
   if (!pointed) {
@@ -332,13 +391,15 @@ async function planNotes(c: Context): Promise<PartPlan> {
   }
   if (old?.inside != null && moved !== null) {
     const from = old.inside;
-    await hide(moved, `/${moved.replace(/[\\*?[\]]/g, '\\$&')}/`);
+    ignore.push(...(await hide(c, `/${moved.replace(/[\\*?[\]]/g, '\\$&')}/`, moved, () => namesIn(moved))));
     if ((await git.tracked(from)).length > 0) after.push({ text: `Git tracks files in ${from}, so they will show as deleted.` });
     move.push({
       text: `Rename ${from} to ${moved}. Delete it once you're happy with the move.`,
       run: async () => {
         if (entry(root, from) === null || entry(root, moved) !== null) throw new Error(`${from} or ${moved} changed since the plan was made.`);
-        if (!(await git.ignores(`${moved}/MEMORY.md`))) throw new Error(`Git doesn't ignore ${moved}, so ${from} keeps its name.`);
+        await notesHidden();
+        await mustBeHidden(git, moved, namesIn(moved));
+        if (!holdsAll(old.path, target)) throw new Error(`The notes in ${from} changed after they were copied.`);
         await rename(containPath(root, from), containPath(root, moved));
       },
     });
@@ -354,6 +415,13 @@ interface OldNotes {
   inside: string | null;
 }
 
+/** Whether any of the old notes is one git doesn't have. */
+async function anyPrivate(git: ProjectGit, { path, inside }: OldNotes): Promise<boolean> {
+  if (inside === null) return true;
+  const inGit = new Set(await git.tracked(inside));
+  return listNotes(path).some((n) => !n.folder && !inGit.has(`${inside}/${n.path}`));
+}
+
 const shown = (notes: OldNotes): string => notes.inside ?? notes.path;
 
 /** The project's settings file that says where Claude Code keeps the notes; its local one, there or not, when neither does. */
@@ -367,16 +435,22 @@ function notesSetting(root: string): { file: string; text: string | null; dir: s
     if (!Object.hasOwn(settings, NOTES_SETTING)) continue;
     const dir = settings[NOTES_SETTING];
     if (typeof dir !== 'string' || !isAbsolute(dir)) throw new Problem(`${NOTES_SETTING} in ${file} isn't a full path to a folder. Correct it, or use --keep-notes.`);
+    refuseNetwork(root, file, dir);
     return { file, text, dir };
   }
   return { file: LOCAL_SETTINGS, text: local, dir: null };
 }
 
+/** Refuses a notes folder on another machine by its text: only looking at it signs in there. */
+function refuseNetwork(root: string, file: string, dir: string): void {
+  if (isNetworkPath(dir) && !isWithin(root, dir)) throw new Problem(`${file} keeps the notes on another machine (${dir}). Move them yourself, or use --keep-notes.`);
+}
+
 /** The notes folder Claude Code uses now, or null when there is none. */
 function oldNotes({ root, configDir }: Context, setting: { file: string; dir: string | null }): OldNotes | null {
   const { dir, file } = setting;
-  // Not even looked at: that alone signs in to the other machine.
-  if (dir !== null && isNetworkPath(dir) && !isNetworkPath(root)) throw new Problem(`${file} keeps the notes on another machine (${dir}). Move them yourself, or use --keep-notes.`);
+  const own = dir === null ? userNotesSetting(configDir) : null;
+  if (own !== null) refuseNetwork(root, 'Your own settings.json', own);
   if (dir !== null && !existsSync(dir)) return null;
   const path = claudeNotesHome({ workspaceRoot: root, configDir });
   if (dir !== null && (path === null || !samePath(path, dir))) throw new Problem(`${file} keeps the notes in ${dir}, which OtherBench won't use for a project's notes. Move them yourself, or use --keep-notes.`);
@@ -422,14 +496,17 @@ function listNotes(dir: string): { path: string; folder: boolean }[] {
   return out;
 }
 
-/** Whether every file and folder in `from` is in `to` too, byte for byte. */
-function holdsAll(from: string, to: string): boolean {
-  return listNotes(from).every(({ path, folder }) => {
+/** The files and folders in `from` that aren't in `to` too, byte for byte. */
+function differing(from: string, to: string): string[] {
+  const same = ({ path, folder }: { path: string; folder: boolean }): boolean => {
     const copy = entry(to, path);
     if (copy === null || copy.isDirectory() !== folder) return false;
     return folder || readFileSync(containPath(from, path)).equals(readFileSync(containPath(to, path)));
-  });
+  };
+  return listNotes(from).filter((n) => !same(n)).map((n) => n.path);
 }
+const holdsAll = (from: string, to: string): boolean => differing(from, to).length === 0;
+const someOf = (names: string[]): string => `${names.slice(0, 10).join(', ')}${names.length > 10 ? ` and ${names.length - 10} more` : ''}`;
 
 /** Copies the notes beside the project's own git data, compares them, and only then puts the whole folder in place. */
 async function copyNotes(root: string, from: string, target: string): Promise<void> {
@@ -587,14 +664,14 @@ function clearWork(root: string, all: boolean): void {
 // ---- Paths ----
 
 const slashed = (path: string): string => path.replaceAll('\\', '/');
-const isNetworkPath = (path: string): boolean => process.platform === 'win32' && /^[\\/]{2}/.test(path);
 
-/** Whether two paths name the same place, links and letter case (on Windows) aside. */
+/** Whether two paths name the same place, links and letter case (on Windows) aside. When only one of them is on another machine, neither is looked at. */
 function samePath(a: string, b: string): boolean {
+  const look = isNetworkPath(a) === isNetworkPath(b);
   const norm = (path: string): string => {
     let real = resolve(path);
     try {
-      real = realpathSync.native(real);
+      if (look) real = realpathSync.native(real);
     } catch {
       // Not there: compared as written.
     }

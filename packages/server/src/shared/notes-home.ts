@@ -31,7 +31,7 @@ export function claudeNotesHome(i: { workspaceRoot: string; configDir: string })
     return found === null || holdsSetup(found, i) ? null : found;
   };
   const user = (): string | null => {
-    const dir = settingIn(i.configDir, 'settings.json');
+    const dir = userNotesSetting(i.configDir);
     return dir === null ? null : outsideSetup(dir);
   };
   const outsideSetup = (dir: string): string | null => {
@@ -45,6 +45,12 @@ export function claudeNotesHome(i: { workspaceRoot: string; configDir: string })
     outsideSetup(join(i.configDir, 'projects', claudeProjectName(i.workspaceRoot), 'memory'))
   );
 }
+
+/** The folder the user's own settings name, wherever it is, or null. */
+export const userNotesSetting = (configDir: string): string | null => settingIn(configDir, 'settings.json');
+
+/** `\\host\share` in any spelling. Judged by the text, since only looking at one signs in to that machine. */
+export const isNetworkPath = (path: string): boolean => process.platform === 'win32' && /^([\\/]{2}|[\\/]\?\?[\\/])/.test(path);
 
 /** The absolute folder a settings file names, or null: no such file, not JSON, not set, or a relative path. */
 function settingIn(root: string, file: string): string | null {
@@ -92,8 +98,7 @@ function holdsSetup(dir: string, i: { workspaceRoot: string; configDir: string }
 
 /** `folder`, only when it is inside `root` (and isn't `root` itself) and holds no agent setup there, as written and once links are resolved. */
 function folderInside(root: string, dir: string): string | null {
-  // Judged on the text first: looking at a network path (`\\server\share`) already signs in to that server.
-  if (/^[\\/]{2}/.test(dir) && !isWithin(root, dir)) return null;
+  if (isNetworkPath(dir) && !isWithin(root, dir)) return null;
   try {
     const realRoot = containPath(root, '.');
     const real = containPath(root, dir);
