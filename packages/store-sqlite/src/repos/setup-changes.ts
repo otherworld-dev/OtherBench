@@ -51,7 +51,7 @@ export class SqliteSetupChangeStore implements SetupChangeStore {
   }
 
   list(states: readonly SetupChangeState[]): Omit<SetupChange, 'files' | 'rest'>[] {
-    const rows = this.db.prepare(`SELECT * FROM setup_change WHERE state IN (${states.map(() => '?').join(', ')}) ORDER BY created_at, rowid`).all(...states) as unknown as Row[];
+    const rows = this.db.prepare(`SELECT * FROM setup_change WHERE state IN (${states.map(() => '?').join(', ')}) ORDER BY rowid`).all(...states) as unknown as Row[];
     return rows.map(toChange);
   }
 

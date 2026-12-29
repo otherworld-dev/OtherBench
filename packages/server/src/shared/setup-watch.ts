@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { constants, statSync } from 'node:fs';
 import { unlink } from 'node:fs/promises';
-import { dirname, isAbsolute, relative, sep } from 'node:path';
+import { dirname, isAbsolute, join, relative, sep } from 'node:path';
 import { cardLine } from '@otherbench/core/domain/card-text.js';
 import type { SetupWrite } from '@otherbench/core/ports/setup-watch.js';
 import type { SetupChange, SetupChangeStore, SetupChangeView, SetupChecked, SetupFile, SetupFileView } from '@otherbench/core/ports/store.js';
@@ -22,6 +22,17 @@ export const SETUP_RUNNING_MESSAGE = 'You can answer when the reply in that chat
 
 /** An answer that couldn't be carried out in full; the change is still waiting. `message` is for the user. */
 export class SetupAnswerError extends Error {}
+
+/** What one Undo has done so far. */
+interface Undone {
+  /** Paths in the folder it took away, by `pathKey`. */
+  removed: string[];
+  /** Other changes waiting that listed a file it put back. */
+  touched: Set<string>;
+}
+
+/** What a file counts as having been. */
+type Before = Pick<SetupFile, 'before' | 'beforeHash'>;
 
 /** `change` without its files. */
 type Row = Omit<SetupChange, 'files' | 'rest'>;
@@ -76,26 +87,28 @@ function versionOf(change: Pick<SetupChange, 'files' | 'checked'>): string {
  * (docs/features/setup-changes.md). The rows are on this machine only.
  */
 export class SetupWatchService {
-  /** Approved writes made while a folder's first look is under way, which it may or may not have seen. */
-  private readonly looking = new Set<{ folder: string; writes: SetupWrite[] }>();
+  /** Approved writes and undone files while a folder's first look is under way, which it may or may not have seen. */
+  private readonly looking = new Set<{ folder: string; count: ((id: string) => void)[] }>();
   private readonly answering = new Set<string>();
   /** Open rows whose reply is over but that couldn't be ended (their drive was away, say): ended the next time one is looked at. */
   private readonly over = new Set<string>();
   /** Open rows a held chat was told of. */
   private readonly announced = new Set<string>();
+  /** The last answer or end begun: one at a time, or one could store or put back what another has just undone. */
+  private last: Promise<unknown> = Promise.resolve();
 
   constructor(private readonly deps: SetupWatchDeps) {}
 
   /** Stores every setup file in `folder` as it is now, before anything can change one. Throws when that can't be done. */
   async begin(i: { chatId: string; messageId: string; folder: string }): Promise<string> {
     const folder = realFolderPath(i.folder);
-    const look = { folder, writes: [] as SetupWrite[] };
+    const look = { folder, count: [] as ((id: string) => void)[] };
     this.looking.add(look);
     try {
       const scan = await this.scan(folder);
       const id = randomUUID();
       this.deps.store.create({ id, chatId: i.chatId, messageId: i.messageId, folder, checked: scan.checked, createdAt: (this.deps.now ?? Date.now)(), files: [...scan.files.values()].map((f) => ({ ...f, afterHash: null })) });
-      for (const write of look.writes) this.countIn(id, folder, write);
+      for (const count of look.count) count(id);
       return id;
     } finally {
       this.looking.delete(look);
@@ -105,30 +118,63 @@ export class SetupWatchService {
   /** A write the user approved is what the file held all along, for every reply being watched there. */
   approvedWrite(write: SetupWrite): void {
     // Spelt as `begin` spells the folder (long names, on-disk case).
-    this.count({ ...write, path: realFolderPath(write.path) });
+    const path = realFolderPath(write.path);
+    for (const look of this.looking) if (isInside(look.folder, path)) look.count.push((id) => this.countIn(id, look.folder, { ...write, path }));
+    for (const row of this.deps.store.list(['open', 'waiting'])) if (isInside(row.folder, path)) this.countIn(row.id, row.folder, { ...write, path });
   }
 
-  private count(write: Omit<SetupWrite, 'bytes'> & { bytes: Uint8Array | null }): void {
-    for (const look of this.looking) if (write.bytes !== null && isInside(look.folder, write.path)) look.writes.push(write as SetupWrite);
-    // A waiting change too, or putting one right would look like a new change in another.
-    for (const row of this.deps.store.list(['open', 'waiting'])) if (isInside(row.folder, write.path)) this.countIn(row.id, row.folder, write);
-  }
-
-  private countIn(id: string, folder: string, write: Omit<SetupWrite, 'bytes'> & { bytes: Uint8Array | null }): void {
-    const rel = relative(folder, write.path).split(sep).join('/');
-    const row = this.deps.store.get(id);
-    const isIt = (f: SetupFile): boolean => pathKey(f.path) === pathKey(rel);
+  private countIn(id: string, folder: string, write: SetupWrite): void {
+    const { rel, listed, known } = this.fileIn(id, folder, write.path);
     // What a card lists stays as it is until it is answered.
-    if (row?.state === 'waiting' && row.files.some(isIt)) return;
-    const known = (row?.state === 'waiting' ? row.rest : row?.files)?.find(isIt);
-    if (!known && !isWatchedPath(folder, rel)) return;
+    if (listed || (!known && !isWatchedPath(folder, rel))) return;
     // Only part of the file was in the approved call: a change a command made to the rest is still a surprise.
     if (write.from && known?.beforeHash !== contentHash(write.from)) return;
-    this.deps.store.setBefore(id, { path: known?.path ?? rel, before: write.bytes && write.bytes.length <= MAX_UNDO_BYTES ? write.bytes : null, beforeHash: write.bytes && contentHash(write.bytes) });
+    this.deps.store.setBefore(id, { path: known?.path ?? rel, before: write.bytes.length <= MAX_UNDO_BYTES ? write.bytes : null, beforeHash: contentHash(write.bytes) });
+  }
+
+  /**
+   * An Undo of `change` put `path` back as it was before that. Every change that began LATER may have taken what a
+   * command planted for how the file was all along, so to those, what is there now is. One that began earlier knows
+   * better, and is never told otherwise.
+   */
+  private restored(change: SetupChange, path: string, { before, beforeHash }: Before, undone: Undone): void {
+    const setIn = (id: string, folder: string): void => {
+      const { rel, known } = this.fileIn(id, folder, path);
+      if (known || isWatchedPath(folder, rel)) this.deps.store.setBefore(id, { path: known?.path ?? rel, before: before ?? (known?.beforeHash === beforeHash ? known.before : null), beforeHash });
+    };
+    for (const look of this.looking) if (isInside(look.folder, path)) look.count.push((id) => setIn(id, look.folder));
+    let later = false;
+    for (const row of this.deps.store.list(['open', 'waiting'])) {
+      if (row.id === change.id) later = true;
+      else if (isInside(row.folder, path)) {
+        if (this.fileIn(row.id, row.folder, path).listed) undone.touched.add(row.id);
+        if (later) setIn(row.id, row.folder);
+      }
+    }
+  }
+
+  /** What a change knows of the file at `path`. `listed`: it is on its card. */
+  private fileIn(id: string, folder: string, path: string): { rel: string; listed: boolean; known: SetupFile | undefined } {
+    const rel = relative(folder, path).split(sep).join('/');
+    const row = this.deps.store.get(id);
+    const isIt = (f: SetupFile): boolean => pathKey(f.path) === pathKey(rel);
+    const inFiles = row?.files.find(isIt);
+    return { rel, listed: row?.state === 'waiting' && inFiles !== undefined, known: inFiles ?? row?.rest.find(isIt) };
+  }
+
+  /** Runs `act` once every answer and end begun before it is over. */
+  private inTurn<T>(act: () => Promise<T>): Promise<T> {
+    const mine = this.last.then(act);
+    this.last = mine.catch(() => {});
+    return mine;
   }
 
   /** Looks again. What differs waits for the user; with nothing different the row goes. One that can't be ended stays open, for later. */
-  async end(id: string): Promise<{ waiting: boolean; checked: SetupChecked }> {
+  end(id: string): Promise<{ waiting: boolean; checked: SetupChecked }> {
+    return this.inTurn(() => this.endNow(id));
+  }
+
+  private async endNow(id: string): Promise<{ waiting: boolean; checked: SetupChecked }> {
     const row = this.deps.store.get(id);
     if (row?.state !== 'open') return { waiting: row?.state === 'waiting', checked: row?.checked ?? 'all' };
     try {
@@ -295,14 +341,16 @@ export class SetupWatchService {
    */
   async answer(id: string, keep: boolean, version: string): Promise<void> {
     if (this.answering.has(id)) throw new SetupAnswerError('This is being answered already.');
-    const change = this.deps.store.get(id);
-    if (change?.state === 'open') throw new SetupAnswerError(SETUP_RUNNING_MESSAGE);
-    if (change?.state !== 'waiting') throw new SetupAnswerError('This has been answered already.');
     this.answering.add(id);
     try {
-      if (version !== versionOf(change)) throw new SetupAnswerError(SETUP_AGAIN_MESSAGE);
-      if (keep) await this.keep(change);
-      else await this.undo(change);
+      await this.inTurn(async () => {
+        const change = this.deps.store.get(id);
+        if (change?.state === 'open') throw new SetupAnswerError(SETUP_RUNNING_MESSAGE);
+        if (change?.state !== 'waiting') throw new SetupAnswerError('This has been answered already.');
+        if (version !== versionOf(change)) throw new SetupAnswerError(SETUP_AGAIN_MESSAGE);
+        if (keep) await this.keep(change);
+        else await this.undo(change);
+      });
     } finally {
       this.answering.delete(id);
       this.deps.changed();
@@ -322,12 +370,14 @@ export class SetupWatchService {
     if (change.files.length === 0) throw new SetupAnswerError("OtherBench couldn't check this folder, so there is nothing it can undo. Look at the files yourself, then choose Keep.");
     const again: string[] = [];
     const cannot: string[] = [];
+    const undone: Undone = { removed: [], touched: new Set() };
     // By path, so a link in a folder's place goes before the files that belong in that folder.
     for (const file of [...change.files].sort((x, y) => (x.path < y.path ? -1 : 1))) {
-      const outcome = await this.undoFile(change.folder, file).catch(() => 'cannot' as const);
+      const outcome = await this.undoFile(change, file, undone).catch(() => 'cannot' as const);
       if (outcome === 'done') continue;
       (outcome === 'again' ? again : cannot).push(file.path);
     }
+    for (const id of undone.touched) await this.dropIfSame(id);
     // What is left, and whatever else changed since the card was made.
     const now = await this.look(this.deps.store.get(change.id) ?? change);
     if (!now.surprise) {
@@ -343,27 +393,45 @@ export class SetupWatchService {
     throw new SetupAnswerError(`${parts.join(' ')} Put right what you need to yourself, then choose Keep.`);
   }
 
-  private async undoFile(folder: string, file: SetupFile): Promise<'done' | 'again' | 'cannot'> {
+  /** Ends another waiting change that an Undo left with no difference. */
+  private async dropIfSame(id: string): Promise<void> {
+    const row = this.deps.store.get(id);
+    if (row?.state !== 'waiting') return;
+    const now = await this.look(row);
+    if (!now.surprise) this.deps.store.remove(id);
+    // Nothing it listed is left, but something else has changed since: that is what its card shows now.
+    else if (row.files.length === 0) this.deps.store.finish(id, now);
+  }
+
+  private async undoFile(change: SetupChange, file: SetupFile, undone: Undone): Promise<'done' | 'again' | 'cannot'> {
+    const { folder } = change;
+    const done = (): 'done' => {
+      this.restored(change, join(folder, file.path), file, undone);
+      return 'done';
+    };
     const now = await fingerprint(folder, file.path, (file.afterHash ?? file.beforeHash)?.startsWith('stat:') ?? false);
-    if (now.hash === file.beforeHash) return 'done';
-    // A file that is gone by now can be put back over nothing (undoing a link in its folder's place takes it away, say).
-    if (now.hash !== file.afterHash && now.hash !== null) return 'again';
+    if (now.hash === file.beforeHash) return done();
+    // Gone because this Undo took away a link in its folder's place: put back over nothing.
+    const key = pathKey(file.path);
+    const byUs = now.hash === null && undone.removed.some((gone) => key.startsWith(`${gone}/`));
+    if (now.hash !== file.afterHash && !byUs) return 'again';
     if (!undoable(file)) return 'cannot';
     const path = placeOf(folder, file.path);
     if (now.hash !== null && (file.beforeHash === null || !now.hash.startsWith('sha256:'))) {
       await unlink(path);
-      this.count({ path, from: null, bytes: null });
-      if (file.beforeHash === null) return 'done';
+      undone.removed.push(key);
+      if (file.beforeHash === null) return done();
+      now.hash = null;
     }
-    const { handle, existed } = await openVerified(folder, file.path, constants.O_RDWR | constants.O_CREAT, { createParents: true, check: (resolved) => requireHere(path, resolved) });
+    // Made anew only where nothing was: one that has gone since the look above has changed again.
+    const { handle, existed } = await openVerified(folder, file.path, constants.O_RDWR | (now.hash === null ? constants.O_CREAT : 0), { createParents: true, check: (resolved) => requireHere(path, resolved) });
     try {
       // The same file as was just looked at, told by the handle that is about to write it.
       if (existed && contentHash(await handle.readFile()) !== file.afterHash) return 'again';
       const bytes = file.before!;
       if (bytes.length > 0) await handle.write(bytes, 0, bytes.length, 0);
       await handle.truncate(bytes.length);
-      this.count({ path, from: null, bytes });
-      return 'done';
+      return done();
     } finally {
       await handle.close();
     }

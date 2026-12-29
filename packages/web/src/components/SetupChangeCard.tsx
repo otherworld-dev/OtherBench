@@ -58,7 +58,7 @@ export function SetupChangeCard({ change, chatId, elsewhere = false }: { change:
       <p className="mt-0.5 break-all text-[var(--text-muted)]">{change.folder}</p>
       <p className="mt-0.5 text-[var(--text-muted)]">Claude Code won&apos;t start in this folder until you keep or undo them.</p>
       {change.files.map((file) => (
-        <SetupFileRow key={file.path} file={file} />
+        <SetupFileRow key={file.path} file={file} running={change.running} />
       ))}
       {!change.checkedAll && <p className="mt-1 text-[var(--warn)]">OtherBench couldn&apos;t check everything in this folder, so other files may have changed too.</p>}
       {error !== null && (
@@ -84,7 +84,7 @@ export function SetupChangeCard({ change, chatId, elsewhere = false }: { change:
   );
 }
 
-function SetupFileRow({ file }: { file: SetupFileView }): JSX.Element {
+function SetupFileRow({ file, running }: { file: SetupFileView; running: boolean }): JSX.Element {
   const info = useMemo(() => (file.note === null ? textDiff(file.path, file.before, file.after) : null), [file]);
   return (
     <div className="mt-1">
@@ -97,6 +97,7 @@ function SetupFileRow({ file }: { file: SetupFileView }): JSX.Element {
           <span className="text-[var(--text-muted)]">: {file.note}</span>
         </p>
       )}
+      {file.kind === 'created' && file.undoable && !running && <p className="text-[var(--text-muted)]">Undo deletes this file. If the command moved it here, this is the only copy.</p>}
     </div>
   );
 }

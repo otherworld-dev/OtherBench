@@ -47,9 +47,9 @@ export interface SetupChangeStore {
   /** Stores an `open` change with every setup file as it is now. */
   create(change: Omit<SetupChange, 'state' | 'rest'>): void;
   get(id: string): SetupChange | null;
-  /** The changes in these states without their files, oldest first. */
+  /** The changes in these states without their files, in the order they were created, whatever the clock said. */
   list(states: readonly SetupChangeState[]): Omit<SetupChange, 'files' | 'rest'>[];
-  /** What `path` counts as having been, in an open change's `files` or a waiting one's `rest`. A null `beforeHash` means no file. */
+  /** What `path` counts as having been, in an open change's `files`; in a waiting one it is in `rest` from then on, and no longer in `files`. A null `beforeHash` means no file. */
   setBefore(id: string, file: Omit<SetupFile, 'afterHash'>): void;
   /** An open or waiting change is `waiting` with only `files` and `rest`; everything else kept for it goes. */
   finish(id: string, result: { files: SetupFile[]; rest: SetupFile[]; checked: SetupChecked }): void;

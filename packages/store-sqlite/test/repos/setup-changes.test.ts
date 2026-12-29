@@ -41,14 +41,16 @@ describe.each([
     expect(setupChanges.get('a')).toBeNull();
   });
 
-  it('lists by state, oldest first, and removes', () => {
+  it('lists by state, in the order they were made whatever the clock said, and removes', () => {
     const store = make();
     create(store, 'late', 5);
     create(store, 'early', 2);
     store.setupChanges.finish('late', { checked: 'links', files: [], rest: [] });
     expect(store.setupChanges.list(['open']).map((r) => r.id)).toEqual(['early']);
-    expect(new Set(store.setupChanges.list(['open', 'waiting']).map((r) => r.id))).toEqual(new Set(['early', 'late']));
+    create(store, 'same', 2);
+    expect(store.setupChanges.list(['open', 'waiting']).map((r) => r.id)).toEqual(['late', 'early', 'same']);
     store.setupChanges.remove('early');
+    store.setupChanges.remove('same');
     expect(store.setupChanges.list(['open'])).toEqual([]);
   });
 });

@@ -1102,7 +1102,7 @@ class InMemorySetupChangeStore implements SetupChangeStore {
     const row = this.rows.get(id);
     if (!row) return;
     const list = row.state === 'waiting' ? 'rest' : 'files';
-    row[list] = row[list].filter((f) => f.path !== file.path);
+    for (const each of ['files', 'rest'] as const) row[each] = row[each].filter((f) => f.path !== file.path);
     if (file.beforeHash !== null) row[list].push(structuredClone({ ...file, afterHash: list === 'rest' ? file.beforeHash : null }));
   }
   finish(id: string, result: { files: SetupFile[]; rest: SetupFile[]; checked: SetupChange['checked'] }): void {

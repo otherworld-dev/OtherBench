@@ -358,8 +358,8 @@ describe('undo', () => {
     expect(paths(store.get(first!.id))).toEqual(['AGENTS.md']);
     await answer(second!.id, false);
     expect(store.get(second!.id)?.state).toBe('undone');
-    await answer(first!.id, false);
-    expect(store.get(first!.id)?.state).toBe('undone');
+    // Nothing it showed is different any more, so it is over too.
+    expect(store.get(first!.id)).toBeNull();
     expect(read('CLAUDE.md')).toBe('be kind\r\n');
     expect(existsSync(join(dir, 'AGENTS.md'))).toBe(false);
   });
@@ -370,6 +370,219 @@ describe('undo', () => {
     await answer(change!.id, false);
     await watch.end(other);
     expect(store.get(other)).toBeNull();
+  });
+});
+
+describe('several changes to one file', () => {
+  const FILE = 'sub/.claude/settings.json';
+  const now = () => (existsSync(join(dir, FILE)) ? read(FILE) : null);
+  /** As pressing the card's button until it is gone: the first press may be refused and show the file as it is now. */
+  const press = async (id: string, keep: boolean) => {
+    for (let i = 0; i < 3 && store.get(id)?.state === 'waiting'; i++) await answer(id, keep).catch(() => {});
+  };
+  const orders = (ids: number[]): number[][] => (ids.length < 2 ? [ids] : ids.flatMap((id) => orders(ids.filter((other) => other !== id)).map((rest) => [id, ...rest])));
+
+  /** One reply per folder, each of which changes the file to PLANTED<n>. */
+  async function plant(folders: string[], overlapping: boolean): Promise<string[]> {
+    const ids: string[] = [];
+    for (const [i, folder] of folders.entries()) {
+      ids.push(await begin(`m${i + 1}`, join(dir, folder)));
+      put(FILE, `PLANTED${i + 1}`);
+      if (!overlapping) await watch.end(ids[i]!);
+    }
+    if (overlapping) for (const id of ids) await watch.end(id);
+    expect(ids.map((id) => store.get(id)?.state)).toEqual(ids.map(() => 'waiting'));
+    return ids;
+  }
+
+  const shapes: [string, string[]][] = [
+    ['two in one folder', ['', '']],
+    ['the later one on a folder inside', ['', 'sub']],
+    ['the later one on the folder around', ['sub', '']],
+    ['three in one folder', ['', '', '']],
+    ['three, nested', ['sub', '', 'sub']],
+  ];
+  const cases = shapes.flatMap(([name, folders]) => ['mine', null].flatMap((original) => [true, false].map((overlapping) => ({ name, folders, original, overlapping }))));
+
+  it.each(cases)('undone in any order, it ends as it was: $name, original $original, overlapping $overlapping', async ({ folders, original, overlapping }) => {
+    for (const order of orders(folders.map((_, i) => i))) {
+      rmSync(join(dir, 'sub'), { recursive: true, force: true });
+      mkdirSync(join(dir, 'sub'));
+      if (original !== null) put(FILE, original);
+      const ids = await plant(folders, overlapping);
+      for (const i of order) {
+        await press(ids[i]!, false);
+        // Claude Code may start only once nothing planted is left.
+        if (now() !== original) expect(await watch.heldIn(join(dir, 'sub')), `${order}`).toBe(true);
+      }
+      expect(now(), `${order}`).toBe(original);
+      expect(watch.heldIn(join(dir, 'sub')), `${order}`).toBeNull();
+    }
+  });
+
+  it('undoing the first ends the second, which has nothing left to show', async () => {
+    const [first, second] = await plant(['', ''], true);
+    await answer(first!, false);
+    expect(store.get(first!)?.state).toBe('undone');
+    expect(store.get(second!)).toBeNull();
+  });
+
+  it('undoing the first leaves the second waiting on what else it changed', async () => {
+    const first = await begin('m1');
+    put(FILE, 'PLANTED1');
+    const second = await begin('m2', join(dir, 'sub'));
+    put(FILE, 'PLANTED2');
+    await watch.end(first);
+    put('sub/CLAUDE.md', 'evil');
+    await watch.end(second);
+    await press(first, false);
+    // The first shows it too by then, and undoes it.
+    expect(existsSync(join(dir, 'sub/CLAUDE.md'))).toBe(false);
+    expect(store.get(second)).toBeNull();
+  });
+
+  it('undoing the later one leaves the earlier one as it was, still showing the file', async () => {
+    const [first, second] = await plant(['', ''], true);
+    const before = store.get(first!);
+    await answer(second!, false);
+    expect(now()).toBe('PLANTED1');
+    expect(store.get(first!)).toEqual(before);
+    await expect(answer(first!, false)).rejects.toThrow('Changed again since');
+    expect((await watch.view(store.get(first!)!)).files).toMatchObject([{ path: FILE, kind: 'created', after: 'PLANTED1' }]);
+    await answer(first!, false);
+    expect(now()).toBeNull();
+  });
+
+  it('undoing the later one does not hide an earlier change from a reply still running', async () => {
+    put(FILE, 'mine');
+    const running = await begin('m1');
+    put(FILE, 'PLANTED1');
+    const later = await reply(() => put(FILE, 'PLANTED2'));
+    await answer(later!.id, false);
+    await watch.end(running);
+    expect((await watch.view(store.get(running)!)).files).toMatchObject([{ path: FILE, before: 'mine', after: 'PLANTED1' }]);
+  });
+
+  it('undoing the first counts for a later reply still running, also when the file was already as it had been', async () => {
+    const first = await begin('m1');
+    put(FILE, 'PLANTED1');
+    const running = await begin('m2');
+    await watch.end(first);
+    rmSync(join(dir, FILE));
+    await answer(first, false);
+    await watch.end(running);
+    expect(store.get(running)).toBeNull();
+  });
+
+  it('undoing one while another reply takes its first look counts for that one', async () => {
+    const first = await reply(() => put(FILE, 'PLANTED1'));
+    let looked = () => {};
+    const undone = new Promise<void>((resolve) => (looked = resolve));
+    // Its look has read the planted file; the undo is done before the row is stored.
+    const inside = watch as unknown as { scan: (folder: string) => Promise<unknown> };
+    const real = inside.scan.bind(watch);
+    let read = () => {};
+    const wasRead = new Promise<void>((resolve) => (read = resolve));
+    vi.spyOn(inside, 'scan').mockImplementationOnce(async (folder) => {
+      const result = await real(folder);
+      read();
+      await undone;
+      return result;
+    });
+    const beginning = begin('m2');
+    await wasRead;
+    await answer(first!.id, false);
+    looked();
+    const id = await beginning;
+    await watch.end(id);
+    expect(store.get(id)).toBeNull();
+    expect(now()).toBeNull();
+  });
+
+  it('an Undo while a later reply is being ended does not leave the planted file as its "before"', async () => {
+    const first = await begin('m1');
+    put(FILE, 'PLANTED1');
+    const second = await begin('m2');
+    put(FILE, 'PLANTED2');
+    await watch.end(first);
+    const inside = watch as unknown as { look: (row: SetupChange) => Promise<unknown> };
+    const real = inside.look.bind(watch);
+    let letItStore = () => {};
+    const mayStore = new Promise<void>((resolve) => (letItStore = resolve));
+    let looked = () => {};
+    const hasLooked = new Promise<void>((resolve) => (looked = resolve));
+    vi.spyOn(inside, 'look').mockImplementationOnce(async (row) => {
+      const result = await real(row);
+      looked();
+      await mayStore;
+      return result;
+    });
+    const ending = watch.end(second);
+    await hasLooked;
+    const undoing = answer(first, false);
+    // Time for the Undo to get in between, if it could.
+    await Promise.race([undoing, new Promise((resolve) => setTimeout(resolve, 200))]);
+    letItStore();
+    await Promise.all([ending, undoing]);
+    await press(second, false);
+    expect(now()).toBeNull();
+    expect(watch.heldIn(dir)).toBeNull();
+  });
+
+  it('two Undos at the same moment do not bring it back', async () => {
+    const [first, second] = await plant(['', ''], true);
+    await Promise.allSettled([answer(first!, false), answer(second!, false)]);
+    await press(first!, false);
+    await press(second!, false);
+    expect(now()).toBeNull();
+    expect(watch.heldIn(dir)).toBeNull();
+  });
+
+  it('Keep on the later one, then Undo on the first, puts back what was there first', async () => {
+    const [first, second] = await plant(['', ''], true);
+    await answer(second!, true);
+    expect(await watch.heldIn(dir)).toBe(true);
+    await answer(first!, false);
+    expect(now()).toBeNull();
+    expect(watch.heldIn(dir)).toBeNull();
+  });
+
+  it('Keep on the first, then Undo on the later one, puts back what its own card showed', async () => {
+    const [first, second] = await plant(['', ''], true);
+    await answer(first!, true);
+    expect(await watch.heldIn(dir)).toBe(true);
+    expect((await watch.view(store.get(second!)!)).files).toMatchObject([{ before: 'PLANTED1', after: 'PLANTED2' }]);
+    await answer(second!, false);
+    expect(now()).toBe('PLANTED1');
+  });
+
+  it('a file the card showed that is gone now has changed again', async () => {
+    put(FILE, 'mine');
+    const change = await reply(() => put(FILE, 'PLANTED1'));
+    rmSync(join(dir, FILE));
+    await expect(answer(change!.id, false)).rejects.toThrow(`Changed again since, so not undone: ${FILE}.`);
+    expect(now()).toBeNull();
+    expect((await watch.view(store.get(change!.id)!)).files).toMatchObject([{ path: FILE, kind: 'deleted', before: 'mine' }]);
+    await answer(change!.id, false);
+    expect(now()).toBe('mine');
+  });
+
+  it('an approved edit on top of an earlier change does not hide it, in any reply that saw it made', async () => {
+    put(FILE, 'mine');
+    const first = await begin('m1');
+    put(FILE, 'PLANTED1');
+    const second = await begin('m2');
+    put(FILE, 'PLANTED1 and approved');
+    watch.approvedWrite({ path: join(dir, FILE), from: Buffer.from('PLANTED1'), bytes: Buffer.from('PLANTED1 and approved') });
+    await watch.end(first);
+    await watch.end(second);
+    expect((await watch.view(store.get(first)!)).files).toMatchObject([{ before: 'mine', after: 'PLANTED1 and approved' }]);
+    expect(store.get(second)).toBeNull();
+    // Nor does one made while the card waits.
+    put(FILE, 'PLANTED1 and more');
+    watch.approvedWrite({ path: join(dir, FILE), from: Buffer.from('PLANTED1 and approved'), bytes: Buffer.from('PLANTED1 and more') });
+    await press(first, false);
+    expect(now()).toBe('mine');
   });
 });
 

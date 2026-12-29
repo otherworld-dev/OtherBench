@@ -31,6 +31,18 @@ describe('SetupChangeCard', () => {
     expect(api.setupChanges.answer).toHaveBeenLastCalledWith('c9', 's1', true, 'v1');
   });
 
+  it('says on a created file, and no other, that Undo deletes it', () => {
+    const LINE = 'Undo deletes this file. If the command moved it here, this is the only copy.';
+    const created = file({ path: '.mcp.json', kind: 'created', before: null, after: '{}' });
+    const { rerender } = render(<SetupChangeCard chatId="c1" change={change({ files: [file(), created] })} />);
+    expect(screen.getAllByText(LINE)).toHaveLength(1);
+    // Nothing to undo with.
+    rerender(<SetupChangeCard chatId="c1" change={change({ files: [{ ...created, undoable: false, note: 'x' }] })} />);
+    expect(screen.queryByText(LINE)).toBeNull();
+    rerender(<SetupChangeCard chatId="c1" change={change({ running: true, files: [created] })} />);
+    expect(screen.queryByText(LINE)).toBeNull();
+  });
+
   it('says why a file cannot be undone, and offers no Undo when none can', () => {
     render(<SetupChangeCard chatId="c1" change={change({ checkedAll: false, files: [file({ before: null, after: null, undoable: false, note: 'This file is too big, so it can be kept but not undone.' })] })} />);
     expect(screen.getByText(/can be kept but not undone/)).toBeInTheDocument();
