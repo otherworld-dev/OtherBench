@@ -1,7 +1,10 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
+import { pathToFileURL } from 'node:url';
 import { acquireDbLock, DatabaseLockedError, liveLockHolder } from '../src/db-lock.js';
 import { createContainer } from '../src/container.js';
 
@@ -42,8 +45,51 @@ describe('acquireDbLock', () => {
 
     expect(thrown).toBeInstanceOf(DatabaseLockedError);
     expect((thrown as DatabaseLockedError).holderPid).toBe(process.pid);
-    expect((thrown as Error).message).toContain(`${dbPath}.lock`);
+    // Deleting the file wouldn't help: the holder is really there.
+    expect((thrown as Error).message).not.toContain('delete');
     lock!.release();
+  });
+
+  it('takes over from a killed server whose process id another program has since been given', async () => {
+    const module = pathToFileURL(join(import.meta.dirname, '../src/db-lock.ts')).href;
+    const code = `const { acquireDbLock } = await import(${JSON.stringify(module)}); globalThis.lock = acquireDbLock(${JSON.stringify(dbPath)}); console.log('held'); setInterval(() => {}, 1000);`;
+    const server = spawn(process.execPath, ['--input-type=module', '-e', code], { stdio: ['ignore', 'pipe', 'inherit'] });
+    try {
+      await once(server.stdout, 'data');
+      expect(() => acquireDbLock(dbPath)).toThrow(DatabaseLockedError);
+      expect(liveLockHolder(dbPath)).toBe(server.pid);
+    } finally {
+      const gone = once(server, 'exit');
+      server.kill('SIGKILL');
+      await gone;
+    }
+    const left = JSON.parse(readFileSync(`${dbPath}.lock`, 'utf8')) as { pid: number };
+    expect(left.pid).toBe(server.pid);
+
+    // As after its id went to something else: every id counts as running.
+    const someoneHasThatId = () => true;
+    expect(liveLockHolder(dbPath, someoneHasThatId)).toBeNull();
+    const lock = acquireDbLock(dbPath, { isAlive: someoneHasThatId });
+    expect((JSON.parse(readFileSync(`${dbPath}.lock`, 'utf8')) as { pid: number }).pid).toBe(process.pid);
+    lock!.release();
+  });
+
+  it('refuses a running server even when its process id looks dead', () => {
+    const lock = acquireDbLock(dbPath);
+
+    expect(() => acquireDbLock(dbPath, { isAlive: () => false })).toThrow(DatabaseLockedError);
+    expect(liveLockHolder(dbPath, () => false)).toBe(process.pid);
+    lock!.release();
+  });
+
+  it('can be taken again after a refusal, and after a release', () => {
+    const now = Date.now();
+    writeFileSync(`${dbPath}.lock`, JSON.stringify({ pid: 4572, startedAt: now }));
+    expect(() => acquireDbLock(dbPath, { isAlive: () => true })).toThrow(/delete/);
+
+    const lock = acquireDbLock(dbPath, { isAlive: () => false });
+    lock!.release();
+    acquireDbLock(dbPath)!.release();
   });
 
   it('takes over a stale lock whose holder is dead', () => {
@@ -111,6 +157,8 @@ describe('liveLockHolder', () => {
 
     expect(liveLockHolder(dbPath, () => true, () => 1_000_000)).toBe(4572);
     expect(liveLockHolder(dbPath, () => true, () => 3_000_000)).toBeNull();
+    // Only looking: another version's folder gets no new file.
+    expect(readdirSync(dir)).toEqual(['otherbench.db.lock']);
   });
 });
 

@@ -1,5 +1,6 @@
 import { closeSync, openSync, readFileSync, unlinkSync, writeSync } from 'node:fs';
 import { uptime } from 'node:os';
+import { DatabaseSync } from 'node:sqlite';
 
 /**
  * One OtherBench server process per database, enforced.
@@ -13,16 +14,21 @@ import { uptime } from 'node:os';
  * being a theoretical case. This lock is taken before anything touches the
  * store and held until `close()`.
  *
- * The lock is a sibling file, `<db>.lock`, created with `O_EXCL` and holding
- * `{pid, startedAt}`. A lock whose holder is no longer running is stale and
- * is taken over; so is one that can't be parsed, since that can only be a
- * crash between create and write, and so is one written before the machine
- * last booted, since no process from before a boot survives it. That last
- * rule is what catches the common case of PID reuse: after a reboot the old
- * server's pid is often handed straight to a system process (it was "Memory
- * Compression" on Windows). PID reuse without a reboot can still make a stale
- * lock look live -- the error names the lock file so it can be deleted by
- * hand in that case.
+ * What counts is a lock the operating system holds for the process, on the
+ * sibling file `<db>.running` (`takeOsLock`). It goes when the process does,
+ * however that ends, so a crashed server never keeps the next one out. The
+ * file itself is empty and stays.
+ *
+ * `<db>.lock`, created with `O_EXCL` and holding `{pid, startedAt, osLock}`,
+ * says who has it. A process id alone can't be trusted for that: Windows
+ * hands a dead server's id to another program, sometimes within the hour,
+ * and one of another user's can't even be told from ours (EPERM). So the id
+ * only decides for a lock without `osLock`: one an older OtherBench wrote,
+ * or one from a folder where the operating system gives no lock. Those are
+ * stale when the holder isn't running, when they were written before the
+ * machine last booted, or when they can't be parsed (a crash between create
+ * and write). Older versions go by the id too, so they still keep out of a
+ * database this one has open.
  */
 
 export class DatabaseLockedError extends Error {
@@ -30,12 +36,15 @@ export class DatabaseLockedError extends Error {
   readonly holderPid: number;
   readonly holderStartedAt: number;
 
-  constructor(dbPath: string, holderPid: number, holderStartedAt: number) {
+  /** `byIdOnly`: only the process id says it is running, so the lock may be left over and the message says what to do. */
+  constructor(dbPath: string, holderPid: number, holderStartedAt: number, byIdOnly = true) {
     const lockPath = lockPathFor(dbPath);
     super(
-      `Database "${dbPath}" is already in use by another OtherBench server (pid ${holderPid}). ` +
-        'Stop that process first. If no OtherBench server is running, the lock is left over from a crash ' +
-        `whose process id has since been reused: delete "${lockPath}" and try again.`
+      `Database "${dbPath}" is already in use by another OtherBench server${holderPid > 0 ? ` (pid ${holderPid})` : ''}. Stop that process first.` +
+        (byIdOnly
+          ? ' If no OtherBench server is running, the lock is left over from a crash ' +
+            `whose process id has since been reused: delete "${lockPath}" and try again.`
+          : '')
     );
     this.name = 'DatabaseLockedError';
     this.lockPath = lockPath;
@@ -61,6 +70,36 @@ export interface DbLockDeps {
 interface LockContents {
   pid: number;
   startedAt: number;
+  /** The holder also has the operating system's lock, so that one says whether it is still running. */
+  osLock?: boolean;
+}
+
+/** Locks this process holds. Kept here as an unreferenced one would be collected, and the lock lost with it. */
+const holding = new Set<DatabaseSync>();
+/** SQLite's code for "another connection has it"; an extended code carries it in its low byte. */
+const SQLITE_BUSY = 5;
+/** Long enough for another start that is only looking (`liveLockHolder`) to let go. */
+const OS_LOCK_WAIT_MS = 250;
+
+/**
+ * The operating system's lock for `dbPath`, by way of an empty SQLite file held in an exclusive transaction: Node has
+ * no file locks of its own. `busy` when another process has it, null where there is none to be had.
+ */
+function takeOsLock(dbPath: string): DatabaseSync | 'busy' | null {
+  let db: DatabaseSync | undefined;
+  try {
+    db = new DatabaseSync(`${dbPath}.running`, { timeout: OS_LOCK_WAIT_MS });
+    db.exec('BEGIN EXCLUSIVE');
+    holding.add(db);
+    return db;
+  } catch (err) {
+    db?.close();
+    return ((err as { errcode?: number }).errcode ?? 0) % 256 === SQLITE_BUSY ? 'busy' : null;
+  }
+}
+
+function releaseOsLock(db: DatabaseSync | null): void {
+  if (db && holding.delete(db)) db.close();
 }
 
 function lockPathFor(dbPath: string): string {
@@ -139,7 +178,17 @@ export function liveLockHolder(
   bootedAt: () => number = machineBootedAt
 ): number | null {
   const holder = readLock(lockPathFor(dbPath));
-  return holder && isHeld(holder, isAlive, bootedAt) ? holder.pid : null;
+  if (!holder) return null;
+  // Only for a lock that has one: asking makes the file, and this may be an older version's folder.
+  if (holder.osLock) {
+    const taken = takeOsLock(dbPath);
+    if (taken === 'busy') return holder.pid;
+    if (taken) {
+      releaseOsLock(taken);
+      return null;
+    }
+  }
+  return isHeld(holder, isAlive, bootedAt) ? holder.pid : null;
 }
 
 /**
@@ -150,24 +199,36 @@ export function liveLockHolder(
 export function acquireDbLock(dbPath: string, deps: DbLockDeps = {}): DbLock | null {
   if (dbPath === ':memory:') return null;
 
-  const pid = deps.pid ?? process.pid;
   const isAlive = deps.isAlive ?? processIsAlive;
   const bootedAt = deps.bootedAt ?? machineBootedAt;
   const path = lockPathFor(dbPath);
-  const ours: LockContents = { pid, startedAt: (deps.now ?? Date.now)() };
 
-  if (!tryCreate(path, ours)) {
+  const osLock = takeOsLock(dbPath);
+  if (osLock === 'busy') {
     const holder = readLock(path);
-    if (holder && isHeld(holder, isAlive, bootedAt)) {
-      throw new DatabaseLockedError(dbPath, holder.pid, holder.startedAt);
-    }
-    // Stale: take it over. If another process took it over in between, the
-    // second exclusive create fails and that process is now the live holder.
-    unlinkIfPresent(path);
+    throw new DatabaseLockedError(dbPath, holder?.pid ?? -1, holder?.startedAt ?? 0, false);
+  }
+  const ours: LockContents = { pid: deps.pid ?? process.pid, startedAt: (deps.now ?? Date.now)(), ...(osLock ? { osLock: true } : {}) };
+
+  try {
     if (!tryCreate(path, ours)) {
-      const racer = readLock(path);
-      throw new DatabaseLockedError(dbPath, racer?.pid ?? -1, racer?.startedAt ?? 0);
+      const holder = readLock(path);
+      // We have the operating system's lock, so a holder that had it is gone, whatever its id is now.
+      const gone = osLock !== null && holder?.osLock === true;
+      if (holder && !gone && isHeld(holder, isAlive, bootedAt)) {
+        throw new DatabaseLockedError(dbPath, holder.pid, holder.startedAt);
+      }
+      // Stale: take it over. If another process took it over in between, the
+      // second exclusive create fails and that process is now the live holder.
+      unlinkIfPresent(path);
+      if (!tryCreate(path, ours)) {
+        const racer = readLock(path);
+        throw new DatabaseLockedError(dbPath, racer?.pid ?? -1, racer?.startedAt ?? 0);
+      }
     }
+  } catch (err) {
+    releaseOsLock(osLock);
+    throw err;
   }
 
   let released = false;
@@ -176,9 +237,13 @@ export function acquireDbLock(dbPath: string, deps: DbLockDeps = {}): DbLock | n
     release() {
       if (released) return;
       released = true;
-      const current = readLock(path);
-      if (current && current.pid === ours.pid && current.startedAt === ours.startedAt) {
-        unlinkIfPresent(path);
+      try {
+        const current = readLock(path);
+        if (current && current.pid === ours.pid && current.startedAt === ours.startedAt) {
+          unlinkIfPresent(path);
+        }
+      } finally {
+        releaseOsLock(osLock);
       }
     },
   };
