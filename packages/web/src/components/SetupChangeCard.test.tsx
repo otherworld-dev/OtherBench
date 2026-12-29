@@ -31,6 +31,20 @@ describe('SetupChangeCard', () => {
     expect(api.setupChanges.answer).toHaveBeenLastCalledWith('c9', 's1', true, 'v1');
   });
 
+  it('says that edits made elsewhere meanwhile are among them', () => {
+    const { rerender } = render(<SetupChangeCard chatId="c1" change={change()} />);
+    expect(screen.getByText('Edits made elsewhere while it ran show up here too.')).toBeInTheDocument();
+    rerender(<SetupChangeCard chatId="c1" change={change({ running: true })} elsewhere />);
+    expect(screen.getByText('Edits made elsewhere while it ran show up here too.')).toBeInTheDocument();
+  });
+
+  it('shows the text Undo would put back beside the note on what is there now', () => {
+    render(<SetupChangeCard chatId="c1" change={change({ files: [file({ after: null, note: "What is there now isn't text." })] })} />);
+    expect(screen.getByText(/What is there now isn't text\./)).toBeInTheDocument();
+    expect(screen.getByTestId('edit-diff')).toHaveTextContent('be kind');
+    expect(screen.getByRole('button', { name: 'Undo' })).toBeEnabled();
+  });
+
   it('says on a created file, and no other, that Undo deletes it', () => {
     const LINE = 'Undo deletes this file. If the command moved it here, this is the only copy.';
     const created = file({ path: '.mcp.json', kind: 'created', before: null, after: '{}' });

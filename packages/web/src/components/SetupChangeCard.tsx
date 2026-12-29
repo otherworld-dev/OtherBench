@@ -57,6 +57,7 @@ export function SetupChangeCard({ change, chatId, elsewhere = false }: { change:
       <p className="font-semibold text-[var(--text)]">{elsewhere ? 'A reply changed files that set up your AIs' : 'This reply changed files that set up your AIs'}</p>
       <p className="mt-0.5 break-all text-[var(--text-muted)]">{change.folder}</p>
       <p className="mt-0.5 text-[var(--text-muted)]">Claude Code won&apos;t start in this folder until you keep or undo them.</p>
+      <p className="mt-0.5 text-[var(--text-muted)]">Edits made elsewhere while it ran show up here too.</p>
       {change.files.map((file) => (
         <SetupFileRow key={file.path} file={file} running={change.running} />
       ))}
@@ -85,18 +86,21 @@ export function SetupChangeCard({ change, chatId, elsewhere = false }: { change:
 }
 
 function SetupFileRow({ file, running }: { file: SetupFileView; running: boolean }): JSX.Element {
-  const info = useMemo(() => (file.note === null ? textDiff(file.path, file.before, file.after) : null), [file]);
+  // With a note, only what Undo would put back can be shown.
+  const info = useMemo(() => (file.note === null || file.before !== null ? textDiff(file.path, file.before, file.after) : null), [file]);
   return (
     <div className="mt-1">
       <span className="text-[var(--text-muted)]">{KIND_WORDS[file.kind]}</span>
-      {info ? (
-        <EditDiff info={info} />
-      ) : (
+      {(file.note !== null || !info) && (
         <p className="break-words">
           <span className="break-all font-mono">{file.path}</span>
-          <span className="text-[var(--text-muted)]">: {file.note}</span>
+          <span className="text-[var(--text-muted)]">
+            : {file.note}
+            {info && ' What it held before:'}
+          </span>
         </p>
       )}
+      {info && <EditDiff info={info} />}
       {file.kind === 'created' && file.undoable && !running && <p className="text-[var(--text-muted)]">Undo deletes this file. If the command moved it here, this is the only copy.</p>}
     </div>
   );

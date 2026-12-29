@@ -347,6 +347,33 @@ describe('undo', () => {
     expect(store.get(change!.id)?.state).toBe('kept');
   });
 
+  it.each([
+    ['too long to show', Buffer.alloc(256 * 1024 + 1, 'a')],
+    ['not text', Buffer.from([0, 1, 2])],
+  ])('offers none for a changed file whose old content is %s, and refuses it', async (_name, bytes) => {
+    put('.claude/skills/x/data.bin', bytes);
+    const change = await reply(() => put('.claude/skills/x/data.bin', 'planted'));
+    const view = await watch.view(change!);
+    expect(view.files).toMatchObject([{ kind: 'changed', undoable: false, before: null, note: "What this file held before isn't text or is too long to show, so the change can be kept but not undone." }]);
+    await expect(watch.answer(change!.id, false, view.version)).rejects.toThrow("Couldn't be undone: .claude/skills/x/data.bin.");
+    expect(read('.claude/skills/x/data.bin')).toBe('planted');
+    await answer(change!.id, true);
+    expect(store.get(change!.id)?.state).toBe('kept');
+  });
+
+  it('gives the card the old text it would put back when only the new content cannot be shown', async () => {
+    mkdirSync(join(base, 'other'));
+    for (const [act, note] of [
+      [() => put('CLAUDE.md', Buffer.from([0, 1, 2])), /isn't text/],
+      [() => (rmSync(join(dir, 'CLAUDE.md')), symlinkSync(join(base, 'other'), join(dir, 'CLAUDE.md'), 'junction')), /now a link/],
+    ] as const) {
+      const change = await reply(act);
+      expect((await watch.view(change!)).files).toMatchObject([{ kind: 'changed', undoable: true, before: 'be kind\r\n', after: null, note: expect.stringMatching(note) }]);
+      await answer(change!.id, false);
+      expect(read('CLAUDE.md')).toBe('be kind\r\n');
+    }
+  });
+
   it('leaves a file changed again since, says which, and still undoes the others', async () => {
     const change = await reply(() => {
       put('CLAUDE.md', 'evil');
@@ -1035,11 +1062,17 @@ describe('SetupReplies', () => {
     expect(await settle('c2', 'm3')).toContain('leads out of it');
   });
 
-  it('says so when a folder is too big to check and nothing was found', async () => {
+  it('says once per chat that a folder is too big to check, when nothing was found', async () => {
     for (let i = 0; i < 30; i++) put(`many/f${i}.txt`, 'x');
     const replies = new SetupReplies(make(20));
-    await replies.beforeShell(ctx());
-    replies.afterShell(ctx());
-    expect(await replies.settle('m1')).toContain('too big to check in full');
+    const settle = async (chatId: string, messageId: string) => {
+      const run = ctx({ chatId, messageId });
+      await replies.beforeShell(run);
+      replies.afterShell(run);
+      return replies.settle(messageId);
+    };
+    expect(await settle('c1', 'm1')).toContain('too big to check in full');
+    expect(await settle('c1', 'm2')).toBeNull();
+    expect(await settle('c2', 'm3')).toContain('too big to check in full');
   });
 });

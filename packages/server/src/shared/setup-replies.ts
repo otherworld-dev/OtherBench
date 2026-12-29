@@ -32,8 +32,8 @@ const FAILED = "OtherBench couldn't check the files that set up your AIs after t
  */
 export class SetupReplies implements ReplySetupWatch {
   private readonly replies = new Map<string, Reply>();
-  /** Chats told that a setup link leads out of their folder: said once in each, or every reply there would say it. */
-  private readonly toldOfLinks = new Set<string>();
+  /** What a chat was told of its folder that stays true, as `chat notice`: said once in each, or every reply there would say it. */
+  private readonly told = new Set<string>();
 
   constructor(
     private readonly watch: Pick<SetupWatchService, 'begin' | 'end' | 'approvedWrite'>,
@@ -105,11 +105,11 @@ export class SetupReplies implements ReplySetupWatch {
         const { waiting, checked } = await this.watch.end(id);
         // A waiting change says so on its own card.
         if (waiting || checked === 'all') continue;
-        if (checked !== 'links') notices.add(TOO_BIG);
-        else if (!this.toldOfLinks.has(reply.chatId)) {
-          this.toldOfLinks.add(reply.chatId);
-          notices.add(LINKED_OUT);
-        }
+        const notice = checked === 'links' ? LINKED_OUT : TOO_BIG;
+        const key = `${reply.chatId} ${notice}`;
+        if (this.told.has(key)) continue;
+        this.told.add(key);
+        notices.add(notice);
       } catch (err) {
         console.error('[otherbench-server] could not check the setup files a reply may have changed:', (err as NodeJS.ErrnoException)?.code ?? 'error');
         notices.add(FAILED);

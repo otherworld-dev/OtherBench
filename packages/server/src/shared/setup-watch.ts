@@ -496,26 +496,28 @@ const unchanged = (files: readonly Omit<SetupFile, 'afterHash'>[]): SetupFile[] 
 /** Where a link leads, as text for the card; null for anything else. */
 const linkTarget = (hash: string | null): string | null => (hash?.startsWith('link:') ? cardLine(hash.slice(5).replace(/(?<=[^:\\/])[\\/]$/, ''), 500) : null);
 
-/** A deleted file whose text the card can't show: Undo would put back something the user never saw. */
-const unshownDeleted = (file: SetupFile): boolean => file.afterHash === null && file.before !== null && textOf(file.before) === undefined;
+/** The card can't show what the file held before: Undo would put back something the user never saw. */
+const unshownBefore = (file: SetupFile): boolean => file.before !== null && textOf(file.before) === undefined;
 
 /** A created file can go; anything else needs its old bytes, and a folder in its place is left alone. */
 function undoable(file: SetupFile): boolean {
-  if (file.afterHash === 'folder' || unshownDeleted(file)) return false;
+  if (file.afterHash === 'folder' || unshownBefore(file)) return false;
   return file.beforeHash === null || file.before !== null;
 }
 
 async function viewFile(folder: string, file: SetupFile): Promise<SetupFileView> {
   const kind = file.beforeHash === null ? 'created' : file.afterHash === null ? 'deleted' : 'changed';
   const view = { path: file.path, kind, undoable: undoable(file) } as const;
-  const unshown = (note: string): SetupFileView => ({ ...view, before: null, after: null, note });
+  // What Undo would put back is shown even when what is there now can't be.
+  const before = view.undoable && file.before !== null ? (textOf(file.before) ?? null) : null;
+  const unshown = (note: string): SetupFileView => ({ ...view, before, after: null, note });
   const cannotUndo = view.undoable ? null : "can be kept but not undone";
   const [from, to] = [linkTarget(file.beforeHash), linkTarget(file.afterHash)];
   const now = to === null ? '' : `This is now a link to ${to}`;
   if (file.beforeHash === UNSEEN) return unshown(`${now && `${now}. `}OtherBench hadn't looked at this file before the command ran, so it ${cannotUndo}.`);
   if (from !== null) return unshown(`${now ? `${now}. It led` : 'This was a link'} to ${from} before. It ${cannotUndo}.`);
+  if (unshownBefore(file)) return unshown(kind === 'deleted' ? "This file isn't text or is too long to show, so it can be kept but can't be put back from here." : `${now && `${now}. `}What this file held before isn't text or is too long to show, so the change can be kept but not undone.`);
   if (to !== null) return unshown(cannotUndo ? `${now}, and ${cannotUndo}.` : `${now}.`);
-  if (unshownDeleted(file)) return unshown("This file isn't text or is too long to show, so it can be kept but can't be put back from here.");
   if (cannotUndo) return unshown(`This file is too big or couldn't be read, so it ${cannotUndo}.`);
   let after: Uint8Array | null = null;
   if (file.afterHash !== null) {
@@ -524,9 +526,9 @@ async function viewFile(folder: string, file: SetupFile): Promise<SetupFileView>
     if (now.bytes === null) return unshown("This file is too big to show, or can't be read here.");
     after = now.bytes;
   }
-  const texts = [file.before, after].map((bytes) => (bytes === null ? null : textOf(bytes)));
-  if (texts.includes(undefined)) return unshown("This file isn't text or is too long to show.");
-  return { ...view, before: texts[0] ?? null, after: texts[1] ?? null, note: null };
+  const text = after === null ? null : textOf(after);
+  if (text === undefined) return unshown("This file isn't text or is too long to show.");
+  return { ...view, before, after: text, note: null };
 }
 
 /** Undefined for a file that isn't UTF-8 text, or is too long. */
