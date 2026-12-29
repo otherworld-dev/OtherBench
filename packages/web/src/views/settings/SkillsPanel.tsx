@@ -57,8 +57,17 @@ export function SkillsPanel(): JSX.Element {
   const [error, setError] = useState<string | null>(null);
   const [said, setSaid] = useState<string | null>(null);
   /** The import that is open: from a folder still to be named, or an update's. */
-  const [importing, setImporting] = useState<{ from: string; version: string | null } | null>(null);
+  const [importing, setImporting] = useState<{ from: string; version: string | null; name: string | null } | null>(null);
   const importButton = useRef<HTMLButtonElement>(null);
+  const updateButtons = useRef(new Map<string, HTMLButtonElement>());
+  /** Where the focus goes once an import has closed: the row of this name, or null for the Import button, which is back only then. */
+  const focusNext = useRef<{ row: string | null } | null>(null);
+  useEffect(() => {
+    if (importing !== null || focusNext.current === null) return;
+    const { row } = focusNext.current;
+    focusNext.current = null;
+    ((row === null ? undefined : updateButtons.current.get(row)) ?? importButton.current)?.focus();
+  }, [importing]);
   const profiles = useOtherBenchStore((s) => s.profiles);
   const live = profiles.filter((p) => p.archivedAt === null);
   const [chosen, setChosen] = useState<string | null>(null);
@@ -72,7 +81,8 @@ export function SkillsPanel(): JSX.Element {
       .then(async (first) => {
         if (gone) return;
         setLibrary(first);
-        // What Claude Code has may have changed since OtherBench last looked, such as a plugin. Refused outside the desktop app, where the first answer stands.
+        if (!first.canChange) return;
+        // What Claude Code has may have changed since OtherBench last looked, such as a plugin.
         const checked = await api.library.check().catch(() => null);
         if (!gone && checked) setLibrary(checked);
       })
@@ -95,9 +105,9 @@ export function SkillsPanel(): JSX.Element {
     }
   }
 
-  function closeImport(): void {
+  function closeImport(row: string | null): void {
+    focusNext.current = { row };
     setImporting(null);
-    importButton.current?.focus();
   }
 
   return (
@@ -121,20 +131,23 @@ export function SkillsPanel(): JSX.Element {
 
       {library && (
         <>
-          {importing ? (
+          {!library.canChange ? (
+            <p className={HINT}>Skills can be changed only in the OtherBench desktop app.</p>
+          ) : importing ? (
             <ImportSkills
               key={`${importing.version ?? ''} ${importing.from}`}
               from={importing.from}
               version={importing.version}
               replacedFolder={library.replacedFolder}
-              onClose={closeImport}
+              onClose={() => closeImport(importing.name)}
               onDone={(result) => {
-                closeImport();
+                // An updated row has no Update button any more.
+                closeImport(null);
                 void reload(importedText(result));
               }}
             />
           ) : (
-            <button ref={importButton} type="button" onClick={() => setImporting({ from: '', version: null })} className="btn btn-primary px-2.5 py-1">
+            <button ref={importButton} type="button" onClick={() => setImporting({ from: '', version: null, name: null })} className="btn btn-primary px-2.5 py-1">
               Import from a folder
             </button>
           )}
@@ -173,6 +186,7 @@ export function SkillsPanel(): JSX.Element {
                   <SkillRow
                     key={skill.name}
                     skill={skill}
+                    canChange={library.canChange}
                     profileId={profile && !own ? profile.id : null}
                     replacedFolder={library.replacedFolder}
                     onLibrary={(next, message) => {
@@ -183,7 +197,11 @@ export function SkillsPanel(): JSX.Element {
                       void reload(message);
                       importButton.current?.focus();
                     }}
-                    onUpdate={() => skill.newer && setImporting({ from: skill.newer.from, version: skill.newer.version })}
+                    onUpdate={() => skill.newer && setImporting({ from: skill.newer.from, version: skill.newer.version, name: skill.name })}
+                    updateButton={(button) => {
+                      if (button) updateButtons.current.set(skill.name, button);
+                      else updateButtons.current.delete(skill.name);
+                    }}
                   />
                 ))}
               </ul>
@@ -198,15 +216,18 @@ export function SkillsPanel(): JSX.Element {
 
 interface SkillRowProps {
   skill: LibrarySkill;
+  /** False: no button that changes it. */
+  canChange: boolean;
   /** The profile its switch is for, or null for no switch. */
   profileId: string | null;
   replacedFolder: string;
   onLibrary: (library: SkillLibraryView, message: string) => void;
   onRemoved: (message: string) => void;
   onUpdate: () => void;
+  updateButton: (button: HTMLButtonElement | null) => void;
 }
 
-function SkillRow({ skill, profileId, replacedFolder, onLibrary, onRemoved, onUpdate }: SkillRowProps): JSX.Element {
+function SkillRow({ skill, canChange, profileId, replacedFolder, onLibrary, onRemoved, onUpdate, updateButton }: SkillRowProps): JSX.Element {
   const [open, setOpen] = useState(false);
   const [view, setView] = useState<SkillView | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -215,15 +236,31 @@ function SkillRow({ skill, profileId, replacedFolder, onLibrary, onRemoved, onUp
   const theirs = skill.claude.filter((one) => one.state === 'own-copy' || one.state === 'edited');
   const name = <span className="min-w-0 font-medium break-words">{skill.name}</span>;
 
-  async function toggle(): Promise<void> {
+  // Read when it is opened, and again when the skill changes under it.
+  useEffect(() => {
+    if (!open) return;
+    let gone = false;
+    api.library.view(skill.name).then(
+      (now) => {
+        if (gone) return;
+        setView(now);
+        setError(null);
+      },
+      (err: unknown) => {
+        if (gone) return;
+        setView(null);
+        setError(errorText(err, "Couldn't read that skill."));
+      }
+    );
+    return () => {
+      gone = true;
+    };
+  }, [open, skill.name, skill.hash]);
+
+  function toggle(): void {
     setOpen(!open);
+    setView(null);
     setError(null);
-    if (open) return;
-    try {
-      setView(await api.library.view(skill.name));
-    } catch (err) {
-      setError(errorText(err, "Couldn't read that skill."));
-    }
   }
 
   return (
@@ -231,7 +268,7 @@ function SkillRow({ skill, profileId, replacedFolder, onLibrary, onRemoved, onUp
       <div className="space-y-1">
         <h4>
           {profileId ? (
-            <SkillSwitch name={skill.name} profileId={profileId}>
+            <SkillSwitch key={profileId} name={skill.name} profileId={profileId}>
               {name}
             </SkillSwitch>
           ) : (
@@ -252,22 +289,24 @@ function SkillRow({ skill, profileId, replacedFolder, onLibrary, onRemoved, onUp
         ))}
       </div>
       <div className="flex flex-wrap gap-2">
-        <button type="button" aria-expanded={open} aria-controls={open ? id : undefined} aria-label={`${open ? 'Hide' : 'View'} ${skill.name}`} onClick={() => void toggle()} className={SMALL}>
+        <button type="button" aria-expanded={open} aria-controls={open ? id : undefined} aria-label={`${open ? 'Hide' : 'View'} ${skill.name}`} onClick={toggle} className={SMALL}>
           {open ? 'Hide' : 'View'}
         </button>
-        {skill.newer && (
-          <button type="button" aria-label={`Update ${skill.name} to ${skill.newer.version}`} onClick={onUpdate} className={SMALL}>
+        {canChange && skill.newer && (
+          <button ref={updateButton} type="button" aria-label={`Update ${skill.name} to ${skill.newer.version}`} onClick={onUpdate} className={SMALL}>
             Update to {skill.newer.version}
           </button>
         )}
-        {theirs.length > 0 && (
+        {canChange && theirs.length > 0 && (
           <button type="button" aria-label={`Use the library's copy of ${skill.name}`} onClick={() => setAsking('copy')} className={SMALL}>
             Use the library&rsquo;s copy
           </button>
         )}
-        <button type="button" aria-label={`Remove ${skill.name}`} onClick={() => setAsking('remove')} className={SMALL}>
-          Remove
-        </button>
+        {canChange && (
+          <button type="button" aria-label={`Remove ${skill.name}`} onClick={() => setAsking('remove')} className={SMALL}>
+            Remove
+          </button>
+        )}
       </div>
       {error && (
         <p role="alert" className="text-xs text-[var(--danger)]">
@@ -370,7 +409,6 @@ function ImportSkills({ from, version, replacedFolder, onClose, onDone }: Import
   const chosen = preview?.skills.filter((skill) => picked.has(skill.name) && !skill.tied) ?? [];
   const replacing = chosen.filter((skill) => skill.existing !== null && skill.existing.is !== 'same');
 
-  /** May reject, for the question's own error line. */
   async function run(): Promise<void> {
     if (!preview) return;
     onDone(
@@ -379,6 +417,17 @@ function ImportSkills({ from, version, replacedFolder, onClose, onDone }: Import
         chosen.map(({ name, hash, existing }) => ({ name, hash, ...(existing ? { replace: existing.version } : {}) }))
       )
     );
+  }
+  /** A refusal closes the question, as what it asked about isn't so any more; anything else is for its own error line. */
+  async function replace(): Promise<void> {
+    try {
+      await run();
+    } catch (err) {
+      if (!(err instanceof ApiError)) throw err;
+      setAsking(false);
+      setError(err.message);
+      heading.current?.focus();
+    }
   }
   async function start(): Promise<void> {
     if (busy || chosen.length === 0) return;
@@ -455,6 +504,21 @@ function ImportSkills({ from, version, replacedFolder, onClose, onDone }: Import
       {error && (
         <p role="alert" data-testid="skills-import-error" className="text-xs text-[var(--danger)]">
           {error}
+          {(preview || version !== null) && (
+            <>
+              {' '}
+              <button
+                type="button"
+                className="underline"
+                onClick={() => {
+                  heading.current?.focus();
+                  void look(version === null ? folder : from);
+                }}
+              >
+                Look again
+              </button>
+            </>
+          )}
         </p>
       )}
       {version !== null && busy === 'looking' && <p className={HINT}>Looking…</p>}
@@ -509,7 +573,7 @@ function ImportSkills({ from, version, replacedFolder, onClose, onDone }: Import
           message={`${editedText(replacing)}What is there now goes to ${replacedFolder}.`}
           confirmLabel="Replace"
           onCancel={() => setAsking(false)}
-          onConfirm={run}
+          onConfirm={replace}
         />
       )}
     </div>

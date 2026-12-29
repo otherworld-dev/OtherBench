@@ -7,6 +7,7 @@ import type { WaitingSkills } from '@otherbench/core/types/skill-library.js';
 vi.mock('../state/api.js', async (importOriginal) => ({ ...(await importOriginal<typeof import('../state/api.js')>()), api: { library: { waiting: vi.fn(), allow: vi.fn() } } }));
 
 import { ApiError, api } from '../state/api.js';
+import { emitAppEvent } from '../state/appEventListeners.js';
 import { ProjectSkillsLine } from './ProjectSkillsLine.js';
 
 const library = vi.mocked(api.library);
@@ -35,6 +36,22 @@ it('is one line, and shows the folder, the skills and their text before allowing
   expect(library.allow).toHaveBeenCalledWith('c1', 'h1');
   await waitFor(() => expect(screen.queryByTestId('project-skills-line')).toBeNull());
   expect(screen.queryByRole('dialog')).toBeNull();
+});
+
+it('goes from every pane on the project once allowed in one', async () => {
+  library.waiting.mockResolvedValue({ waiting: waiting('h1', 'a') });
+  render(
+    <>
+      <ProjectSkillsLine chat={chat()} />
+      <ProjectSkillsLine chat={chat({ id: 'c2' })} />
+    </>
+  );
+  await waitFor(() => expect(screen.getAllByTestId('project-skills-line')).toHaveLength(2));
+  library.waiting.mockResolvedValue({ waiting: null });
+  // As the server says, to this window and the others.
+  emitAppEvent({ type: 'project-skills-changed' });
+  await waitFor(() => expect(screen.queryAllByTestId('project-skills-line')).toHaveLength(0));
+  expect(library.waiting).toHaveBeenLastCalledWith('c2');
 });
 
 it('keeps showing what was opened when they change meanwhile, and the refusal leads to a new look', async () => {

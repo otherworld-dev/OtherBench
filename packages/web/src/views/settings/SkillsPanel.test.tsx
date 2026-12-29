@@ -10,7 +10,7 @@ vi.mock('../../state/api.js', async (importOriginal) => {
     ...actual,
     api: {
       library: { skills: vi.fn(), check: vi.fn(), view: vi.fn(), preview: vi.fn(), import: vi.fn(), remove: vi.fn(), useLibraryCopy: vi.fn() },
-      profiles: { patch: vi.fn() },
+      profiles: { switchSkill: vi.fn() },
     },
   };
 });
@@ -21,6 +21,8 @@ import { claudeLines, leftOutText, SkillsPanel } from './SkillsPanel.js';
 import { ProfileSkills } from './SkillSwitch.js';
 
 const library = vi.mocked(api.library);
+/** The skills switched off as the server has them, which another window may have changed. */
+let stored: Map<string, string[]>;
 
 const connection = (id: string, kind: Connection['kind']): Connection => ({ id, name: id, kind, baseUrl: null, secretRef: null, extraHeaders: {}, status: 'unknown', statusMessage: null, checkedAt: null });
 const profile = (id: string, over: Partial<Profile> = {}): Profile => ({
@@ -29,7 +31,7 @@ const profile = (id: string, over: Partial<Profile> = {}): Profile => ({
   ...over,
 });
 const skill = (name: string, over: Partial<LibrarySkill> = {}): LibrarySkill => ({ name, description: `About ${name}.`, licence: 'MIT', hash: 'h', folder: `/lib/${name}`, imported: null, claude: [{ folder: '/claude/skills', state: 'copied', why: null }], newer: null, ...over });
-const view = (...skills: LibrarySkill[]): SkillLibraryView => ({ skills, problems: [], replacedFolder: '/data/library/replaced' });
+const view = (...skills: LibrarySkill[]): SkillLibraryView => ({ skills, canChange: true, problems: [], replacedFolder: '/data/library/replaced' });
 const importable = (name: string, over: Partial<ImportableSkill> = {}): ImportableSkill => ({
   ...{ name, description: `About ${name}.`, license: null, level: 'machine', folder: `/from/${name}`, hash: `hash-${name}`, files: 2, bytes: 2048, paths: ['SKILL.md', 'run.sh'] },
   ...{ text: `Text of ${name}`, textCut: false, licenceText: null, tied: false, leftOut: [], exists: false, existing: null },
@@ -40,7 +42,11 @@ beforeEach(() => {
   vi.clearAllMocks();
   library.check.mockRejectedValue(new ApiError(403, 'not here'));
   library.skills.mockResolvedValue(view(skill('a'), skill('b')));
-  vi.mocked(api.profiles.patch).mockImplementation(async (id, body) => ({ ...useOtherBenchStore.getState().profiles.find((p) => p.id === id)!, ...(body as Partial<Profile>) }));
+  stored = new Map([['1', []], ['2', ['b']]]);
+  vi.mocked(api.profiles.switchSkill).mockImplementation(async (id, name, off) => {
+    stored.set(id, [...stored.get(id)!.filter((one) => one !== name), ...(off ? [name] : [])]);
+    return { ...useOtherBenchStore.getState().profiles.find((p) => p.id === id)!, skillsOff: stored.get(id)! };
+  });
   useOtherBenchStore.setState({ connections: [connection('api', 'mock'), connection('claude', 'claude_code')], profiles: [profile('1', { isDefault: true }), profile('2', { skillsOff: ['b'] }), profile('3', { connectionId: 'claude' })] });
 });
 afterEach(cleanup);
@@ -70,6 +76,35 @@ describe('the list', () => {
     render(<SkillsPanel />);
     expect(await screen.findByRole('alert')).toHaveTextContent('Skills can only be seen at this computer.');
     expect(screen.queryByRole('button', { name: 'Import from a folder' })).toBeNull();
+  });
+
+  it('shows no button that cannot work in a plain browser, and says once why', async () => {
+    const own = skill('b', { newer: { name: 'b', from: '/x', version: '2.0.0' }, claude: [{ folder: '/claude/skills', state: 'own-copy', why: null }] });
+    library.skills.mockResolvedValue({ ...view(skill('a'), own), canChange: false });
+    render(<SkillsPanel />);
+    await screen.findByTestId('skill-b');
+    expect(screen.getAllByText('Skills can be changed only in the OtherBench desktop app.')).toHaveLength(1);
+    expect(screen.queryByRole('button', { name: /Import|Update|library's copy|Remove/ })).toBeNull();
+    expect(screen.getByRole('button', { name: 'View b' })).toBeInTheDocument();
+    expect(screen.getByRole('checkbox', { name: 'Use a in Profile 1' })).toBeEnabled();
+    expect(library.check).not.toHaveBeenCalled();
+  });
+
+  it('shows the new text in a view that is open when the skill changes', async () => {
+    const shown = (text: string) => ({ name: 'a', description: 'd', licence: null, licenceText: null, text, textCut: false, paths: ['SKILL.md'] });
+    library.view.mockResolvedValue(shown('Old text'));
+    library.remove.mockResolvedValue({ to: '/x' });
+    render(<SkillsPanel />);
+    await userEvent.click(await screen.findByRole('button', { name: 'View a' }));
+    expect(await screen.findByText('Old text')).toBeInTheDocument();
+    library.view.mockResolvedValue(shown('New text'));
+    // Any change here reads the list again.
+    library.skills.mockResolvedValue(view(skill('a', { hash: 'h2' })));
+    await userEvent.click(screen.getByRole('button', { name: 'Remove b' }));
+    await userEvent.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Remove' }));
+    expect(await screen.findByText('New text')).toBeInTheDocument();
+    expect(screen.queryByText('Old text')).toBeNull();
+    expect(library.view).toHaveBeenCalledTimes(2);
   });
 
   it('names the folder only when several of Claude’s differ', () => {
@@ -103,11 +138,28 @@ describe('on or off for a profile', () => {
     const page = within(screen.getByTestId('skills-list'));
     expect(page.getByRole('checkbox', { name: 'Use b in Profile 2' })).not.toBeChecked();
     await userEvent.click(page.getByRole('checkbox', { name: 'Use a in Profile 2' }));
-    expect(api.profiles.patch).toHaveBeenCalledWith('2', { skillsOff: ['b', 'a'] });
+    expect(api.profiles.switchSkill).toHaveBeenCalledWith('2', 'a', true);
     await waitFor(() => expect(within(form).getByRole('checkbox', { name: 'Use a in Profile 2' })).not.toBeChecked());
     await userEvent.click(within(form).getByRole('checkbox', { name: 'Use b in Profile 2' }));
     await waitFor(() => expect(page.getByRole('checkbox', { name: 'Use b in Profile 2' })).toBeChecked());
-    expect(api.profiles.patch).toHaveBeenLastCalledWith('2', { skillsOff: ['a'] });
+    expect(api.profiles.switchSkill).toHaveBeenLastCalledWith('2', 'b', false);
+  });
+
+  it("sends only its own change, so what another window switched meanwhile stays", async () => {
+    stored.set('1', ['b']);
+    render(<SkillsPanel />);
+    await userEvent.click(await screen.findByRole('checkbox', { name: 'Use a in Profile 1' }));
+    await waitFor(() => expect(screen.getByRole('checkbox', { name: 'Use b in Profile 1' })).not.toBeChecked());
+    expect(stored.get('1')).toEqual(['b', 'a']);
+  });
+
+  it("keeps an error with the profile it was about", async () => {
+    vi.mocked(api.profiles.switchSkill).mockRejectedValue(new ApiError(500, 'No room.'));
+    render(<SkillsPanel />);
+    await userEvent.click(await screen.findByRole('checkbox', { name: 'Use a in Profile 1' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('No room.');
+    await userEvent.selectOptions(screen.getByRole('combobox', { name: 'Profile' }), '2');
+    expect(screen.queryByRole('alert')).toBeNull();
   });
 
   it('loses none of two changes made at once', async () => {
@@ -153,6 +205,17 @@ describe('importing', () => {
     expect(library.import).toHaveBeenCalledWith('/real/from', [{ name: 'c', hash: 'hash-c' }]);
     expect(await screen.findByTestId('skills-said')).toHaveTextContent('Imported c.');
     expect(screen.queryByTestId('skills-import')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Import from a folder' })).toHaveFocus();
+  });
+
+  it('gives the focus back when it is cancelled: to Import, or to the Update it came from', async () => {
+    library.skills.mockResolvedValue(view(skill('a', { newer: { name: 'a', from: '/cache/2.0.0/skills/a', version: '2.0.0' } })));
+    await look(importable('c'));
+    await userEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(screen.getByRole('button', { name: 'Import from a folder' })).toHaveFocus();
+    await userEvent.click(screen.getByRole('button', { name: 'Update a to 2.0.0' }));
+    await userEvent.click(await screen.findByRole('button', { name: 'Cancel' }));
+    expect(screen.getByRole('button', { name: 'Update a to 2.0.0' })).toHaveFocus();
   });
 
   it('asks before replacing one the user has changed', async () => {
@@ -190,6 +253,31 @@ describe('importing', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Update' }));
     await userEvent.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Replace' }));
     expect(library.import).toHaveBeenCalledWith('/cache/2.0.0/skills/a', [{ name: 'a', hash: 'hash-a', replace: 'v1' }]);
+    // The row's Update button goes with the update, so not there.
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Import from a folder' })).toHaveFocus());
+  });
+
+  it('offers another look when an update is refused because its source changed', async () => {
+    library.skills.mockResolvedValue(view(skill('a', { newer: { name: 'a', from: '/cache/2.0.0/skills/a', version: '2.0.0' } })));
+    const newer = (hash: string) => ({ folder: '/cache/2.0.0/skills/a', skills: [importable('a', { hash, exists: true, existing: { version: 'v1', is: 'as-imported' } })], problems: [] });
+    library.preview.mockResolvedValue(newer('h1'));
+    library.import.mockRejectedValueOnce(new ApiError(409, 'a changed since it was shown.'));
+    render(<SkillsPanel />);
+    await userEvent.click(await screen.findByRole('button', { name: 'Update a to 2.0.0' }));
+    await screen.findByTestId('import-skill-a');
+    await userEvent.click(screen.getByRole('button', { name: 'Update' }));
+    await userEvent.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Replace' }));
+    expect(await screen.findByTestId('skills-import-error')).toHaveTextContent('a changed since it was shown.');
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+    library.preview.mockResolvedValue(newer('h2'));
+    library.import.mockResolvedValue({ imported: ['a'], replaced: [], failed: [] });
+    await userEvent.click(screen.getByRole('button', { name: 'Look again' }));
+    await screen.findByTestId('import-skill-a');
+    expect(library.preview).toHaveBeenCalledTimes(2);
+    expect(screen.queryByTestId('skills-import-error')).toBeNull();
+    await userEvent.click(screen.getByRole('button', { name: 'Update' }));
+    await userEvent.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Replace' }));
+    expect(library.import).toHaveBeenLastCalledWith('/cache/2.0.0/skills/a', [{ name: 'a', hash: 'h2', replace: 'v1' }]);
   });
 
   it('says what was left out, and why', () => {

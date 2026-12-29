@@ -14,7 +14,8 @@ export const OWN_SKILLS = "This profile runs on Claude Code, which decides for i
 
 /**
  * One skill on or off for one profile: the only place it is changed, on the Skills page and in a profile alike. Saved
- * at once. It reads the profile from the store, so two of them never disagree.
+ * at once. It reads the profile from the store, so two of them never disagree. Give it a key with the profile in it, so
+ * an error stays with the profile it was about.
  */
 export function SkillSwitch({ name, profileId, children }: { name: string; profileId: string; children: JSX.Element | string }): JSX.Element {
   const profile = useOtherBenchStore((s) => s.profiles.find((p) => p.id === profileId));
@@ -27,12 +28,8 @@ export function SkillSwitch({ name, profileId, children }: { name: string; profi
     setSaving(true);
     setError(null);
     try {
-      await inTurn(async () => {
-        // The list as it is now: another switch may have just changed it.
-        const off = useOtherBenchStore.getState().profiles.find((p) => p.id === profileId)?.skillsOff ?? [];
-        const saved = await api.profiles.patch(profileId, { skillsOff: next ? off.filter((one) => one !== name) : [...new Set([...off, name])] });
-        useOtherBenchStore.getState().upsertProfile(saved);
-      });
+      // Only this change is sent, never the list: another window may have changed that since.
+      await inTurn(async () => useOtherBenchStore.getState().upsertProfile(await api.profiles.switchSkill(profileId, name, !next)));
     } catch (err) {
       console.error('[otherbench-web] failed to switch a skill:', err);
       setError(err instanceof ApiError ? err.message : "Couldn't save that. Try again.");
@@ -56,7 +53,7 @@ export function SkillSwitch({ name, profileId, children }: { name: string; profi
   );
 }
 
-/** One change after the other, as each sends the profile's whole list. */
+/** One change after the other, so the answer that stays is the last one's. */
 let last: Promise<unknown> = Promise.resolve();
 function inTurn(act: () => Promise<void>): Promise<void> {
   const mine = last.then(act);
@@ -98,7 +95,7 @@ export function ProfileSkills({ profile }: { profile: Profile }): JSX.Element {
           <p className="mb-1.5 text-xs text-[var(--text-muted)]">Saved as soon as you change one. Settings &gt; Skills shows what each does.</p>
           <div className="space-y-1">
             {names.map((name) => (
-              <SkillSwitch key={name} name={name} profileId={profile.id}>
+              <SkillSwitch key={`${profile.id} ${name}`} name={name} profileId={profile.id}>
                 <span className="min-w-0 break-words">{name}</span>
               </SkillSwitch>
             ))}

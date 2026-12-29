@@ -31,12 +31,35 @@ async function openSkills(page: Page, phone: boolean): Promise<void> {
   await page.getByRole('tab', { name: 'Skills' }).click();
 }
 
+/**
+ * As in the desktop app's window, whose every request names where it came from. This browser's page has the server's own
+ * address (playwright.config.ts), so its reads name nothing, and it won't let them say otherwise: they are sent from here.
+ */
+async function asDesktop(page: Page): Promise<void> {
+  await page.route('**/api/library/**', async (route) => route.fulfill({ response: await route.fetch({ headers: { ...route.request().headers(), origin: BASE_URL } }) }));
+}
+
 const noSideways = (page: Page): Promise<boolean> => page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth);
 
 test.beforeEach(() => {
   folder = mkdtempSync(join(tmpdir(), 'otherbench-e2e-skills-'));
 });
 test.afterEach(() => rmSync(folder, { recursive: true, force: true }));
+
+test('a plain browser may look, and is told once where skills are changed', async ({ page, request }) => {
+  const profileId = await seed(request, `Browser ${randomUUID().slice(0, 8)}`);
+  writeSkill(join(folder, '.agents', 'skills'), 'waits');
+  const chat = await request.post(`${BASE_URL}/api/chats`, { data: { title: 'Browser skills', profileId, workspaceRoot: folder } });
+  const { id } = (await chat.json()) as { id: string };
+  await openSkills(page, false);
+  await expect(page.getByText('Skills can be changed only in the OtherBench desktop app.')).toHaveCount(1);
+  await expect(page.getByRole('button', { name: 'Import from a folder' })).toHaveCount(0);
+  await page.goto('/');
+  const asked = page.waitForResponse((res) => res.url().includes('/library/project-skills'));
+  await page.getByTestId(`chat-row-${id}`).locator('[data-row-main]').click();
+  expect(await (await asked).json()).toEqual({ waiting: null });
+  await expect(page.getByTestId('project-skills-line')).toHaveCount(0);
+});
 
 for (const [size, viewport] of [['desktop', { width: 1280, height: 800 }], ['phone', { width: 390, height: 844 }]] as const) {
   test.describe(size, () => {
@@ -53,6 +76,7 @@ for (const [size, viewport] of [['desktop', { width: 1280, height: 800 }], ['pho
       writeSkill(folder, tied);
       writeFileSync(join(folder, tied, 'LICENSE.txt'), "Users may not use these materials outside of Anthropic's services.");
 
+      await asDesktop(page);
       await openSkills(page, size === 'phone');
       await page.getByRole('button', { name: 'Import from a folder' }).click();
       await page.getByRole('textbox', { name: 'Folder' }).fill(folder);
@@ -64,6 +88,7 @@ for (const [size, viewport] of [['desktop', { width: 1280, height: 800 }], ['pho
       await expect(page.getByRole('checkbox', { name: `Import ${tied}` })).toBeDisabled();
       expect(await noSideways(page)).toBe(true);
       await page.getByRole('button', { name: 'Import 1 skill' }).click();
+      await expect(page.getByRole('button', { name: 'Import from a folder' })).toBeFocused();
 
       const skill = page.getByTestId(`skill-${mine}`);
       await expect(skill).toContainText('No licence found');
@@ -90,6 +115,7 @@ for (const [size, viewport] of [['desktop', { width: 1280, height: 800 }], ['pho
       const chat = await request.post(`${BASE_URL}/api/chats`, { data: { title: `Skills ${suffix}`, profileId, workspaceRoot: folder } });
       const { id } = (await chat.json()) as { id: string };
 
+      await asDesktop(page);
       await page.goto('/');
       if (size === 'phone') await page.getByRole('button', { name: 'Open the sidebar' }).click();
       await page.getByTestId(`chat-row-${id}`).locator('[data-row-main]').click();

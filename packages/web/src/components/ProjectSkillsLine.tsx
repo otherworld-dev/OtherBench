@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import type { Chat } from '@otherbench/core/ports/store.js';
 import type { WaitingSkills } from '@otherbench/core/types/skill-library.js';
 import { ApiError, api } from '../state/api.js';
+import { onAppEvent } from '../state/appEventListeners.js';
 import { Overlay } from './Overlay.js';
 import { SkillText } from './SkillText.js';
 
@@ -12,13 +13,18 @@ const keyOf = (waiting: WaitingSkills): string => `${waiting.folder}\n${waiting.
 
 /**
  * Above the message box, one line when the chat's project has skills of its own that aren't allowed yet. It stops
- * nothing: replies go on without them. Nothing shows where they can't be asked for (a phone, a chat on another machine).
+ * nothing: replies go on without them. Nothing shows where they can't be allowed (a browser, a phone, a chat on another
+ * machine).
  */
 export function ProjectSkillsLine({ chat }: { chat: Chat }): JSX.Element | null {
   const [found, setFound] = useState<{ chatId: string; waiting: WaitingSkills | null } | null>(null);
   // What the open view shows. It stays as it was opened: what is allowed is what was read there.
   const [shown, setShown] = useState<WaitingSkills | null>(null);
   const { id, workspaceRoot, headMessageId } = chat;
+
+  // Allowed in another pane or window: that may have been these.
+  const [allowed, setAllowed] = useState(0);
+  useEffect(() => onAppEvent((e) => e.type === 'project-skills-changed' && setAllowed((n) => n + 1)), []);
 
   // Again after each reply, which may have added one.
   useEffect(() => {
@@ -31,7 +37,7 @@ export function ProjectSkillsLine({ chat }: { chat: Chat }): JSX.Element | null 
     return () => {
       gone = true;
     };
-  }, [id, workspaceRoot, headMessageId]);
+  }, [id, workspaceRoot, headMessageId, allowed]);
 
   const waiting = workspaceRoot && found?.chatId === id ? found.waiting : null;
   const close = (): void => setShown(null);

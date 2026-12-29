@@ -31,5 +31,7 @@ export const profilesApi = {
   create: (body: CreateProfileBody) => post<Profile>('/profiles', body),
   get: (id: string) => request<Profile>(`/profiles/${id}`),
   patch: (id: string, body: ProfilePatchBody) => patch<Profile>(`/profiles/${id}`, body),
+  /** One skill on or off, in the list as the server has it: this window's own may be older. */
+  switchSkill: (id: string, name: string, off: boolean) => post<Profile>(`/profiles/${id}/skills`, { name, off }),
   delete: (id: string) => del(`/profiles/${id}`),
 };

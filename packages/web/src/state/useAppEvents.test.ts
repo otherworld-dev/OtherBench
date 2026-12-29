@@ -1,6 +1,7 @@
 import { cleanup, renderHook } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { App } from '@otherbench/core/ports/store.js';
+import type { Profile } from '@otherbench/core/types/config.js';
 import type { AppEvent, AppEventsHello } from '@otherbench/core/types/events.js';
 import { api } from './api.js';
 import { onAppEvent, onAppEventsHello } from './appEventListeners.js';
@@ -72,6 +73,17 @@ describe('useAppEvents', () => {
     expect(seen).toEqual([{ type: 'overview-changed' }]);
     expect(Object.keys(useOtherBenchStore.getState().appPendingApprovals)).toEqual(['r1']);
     off();
+  });
+
+  it('reads a profile again when a skill was switched for it, maybe in another window', async () => {
+    const profile = { id: 'p1', name: 'P', archivedAt: null, skillsOff: ['b'] } as unknown as Profile;
+    useOtherBenchStore.getState().setProfiles([{ ...profile, skillsOff: [] }]);
+    const get = vi.spyOn(api.profiles, 'get').mockResolvedValue(profile);
+    renderHook(() => useAppEvents());
+    sse.onEvent!({ type: 'profile-changed', profileId: 'p1' });
+    await vi.waitFor(() => expect(useOtherBenchStore.getState().profiles).toEqual([profile]));
+    expect(get).toHaveBeenCalledExactlyOnceWith('p1');
+    useOtherBenchStore.getState().setProfiles([]);
   });
 
   it('a hello also tells the hello listeners (the Inspector re-reads MCP, grants and audit)', () => {
