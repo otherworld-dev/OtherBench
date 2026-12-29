@@ -48,6 +48,8 @@ export function CommandsPanel({ onUnsaved }: { onUnsaved: (unsaved: boolean) => 
         if (mine === looks.current) {
           setLibrary(now);
           setError(null);
+          // Said to be gone, and there again.
+          setRefused((was) => (was && !was.there && now.commands.some((one) => one.name === was.name) ? null : was));
         }
         return now;
       },

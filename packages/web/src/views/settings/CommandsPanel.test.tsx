@@ -221,6 +221,16 @@ describe('a refused delete', () => {
     expect(screen.queryByRole('alertdialog')).toBeNull();
     expect(screen.getByRole('alert')).toHaveTextContent('There is no command called b here.');
     expect(screen.getByRole('button', { name: 'Add a command' })).toHaveFocus();
+
+    // Another change leaves it; the command itself back again doesn't.
+    library.commands.mockResolvedValue(view(command('a'), command('c')));
+    act(() => emitAppEvent({ type: 'project-skills-changed' }));
+    await screen.findByTestId('command-c');
+    expect(screen.getByRole('alert')).toHaveTextContent('There is no command called b here.');
+    library.commands.mockResolvedValue(view(command('a'), command('b')));
+    act(() => emitAppEvent({ type: 'project-skills-changed' }));
+    await screen.findByTestId('command-b');
+    expect(screen.queryByRole('alert')).toBeNull();
   });
 
   it('stays, with the reason, when the file is still the same', async () => {

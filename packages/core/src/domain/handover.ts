@@ -21,6 +21,9 @@ export const NOTHING_TO_HAND_OVER = "There's no Claude Code session here to hand
 /** Refused when a handover's summary is regenerated. */
 export const HANDOVER_NO_REGENERATE = "A handover can't be retried in place. Use Start fresh chat again.";
 
+/** Refused when the profile that would write a handover's summary has left Claude Code, whose engine alone runs one with every tool refused. */
+export const HANDOVER_NOT_CLAUDE_CODE = "That reply's profile no longer runs on Claude Code, so it can't write the handover.";
+
 export const DEFAULT_HANDOVER_THRESHOLD = 300_000;
 
 /** The context size per call from which the card shows for this chat: its own after "Not now", else the setting. */
