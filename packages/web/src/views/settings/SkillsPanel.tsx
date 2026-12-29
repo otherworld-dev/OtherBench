@@ -5,6 +5,7 @@ import { SkillText } from '../../components/SkillText.js';
 import { isDesktop, pickFolder } from '../../desktop/bridge.js';
 import { ApiError, api } from '../../state/api.js';
 import { useOtherBenchStore } from '../../state/store.js';
+import { AllowedProjects } from './AllowedProjects.js';
 import { OWN_SKILLS, SkillSwitch, useHasOwnSkills } from './SkillSwitch.js';
 
 const HEADING = 'text-sm font-semibold';
@@ -207,6 +208,7 @@ export function SkillsPanel(): JSX.Element {
               </ul>
             </div>
           )}
+          <AllowedProjects kind="skills" canChange={library.canChange} />
         </>
       )}
       {!library && !error && <p className="text-[var(--text-faint)]">Loading…</p>}

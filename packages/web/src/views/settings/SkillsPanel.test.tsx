@@ -9,7 +9,7 @@ vi.mock('../../state/api.js', async (importOriginal) => {
   return {
     ...actual,
     api: {
-      library: { skills: vi.fn(), check: vi.fn(), view: vi.fn(), preview: vi.fn(), import: vi.fn(), remove: vi.fn(), useLibraryCopy: vi.fn() },
+      library: { skills: vi.fn(), check: vi.fn(), view: vi.fn(), preview: vi.fn(), import: vi.fn(), remove: vi.fn(), useLibraryCopy: vi.fn(), allowed: vi.fn(), takeBack: vi.fn() },
       profiles: { switchSkill: vi.fn() },
     },
   };
@@ -42,6 +42,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   library.check.mockRejectedValue(new ApiError(403, 'not here'));
   library.skills.mockResolvedValue(view(skill('a'), skill('b')));
+  library.allowed.mockResolvedValue({ projects: [] });
   stored = new Map([['1', []], ['2', ['b']]]);
   vi.mocked(api.profiles.switchSkill).mockImplementation(async (id, name, off) => {
     stored.set(id, [...stored.get(id)!.filter((one) => one !== name), ...(off ? [name] : [])]);
@@ -52,6 +53,12 @@ beforeEach(() => {
 afterEach(cleanup);
 
 describe('the list', () => {
+  it('lists the projects whose skills were allowed', async () => {
+    library.allowed.mockResolvedValue({ projects: [{ folder: '/app/.agents/skills', project: '/app', kind: 'skills', state: 'there' }] });
+    render(<SkillsPanel />);
+    expect(await screen.findByRole('button', { name: 'Take back /app' })).toBeInTheDocument();
+  });
+
   it('shows each skill with its licence and what Claude has of it', async () => {
     library.skills.mockResolvedValue(view(skill('a'), skill('b', { licence: null, imported: { from: '/x', edited: true }, claude: [{ folder: '/claude/skills', state: 'off', why: "Claude's skills folder is a link, so OtherBench leaves it alone." }] })));
     render(<SkillsPanel />);
