@@ -129,7 +129,7 @@ export const chatsApi = {
   get: (id: string) => request<Chat>(`/chats/${id}`),
   patch: (id: string, body: ChatPatchBody) => patch<Chat>(`/chats/${id}`, body),
   /** The commands the `/` menu offers in this chat; `warning` when the chat's own couldn't be loaded. */
-  commands: (chatId: string, profileId: string) => request<{ commands: CommandRow[]; warning?: string }>(`/chats/${chatId}/commands?profileId=${encodeURIComponent(profileId)}`),
+  commands: (chatId: string, profileId: string) => request<{ commands: CommandRow[]; warning?: string; unknown?: true }>(`/chats/${chatId}/commands?profileId=${encodeURIComponent(profileId)}`),
   /** Stops one of the chat's background tasks (spec 2026-10-17-claude-background-helpers-design). */
   stopHelper: (chatId: string, taskId: string) => post<{ stopped: boolean }>(`/chats/${chatId}/helpers/${encodeURIComponent(taskId)}/stop`, {}),
   /** Re-runs the reply to `messageId` on another Claude account (202). */

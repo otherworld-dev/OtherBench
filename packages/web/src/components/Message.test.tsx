@@ -523,10 +523,11 @@ describe('Message', () => {
       expect(onSave).toHaveBeenCalledWith([{ type: 'text', text: '/release v1.2' }]);
     });
 
-    it.each<[string, { commands: { name: string }[]; warning?: string }, boolean]>([
+    it.each<[string, { commands: { name: string }[]; warning?: string; unknown?: true }, boolean]>([
       ['has gone', { commands: [{ name: 'other' }] }, true],
       ['is there', { commands: [{ name: 'release' }] }, false],
       ["can't be known", { commands: [], warning: 'no list' }, false],
+      ["can't be known yet, before Claude Code's first reply", { commands: [{ name: 'other' }], unknown: true }, false],
     ])('says in the edit box when it %s, or nothing', async (_, answer, says) => {
       const list = vi.spyOn(api.chats, 'commands').mockResolvedValue({ ...answer, commands: answer.commands.map((c) => ({ ...c, description: '', argumentHint: '', aliases: [] })) });
       render(<Message message={command()} editing={{ onSave: vi.fn(), onCancel: vi.fn(), profileId: 'p1' }} />);

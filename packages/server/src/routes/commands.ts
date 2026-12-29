@@ -17,7 +17,8 @@ export const COMMANDS_WARNING = "Couldn't load this chat's own commands.";
  * first (docs/features/shared-rules.md), then those its engine reports (a
  * Claude Code chat's skills and allowed built-ins). The profile defaults to
  * the chat's. When the engine can't say in time, or fails, the menu is without
- * its commands and has a warning.
+ * its commands and has a warning. `unknown`: Claude Code is to answer and can't
+ * list its own yet, so a name that isn't there may still be one.
  */
 export function commandsRoutes(container: Container): Hono {
   const app = new Hono();
@@ -35,7 +36,9 @@ export function commandsRoutes(container: Container): Hono {
     const taken = new Set(ours.map((row) => row.name));
     try {
       const rows = await engineCommands(container, chatId, await resolveProfile(container, profileId));
-      return c.json({ commands: [...ours, ...rows.filter((row) => !taken.has(row.name.toLowerCase()))] });
+      // Claude Code has nothing to say before its first reply in a chat, which isn't the same as having none.
+      const unknown = rows.length === 0 && connection !== null && engineTraits(connection).runsOwnTools;
+      return c.json({ commands: [...ours, ...rows.filter((row) => !taken.has(row.name.toLowerCase()))], ...(unknown ? { unknown } : {}) });
     } catch (err) {
       console.warn(`[otherbench-server] could not list chat ${chatId}'s commands:`, err instanceof Error ? err.message : err);
       return c.json({ commands: ours, warning: COMMANDS_WARNING });

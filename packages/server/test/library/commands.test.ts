@@ -71,6 +71,14 @@ describe("this machine's commands", () => {
     expect(await library().find(null, 'release')).toEqual({ refused: expect.stringMatching(/^\/release can't be used\. /) as string, notAllowed: false });
   });
 
+  it.each(['README.md', 'readme.md', 'ReadMe.MD'])('leaves out a %s: no command and nothing wrong', async (name) => {
+    put(mine(name), 'About these commands.');
+    expect(await library().list(null)).toEqual(EMPTY);
+    expect(await library().find(null, 'readme')).toBeNull();
+    put(mine(name), text('With a header.'));
+    expect(await library().list(null)).toEqual(EMPTY);
+  });
+
   it('takes a file of exactly 100 KB', async () => {
     const head = text('');
     put(mine('release.md'), head + 'x'.repeat(MAX_COMMAND_FILE_BYTES - head.length));
@@ -154,6 +162,18 @@ describe("a project's commands", () => {
     expect((await library().list(project)).notAllowed).toBeNull();
     put(theirs('start.md'), 'Start.');
     expect((await library().list(project)).notAllowed).toMatchObject({ commands: [], broken: [{ name: 'start.md' }] });
+  });
+
+  it('with only a README.md wait for nothing, but it counts in what was allowed', async () => {
+    rmSync(theirs(), { recursive: true });
+    put(theirs('README.md'), 'About these.');
+    expect(await library().list(project)).toMatchObject({ notAllowed: null, problems: [] });
+    put(theirs('ship.md'), text('Ship.'));
+    expect((await library().list(project)).notAllowed).toMatchObject({ others: ['README.md'], broken: [] });
+    await allow();
+    expect(await names()).toContain('project:ship');
+    put(theirs('README.md'), 'Something else.');
+    expect(await names()).not.toContain('project:ship');
   });
 
   it("change nothing about this machine's until allowed, a broken one included", async () => {

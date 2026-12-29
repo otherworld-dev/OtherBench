@@ -111,11 +111,13 @@ describe('GET /api/chats/:id/commands', () => {
     expect(await res.json()).toEqual({ commands: [...OWN_COMMANDS], warning: WARNING });
   });
 
-  it('an engine without a command list gives own commands alone', async () => {
+  it('an engine without a command list gives own commands alone, and says that Claude Code may have more', async () => {
     const res = await get('/api/chats/chat-1/commands?profileId=p-cc');
 
     expect(res.status).toBe(200);
-    expect(await res.json()).toEqual({ commands: [...OWN_COMMANDS] });
+    expect(await res.json()).toEqual({ commands: [...OWN_COMMANDS], unknown: true });
+    container.store.connections.update('conn-cc', { kind: 'mock' });
+    expect(await (await get('/api/chats/chat-1/commands?profileId=p-cc')).json()).toEqual({ commands: [] });
   });
 
   it('unknown chat 404', async () => {

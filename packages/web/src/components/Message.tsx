@@ -760,7 +760,7 @@ function useGoneCommand(message: CanonMessage, profileId: string | undefined): s
     if (name === null || profileId === undefined) return;
     let left = false;
     api.chats.commands(chatId, profileId).then(
-      ({ commands, warning }) => !left && setGone(warning === undefined && !namesCommand(`/${name}`, commands) ? name : null),
+      ({ commands, warning, unknown }) => !left && setGone(warning === undefined && unknown !== true && !namesCommand(`/${name}`, commands) ? name : null),
       () => undefined
     );
     return () => {

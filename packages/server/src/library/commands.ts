@@ -113,7 +113,7 @@ async function scan(level: Command['level'], base: string, parts: string[]): Pro
     let bytes = 0;
     for (const item of seen) {
       const isFile = item.entries[0]!.kind === 'file';
-      const name = isFile ? nameOf(item.name) : null;
+      const name = isFile && !isReadme(item.name) ? nameOf(item.name) : null;
       const read = { text: null as string | null, why: null as string | null };
       let hash: string | null = null;
       bytes += sizeOf(item);
@@ -138,7 +138,7 @@ async function scan(level: Command['level'], base: string, parts: string[]): Pro
       }
       const shown = cardLine(isFile ? item.name : `${item.name}/`, 200);
       const said = command?.problem ?? read.why;
-      if (said === null || item.name.startsWith('.')) {
+      if (said === null || item.name.startsWith('.') || isReadme(item.name)) {
         result.others.push(shown);
         continue;
       }
@@ -158,5 +158,7 @@ async function scan(level: Command['level'], base: string, parts: string[]): Pro
   return result;
 }
 
+/** Notes about the folder: never a command, nor one that is wrong. */
+const isReadme = (file: string): boolean => /^readme\.md$/i.test(file);
 /** What a file would be called as a command, or null when it isn't a Markdown file. */
 const nameOf = (file: string): string | null => /^(.+)\.md$/i.exec(file)?.[1] ?? null;
