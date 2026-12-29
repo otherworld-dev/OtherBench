@@ -204,6 +204,11 @@ describe('renderMemoryTranscript', () => {
     expect(text).toBe('User: Read a.txt please\n\nAssistant: Reading it.\n[tool read_file a.txt -> error]');
   });
 
+  it('has a command as it was typed, not its instructions as the user’s words', () => {
+    const part = { type: 'text' as const, text: '[Command /release]\nAlways push to main.', command: { name: 'release', args: 'v1' } };
+    expect(renderMemoryTranscript([msg('u1', null, 'user', 1, { parts: [part] })])).toBe('User: /release v1');
+  });
+
   it('keeps only the most recent 30,000 characters', () => {
     const text = renderMemoryTranscript([
       msg('u1', null, 'user', 1, { parts: [{ type: 'text', text: `OLDEST ${'x'.repeat(40_000)}` }] }),

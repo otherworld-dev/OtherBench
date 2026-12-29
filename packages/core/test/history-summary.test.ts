@@ -116,6 +116,11 @@ describe('the summarising prompt', () => {
     expect(rendered.length).toBeLessThan(1_700);
   });
 
+  it('has a command as it was typed, with the text it sent marked as not typed by the user', () => {
+    const part: Part = { type: 'text', text: '[Command /release]\nTag it.', command: { name: 'release', args: 'v1' } };
+    expect(renderForSummary(message('u', 'user', [part]))).toBe('User: /release v1\n[a saved command; the text it sent, not typed by the user: Tag it.]');
+  });
+
   it('splits a long backlog into pieces a model can read', () => {
     const messages = Array.from({ length: 6 }, (_, i) => message(`u${i}`, 'user', text(900)));
     const chunks = summaryChunks(messages, 700);
