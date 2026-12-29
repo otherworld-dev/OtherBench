@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState, type JSX } from 'react';
 import type { ImportableSkill, LibrarySkill, SkillCopyState, SkillImportPreview, SkillImportResult, SkillLeftOut, SkillLibraryView, SkillView } from '@otherbench/core/types/skill-library.js';
 import { ConfirmDialog } from '../../components/ConfirmDialog.js';
-import { SkillText } from '../../components/SkillText.js';
+import { LeftOutForClaude, SkillText } from '../../components/SkillText.js';
 import { isDesktop, pickFolder } from '../../desktop/bridge.js';
 import { ApiError, api } from '../../state/api.js';
 import { useOtherBenchStore } from '../../state/store.js';
@@ -318,6 +318,7 @@ function SkillRow({ skill, canChange, profileId, replacedFolder, onLibrary, look
             {line}
           </p>
         ))}
+        <LeftOutForClaude names={skill.leftOutForClaude} />
       </div>
       <div className="flex flex-wrap gap-2">
         <button type="button" aria-expanded={open} aria-controls={open ? id : undefined} aria-label={`${open ? 'Hide' : 'View'} ${skill.name}`} onClick={toggle} className={SMALL}>
@@ -642,6 +643,7 @@ function ImportRow({ skill, picked, onPick }: { skill: ImportableSkill; picked: 
       {skill.tied && <p className="text-xs text-[var(--warn)]">Its licence only allows its use with Anthropic&rsquo;s services, so it can&rsquo;t be imported.</p>}
       {skill.existing && !skill.tied && <p className="text-xs text-[var(--warn)]">{EXISTING[skill.existing.is]}</p>}
       {leftOut && <p className={`${HINT} [overflow-wrap:anywhere]`}>{leftOut}</p>}
+      <LeftOutForClaude names={skill.leftOutForClaude} />
       <button type="button" aria-expanded={open} aria-controls={open ? id : undefined} aria-label={`${open ? 'Hide' : 'View'} ${skill.name}`} onClick={() => setOpen(!open)} className={SMALL}>
         {open ? 'Hide' : 'View'}
       </button>

@@ -75,6 +75,8 @@ export interface LibrarySkill {
   imported: { from: string; edited: boolean } | null;
   /** In each Claude config folder. Empty when this OtherBench keeps no copies. */
   claude: { folder: string; state: SkillCopyState; why: string | null }[];
+  /** `Skill.leftOutForClaude`. */
+  leftOutForClaude?: string[];
   newer: NewerSkill | null;
 }
 
@@ -96,6 +98,8 @@ export interface SkillView {
   text: string;
   textCut: boolean;
   paths: string[];
+  /** `Skill.leftOutForClaude`. */
+  leftOutForClaude?: string[];
 }
 
 /** A project's own skills that wait to be allowed. `hash` is of everything in `folder`, and what allowing them sends back. */

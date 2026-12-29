@@ -5,7 +5,7 @@ import { basename, dirname, join, resolve } from 'node:path';
 import { containPath } from '@otherbench/core/domain/paths.js';
 import { isSecretSkillPath, parseSkill, SKILL_NAME, type Skill } from '@otherbench/core/domain/skills.js';
 import type { SkillCopyState } from '@otherbench/core/types/skill-library.js';
-import { hashSkillFiles, isInUse, readSkillFolder, type SkillFile } from './skills.js';
+import { fileForClaude, hashSkillFiles, isInUse, readSkillFolder, type SkillFile } from './skills.js';
 
 /** In each copy, `{ "hash": ..., "by": ... }`: of its other files, and which OtherBench made it. */
 export const COPY_MARKER = '.otherbench-copy.json';
@@ -170,12 +170,20 @@ async function syncNow(i: CopiesInput): Promise<Map<string, CopyState>> {
 
 const STATE_OF = { nothing: 'off', theirs: 'own-copy', edited: 'edited', ours: 'copied' } as const satisfies Record<Found['is'], CopyState>;
 
-/** The files of a library skill that are copied: no secret, and no marker (a skill imported from a copy has one). Refused when they aren't the ones the library listed. */
+/**
+ * The files of a library skill as they are copied: no secret, no marker (a skill imported from a copy has one), and
+ * nothing that could make Claude Code run something unasked (`claude-skill.ts`). Refused when they aren't the ones the
+ * library listed.
+ */
 async function filesOf(skill: Skill): Promise<SkillFile[]> {
   const read = await readSkillFolder(resolve(skill.folder, '..', '..', '..'), [basename(dirname(dirname(skill.folder))), basename(dirname(skill.folder)), basename(skill.folder)]);
   if ('problem' in read) throw new CopyProblem(read.problem, read.busy);
   if (hashSkillFiles(read.files) !== skill.hash) throw new CopyProblem('The skill changed while it was being copied.', true);
-  return read.files.filter((file) => !isMarker(file.path) && !isSecretSkillPath(file.path));
+  return read.files.flatMap((file) => {
+    if (isMarker(file.path) || isSecretSkillPath(file.path)) return [];
+    const { bytes } = fileForClaude(file);
+    return bytes === null ? [] : [{ ...file, bytes }];
+  });
 }
 
 const isMarker = (path: string): boolean => path.toLowerCase() === COPY_MARKER;

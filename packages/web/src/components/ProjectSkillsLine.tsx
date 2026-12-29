@@ -5,7 +5,7 @@ import type { WaitingCommands, WaitingSkills } from '@otherbench/core/types/skil
 import { ApiError, api } from '../state/api.js';
 import { onAppEvent } from '../state/appEventListeners.js';
 import { Overlay } from './Overlay.js';
-import { SkillText } from './SkillText.js';
+import { LeftOutForClaude, SkillText } from './SkillText.js';
 
 /** What the user put off, by folder and content, until the app is next opened. */
 const putOff = new Set<string>();
@@ -132,7 +132,7 @@ function WaitingView(props: { chatId: string; waiting: Waiting; onLater: () => v
             onAllowed={() => done('skills')}
           >
             {skills.skills.map((skill) => (
-              <WaitingItem key={skill.name} testId={`waiting-skill-${skill.name}`} name={skill.name} description={skill.description}>
+              <WaitingItem key={skill.name} testId={`waiting-skill-${skill.name}`} name={skill.name} description={skill.description} note={<LeftOutForClaude names={skill.leftOutForClaude} />}>
                 <SkillText skill={skill} />
               </WaitingItem>
             ))}
@@ -220,7 +220,7 @@ function WaitingSection(props: { about: string; folder: string; /** Null when th
   );
 }
 
-function WaitingItem({ testId, name, hint, description, children }: { testId: string; name: string; hint?: string; description: string; children: ReactNode }): JSX.Element {
+function WaitingItem({ testId, name, hint, description, note, children }: { testId: string; name: string; hint?: string; description: string; note?: ReactNode; children: ReactNode }): JSX.Element {
   const [open, setOpen] = useState(false);
   const id = useId();
   return (
@@ -232,6 +232,7 @@ function WaitingItem({ testId, name, hint, description, children }: { testId: st
             {hint && <span className="ml-1 font-mono font-normal text-[var(--text-faint)]">{hint}</span>}
           </h3>
           <p className="text-[var(--text-muted)] break-words">{description}</p>
+          {note}
         </div>
         <button type="button" aria-expanded={open} aria-controls={open ? id : undefined} aria-label={`${open ? 'Hide' : 'View'} ${name}`} onClick={() => setOpen(!open)} className="btn px-2 py-0.5 text-xs">
           {open ? 'Hide' : 'View'}

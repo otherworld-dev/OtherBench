@@ -90,6 +90,19 @@ describe('previewImport', () => {
     expect((await imports.previewImport(join(from, 'docs'))).problems).toEqual([expect.stringContaining('No skill was found')]);
   });
 
+  it("names what Claude's copy will go without, in the preview and in the library, and imports it as it is", async () => {
+    put(join(from, 'SKILL.md'), text('a', 'Do it.', 'allowed-tools: Bash\nhooks:\n  Stop: []\n'));
+    put(join(from, '.claude-plugin', 'plugin.json'), '{}');
+    const without = ['allowed-tools', 'hooks', '.claude-plugin/plugin.json'];
+    expect((await imports.previewImport(from)).skills[0]!.leftOutForClaude).toEqual(without);
+    await importAll(from);
+    expect(await imports.view('a')).toMatchObject({ leftOutForClaude: without });
+    expect(readFileSync(inLibrary('a', 'SKILL.md'), 'utf8')).toContain('hooks:');
+    put(join(from, 'SKILL.md'), text('a'));
+    rmSync(join(from, '.claude-plugin'), { recursive: true });
+    expect((await imports.previewImport(from)).skills[0]).not.toHaveProperty('leftOutForClaude');
+  });
+
   it('writes nothing', async () => {
     put(join(from, 'SKILL.md'), text('a'));
     await imports.previewImport(from);

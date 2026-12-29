@@ -16,6 +16,8 @@ export interface Skill {
   folder: string;
   /** Over the path and bytes of every file in the folder, so the same skill has the same hash wherever it is. */
   hash: string;
+  /** What of it Claude Code's copy goes without (`claude-skill.ts`), as the Skills page names it: absent when nothing. */
+  leftOutForClaude?: string[];
 }
 
 export interface SkillList {
@@ -117,25 +119,44 @@ export function parseSkill(text: string): { name: string; description: string; l
 /** The header between two `---` lines at the start of a file, and the text after it (line ends as `\n`); null when there is none. */
 export function readHeader(text: string): { values: ReadonlyMap<string, string>; body: string } | null {
   const lines = text.replace(/^\uFEFF/, '').split(/\r\n|\n|\r/);
-  const end = lines[0]?.trimEnd() === '---' ? lines.findIndex((line, i) => i > 0 && line.trimEnd() === '---') : -1;
+  const end = headerEnd(lines);
   return end === -1 ? null : { values: headerValues(lines.slice(1, end)), body: lines.slice(end + 1).join('\n') };
 }
+
+/** Which of a file's lines ends its header, or -1 when it has none. */
+export const headerEnd = (lines: readonly string[]): number => (lines[0]?.trimEnd() === '---' ? lines.findIndex((line, i) => i > 0 && line.trimEnd() === '---') : -1);
 
 /** The keys whose plain value ends at a comment, as YAML has it. A plain description keeps its ` #`. */
 const ENDS_AT_COMMENT = new Set(['name', 'license']);
 
-/** The header's own keys (not indented ones), the first of each, with their values on one line. */
-function headerValues(lines: string[]): Map<string, string> {
-  const values = new Map<string, string>();
+/** One of a header's own lines with the indented ones below it. */
+export interface HeaderEntry {
+  /** Null for a line that isn't a key and a value as `parseSkill` reads them. */
+  key: string | null;
+  line: string;
+  /** What follows the key on its own line, and the lines below, each without the space around it. */
+  first: string;
+  rest: string[];
+}
+
+/** A header's lines, divided as `parseSkill` reads them. */
+export function headerEntries(lines: readonly string[]): HeaderEntry[] {
+  const entries: HeaderEntry[] = [];
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i]!;
     const found = /^(["']?)([A-Za-z][\w-]*)\1[ \t]*:(?=[ \t]|$)/.exec(line);
-    if (found === null) continue;
-    const key = found[2]!;
-    const first = line.slice(found[0].length).trim();
     const rest: string[] = [];
     while (i + 1 < lines.length && /^(?:[ \t]|$)/.test(lines[i + 1]!)) rest.push(lines[++i]!.trim());
-    if (values.has(key)) continue;
+    entries.push({ key: found?.[2] ?? null, line, first: line.slice(found?.[0].length ?? 0).trim(), rest });
+  }
+  return entries;
+}
+
+/** The header's own keys (not indented ones), the first of each, with their values on one line. */
+function headerValues(lines: string[]): Map<string, string> {
+  const values = new Map<string, string>();
+  for (const { key, first, rest } of headerEntries(lines)) {
+    if (key === null || values.has(key)) continue;
     const isBlock = /^[>|][-+\d]{0,2}(?:\s+#.*)?$/.test(first);
     values.set(key, isBlock ? onOneLine(rest) : valueOf([first, ...rest], ENDS_AT_COMMENT.has(key)));
   }
@@ -146,7 +167,7 @@ const onOneLine = (parts: string[]): string => parts.filter((part) => part !== '
 const isComment = (part: string): boolean => part.startsWith('#');
 
 /** A plain or quoted value from its lines, without the comments around it. */
-function valueOf(parts: string[], endsAtComment: boolean): string {
+export function valueOf(parts: string[], endsAtComment: boolean): string {
   const start = parts.findIndex((part) => part !== '' && !isComment(part));
   if (start === -1) return '';
   const quoted = unquoted(onOneLine(parts.slice(start)));

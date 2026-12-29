@@ -8,7 +8,7 @@ import { MAX_SKILL_TEXT, type ImportableSkill, type NewerSkill, type SkillImport
 import { isWithin } from '../shared/notes-home.js';
 import { COPY_MARKER, CopyProblem, copyProblemText, dataFolder, drop, freePlace, inTurn, move, Place, statOf, write } from './claude-copies.js';
 import { followLinks, localPath, type NotLocal } from './local-path.js';
-import { hashSkillFiles, namesIn, parseBytes, readSkillFolder, SKILL_LIMITS, type SkillFile } from './skills.js';
+import { hashSkillFiles, leftOutField, leftOutForClaude, namesIn, parseBytes, readSkillFolder, SKILL_LIMITS, type SkillFile } from './skills.js';
 
 /** Why a skill couldn't be looked at, imported or removed, in words for the Skills page. */
 export class SkillProblem extends Error {
@@ -245,10 +245,11 @@ export function createSkillImport(i: { dataDir: string; settings: Pick<SettingsR
       for (const skill of found) {
         try {
           const existing = await existingOf(skill.name, skill.hash);
-          const { description, licence, licenceText, text, textCut, paths } = viewOf(skill);
+          const { name: _name, licence, ...shown } = viewOf(skill);
           skills.push({
-            ...{ name: skill.name, description, license: licence, level: 'machine', folder: skill.folder, hash: skill.hash },
-            ...{ files: skill.files.length, bytes: skill.files.reduce((n, file) => n + file.bytes.length, 0), paths, text, textCut, licenceText },
+            ...shown,
+            ...{ name: skill.name, license: licence, level: 'machine', folder: skill.folder, hash: skill.hash },
+            ...{ files: skill.files.length, bytes: skill.files.reduce((n, file) => n + file.bytes.length, 0) },
             ...{ tied: skill.tied, leftOut: skill.leftOut, exists: existing !== null, existing },
           });
         } catch (err) {
@@ -441,6 +442,7 @@ export function viewOf(skill: Pick<Found, 'name' | 'description' | 'licence' | '
     text: text.slice(0, MAX_SKILL_TEXT),
     textCut: text.length > MAX_SKILL_TEXT,
     paths: skill.files.map((file) => cardLine(file.path, 300)).sort(),
+    ...leftOutField(leftOutForClaude(skill.files)),
   };
 }
 /** One skill of a folder of skills, such as a project's, as text; `hash` is `Skill.hash`. */

@@ -88,6 +88,7 @@ export function libraryRoutes(container: Container, desktopOrigins: readonly str
           const source = sources.get(skill.name);
           return {
             ...{ name: skill.name, description: skill.description, hash: skill.hash, folder: skill.folder },
+            ...(skill.leftOutForClaude ? { leftOutForClaude: skill.leftOutForClaude } : {}),
             licence: await imports.licenceOf(skill.name, skill.license),
             imported: source ? { from: source.folder, edited: source.hash !== skill.hash } : null,
             claude: folders.map(({ folder, states, problems: why, missing }) => {

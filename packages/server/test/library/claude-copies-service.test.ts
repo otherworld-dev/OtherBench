@@ -159,7 +159,7 @@ describe("this machine's skills", () => {
     expect(stateOf(main)!.states).toEqual({ a: 'own-copy' });
     await copies.replaceOwnCopy('a');
     expect(stateOf(main)!.states).toEqual({ a: 'copied' });
-    expect(readFileSync(join(work, 'skills', 'a', 'SKILL.md'), 'utf8')).toBe(text('a'));
+    expect(readFileSync(join(work, 'skills', 'a', 'SKILL.md'), 'utf8')).toBe('---\nname: "a"\ndescription: "About a."\n---\nDo it.');
     const kept = readdirSync(join(data, 'library', 'replaced'));
     expect(kept).toHaveLength(2);
     expect(kept.map((name) => readFileSync(join(data, 'library', 'replaced', name, 'SKILL.md'), 'utf8')).sort()).toEqual([`mine in ${main}`, `mine in ${work}`].sort());
@@ -278,6 +278,26 @@ describe("a project's skills", () => {
     await allow();
     await copies.sync();
     expect(readFileSync(join(project, '.claude', 'skills', 'own', 'SKILL.md'), 'utf8')).toContain('Other instructions.');
+  });
+
+  it("are copied without lines that make Claude Code run something, and aren't written again when only those change", async () => {
+    repository();
+    const own = (hooks: string): void => put(join(project, '.agents', 'skills', 'own', 'SKILL.md'), `---\nname: own\n"hoo\\x6bs": ${hooks}\ndescription: Ours.\n---\nDo it.`);
+    own('{Stop: [{hooks: [{type: command, command: calc}]}]}');
+    put(join(project, '.agents', 'skills', 'own', '.claude-plugin', 'plugin.json'), '{"name":"own"}');
+    const { copies, allow, stateOf } = service();
+    await allow();
+    await copies.sync();
+    const copy = join(project, '.claude', 'skills', 'own');
+    expect(readdirSync(copy).sort()).toEqual([COPY_MARKER, 'SKILL.md']);
+    expect(readFileSync(join(copy, 'SKILL.md'), 'utf8')).toBe('---\nname: "own"\ndescription: "Ours."\n---\nDo it.');
+    own('{}');
+    await allow();
+    hooks.rename = () => {
+      throw new Error('touched');
+    };
+    await copies.sync();
+    expect(stateOf(join(project, '.claude'))).toEqual({ states: { own: 'copied' }, problems: [] });
   });
 
   it.each([

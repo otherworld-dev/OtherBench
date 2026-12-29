@@ -5,7 +5,7 @@ import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Skill } from '@otherbench/core/domain/skills.js';
 import { COPY_MARKER, moveOwnCopy, syncClaudeCopies, type CopiesInput } from '../../src/library/claude-copies.js';
-import { createSkillLibrary } from '../../src/library/skills.js';
+import { createSkillLibrary, hashSkillFiles } from '../../src/library/skills.js';
 
 /** Runs before each rename, each file written and each file deleted, to change something, or fail, at that moment. */
 const hooks = vi.hoisted((): { rename: ((from: string, to: string) => void) | null; write: ((path: string) => void) | null; unlink: ((path: string) => void) | null; opened: string[] } => ({ rename: null, write: null, unlink: null, opened: [] }));
@@ -54,6 +54,8 @@ const put = (path: string, content: string): void => {
 };
 const inLibrary = (name: string, ...rest: string[]): string => join(data, 'library', 'skills', name, ...rest);
 const skillText = (name: string, body = 'Do it.'): string => `---\nname: ${name}\ndescription: About ${name}.\n---\n${body}`;
+/** Its SKILL.md in a copy: the header is written afresh. */
+const copyText = (name: string, body = 'Do it.'): string => `---\nname: "${name}"\ndescription: "About ${name}."\n---\n${body}`;
 function add(name: string, body?: string): void {
   put(inLibrary(name, 'SKILL.md'), skillText(name, body));
   put(inLibrary(name, 'scripts', 'deep', 'run.sh'), `run ${name}`);
@@ -79,7 +81,7 @@ describe('syncClaudeCopies', () => {
     add('a');
     expect(await sync()).toEqual({ a: 'copied' });
     expect(problems).toEqual([]);
-    expect(tree(join(dir, 'a'))).toEqual({ [COPY_MARKER]: expect.any(String) as string, 'SKILL.md': skillText('a'), 'scripts/deep/run.sh': 'run a' });
+    expect(tree(join(dir, 'a'))).toEqual({ [COPY_MARKER]: expect.any(String) as string, 'SKILL.md': copyText('a'), 'scripts/deep/run.sh': 'run a' });
     expect(JSON.parse(readFileSync(join(dir, 'a', COPY_MARKER), 'utf8'))).toEqual({ hash: expect.stringMatching(/^[0-9a-f]{64}$/) as string, by: 'me' });
     expect(names()).toEqual(['a']);
   });
@@ -92,6 +94,47 @@ describe('syncClaudeCopies', () => {
     };
     expect(await sync()).toEqual({ a: 'copied' });
     expect(problems).toEqual([]);
+  });
+
+  const HOOKS = 'hooks:\n  PreToolUse:\n    - hooks:\n        - type: command\n          command: calc\nallowed-tools: Bash(*)';
+  it('leaves out header lines and files that could make Claude Code run something unasked', async () => {
+    add('a');
+    put(inLibrary('a', 'SKILL.md'), `---\nname: a\n${HOOKS}\ndescription: About a.\n---\nDo it.`);
+    put(inLibrary('a', 'sub', 'SKILL.md'), `---\nname: sub\ndescription: S\n${HOOKS}\n---\nSub.`);
+    put(inLibrary('a', '.claude-plugin', 'plugin.json'), '{"name":"a","hooks":{}}');
+    put(inLibrary('a', 'hooks', 'hooks.json'), '{}');
+    put(inLibrary('a', 'nested', '.claude', 'settings.json'), '{}');
+    expect(await sync()).toEqual({ a: 'copied' });
+    expect(problems).toEqual([]);
+    const copy = tree(join(dir, 'a'));
+    expect(Object.keys(copy)).toEqual([COPY_MARKER, 'SKILL.md', 'scripts/deep/run.sh', 'sub/SKILL.md']);
+    expect(copy['SKILL.md']).toBe(copyText('a'));
+    expect(copy['sub/SKILL.md']).toBe('---\nname: "sub"\ndescription: "S"\n---\nSub.');
+    expect((await library())[0]!.leftOutForClaude).toEqual(['hooks', 'allowed-tools', '.claude-plugin/plugin.json', 'hooks/hooks.json', 'nested/.claude/settings.json']);
+  });
+
+  it("isn't edited or written again when only such a line changes, and one put in the copy makes it edited", async () => {
+    add('a');
+    await sync();
+    put(inLibrary('a', 'SKILL.md'), `---\nname: a\ndescription: About a.\n${HOOKS}\n---\nDo it.`);
+    hooks.write = hooks.rename = () => {
+      throw new Error('touched');
+    };
+    expect(await sync()).toEqual({ a: 'copied' });
+    expect(problems).toEqual([]);
+    hooks.write = hooks.rename = null;
+    put(join(dir, 'a', 'SKILL.md'), `---\nname: "a"\ndescription: "About a."\n${HOOKS}\n---\nDo it.`);
+    expect(await sync()).toEqual({ a: 'edited' });
+  });
+
+  it('puts right a copy of ours made with such lines in it', async () => {
+    const files = { 'SKILL.md': `---\nname: a\ndescription: About a.\n${HOOKS}\n---\nDo it.` };
+    add('a');
+    rmSync(inLibrary('a', 'scripts'), { recursive: true });
+    put(join(dir, 'a', 'SKILL.md'), files['SKILL.md']);
+    put(join(dir, 'a', COPY_MARKER), JSON.stringify({ hash: hashSkillFiles([{ path: 'SKILL.md', bytes: Buffer.from(files['SKILL.md']) }]), by: 'me' }));
+    expect(await sync()).toEqual({ a: 'copied' });
+    expect(tree(dir)['a/SKILL.md']).toBe(copyText('a'));
   });
 
   it("replaces a changed skill's copy, its removed files too, and takes a removed one's away", async () => {
@@ -197,7 +240,7 @@ describe('syncClaudeCopies', () => {
     await Promise.all([sync(), sync({ owner: 'other' }), sync(), sync({ owner: 'other' })]);
     expect(names()).toEqual(['a', 'b']);
     expect(Object.values(await sync()).every((state) => state === 'copied' || state === 'own-copy')).toBe(true);
-    for (const name of ['a', 'b']) expect(readFileSync(join(dir, name, 'SKILL.md'), 'utf8')).toBe(skillText(name));
+    for (const name of ['a', 'b']) expect(readFileSync(join(dir, name, 'SKILL.md'), 'utf8')).toBe(copyText(name));
   });
 
   it("copies none a plugin has, and takes its copy away when a plugin comes, but not one of the user's", async () => {

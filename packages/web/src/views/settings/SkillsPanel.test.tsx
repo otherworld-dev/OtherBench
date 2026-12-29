@@ -72,6 +72,17 @@ describe('the list', () => {
     expect(b).toHaveTextContent("Claude doesn't have this. Claude's skills folder is a link");
   });
 
+  it("says in one line what Claude's copy goes without, on the page and before an import", async () => {
+    library.skills.mockResolvedValue(view(skill('a', { leftOutForClaude: ['hooks'] }), skill('b')));
+    render(<SkillsPanel />);
+    expect(await screen.findByTestId('skill-a')).toHaveTextContent("Left out of Claude's copy: hooks.");
+    expect(screen.getByTestId('skill-b')).not.toHaveTextContent('Left out');
+    library.preview.mockResolvedValue({ folder: '/from', problems: [], skills: [importable('c', { leftOutForClaude: ['hooks', 'allowed-tools', 'm', 'n', 'o', 'p', 'q'] })] });
+    await userEvent.click(screen.getByRole('button', { name: 'Import from a folder' }));
+    await userEvent.type(screen.getByRole('textbox', { name: 'Folder' }), '/from{Enter}');
+    expect(await screen.findByTestId('import-skill-c')).toHaveTextContent("Left out of Claude's copy: hooks, allowed-tools, m, n, o and 2 more.");
+  });
+
   it('shows the later look, once Claude’s folders were checked', async () => {
     library.check.mockResolvedValue(view(skill('a', { claude: [{ folder: '/claude/skills', state: 'from-plugin', why: null }] })));
     render(<SkillsPanel />);

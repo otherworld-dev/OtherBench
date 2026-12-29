@@ -3,8 +3,9 @@ import { constants, type BigIntStats } from 'node:fs';
 import { lstat, open, opendir, readlink } from 'node:fs/promises';
 import { join } from 'node:path';
 import { cardLine } from '@otherbench/core/domain/card-text.js';
+import { claudeSkillText, isNotForClaude, isSkillFile } from '@otherbench/core/domain/claude-skill.js';
 import { containPath } from '@otherbench/core/domain/paths.js';
-import { parseSkill, SKILL_NAME, type Skill, type SkillLibrary, type SkillList } from '@otherbench/core/domain/skills.js';
+import { isSecretSkillPath, parseSkill, SKILL_NAME, type Skill, type SkillLibrary, type SkillList } from '@otherbench/core/domain/skills.js';
 import type { ProjectTrust } from './trust.js';
 
 const MB = 1024 * 1024;
@@ -38,6 +39,8 @@ export interface Read {
   hash: string;
   /** What its SKILL.md says; null when it has none. */
   parsed: ReturnType<typeof parseSkill> | null;
+  /** What Claude Code's copy goes without. */
+  leftOutForClaude: string[];
 }
 type Cache = Map<string, { stamp: string; read: Read }>;
 
@@ -168,7 +171,7 @@ async function scanLibrary(i: ScanInput): Promise<Scan> {
         result.problems.push({ folder: path, problem: skill.problem });
         continue;
       }
-      result.skills.push({ name: skill.name, description: skill.description, license: skill.license, level: i.level, folder: path, hash: (read as Read).hash });
+      result.skills.push({ name: skill.name, description: skill.description, license: skill.license, level: i.level, folder: path, hash: (read as Read).hash, ...leftOutField((read as Read).leftOutForClaude) });
       if (item.name === i.fresh) result.body = skill.body;
     }
     // One that couldn't even be looked at once isn't among `seen`.
@@ -324,6 +327,23 @@ export function hashSkillFiles(files: readonly Pick<SkillFile, 'path' | 'bytes'>
 }
 const fileLine = (path: string, bytes: Buffer): string => JSON.stringify([path, sha256(bytes)]);
 
+/** A skill's file as Claude Code's copy has it, null for one it doesn't get; `leftOut` names what is missing. */
+export function fileForClaude(file: Pick<SkillFile, 'path' | 'bytes'>): { bytes: Buffer | null; leftOut: string[] } {
+  if (isNotForClaude(file.path)) return { bytes: null, leftOut: [cardLine(file.path, 200)] };
+  if (!isSkillFile(file.path)) return { bytes: file.bytes, leftOut: [] };
+  const was = file.bytes.toString('utf8');
+  const { text, leftOut } = claudeSkillText(was);
+  return { bytes: text === was ? file.bytes : Buffer.from(text), leftOut };
+}
+
+/** What Claude Code's copy of these files goes without: header lines first, then files. A secret is never copied, and not named here. */
+export function leftOutForClaude(files: readonly Pick<SkillFile, 'path' | 'bytes'>[]): string[] {
+  const all = [...files].filter((file) => !isSecretSkillPath(file.path)).sort((a, b) => order(a.path, b.path)).map(fileForClaude);
+  return [...new Set([...all.filter((one) => one.bytes !== null), ...all.filter((one) => one.bytes === null)].flatMap((one) => one.leftOut))];
+}
+/** For a skill's description: nothing when nothing is left out. */
+export const leftOutField = (leftOut: string[]): { leftOutForClaude?: string[] } => (leftOut.length === 0 ? {} : { leftOutForClaude: leftOut });
+
 /** The names in a folder, sorted, or null when there are more than `max`: it isn't listed to the end. */
 export async function namesIn(folder: string, max: number): Promise<string[] | null> {
   const names: string[] = [];
@@ -382,6 +402,7 @@ export function turns(max: number): ReadFrom['turn'] {
 /** Reads every file of one item for its hash, and what its SKILL.md says. `take` is given each file's bytes, by its path in the item (a loose file's is its name). */
 export async function readItem(from: ReadFrom, item: Seen, take?: (path: string, bytes: Buffer) => void): Promise<Read> {
   let parsed: Read['parsed'] = null;
+  const forClaude: Pick<SkillFile, 'path' | 'bytes'>[] = [];
   // The item's own name is left out of the hash, which is of what is in the folder.
   const inside = item.entries[0]!.kind === 'file' ? 0 : item.name.length + 1;
   let failed = false;
@@ -396,6 +417,7 @@ export async function readItem(from: ReadFrom, item: Seen, take?: (path: string,
             const bytes = await readFileOf(from, [...from.parts, ...entry.path.split('/')], entry.stat);
             const path = entry.path.slice(inside);
             if (path === 'SKILL.md') parsed = parseBytes(bytes);
+            if (isSkillFile(path) || isNotForClaude(path)) forClaude.push({ path, bytes });
             take?.(path, bytes);
             return fileLine(path, bytes);
           } catch (err) {
@@ -405,7 +427,7 @@ export async function readItem(from: ReadFrom, item: Seen, take?: (path: string,
         })
       )
   );
-  return { hash: sha256(lines.join('\n')), parsed };
+  return { hash: sha256(lines.join('\n')), parsed, leftOutForClaude: leftOutForClaude(forClaude) };
 }
 
 /** The bytes of the very file that was looked at: a link or another file put there since is refused. */

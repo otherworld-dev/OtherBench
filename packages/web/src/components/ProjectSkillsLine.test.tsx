@@ -49,6 +49,16 @@ it('is one line, and shows the folder, the skills and their text before allowing
   expect(screen.queryByRole('dialog')).toBeNull();
 });
 
+it("says what Claude's copy goes without, with nothing to open first", async () => {
+  const found = waiting('h1', 'a', 'b');
+  found.skills[0]!.leftOutForClaude = ['hooks', 'allowed-tools'];
+  library.waiting.mockResolvedValue({ waiting: found });
+  render(<ProjectSkillsLine chat={chat()} />);
+  await userEvent.click(await screen.findByRole('button', { name: 'Look at them' }));
+  expect(screen.getByTestId('waiting-skill-a')).toHaveTextContent("Left out of Claude's copy: hooks, allowed-tools.");
+  expect(screen.getByTestId('waiting-skill-b')).not.toHaveTextContent('Left out');
+});
+
 it('goes from every pane on the project once allowed in one', async () => {
   library.waiting.mockResolvedValue({ waiting: waiting('h1', 'a') });
   render(

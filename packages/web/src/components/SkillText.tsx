@@ -3,6 +3,18 @@ import type { SkillView } from '@otherbench/core/types/skill-library.js';
 
 const BOX = 'max-h-96 overflow-auto rounded-sm border border-[var(--border)] bg-[var(--bg-sunken)] px-2 py-1.5 font-mono text-xs whitespace-pre-wrap [overflow-wrap:anywhere]';
 
+/** What Claude's copy of a skill goes without, in one line; nothing when that is nothing. */
+export function LeftOutForClaude({ names }: { names: readonly string[] | undefined }): JSX.Element | null {
+  if (names === undefined || names.length === 0) return null;
+  const more = names.length - 5;
+  return (
+    <p className="text-xs text-[var(--text-muted)] [overflow-wrap:anywhere]">
+      Left out of Claude's copy: {names.slice(0, 5).join(', ')}
+      {more > 0 && ` and ${more} more`}.
+    </p>
+  );
+}
+
 /**
  * A skill as its files have it. Plain text on purpose: shown as Markdown, a comment in it would be hidden from the
  * person deciding whether to trust it.
