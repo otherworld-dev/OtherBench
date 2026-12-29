@@ -1088,29 +1088,30 @@ class InMemoryEngineSessionStore implements EngineSessionStore {
 
 class InMemorySetupChangeStore implements SetupChangeStore {
   private readonly rows = new Map<string, SetupChange>();
-  create(change: Omit<SetupChange, 'state'>): void {
-    this.rows.set(change.id, structuredClone({ ...change, state: 'open' }));
+  create(change: Omit<SetupChange, 'state' | 'rest'>): void {
+    this.rows.set(change.id, structuredClone({ ...change, state: 'open', rest: [] }));
   }
   get(id: string): SetupChange | null {
     const row = this.rows.get(id);
     return row ? structuredClone(row) : null;
   }
-  list(states: readonly SetupChangeState[]): Omit<SetupChange, 'files'>[] {
-    return [...this.rows.values()].filter((r) => states.includes(r.state)).map(({ files: _files, ...rest }) => ({ ...rest }));
+  list(states: readonly SetupChangeState[]): Omit<SetupChange, 'files' | 'rest'>[] {
+    return [...this.rows.values()].filter((r) => states.includes(r.state)).map(({ files: _files, rest: _rest, ...row }) => ({ ...row }));
   }
   setBefore(id: string, file: Omit<SetupFile, 'afterHash'>): void {
     const row = this.rows.get(id);
     if (!row) return;
-    row.files = row.files.filter((f) => f.path !== file.path);
-    if (file.beforeHash !== null) row.files.push(structuredClone({ ...file, afterHash: null }));
+    const list = row.state === 'waiting' ? 'rest' : 'files';
+    row[list] = row[list].filter((f) => f.path !== file.path);
+    if (file.beforeHash !== null) row[list].push(structuredClone({ ...file, afterHash: list === 'rest' ? file.beforeHash : null }));
   }
-  finish(id: string, result: { files: SetupFile[]; checked: SetupChange['checked'] }): void {
+  finish(id: string, result: { files: SetupFile[]; rest: SetupFile[]; checked: SetupChange['checked'] }): void {
     const row = this.rows.get(id);
-    if (row) Object.assign(row, structuredClone(result), { state: 'waiting' });
+    if (row) Object.assign(row, structuredClone({ files: result.files, rest: result.rest, checked: result.checked }), { state: 'waiting' });
   }
   answer(id: string, state: 'kept' | 'undone'): void {
     const row = this.rows.get(id);
-    if (row) Object.assign(row, { state, files: [] });
+    if (row) Object.assign(row, { state, files: [], rest: [] });
   }
   remove(id: string): void {
     this.rows.delete(id);

@@ -145,9 +145,14 @@ describe('a setup change in a chat that runs on another machine', () => {
     await pc.container.setupWatch!.end(id);
 
     await expect.poll(() => laptop.container.peers!.waitingChats(pc.id)).toEqual([chatId]);
-    const { changes } = (await (await laptop.api('GET', `/api/chats/${chatId}/setup-changes`)).json()) as { changes: { id: string; files: { after: string }[] }[] };
+    const { changes } = (await (await laptop.api('GET', `/api/chats/${chatId}/setup-changes`)).json()) as { changes: { id: string; version: string; files: { after: string }[] }[] };
     expect(changes).toMatchObject([{ id, files: [{ path: 'CLAUDE.md', before: 'be kind', after: 'planted' }] }]);
-    expect((await laptop.api('POST', `/api/chats/${chatId}/setup-changes/${id}`, { keep: false })).status).toBe(204);
+    const answer = (body: unknown) => laptop.api('POST', `/api/chats/${chatId}/setup-changes/${id}`, body);
+    expect((await answer({ keep: false })).status).toBe(400);
+    const refused = await answer({ keep: true, version: 'old' });
+    expect(refused.status).toBe(409);
+    expect(await refused.json()).toMatchObject({ error: 'These files changed again. Look at them once more.' });
+    expect((await answer({ keep: false, version: changes[0]!.version })).status).toBe(204);
     expect(readFileSync(join(folder, 'CLAUDE.md'), 'utf8')).toBe('be kind');
     await expect.poll(() => laptop.container.peers!.waitingChats(pc.id)).toEqual([]);
   });

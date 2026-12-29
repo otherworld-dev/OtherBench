@@ -8,20 +8,32 @@ import type { SetupWatchService } from './setup-watch.js';
 const SETTLE_MS = 10_000;
 
 interface Reply {
+  chatId: string;
   /** Null once every folder is stored; otherwise why no command may run. */
   begun: Promise<string | null>;
   ids: string[];
   running: number;
   idle: (() => void) | null;
+  /** The reply is over and a command still ran: its folders are ended once the last one returns. */
+  late: boolean;
+  /** A command left a program running. */
+  leftRunning: boolean;
 }
+
+const LEFT_RUNNING = "A program this reply started is still running. OtherBench can't tell if it changes files that set up your AIs.";
+const TOO_BIG = "This chat's folder is too big to check in full, so a file that sets up your AIs may have been changed without OtherBench noticing.";
+const LINKED_OUT = "A link among the files that set up your AIs in this chat's folder leads out of it. OtherBench doesn't check what it leads to, after this reply or later ones.";
+const FAILED = "OtherBench couldn't check the files that set up your AIs after this reply, so one may have been changed.";
 
 /**
  * Watches the folders of each reply that runs a command: from just before its
- * first one until the reply has ended. Used by the tool provider and the turn
+ * first one until the reply and its last command have ended. Used by the tool provider and the turn
  * runner, so it covers API models only; Claude Code's own shell isn't watched.
  */
 export class SetupReplies implements ReplySetupWatch {
   private readonly replies = new Map<string, Reply>();
+  /** Chats told that a setup link leads out of their folder: said once in each, or every reply there would say it. */
+  private readonly toldOfLinks = new Set<string>();
 
   constructor(
     private readonly watch: Pick<SetupWatchService, 'begin' | 'end' | 'approvedWrite'>,
@@ -34,18 +46,21 @@ export class SetupReplies implements ReplySetupWatch {
     let reply = this.replies.get(ctx.messageId);
     if (!reply) {
       const ids: string[] = [];
-      reply = { ids, begun: this.begin(ctx, ids), running: 0, idle: null };
+      reply = { ids, begun: this.begin(ctx, ids), running: 0, idle: null, late: false, leftRunning: false, chatId: ctx.chatId };
       this.replies.set(ctx.messageId, reply);
     }
+    if (reply.late) return STOPPED;
     reply.running++;
     const refusal = (await reply.begun) ?? (ctx.signal.aborted ? STOPPED : null);
-    if (refusal !== null) this.done(reply);
+    if (refusal !== null) this.done(ctx.messageId, reply);
     return refusal;
   }
 
-  afterShell(ctx: ToolContext): void {
+  afterShell(ctx: ToolContext, leftRunning = false): void {
     const reply = this.replies.get(ctx.messageId);
-    if (reply) this.done(reply);
+    if (!reply) return;
+    reply.leftRunning ||= leftRunning;
+    this.done(ctx.messageId, reply);
   }
 
   approvedWrite(write: SetupWrite): void {
@@ -55,7 +70,7 @@ export class SetupReplies implements ReplySetupWatch {
   /** For the turn runner, once a reply has ended: null when it ran no command, else what to add to it as a notice. */
   settle(messageId: string): Promise<string | null> | null {
     const reply = this.replies.get(messageId);
-    return reply ? this.finish(messageId, reply) : null;
+    return reply && !reply.late ? this.finish(messageId, reply) : null;
   }
 
   private async begin(ctx: ToolContext, ids: string[]): Promise<string | null> {
@@ -74,19 +89,41 @@ export class SetupReplies implements ReplySetupWatch {
       await Promise.race([new Promise<void>((resolve) => (reply.idle = resolve)), new Promise<void>((resolve) => (timer = setTimeout(resolve, this.settleMs)))]);
       clearTimeout(timer);
     }
-    this.replies.delete(messageId);
-    let unchecked = false;
-    for (const id of reply.ids) {
-      const { waiting, checked } = await this.watch.end(id);
-      // A waiting change says so on its own card.
-      if (!waiting && checked !== 'all') unchecked = true;
-    }
-    return unchecked ? "This chat's folder is too big to check in full, so a file that sets up your AIs may have been changed without OtherBench noticing." : null;
+    const notices = reply.leftRunning ? [LEFT_RUNNING] : [];
+    // A command that won't stop: the reply ends without it, its folders are watched until it returns (`done`).
+    if (reply.running > 0) reply.late = true;
+    else notices.push(...(await this.endAll(messageId, reply)));
+    return notices.length > 0 ? notices.join(' ') : null;
   }
 
-  private done(reply: Reply): void {
+  /** Ends every folder, whatever happens to one of them, and gives what the reply should say of it. */
+  private async endAll(messageId: string, reply: Reply): Promise<string[]> {
+    this.replies.delete(messageId);
+    const notices = new Set<string>();
+    for (const id of reply.ids) {
+      try {
+        const { waiting, checked } = await this.watch.end(id);
+        // A waiting change says so on its own card.
+        if (waiting || checked === 'all') continue;
+        if (checked !== 'links') notices.add(TOO_BIG);
+        else if (!this.toldOfLinks.has(reply.chatId)) {
+          this.toldOfLinks.add(reply.chatId);
+          notices.add(LINKED_OUT);
+        }
+      } catch (err) {
+        console.error('[otherbench-server] could not check the setup files a reply may have changed:', (err as NodeJS.ErrnoException)?.code ?? 'error');
+        notices.add(FAILED);
+      }
+    }
+    return [...notices];
+  }
+
+  private done(messageId: string, reply: Reply): void {
     reply.running--;
-    if (reply.running === 0) reply.idle?.();
+    if (reply.running > 0) return;
+    reply.idle?.();
+    // Its reply is over, so only the card can still tell the user.
+    if (reply.late) void this.endAll(messageId, reply);
   }
 }
 

@@ -584,6 +584,13 @@ export class OtherBenchToolProvider implements ToolProvider {
     return { kind: 'approved', args: call.args, grantedBy: auth.grantedBy, ...(auth.decidedOnNode ? { decidedOnNode: auth.decidedOnNode } : {}), ...(setup ? { setup: true as const } : {}) };
   }
 
+  /** Said here for every file tool, so nothing an engine put in the context counts as that approval. */
+  private fileContext(ctx: ToolContext, setupApproved: boolean): ToolContext {
+    const { setupWrote: _none, ...rest } = ctx;
+    const watch = this.setupWatch;
+    return { ...rest, setupApproved, ...(setupApproved && watch ? { setupWrote: (write: SetupWrite) => watch.approvedWrite(write) } : {}) };
+  }
+
   /**
    * Runs an approved call: the tool's `execute` with the approved (described)
    * arguments, never the model's own, and the audit row for what came of it.
@@ -595,19 +602,17 @@ export class OtherBenchToolProvider implements ToolProvider {
    * A browser or computer call that throws ends as an error result, cleaned
    * (and, for computer use, labelled) like any other, and is audited; every
    * other source's throw goes on to the caller as it always has.
+   *
+   * `watch` is told of each shell command, sandboxed or not. None for a
+   * relayed call: Claude Code's reply isn't watched, or its own approved edits
+   * would look like something a command did.
    */
-  /** Said here for every file tool, so nothing an engine put in the context counts as that approval. */
-  private fileContext(ctx: ToolContext, setupApproved: boolean): ToolContext {
-    const { setupWrote: _none, ...rest } = ctx;
-    const watch = this.setupWatch;
-    return { ...rest, setupApproved, ...(setupApproved && watch ? { setupWrote: (write: SetupWrite) => watch.approvedWrite(write) } : {}) };
-  }
-
   private async runApproved(
     tool: ToolSpec,
     call: { args: unknown; grantedBy: string; decidedOnNode?: string; setup?: true },
     ctx: ToolContext,
-    startedAt: number
+    startedAt: number,
+    watch: ReplySetupWatch | undefined
   ): Promise<unknown> {
     if (ctx.signal.aborted) {
       const gone = cancelledAuth(STOPPED_BEFORE_RUN_REASON);
@@ -615,7 +620,7 @@ export class OtherBenchToolProvider implements ToolProvider {
       this.auditCall(ctx, tool, call.args, stopped, this.now() - startedAt, gone.grantedBy, undefined, call.decidedOnNode);
       return stopped;
     }
-    const watched = tool.source === 'shell' || tool.source === 'sandbox' ? this.setupWatch : undefined;
+    const watched = tool.source === 'shell' || tool.source === 'sandbox' ? watch : undefined;
     const unwatched = watched ? await watched.beforeShell(ctx) : null;
     if (unwatched !== null) {
       const refused = deniedAuth(unwatched, false);
@@ -632,7 +637,7 @@ export class OtherBenchToolProvider implements ToolProvider {
       const host = (call.args as { host?: unknown } | null)?.host;
       result = tool.source === 'computer' ? screenContentError('computer_failed', messageOf(err)) : pageFailure('browser_error', messageOf(err), typeof host === 'string' ? host : null);
     } finally {
-      watched?.afterShell(ctx);
+      watched?.afterShell(ctx, (result as { leftRunning?: unknown } | null | undefined)?.leftRunning === true);
     }
     // A generation's prompt can be edited in its card after approval: the row keeps the one that was sent.
     const audited = tool.source === 'media' ? mediaAuditArgs(call.args, result) : call.args;
@@ -666,7 +671,7 @@ export class OtherBenchToolProvider implements ToolProvider {
       return refused;
     }
     this.approved.delete(args as object);
-    return this.runApproved(tool, { args, grantedBy: approval.grantedBy, ...(approval.decidedOnNode ? { decidedOnNode: approval.decidedOnNode } : {}) }, ctx, startedAt);
+    return this.runApproved(tool, { args, grantedBy: approval.grantedBy, ...(approval.decidedOnNode ? { decidedOnNode: approval.decidedOnNode } : {}) }, ctx, startedAt, undefined);
   }
 
   /**
@@ -681,7 +686,7 @@ export class OtherBenchToolProvider implements ToolProvider {
       execute: async (args: unknown, ctx: ToolContext): Promise<unknown> => {
         const startedAt = this.now();
         const decided = await this.decideCall(tool, args, policy, ctx);
-        if (decided.kind === 'approved') return this.runApproved(tool, decided, ctx, startedAt);
+        if (decided.kind === 'approved') return this.runApproved(tool, decided, ctx, startedAt, this.setupWatch);
         // Only Claude Code's hook may hand a call to its classifier; a call that somehow came back deferred here does not run.
         const denied = decided.kind === 'refused' ? decided.denied : deniedAuth(`${UNCHECKED_REASON} it was left undecided.`, false);
         const result = refusalResult(denied);

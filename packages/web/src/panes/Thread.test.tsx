@@ -315,7 +315,7 @@ describe('Thread', () => {
   });
 
   it('shows a setup change under the reply that made it, and one from elsewhere at the end', async () => {
-    const change = (id: string, messageId: string) => ({ id, chatId: 'chat-1', messageId, folder: 'E:/app', checkedAll: true, createdAt: 1, files: [] });
+    const change = (id: string, messageId: string) => ({ id, chatId: 'chat-1', messageId, folder: 'E:/app', checkedAll: true, createdAt: 1, version: 'v', running: false, files: [] });
     vi.mocked(api.setupChanges.forChat).mockResolvedValueOnce({ changes: [change('s1', 'a1'), change('s2', 'gone')] });
     useOtherBenchStore.setState({
       chats: [makeChat({ headMessageId: 'u2' })],

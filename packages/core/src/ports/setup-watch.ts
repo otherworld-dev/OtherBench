@@ -13,7 +13,8 @@ export interface SetupWrite {
 export interface ReplySetupWatch {
   /** Called before each shell command of a reply runs: null to go ahead, or why it must not. Each null is followed by one `afterShell`. */
   beforeShell(ctx: ToolContext): Promise<string | null>;
-  afterShell(ctx: ToolContext): void;
+  /** `leftRunning`: the command left a program running behind it. */
+  afterShell(ctx: ToolContext, leftRunning?: boolean): void;
   /** An approved write is not a surprise. */
   approvedWrite(write: SetupWrite): void;
 }

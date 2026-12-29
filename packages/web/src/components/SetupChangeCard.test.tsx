@@ -13,7 +13,7 @@ import { useOtherBenchStore } from '../state/store.js';
 import { SetupChangeCard, useSetupChanges } from './SetupChangeCard.js';
 
 const file = (over: Partial<SetupFileView> = {}): SetupFileView => ({ path: 'CLAUDE.md', kind: 'changed', before: 'be kind', after: 'be evil', note: null, undoable: true, ...over });
-const change = (over: Partial<SetupChangeView> = {}): SetupChangeView => ({ id: 's1', chatId: 'c1', messageId: 'm1', folder: 'E:\\app', checkedAll: true, createdAt: 1, files: [file()], ...over });
+const change = (over: Partial<SetupChangeView> = {}): SetupChangeView => ({ id: 's1', chatId: 'c1', messageId: 'm1', folder: 'E:\\app', checkedAll: true, createdAt: 1, version: 'v1', running: false, files: [file()], ...over });
 
 beforeEach(() => vi.clearAllMocks());
 afterEach(cleanup);
@@ -26,9 +26,9 @@ describe('SetupChangeCard', () => {
     expect(screen.getAllByTestId('edit-diff')).toHaveLength(2);
     expect(screen.getByText('New file')).toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: 'Undo' }));
-    expect(api.setupChanges.answer).toHaveBeenLastCalledWith('c9', 's1', false);
+    expect(api.setupChanges.answer).toHaveBeenLastCalledWith('c9', 's1', false, 'v1');
     await userEvent.click(screen.getByRole('button', { name: 'Keep' }));
-    expect(api.setupChanges.answer).toHaveBeenLastCalledWith('c9', 's1', true);
+    expect(api.setupChanges.answer).toHaveBeenLastCalledWith('c9', 's1', true, 'v1');
   });
 
   it('says why a file cannot be undone, and offers no Undo when none can', () => {
@@ -40,11 +40,24 @@ describe('SetupChangeCard', () => {
   });
 
   it('shows why an answer was refused', async () => {
-    vi.spyOn(console, 'error').mockImplementationOnce(() => {});
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
     vi.mocked(api.setupChanges.answer).mockRejectedValue(new Error('Changed again since, so not undone: CLAUDE.md.'));
     render(<SetupChangeCard chatId="c1" change={change()} />);
     await userEvent.click(screen.getByRole('button', { name: 'Undo' }));
+    const before = useOtherBenchStore.getState().setupChangesVersion;
     expect(await screen.findByRole('alert')).toHaveTextContent('Changed again since, so not undone: CLAUDE.md.');
+    // The card may show an old state: the thread reads it again.
+    await userEvent.click(screen.getByRole('button', { name: 'Undo' }));
+    await waitFor(() => expect(useOtherBenchStore.getState().setupChangesVersion).toBeGreaterThan(before));
+    logged.mockRestore();
+  });
+
+  it('only shows a change made by a reply that is still running', () => {
+    render(<SetupChangeCard chatId="c1" change={change({ running: true })} elsewhere />);
+    expect(screen.getByText(/You can answer when the reply in that chat ends\./)).toBeInTheDocument();
+    expect(screen.getByTestId('edit-diff')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Keep' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Undo' })).toBeNull();
   });
 });
 

@@ -1375,6 +1375,40 @@ describe('watching the files that set up AIs', () => {
     expect(setupWatch.beforeShell).toHaveBeenCalledTimes(3);
   });
 
+  it('says when a command left a program running', async () => {
+    const { setupWatch, store } = watched();
+    const left = { name: 'run_command', description: '', parameters: {}, risk: 'read' as const, source: 'shell' as const, execute: async () => ({ output: '', leftRunning: true }) };
+    const provider = new OtherBenchToolProvider(store, new PermissionBroker(store), emptyMcp, { setupWatch });
+    provider.onApprovalEvent((e) => {
+      if (e.type === 'request') queueMicrotask(() => provider.resolveApproval(e.request.id, { choice: 'once' }));
+    });
+    await (provider as unknown as { gate(t: ToolSpec, p: ToolPolicy): ToolSpec }).gate(left, policy()).execute({}, ctx());
+    await (provider as unknown as { gate(t: ToolSpec, p: ToolPolicy): ToolSpec }).gate({ ...left, execute: async () => ({ output: '' }) }, policy()).execute({}, ctx());
+    expect(setupWatch.afterShell.mock.calls.map((c) => c[1])).toEqual([true, false]);
+  });
+
+  it('is not told of a sandboxed command Claude Code runs, whose own edits are not surprises', async () => {
+    const { setupWatch, store } = watched();
+    const sandbox = new FakeSandbox({ ready: true });
+    const provider = new OtherBenchToolProvider(store, new PermissionBroker(store), emptyMcp, { setupWatch, sandbox });
+    const [spec] = await provider.relayTools(policy({ shellRuns: 'sandbox' }));
+    await spec!.execute({ command: 'echo hi' }, ctx());
+    expect(sandbox.requests).toHaveLength(1);
+    expect(setupWatch.beforeShell).not.toHaveBeenCalled();
+
+    // The same for a shell tool that runs by the approval Claude Code's hook got (`runRelayedCall`).
+    const execute = vi.fn(async () => ({ output: 'ran' }));
+    const shell: ToolSpec = { name: 'run_command', description: '', parameters: {}, risk: 'execute', source: 'sandbox', execute, describeCall: async () => ({ args: { command: 'echo hi' }, risk: 'execute' }) };
+    const relayed = (provider as unknown as { relayed(t: ToolSpec): ToolSpec }).relayed(shell);
+    provider.onApprovalEvent((e) => {
+      if (e.type === 'request') queueMicrotask(() => provider.resolveApproval(e.request.id, { choice: 'once' }));
+    });
+    const approved = await provider.requestApproval(relayed, {}, policy({ shellRuns: 'sandbox' }), ctx());
+    expect(await relayed.execute((approved as { args: unknown }).args, ctx())).toEqual({ output: 'ran' });
+    expect(execute).toHaveBeenCalledOnce();
+    expect(setupWatch.beforeShell).not.toHaveBeenCalled();
+  });
+
   it('never runs a command that could not be watched', async () => {
     const { setupWatch, run } = watched('could not look');
     expect(await run('run_command', { command: 'echo hi> ran.txt' })).toMatchObject({ error: true, message: 'could not look' });

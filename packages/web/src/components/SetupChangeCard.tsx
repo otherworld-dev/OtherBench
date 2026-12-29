@@ -31,7 +31,8 @@ const NONE: SetupChangeView[] = [];
 
 /**
  * Files that set up the user's AIs, changed by a reply's command (docs/features/setup-changes.md). Under that reply, or
- * at the end of a thread that doesn't show it. Claude Code doesn't start in the folder until this is answered.
+ * at the end of a thread that doesn't show it. Claude Code doesn't start in the folder until this is answered. One made
+ * by a reply still running in another chat is only shown.
  */
 export function SetupChangeCard({ change, chatId, elsewhere = false }: { change: SetupChangeView; chatId: string; elsewhere?: boolean }): JSX.Element {
   const [busy, setBusy] = useState(false);
@@ -41,10 +42,12 @@ export function SetupChangeCard({ change, chatId, elsewhere = false }: { change:
     setBusy(true);
     setError(null);
     api.setupChanges
-      .answer(chatId, change.id, keep)
+      .answer(chatId, change.id, keep, change.version)
       .catch((err: unknown) => {
         console.error('[otherbench-web] answering a setup change failed:', err);
         setError(err instanceof Error ? err.message : String(err));
+        // Refused, so what is shown may be old: read it again.
+        useOtherBenchStore.setState((s) => ({ setupChangesVersion: s.setupChangesVersion + 1 }));
       })
       .finally(() => setBusy(false));
   };
@@ -63,16 +66,20 @@ export function SetupChangeCard({ change, chatId, elsewhere = false }: { change:
           {error}
         </p>
       )}
-      <div className="mt-2 flex flex-wrap gap-2">
-        <button type="button" disabled={busy} onClick={() => answer(true)} className="btn px-2 py-0.5">
-          Keep
-        </button>
-        {change.files.some((f) => f.undoable) && (
-          <button type="button" disabled={busy} onClick={() => answer(false)} className="btn px-2 py-0.5">
-            Undo
+      {change.running ? (
+        <p className="mt-2 text-[var(--text-muted)]">You can answer when the reply in that chat ends.</p>
+      ) : (
+        <div className="mt-2 flex flex-wrap gap-2">
+          <button type="button" disabled={busy} onClick={() => answer(true)} className="btn px-2 py-0.5">
+            Keep
           </button>
-        )}
-      </div>
+          {change.files.some((f) => f.undoable) && (
+            <button type="button" disabled={busy} onClick={() => answer(false)} className="btn px-2 py-0.5">
+              Undo
+            </button>
+          )}
+        </div>
+      )}
     </div>
   );
 }

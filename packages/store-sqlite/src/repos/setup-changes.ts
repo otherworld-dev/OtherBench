@@ -12,7 +12,7 @@ interface Row {
   created_at: number;
 }
 
-const toChange = (r: Row): Omit<SetupChange, 'files'> => ({
+const toChange = (r: Row): Omit<SetupChange, 'files' | 'rest'> => ({
   id: r.id,
   chatId: r.chat_id,
   messageId: r.message_id,
@@ -26,7 +26,7 @@ const toChange = (r: Row): Omit<SetupChange, 'files'> => ({
 export class SqliteSetupChangeStore implements SetupChangeStore {
   constructor(private readonly db: DatabaseSync) {}
 
-  create(c: Omit<SetupChange, 'state'>): void {
+  create(c: Omit<SetupChange, 'state' | 'rest'>): void {
     atomic(this.db, () => {
       this.db
         .prepare("INSERT INTO setup_change (id, chat_id, message_id, folder, state, checked, created_at) VALUES (?, ?, ?, ?, 'open', ?, ?)")
@@ -44,10 +44,13 @@ export class SqliteSetupChangeStore implements SetupChangeStore {
       before_hash: string | null;
       after_hash: string | null;
     }[];
-    return { ...toChange(row), files: files.map((f) => ({ path: f.path, before: f.before_bytes, beforeHash: f.before_hash, afterHash: f.after_hash })) };
+    const all = files.map((f): SetupFile => ({ path: f.path, before: f.before_bytes, beforeHash: f.before_hash, afterHash: f.after_hash }));
+    // An open change's files have no hash after yet, so none of them is the same on both sides.
+    const isSame = (f: SetupFile): boolean => f.afterHash !== null && f.afterHash === f.beforeHash;
+    return { ...toChange(row), files: all.filter((f) => !isSame(f)), rest: all.filter(isSame) };
   }
 
-  list(states: readonly SetupChangeState[]): Omit<SetupChange, 'files'>[] {
+  list(states: readonly SetupChangeState[]): Omit<SetupChange, 'files' | 'rest'>[] {
     const rows = this.db.prepare(`SELECT * FROM setup_change WHERE state IN (${states.map(() => '?').join(', ')}) ORDER BY created_at, rowid`).all(...states) as unknown as Row[];
     return rows.map(toChange);
   }
@@ -55,14 +58,15 @@ export class SqliteSetupChangeStore implements SetupChangeStore {
   setBefore(id: string, file: Omit<SetupFile, 'afterHash'>): void {
     atomic(this.db, () => {
       this.dropFiles('change_id = ? AND path = ?', id, file.path);
-      if (file.beforeHash !== null) this.insertFile(id, { ...file, afterHash: null });
+      const waiting = (this.db.prepare('SELECT state FROM setup_change WHERE id = ?').get(id) as { state: SetupChangeState } | undefined)?.state === 'waiting';
+      if (file.beforeHash !== null) this.insertFile(id, { ...file, afterHash: waiting ? file.beforeHash : null });
     });
   }
 
-  finish(id: string, { files, checked }: { files: SetupFile[]; checked: SetupChange['checked'] }): void {
+  finish(id: string, { files, rest, checked }: { files: SetupFile[]; rest: SetupFile[]; checked: SetupChange['checked'] }): void {
     atomic(this.db, () => {
       this.dropFiles('change_id = ?', id);
-      for (const f of files) this.insertFile(id, f);
+      for (const f of [...files, ...rest]) this.insertFile(id, f);
       this.db.prepare("UPDATE setup_change SET state = 'waiting', checked = ? WHERE id = ?").run(checked, id);
     });
   }

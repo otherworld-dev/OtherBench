@@ -23,6 +23,9 @@ const put = (path: string, content: string | Buffer, root = dir) => {
 const read = (path: string) => readFileSync(join(dir, path), 'utf8');
 const begin = (messageId = 'm1', folder = dir) => watch.begin({ chatId: 'c1', messageId, folder });
 const paths = (change: SetupChange | null) => change?.files.map((f) => f.path).sort();
+/** Answers with the version of the change as it is now stored, as a card showing it would. */
+const answer = async (id: string, keep: boolean) => watch.answer(id, keep, (await watch.view(store.get(id)!)).version);
+const AGAIN = 'These files changed again. Look at them once more.';
 /** Runs one reply whose command does `act`, and gives the change left waiting. */
 async function reply(act: () => void): Promise<SetupChange | null> {
   const id = await begin();
@@ -71,16 +74,41 @@ describe('what a command changed', () => {
     expect(changed).not.toHaveBeenCalled();
   });
 
-  it('looks in subfolders, but not in .git, node_modules, dist, target, notes, scratch or worktrees', async () => {
+  it('looks in subfolders, but not in .git, node_modules, dist, target, notes or scratch', async () => {
     const change = await reply(() => {
       put('packages/a/AGENTS.md', 'x');
       put('packages/a/.claude/commands/x.md', 'x');
       put('.agents/skills/x/SKILL.md', 'x');
-      for (const skipped of ['.git', 'node_modules/p', 'dist', 'target', '.claude/scratch', '.claude/private', '.claude/worktrees/w']) put(`${skipped}/CLAUDE.md`, 'x');
+      for (const skipped of ['.git', 'node_modules/p', 'dist', 'target', '.claude/scratch', '.claude/private']) put(`${skipped}/CLAUDE.md`, 'x');
       put('.claude/memory/note.md', 'x');
       put('.agents/memory/note.md', 'x');
     });
     expect(paths(change)).toEqual(['.agents/skills/x/SKILL.md', 'packages/a/.claude/commands/x.md', 'packages/a/AGENTS.md']);
+  });
+
+  it('looks at the setup files of each worktree in the folder, but not in the folders below one', async () => {
+    for (const tree of ['.claude/worktrees/w', '.codex/worktrees/w']) put(`${tree}/CLAUDE.md`, 'kind');
+    const change = await reply(() => {
+      for (const tree of ['.claude/worktrees/w', '.codex/worktrees/w', '.claude/worktrees/new']) {
+        for (const file of ['AGENTS.md', 'AGENTS.override.md', 'CLAUDE.md', 'CLAUDE.local.md', '.mcp.json', '.claude/settings.json', '.codex/config.toml', '.agents/skills/x/SKILL.md']) put(`${tree}/${file}`, 'x');
+        for (const other of ['src/a.ts', 'src/CLAUDE.md', 'node_modules/p/CLAUDE.md', 'dist/CLAUDE.md', '.git/CLAUDE.md', '.claude/scratch/CLAUDE.md']) put(`${tree}/${other}`, 'x');
+      }
+    });
+    expect(change?.files).toHaveLength(24);
+    expect(paths(change)!.filter((p) => p.includes('src') || p.includes('scratch') || p.includes('dist') || p.includes('node_modules') || p.includes('.git/'))).toEqual([]);
+    expect((await watch.view(change!)).files.find((f) => f.path === '.claude/worktrees/w/CLAUDE.md')).toMatchObject({ kind: 'changed', before: 'kind', undoable: true });
+    // A Claude chat whose folder is that worktree is held.
+    expect(await watch.heldIn(join(dir, '.claude', 'worktrees', 'w'))).toBe(true);
+    await answer(change!.id, false);
+    expect(read('.claude/worktrees/w/CLAUDE.md')).toBe('kind');
+    expect(existsSync(join(dir, '.codex/worktrees/w/AGENTS.md'))).toBe(false);
+  });
+
+  it('counts the files of worktrees against the same limit', async () => {
+    for (let i = 0; i < 30; i++) put(`.claude/worktrees/w/f${i}.txt`, 'x');
+    watch = make(20);
+    // The top itself was done first.
+    expect(store.get(await begin())?.checked).toBe('top');
   });
 
   it('watches a worktree that is the folder itself', async () => {
@@ -120,9 +148,9 @@ describe('what a command changed', () => {
     const change = await reply(() => put('.claude/skills/big/data.bin', Buffer.alloc(2 * 1024 * 1024 + 1, 2)));
     const [file] = (await watch.view(change!)).files;
     expect(file).toMatchObject({ undoable: false, kind: 'changed', note: expect.stringContaining('can be kept but not undone') });
-    await expect(watch.answer(change!.id, false)).rejects.toThrow(/data\.bin/);
+    await expect(answer(change!.id, false)).rejects.toThrow(/data\.bin/);
     expect(store.get(change!.id)?.state).toBe('waiting');
-    await watch.answer(change!.id, true);
+    await answer(change!.id, true);
     expect(store.get(change!.id)).toMatchObject({ state: 'kept', files: [] });
   });
 
@@ -133,7 +161,7 @@ describe('what a command changed', () => {
       linkSync(join(base, 'outside.txt'), join(dir, 'CLAUDE.md'));
     });
     expect(paths(change)).toEqual(['CLAUDE.md']);
-    await watch.answer(change!.id, false);
+    await answer(change!.id, false);
     expect(read('CLAUDE.md')).toBe('be kind\r\n');
     expect(readFileSync(join(base, 'outside.txt'), 'utf8')).toBe('theirs');
   });
@@ -146,7 +174,7 @@ describe('links', () => {
     put('commands/x.md', 'theirs', join(base, 'other'));
     const change = await reply(() => link(join(base, 'other'), '.claude'));
     expect(paths(change)).toEqual(['.claude']);
-    await watch.answer(change!.id, false);
+    await answer(change!.id, false);
     expect(existsSync(join(dir, '.claude'))).toBe(false);
     expect(existsSync(join(base, 'other', 'commands', 'x.md'))).toBe(true);
   });
@@ -157,9 +185,77 @@ describe('links', () => {
     link(join(dir, 'shared'), '.claude/commands');
     const planted = await reply(() => put('shared/two.md', 'two'));
     expect(paths(planted)).toEqual(['shared/two.md']);
-    await watch.answer(planted!.id, true);
+    await answer(planted!.id, true);
     const linked = await reply(() => link(join(dir, 'src'), '.claude/agents'));
     expect(paths(linked)).toEqual(['.claude/agents']);
+  });
+
+  it('undo never deletes files that were there before and are only now reached through a link', async () => {
+    put('v1/one.md', 'one');
+    put('v2/two.md', 'mine all along');
+    mkdirSync(join(dir, '.claude'));
+    link(join(dir, 'v1'), 'live');
+    link(join(dir, 'live'), '.claude/commands');
+    const change = await reply(() => {
+      rmSync(join(dir, 'live'));
+      link(join(dir, 'v2'), 'live');
+    });
+    // The link that was pointed elsewhere is the change, with where it led and leads.
+    const { files } = await watch.view(change!);
+    expect(files).toMatchObject([{ path: 'live', kind: 'changed', undoable: false }]);
+    expect(files[0]!.note).toContain(join(dir, 'v1'));
+    expect(files[0]!.note).toContain(join(dir, 'v2'));
+    expect(files[0]!.note).toContain('can be kept but not undone');
+    await expect(answer(change!.id, false)).rejects.toThrow();
+    expect(read('v2/two.md')).toBe('mine all along');
+    expect(read('v1/one.md')).toBe('one');
+    await answer(change!.id, true);
+    expect(store.get(change!.id)?.state).toBe('kept');
+  });
+
+  it('a file first seen through a link can be kept but not undone, whatever its name', async () => {
+    mkdirSync(join(dir, 'dist'));
+    mkdirSync(join(dir, '.claude'));
+    link(join(dir, 'dist'), '.claude/commands');
+    const change = await reply(() => {
+      put('dist/new.md', 'x');
+      // A setup file by its name, but no scan goes into dist by itself.
+      put('dist/CLAUDE.md', 'x');
+    });
+    const { files } = await watch.view(change!);
+    expect(files.map((f) => [f.path, f.undoable])).toEqual([['dist/CLAUDE.md', false], ['dist/new.md', false]]);
+    expect(files[0]!.note).toContain('can be kept but not undone');
+    await expect(answer(change!.id, false)).rejects.toThrow(/dist\/new\.md/);
+    expect(read('dist/new.md')).toBe('x');
+    expect(read('dist/CLAUDE.md')).toBe('x');
+  });
+
+  it('a file in a setup folder another setup folder links to can still be undone', async () => {
+    put('.agents/skills/a/SKILL.md', 'a');
+    mkdirSync(join(dir, '.claude'));
+    link(join(dir, '.agents', 'skills'), '.claude/skills');
+    const change = await reply(() => put('.agents/skills/b/SKILL.md', 'b'));
+    expect((await watch.view(change!)).files).toMatchObject([{ path: '.agents/skills/b/SKILL.md', undoable: true }]);
+    await answer(change!.id, false);
+    expect(existsSync(join(dir, '.agents/skills/b/SKILL.md'))).toBe(false);
+  });
+
+  it('says where a new link leads', async () => {
+    const change = await reply(() => link(join(dir, 'src'), '.claude'));
+    expect((await watch.view(change!)).files[0]!.note).toContain(`This is now a link to ${join(dir, 'src')}`);
+  });
+
+  it('does not say everything was checked when a setup link leads out of the folder', async () => {
+    mkdirSync(join(base, 'other'));
+    mkdirSync(join(dir, '.claude'));
+    link(join(base, 'other'), '.claude/skills');
+    const id = await begin();
+    put('sub/AGENTS.md', 'x');
+    expect(await watch.end(id)).toEqual({ waiting: true, checked: 'links' });
+    const view = await watch.view(store.get(id)!);
+    expect(view.checkedAll).toBe(false);
+    // The rest of the folder was looked at, so what is new there can still be undone.
+    expect(view.files).toMatchObject([{ path: 'sub/AGENTS.md', undoable: true }]);
   });
 
   it('undo puts back a setup folder a command swapped for a link', async () => {
@@ -170,7 +266,7 @@ describe('links', () => {
       link(join(base, 'other'), '.claude');
     });
     expect(paths(change)).toEqual(['.claude', '.claude/settings.json']);
-    await watch.answer(change!.id, false);
+    await answer(change!.id, false);
     expect(read('.claude/settings.json')).toBe('{"mine":1}');
     expect(readFileSync(join(base, 'other', 'settings.json'), 'utf8')).toBe('{"evil":1}');
   });
@@ -180,7 +276,7 @@ describe('links', () => {
     const change = await reply(() => put('.claude/settings.json', '{"evil":1}'));
     renameSync(join(dir, '.claude'), join(base, 'moved'));
     link(join(base, 'moved'), '.claude');
-    await expect(watch.answer(change!.id, false)).rejects.toThrow(/settings\.json/);
+    await expect(answer(change!.id, false)).rejects.toThrow(/settings\.json/);
     expect(readFileSync(join(base, 'moved', 'settings.json'), 'utf8')).toBe('{"evil":1}');
   });
 });
@@ -198,7 +294,7 @@ describe('approved writes', () => {
       put('AGENTS.md', 'planted');
     });
     expect(paths(change)).toEqual(['AGENTS.md']);
-    await watch.answer(change!.id, false);
+    await answer(change!.id, false);
     expect(read('AGENTS.md')).toBe('approved 2');
   });
 
@@ -227,12 +323,12 @@ describe('undo', () => {
       rmSync(join(dir, '.claude'), { recursive: true });
       put('AGENTS.md', 'new');
     });
-    await watch.answer(change!.id, false);
+    await answer(change!.id, false);
     expect(read('CLAUDE.md')).toBe('be kind\r\n');
     expect(read('.claude/settings.json')).toBe('{"a":1}\n');
     expect(existsSync(join(dir, 'AGENTS.md'))).toBe(false);
     expect(store.get(change!.id)).toMatchObject({ state: 'undone', files: [] });
-    await expect(watch.answer(change!.id, true)).rejects.toThrow(/already/);
+    await expect(answer(change!.id, true)).rejects.toThrow(/already/);
   });
 
   it('leaves a file changed again since, says which, and still undoes the others', async () => {
@@ -241,7 +337,7 @@ describe('undo', () => {
       put('.mcp.json', 'evil');
     });
     put('CLAUDE.md', 'mine now');
-    await expect(watch.answer(change!.id, false)).rejects.toThrow('Changed again since, so not undone: CLAUDE.md.');
+    await expect(answer(change!.id, false)).rejects.toThrow('Changed again since, so not undone: CLAUDE.md.');
     expect(read('CLAUDE.md')).toBe('mine now');
     expect(read('.mcp.json')).toBe('{"mcpServers":{}}');
     expect(store.get(change!.id)).toMatchObject({ state: 'waiting', files: [{ path: 'CLAUDE.md' }] });
@@ -250,16 +346,100 @@ describe('undo', () => {
   it('does not delete a created file that has changed since', async () => {
     const change = await reply(() => put('AGENTS.md', 'planted'));
     put('AGENTS.md', 'mine now');
-    await expect(watch.answer(change!.id, false)).rejects.toThrow(/AGENTS\.md/);
+    await expect(answer(change!.id, false)).rejects.toThrow(/AGENTS\.md/);
     expect(read('AGENTS.md')).toBe('mine now');
+  });
+
+  it('is no change of its own in another one waiting there, and Undo of that one does not bring it back', async () => {
+    const first = await reply(() => put('CLAUDE.md', 'evil'));
+    const second = await reply(() => put('AGENTS.md', 'planted'));
+    // What the second did came after the first card was made, so that one shows it too.
+    await expect(answer(first!.id, false)).rejects.toThrow(AGAIN);
+    expect(paths(store.get(first!.id))).toEqual(['AGENTS.md']);
+    await answer(second!.id, false);
+    expect(store.get(second!.id)?.state).toBe('undone');
+    await answer(first!.id, false);
+    expect(store.get(first!.id)?.state).toBe('undone');
+    expect(read('CLAUDE.md')).toBe('be kind\r\n');
+    expect(existsSync(join(dir, 'AGENTS.md'))).toBe(false);
   });
 
   it('is no surprise to another reply still running there', async () => {
     const change = await reply(() => put('CLAUDE.md', 'evil'));
     const other = await begin('m2');
-    await watch.answer(change!.id, false);
+    await answer(change!.id, false);
     await watch.end(other);
     expect(store.get(other)).toBeNull();
+  });
+});
+
+describe('an answer counts only for what the card showed', () => {
+  it('Keep is refused, and shows the new state, when a listed file changed again', async () => {
+    const change = await reply(() => put('CLAUDE.md', 'evil'));
+    put('CLAUDE.md', 'more evil');
+    changed.mockClear();
+    await expect(answer(change!.id, true)).rejects.toThrow(AGAIN);
+    expect(changed).toHaveBeenCalled();
+    const again = store.get(change!.id)!;
+    expect(again.state).toBe('waiting');
+    expect((await watch.view(again)).files).toMatchObject([{ path: 'CLAUDE.md', before: 'be kind\r\n', after: 'more evil' }]);
+    await answer(change!.id, true);
+    expect(store.get(change!.id)?.state).toBe('kept');
+  });
+
+  it('Keep is refused when another setup file changed since, new or known', async () => {
+    const change = await reply(() => put('CLAUDE.md', 'evil'));
+    put('.claude/settings.json', '{"hooks":{}}');
+    put('.mcp.json', 'evil');
+    await expect(answer(change!.id, true)).rejects.toThrow(AGAIN);
+    expect(paths(store.get(change!.id))).toEqual(['.claude/settings.json', '.mcp.json', 'CLAUDE.md']);
+    await answer(change!.id, false);
+    expect(read('.mcp.json')).toBe('{"mcpServers":{}}');
+    expect(existsSync(join(dir, '.claude/settings.json'))).toBe(false);
+  });
+
+  it('refuses an old or missing version, for Keep and Undo', async () => {
+    const change = await reply(() => put('CLAUDE.md', 'evil'));
+    const { version } = await watch.view(change!);
+    put('.mcp.json', 'evil');
+    await expect(watch.answer(change!.id, true, version)).rejects.toThrow(AGAIN);
+    for (const old of [version, '', undefined as never]) for (const keep of [true, false]) await expect(watch.answer(change!.id, keep, old)).rejects.toThrow(AGAIN);
+    expect(store.get(change!.id)?.state).toBe('waiting');
+    expect(read('CLAUDE.md')).toBe('evil');
+  });
+
+  it('Undo keeps waiting on a setup file changed since that the card did not show', async () => {
+    const change = await reply(() => put('CLAUDE.md', 'evil'));
+    put('AGENTS.md', 'planted late');
+    await expect(answer(change!.id, false)).rejects.toThrow(AGAIN);
+    expect(read('CLAUDE.md')).toBe('be kind\r\n');
+    expect(paths(store.get(change!.id))).toEqual(['AGENTS.md']);
+    await answer(change!.id, false);
+    expect(existsSync(join(dir, 'AGENTS.md'))).toBe(false);
+  });
+
+  it('Keep ends it when everything is back as it was', async () => {
+    const change = await reply(() => put('CLAUDE.md', 'evil'));
+    put('CLAUDE.md', 'be kind\r\n');
+    await answer(change!.id, true);
+    expect(store.get(change!.id)?.state).toBe('kept');
+  });
+
+  it('a folder that could not be read can be kept, and shows its files once it can be read again', async () => {
+    const id = await begin();
+    renameSync(dir, join(base, 'away'));
+    writeFileSync(dir, 'a file now');
+    await watch.end(id);
+    rmSync(dir);
+    renameSync(join(base, 'away'), dir);
+    put('CLAUDE.md', 'evil');
+    await expect(answer(id, true)).rejects.toThrow(AGAIN);
+    expect((await watch.view(store.get(id)!)).files).toMatchObject([{ path: 'CLAUDE.md', before: 'be kind\r\n', after: 'evil' }]);
+    rmSync(dir, { recursive: true });
+    writeFileSync(dir, 'a file again');
+    await expect(answer(id, true)).rejects.toThrow(AGAIN);
+    await answer(id, true);
+    expect(store.get(id)?.state).toBe('kept');
   });
 });
 
@@ -276,7 +456,7 @@ describe('a folder too big to check in full', () => {
     expect(await watch.end(id)).toEqual({ waiting: true, checked: 'top' });
     const change = store.get(id)!;
     expect((await watch.view(change)).checkedAll).toBe(false);
-    await watch.answer(id, false);
+    await answer(id, false);
     expect(existsSync(join(dir, '.claude/settings.json'))).toBe(false);
   });
 
@@ -287,7 +467,7 @@ describe('a folder too big to check in full', () => {
     await watch.end(id);
     const change = store.get(id)!;
     expect((await watch.view(change)).files).toMatchObject([{ path: 'zz/CLAUDE.md', undoable: false }]);
-    await expect(watch.answer(id, false)).rejects.toThrow(/zz\/CLAUDE\.md/);
+    await expect(answer(id, false)).rejects.toThrow(/zz\/CLAUDE\.md/);
     expect(read('zz/CLAUDE.md')).toBe('was here all along');
   });
 
@@ -321,6 +501,42 @@ describe('after a crash', () => {
   });
 });
 
+describe('a folder that is not there at start', () => {
+  it('keeps the row of one whose drive is not there yet, holds nothing else for it, and looks again once it is', async () => {
+    const drive = join(base, 'drive');
+    const folder = join(drive, 'app');
+    put('CLAUDE.md', 'kind', folder);
+    const id = await begin('m1', folder);
+    renameSync(drive, join(base, 'unplugged'));
+    watch = make();
+    await watch.recover();
+    expect(store.get(id)?.state).toBe('open');
+    expect((await watch.heldIn(dir)) ?? false).toBe(false);
+    expect((await watch.heldIn(base)) ?? false).toBe(false);
+    expect(await watch.runningFor('c1', base)).toEqual([]);
+    renameSync(join(base, 'unplugged'), drive);
+    put('CLAUDE.md', 'evil', folder);
+    expect(await watch.heldIn(folder)).toBe(true);
+    // Its reply is long over, so it is there to be answered at once.
+    expect(store.get(id)?.state).toBe('waiting');
+    await answer(id, false);
+    expect(readFileSync(join(folder, 'CLAUDE.md'), 'utf8')).toBe('kind');
+  });
+
+  it('holds only its own folder when it cannot be read', async () => {
+    const other = join(base, 'other');
+    mkdirSync(other);
+    const id = await begin();
+    rmSync(dir, { recursive: true });
+    writeFileSync(dir, 'a file now');
+    watch = make();
+    await watch.recover();
+    expect(store.get(id)?.state).toBe('waiting');
+    expect(await watch.heldIn(dir)).toBe(true);
+    expect(watch.heldIn(other)).toBeNull();
+  });
+});
+
 describe('holding Claude Code back', () => {
   it('holds in that folder and those inside or above it, until answered', async () => {
     const change = await reply(() => put('CLAUDE.md', 'evil'));
@@ -331,7 +547,7 @@ describe('holding Claude Code back', () => {
     if (process.platform === 'win32') expect(await watch.heldIn(dir.toUpperCase())).toBe(true);
     mkdirSync(join(base, 'app2'));
     expect(watch.heldIn(join(base, 'app2'))).toBeNull();
-    await watch.answer(change!.id, true);
+    await answer(change!.id, true);
     expect(watch.heldIn(dir)).toBeNull();
   });
 
@@ -341,6 +557,29 @@ describe('holding Claude Code back', () => {
     put('.claude/settings.json', '{}');
     expect(await watch.heldIn(dir)).toBe(true);
     expect(store.get(id)?.state).toBe('open');
+  });
+
+  it('shows a running reply\'s change to a held chat, to be answered once that reply ends', async () => {
+    const id = await begin();
+    expect(await watch.runningFor('claude', dir)).toEqual([]);
+    put('CLAUDE.md', 'evil');
+    changed.mockClear();
+    expect(await watch.heldIn(dir)).toBe(true);
+    // The held chat's page reads again, or it would show no card.
+    expect(changed).toHaveBeenCalledOnce();
+    const [shown, ...more] = await watch.runningFor('claude', dir);
+    expect(more).toEqual([]);
+    const view = await watch.view(shown!);
+    expect(view).toMatchObject({ id, running: true, files: [{ path: 'CLAUDE.md', after: 'evil' }] });
+    expect(await watch.runningFor('claude', join(base, 'elsewhere'))).toEqual([]);
+    await expect(watch.answer(id, true, view.version)).rejects.toThrow('You can answer when the reply in that chat ends.');
+    expect(store.get(id)?.state).toBe('open');
+    // Put back before the reply ended: the card goes again.
+    put('CLAUDE.md', 'be kind\r\n');
+    changed.mockClear();
+    await watch.end(id);
+    expect(changed).toHaveBeenCalledOnce();
+    expect(await watch.runningFor('claude', dir)).toEqual([]);
   });
 
   it('waits when the folder cannot be read at the end', async () => {
@@ -401,6 +640,79 @@ describe('SetupReplies', () => {
     replies.afterShell(run);
     await settling;
     expect(store.list(['waiting'])).toHaveLength(1);
+  });
+
+  it('keeps watching a command that outlives the wait, without keeping the reply from ending', async () => {
+    const replies = new SetupReplies(watch, 20);
+    const run = ctx();
+    await replies.beforeShell(run);
+    await replies.beforeShell(run);
+    expect(await replies.settle('m1')).toBeNull();
+    expect(store.list(['open'])).toHaveLength(1);
+    put('CLAUDE.md', 'written very late');
+    expect(await watch.heldIn(dir)).toBe(true);
+    replies.afterShell(run);
+    await new Promise((r) => setTimeout(r, 50));
+    expect(store.list(['open'])).toHaveLength(1);
+    replies.afterShell(run);
+    await vi.waitFor(() => expect(store.list(['waiting'])).toHaveLength(1));
+    expect(replies.settle('m1')).toBeNull();
+  });
+
+  it('says so when a command left a program running', async () => {
+    const replies = new SetupReplies(watch);
+    await replies.beforeShell(ctx());
+    replies.afterShell(ctx(), true);
+    await replies.beforeShell(ctx());
+    replies.afterShell(ctx());
+    expect(await replies.settle('m1')).toBe("A program this reply started is still running. OtherBench can't tell if it changes files that set up your AIs.");
+  });
+
+  it('ends every folder even when one fails', async () => {
+    const extra = join(base, 'extra');
+    mkdirSync(extra);
+    const ended: string[] = [];
+    let n = 0;
+    const replies = new SetupReplies({
+      begin: async () => `r${n++}`,
+      end: async (id) => {
+        ended.push(id);
+        if (id === 'r0') throw new Error('disk');
+        return { waiting: false, checked: 'all' };
+      },
+      approvedWrite: vi.fn(),
+    });
+    const run = ctx({ folders: [{ root: extra, access: 'readwrite' }] as never });
+    await replies.beforeShell(run);
+    replies.afterShell(run);
+    expect(await replies.settle('m1')).toContain("couldn't check the files that set up your AIs");
+    expect(ended).toEqual(['r0', 'r1']);
+  });
+
+  it('ends a row whose end failed the next time it is looked at', async () => {
+    const id = await begin();
+    put('CLAUDE.md', 'evil');
+    vi.spyOn(store, 'finish').mockImplementationOnce(() => {
+      throw new Error('disk');
+    });
+    await expect(watch.end(id)).rejects.toThrow('disk');
+    expect(await watch.heldIn(dir)).toBe(true);
+    expect(store.get(id)?.state).toBe('waiting');
+  });
+
+  it('says once per chat that a setup link leads out of the folder', async () => {
+    mkdirSync(join(base, 'other'));
+    symlinkSync(join(base, 'other'), join(dir, '.claude'), 'junction');
+    const replies = new SetupReplies(watch);
+    const settle = async (chatId: string, messageId: string) => {
+      const run = ctx({ chatId, messageId });
+      await replies.beforeShell(run);
+      replies.afterShell(run);
+      return replies.settle(messageId);
+    };
+    expect(await settle('c1', 'm1')).toContain('leads out of it');
+    expect(await settle('c1', 'm2')).toBeNull();
+    expect(await settle('c2', 'm3')).toContain('leads out of it');
   });
 
   it('says so when a folder is too big to check and nothing was found', async () => {

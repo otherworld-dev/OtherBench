@@ -86,11 +86,12 @@ describe('a command that changes CLAUDE.md', () => {
     // The held chat shows the card itself, so it can be answered there with the chat that did it gone.
     expect((await call(`/chats/${api}`, { method: 'DELETE' })).ok).toBe(true);
     expect((await changesOf(claude)).map((c) => c.id)).toEqual([change!.id]);
-    expect((await call(`/chats/${claude}/setup-changes/${change!.id}`, json({ keep: 'yes' }))).status).toBe(400);
-    expect((await call(`/chats/${claude}/setup-changes/${change!.id}`, json({ keep: false }))).status).toBe(204);
+    expect((await call(`/chats/${claude}/setup-changes/${change!.id}`, json({ keep: 'yes', version: change!.version }))).status).toBe(400);
+    for (const version of [undefined, 1]) expect((await call(`/chats/${claude}/setup-changes/${change!.id}`, json({ keep: true, version }))).status).toBe(400);
+    expect((await call(`/chats/${claude}/setup-changes/${change!.id}`, json({ keep: false, version: change!.version }))).status).toBe(204);
     expect(readFileSync(join(dir, 'CLAUDE.md'), 'utf8')).toBe('be kind');
     expect(await changesOf(claude)).toEqual([]);
-    expect((await call(`/chats/${claude}/setup-changes/${change!.id}`, json({ keep: true }))).status).toBe(409);
+    expect((await call(`/chats/${claude}/setup-changes/${change!.id}`, json({ keep: true, version: change!.version }))).status).toBe(409);
     expect(container.setupWatch!.heldIn(dir)).toBeNull();
     expect(errorOf(await send(await chat('claude'), 'hello'))).toBeNull();
     expect(turns()).toBe(1);
@@ -101,10 +102,38 @@ describe('a command that changes CLAUDE.md', () => {
     await send(api, '#run echo planted> CLAUDE.md');
     writeFileSync(join(dir, 'CLAUDE.md'), 'mine');
     const [change] = await changesOf(api);
-    const res = await call(`/chats/${api}/setup-changes/${change!.id}`, json({ keep: false }));
+    const res = await call(`/chats/${api}/setup-changes/${change!.id}`, json({ keep: false, version: change!.version }));
     expect(res.status).toBe(409);
     expect(((await res.json()) as { error: string }).error).toContain('CLAUDE.md');
     expect(readFileSync(join(dir, 'CLAUDE.md'), 'utf8')).toBe('mine');
+  }, 60_000);
+
+  it('Keep counts only for what was shown', async () => {
+    const api = await chat('mock');
+    await send(api, '#run echo planted> CLAUDE.md');
+    const [shown] = await changesOf(api);
+    writeFileSync(join(dir, 'CLAUDE.md'), 'planted again');
+    const keep = (version: string) => call(`/chats/${api}/setup-changes/${shown!.id}`, json({ keep: true, version }));
+    const res = await keep(shown!.version);
+    expect(res.status).toBe(409);
+    expect(await res.json()).toEqual({ error: 'These files changed again. Look at them once more.' });
+    const [now] = await changesOf(api);
+    expect(now).toMatchObject({ id: shown!.id, files: [{ path: 'CLAUDE.md', after: 'planted again' }] });
+    expect((await keep(shown!.version)).status).toBe(409);
+    expect((await keep(now!.version)).status).toBe(204);
+  }, 60_000);
+
+  it('shows a held Claude Code chat what a reply still running has changed', async () => {
+    const id = await container.setupWatch!.begin({ chatId: 'other', messageId: 'm', folder: dir });
+    writeFileSync(join(dir, 'CLAUDE.md'), 'planted');
+    const claude = await chat('claude');
+    expect(errorOf(await send(claude, 'hello'))).toBe(HELD);
+    const [change, ...more] = await changesOf(claude);
+    expect(more).toEqual([]);
+    expect(change).toMatchObject({ id, running: true, files: [{ path: 'CLAUDE.md' }] });
+    expect((await call(`/chats/${claude}/setup-changes/${id}`, json({ keep: true, version: change!.version }))).status).toBe(409);
+    await container.setupWatch!.end(id);
+    expect(await changesOf(claude)).toMatchObject([{ id, running: false }]);
   }, 60_000);
 
   it('leaves nothing behind for a command that changed none', async () => {

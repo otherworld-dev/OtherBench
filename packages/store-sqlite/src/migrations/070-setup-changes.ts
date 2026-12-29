@@ -13,7 +13,7 @@ CREATE TABLE setup_change (
   message_id TEXT NOT NULL,
   folder TEXT NOT NULL,
   state TEXT NOT NULL CHECK (state IN ('open', 'waiting', 'kept', 'undone')),
-  checked TEXT NOT NULL CHECK (checked IN ('all', 'top', 'part')),
+  checked TEXT NOT NULL CHECK (checked IN ('all', 'links', 'top', 'part')),
   created_at INTEGER NOT NULL
 );
 CREATE TABLE setup_change_file (

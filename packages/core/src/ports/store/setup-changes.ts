@@ -16,8 +16,11 @@ export interface SetupFile {
  */
 export type SetupChangeState = 'open' | 'waiting' | 'kept' | 'undone';
 
-/** How much of a folder was looked at: all of it, only its top and the setup folders there, or less than that. */
-export type SetupChecked = 'all' | 'top' | 'part';
+/**
+ * How much of a folder was looked at: all of it; all but what a setup link leading out of it leads to (`links`); only
+ * its top and the setup folders there; or less than that.
+ */
+export type SetupChecked = 'all' | 'links' | 'top' | 'part';
 
 /** What a reply's commands changed in one folder's setup files (docs/features/setup-changes.md). */
 export interface SetupChange {
@@ -31,6 +34,8 @@ export interface SetupChange {
   checked: SetupChecked;
   createdAt: number;
   files: SetupFile[];
+  /** A waiting change: the setup files that are as they were (`afterHash` is `beforeHash`), kept to notice and undo a later change to one. Never on the card. */
+  rest: SetupFile[];
 }
 
 /**
@@ -40,14 +45,14 @@ export interface SetupChange {
  */
 export interface SetupChangeStore {
   /** Stores an `open` change with every setup file as it is now. */
-  create(change: Omit<SetupChange, 'state'>): void;
+  create(change: Omit<SetupChange, 'state' | 'rest'>): void;
   get(id: string): SetupChange | null;
   /** The changes in these states without their files, oldest first. */
-  list(states: readonly SetupChangeState[]): Omit<SetupChange, 'files'>[];
-  /** An open change: what `path` counts as having been. A null `beforeHash` means no file. */
+  list(states: readonly SetupChangeState[]): Omit<SetupChange, 'files' | 'rest'>[];
+  /** What `path` counts as having been, in an open change's `files` or a waiting one's `rest`. A null `beforeHash` means no file. */
   setBefore(id: string, file: Omit<SetupFile, 'afterHash'>): void;
-  /** An open or waiting change is `waiting` with only `files`; everything else kept for it goes. */
-  finish(id: string, result: { files: SetupFile[]; checked: SetupChecked }): void;
+  /** An open or waiting change is `waiting` with only `files` and `rest`; everything else kept for it goes. */
+  finish(id: string, result: { files: SetupFile[]; rest: SetupFile[]; checked: SetupChecked }): void;
   /** A waiting change is answered, and its files' bytes go. */
   answer(id: string, state: 'kept' | 'undone'): void;
   remove(id: string): void;
@@ -74,5 +79,9 @@ export interface SetupChangeView {
   folder: string;
   checkedAll: boolean;
   createdAt: number;
+  /** Stands for exactly what is shown: an answer names it, and is refused once the files differ from it. */
+  version: string;
+  /** The reply that made it is still running, so it can't be answered yet. */
+  running: boolean;
   files: SetupFileView[];
 }

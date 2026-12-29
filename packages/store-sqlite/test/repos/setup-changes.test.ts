@@ -27,11 +27,16 @@ describe.each([
     setupChanges.setBefore('a', { path: 'CLAUDE.md', before: null, beforeHash: null });
     expect(setupChanges.get('a')!.files.map((f) => f.path)).toEqual(['AGENTS.md']);
 
-    setupChanges.finish('a', { checked: 'part', files: [{ path: '.mcp.json', before: null, beforeHash: null, afterHash: 'h3' }] });
+    const rest = [{ path: 'AGENTS.md', before: bytes('new'), beforeHash: 'h2', afterHash: 'h2' }];
+    setupChanges.finish('a', { checked: 'part', files: [{ path: '.mcp.json', before: null, beforeHash: null, afterHash: 'h3' }], rest });
     expect(setupChanges.get('a')).toMatchObject({ state: 'waiting', checked: 'part', files: [{ path: '.mcp.json', before: null, beforeHash: null, afterHash: 'h3' }] });
 
+    expect(setupChanges.get('a')!.files).toHaveLength(1);
+    expect(setupChanges.get('a')!.rest).toMatchObject([{ path: 'AGENTS.md', beforeHash: 'h2', afterHash: 'h2' }]);
+    expect(Buffer.from(setupChanges.get('a')!.rest[0]!.before!).toString()).toBe('new');
+
     setupChanges.answer('a', 'kept');
-    expect(setupChanges.get('a')).toMatchObject({ state: 'kept', files: [] });
+    expect(setupChanges.get('a')).toMatchObject({ state: 'kept', files: [], rest: [] });
     setupChanges.clearAnswered();
     expect(setupChanges.get('a')).toBeNull();
   });
@@ -40,7 +45,7 @@ describe.each([
     const store = make();
     create(store, 'late', 5);
     create(store, 'early', 2);
-    store.setupChanges.finish('late', { checked: 'all', files: [] });
+    store.setupChanges.finish('late', { checked: 'links', files: [], rest: [] });
     expect(store.setupChanges.list(['open']).map((r) => r.id)).toEqual(['early']);
     expect(new Set(store.setupChanges.list(['open', 'waiting']).map((r) => r.id))).toEqual(new Set(['early', 'late']));
     store.setupChanges.remove('early');

@@ -177,7 +177,8 @@ export const setupChangesApi = {
   forChat: (chatId: string) => request<{ changes: SetupChangeView[] }>(`/chats/${encodeURIComponent(chatId)}/setup-changes`),
   /** The chats with one waiting on this machine, each with since when. */
   waiting: () => request<{ chats: Record<string, number> }>('/setup-changes/waiting'),
-  answer: (chatId: string, changeId: string, keep: boolean) => post<void>(`/chats/${encodeURIComponent(chatId)}/setup-changes/${encodeURIComponent(changeId)}`, { keep }),
+  /** `version` is the one shown: refused when the files have changed again since. */
+  answer: (chatId: string, changeId: string, keep: boolean, version: string) => post<void>(`/chats/${encodeURIComponent(chatId)}/setup-changes/${encodeURIComponent(changeId)}`, { keep, version }),
 };
 
 /**

@@ -208,6 +208,8 @@ interface RunResult {
   truncated: boolean;
   timeoutMsUsed: number;
   output: string;
+  /** Set when a process the command started still held its output open when this returned. */
+  leftRunning?: true;
 }
 
 export const runCommandTool: ToolSpec = {
@@ -389,6 +391,7 @@ function runCommand(command: string, cwd: string, timeoutMsUsed: number, ctx: To
         truncated,
         timeoutMsUsed,
         output,
+        ...(leftRunning ? { leftRunning: true as const } : {}),
       });
     }
   });
