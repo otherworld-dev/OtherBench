@@ -107,6 +107,16 @@ describe('JobGit.branchFacts', () => {
     for (const env of seen) expect(env).toMatchObject({ GIT_NO_LAZY_FETCH: '1', GIT_ALLOW_PROTOCOL: 'none' });
   });
 
+  it("says in its own words that a folder isn't a repository, whatever git's language", async () => {
+    const seen: Record<string, string>[] = [];
+    const run: NonNullable<JobGitOptions['run']> = async (_command, _args, o) => {
+      seen.push(o.env ?? {});
+      return { code: 128, stdout: '', stderr: 'fatal: not a git repository (or any of the parent directories): .git', timedOut: false, truncated: false };
+    };
+    await expect(new JobGit({ root: join(tmp, 'own5'), branchPrefix: 'job', run }).branchFacts().root!(tmp)).rejects.toMatchObject({ message: `${tmp} isn't a git repository.` });
+    expect(seen.at(-1)).toMatchObject({ LC_ALL: 'C' });
+  });
+
   it('passes the signal on to every git it starts', async () => {
     const seen: (AbortSignal | undefined)[] = [];
     const run: NonNullable<JobGitOptions['run']> = async (_command, _args, o) => (seen.push(o.signal), { code: 0, stdout: 'refs/heads/x', stderr: '', timedOut: false, truncated: false });
