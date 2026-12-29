@@ -730,7 +730,7 @@ async function openContainer(options: ContainerOptions, onStoreClosed: () => voi
     claudeAccountFor: (chatId) => accounts.resolveForTurn(chatId),
     // An engine that doesn't read the folder's AGENTS.md or CLAUDE.md itself gets them in its prompt.
     projectFiles: async ({ profile, workspaceRoot }) =>
-      loadProjectFiles({ workspaceRoot, configDir: claudeConfigDir(process.env), userRules: profile.toolPolicy.agentUserSettings === true, leaveOutAgentsMd: false, readsFiles: profile.toolPolicy.fs !== 'off' }),
+      loadProjectFiles({ workspaceRoot, configDir: claudeConfigDir(process.env), userRules: profile.toolPolicy.agentUserSettings === true, leaveOutAgentsMd: false, readsFiles: profile.toolPolicy.fs !== 'off', contextWindow: profile.model?.contextWindow ?? null }),
   });
   const streamRegistry = new StreamRegistry(turnRunner, store);
   events.attach(turnRunner, store);

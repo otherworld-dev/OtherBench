@@ -58,15 +58,26 @@ describe.runIf(process.platform === 'win32')('a notes setting that names another
   });
 
   it.each(SHARES)('the mover refuses %s without looking at it', async (share) => {
-    for (const file of ['.claude/settings.local.json', '.claude/settings.json']) {
-      setting(repo, file, share);
-      expect((await planMove(repo, { configDir })).problems.join('\n')).toMatch(/another machine/);
-      await expect(runMove(repo, { configDir })).rejects.toThrow(/another machine/);
-      rmSync(join(repo, '.claude'), { recursive: true });
-    }
+    setting(repo, '.claude/settings.local.json', share);
+    expect((await planMove(repo, { configDir })).problems.join('\n')).toMatch(/another machine/);
+    await expect(runMove(repo, { configDir })).rejects.toThrow(/another machine/);
+    rmSync(join(repo, '.claude'), { recursive: true });
+    // Checked in, it has no effect: said, and not looked at.
+    setting(repo, '.claude/settings.json', share);
+    expect(await planMove(repo, { configDir })).toMatchObject({ problems: [], steps: expect.arrayContaining([expect.stringMatching(/settings\.json has no effect/)]) });
+    rmSync(join(repo, '.claude'), { recursive: true });
     // The notes in use are the ones your own settings name.
     setting(configDir, 'settings.json', share);
     expect((await planMove(repo, { configDir })).problems.join('\n')).toMatch(/another machine/);
+    expect(touched).toEqual([]);
+  });
+
+  it.each(SHARES)("the mover doesn't look at your own %s when the project's setting is one it won't use", async (share) => {
+    mkdirSync(join(repo, '.claude', 'commands'), { recursive: true });
+    setting(repo, '.claude/settings.local.json', join(repo, '.claude', 'commands'));
+    setting(configDir, 'settings.json', share);
+    expect((await planMove(repo, { configDir })).problems.join('\n')).toMatch(/won't use/);
+    await expect(runMove(repo, { configDir })).rejects.toThrow(/won't use/);
     expect(touched).toEqual([]);
   });
 

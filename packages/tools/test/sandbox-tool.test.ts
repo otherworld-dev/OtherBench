@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { PermissionBroker, UNATTENDED_REASON } from '@otherbench/core/domain/permissions.js';
+import { withNotesFolder } from '@otherbench/core/domain/notes-folder.js';
 import { PLAN_REFUSAL } from '@otherbench/core/domain/thread-tools.js';
 import { toolContextFor } from '@otherbench/core/domain/tool-context.js';
 import { TurnRunner } from '@otherbench/core/domain/turn.js';
@@ -85,6 +86,18 @@ describe('OtherBenchToolProvider and the sandbox', () => {
     expect(sandbox.requests[0]).toMatchObject({ chatId: 'chat-1', command: 'pytest -q', timeoutMs: 600_000, workspaceRoot: ws, folders, fs: 'readwrite', allowedHosts: [...DEFAULT_SANDBOX_HOSTS] });
     expect(events).toEqual([]);
     expect(store.audit.list('chat-1')).toEqual([expect.objectContaining({ toolName: 'run_command', grantedBy: 'sandbox' })]);
+  });
+
+  it("isn't given the project's notes folder, unless the user added that folder themselves", async () => {
+    const sandbox = new FakeSandbox({ ready: true });
+    const { provider } = setup(sandbox);
+    const run = await runCommand(provider, policy());
+    const own = [{ root: 'D:\\Refs', access: 'read' as const }];
+    await run.execute({ command: 'ls' }, ctx({ notesRoot: 'D:\\Notes', folders: withNotesFolder(ws, own, 'D:\\Notes').folders }));
+    expect(sandbox.requests[0]!.folders).toEqual(own);
+    const added = [{ root: 'D:\\Notes', access: 'readwrite' as const }];
+    await run.execute({ command: 'ls' }, ctx({ notesRoot: 'D:\\Notes', folders: withNotesFolder(ws, added, 'D:\\Notes').folders }));
+    expect(sandbox.requests[1]!.folders).toEqual(added);
   });
 
   it("passes the profile's own allowlist, and makes nothing writable when the profile only reads files", async () => {

@@ -28,7 +28,7 @@ export const DEFAULT_FOLD_TOKENS = 24_000;
 export const MAX_FOLD_CALLS = 8;
 
 /** Characters per token for the estimate. Low on purpose: English runs near 4, code and JSON nearer 3, and too high a guess overflows. */
-const CHARS_PER_TOKEN = 3;
+export const CHARS_PER_TOKEN = 3;
 /** What one image is counted as. */
 const IMAGE_TOKENS = 1_500;
 /** Each message's own overhead (its role and framing). */

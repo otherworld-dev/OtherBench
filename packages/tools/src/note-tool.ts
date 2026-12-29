@@ -86,7 +86,9 @@ export const noteTool: ToolSpec = {
       const note = noteOf(args);
       const home = ctx.notesRoot;
       if (home === undefined) throw new ArgsError('This chat has no project notes folder.');
-      return oneAtATime(home, () => saveNote(home, note));
+      // The card said Save (`describeCall`): what appeared since may not go without a card that says Replace.
+      const isNew = (args as { replaces?: unknown }).replaces === false;
+      return oneAtATime(home, () => saveNote(home, note, isNew));
     });
   },
 };
@@ -125,7 +127,7 @@ interface OpenFile {
   ino: bigint;
 }
 
-async function saveNote(home: string, note: Note): Promise<unknown> {
+async function saveNote(home: string, note: Note, isNew: boolean): Promise<unknown> {
   checkHome(home);
   const index = await openIn(home, INDEX);
   let saved = false;
@@ -137,6 +139,7 @@ async function saveNote(home: string, note: Note): Promise<unknown> {
     try {
       // Two names for one file would have been refused as a hard link or a link; this is that check on the files themselves.
       if (target.dev === index.dev && target.ino === index.ino) throw new ToctouGuardError(note.file);
+      if (isNew && target.existed) throw new ArgsError(`${note.file} was made by something else while this save was being approved, so nothing was written. Read it, keep what still holds, and call ${SAVE_NOTE} again to replace it.`);
       const oldNote = await readWhole(target);
       checkHome(home);
       try {

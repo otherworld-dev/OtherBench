@@ -27,7 +27,7 @@ function put(root: string, path: string, content: string | Buffer): void {
   mkdirSync(dirname(join(root, path)), { recursive: true });
   writeFileSync(join(root, path), content);
 }
-const load = (userRules = false) => loadProjectFiles({ workspaceRoot: ws, configDir: config, userRules, leaveOutAgentsMd: false, readsFiles: true });
+const load = (userRules = false) => loadProjectFiles({ workspaceRoot: ws, configDir: config, userRules, leaveOutAgentsMd: false, readsFiles: true, contextWindow: null });
 
 const CUT = 'The project rules were cut at 100,000 characters.';
 
@@ -99,7 +99,7 @@ describe('loadProjectFiles', () => {
     expect(load()!.notice).toBeNull();
     // An AGENTS.md left to the engine isn't in the prompt, so it wasn't cut.
     put(ws, 'AGENTS.md', `RULE${' '.repeat(1024 * 1024)}`);
-    expect(loadProjectFiles({ workspaceRoot: ws, configDir: config, userRules: false, leaveOutAgentsMd: true, readsFiles: true })).toBeNull();
+    expect(loadProjectFiles({ workspaceRoot: ws, configDir: config, userRules: false, leaveOutAgentsMd: true, readsFiles: true, contextWindow: null })).toBeNull();
   });
 
   it('reads at most 8 MB a load, and names what it left out for that', () => {
@@ -169,7 +169,7 @@ describe('a turn', () => {
     store.chats.create({ id: 'chat', title: 'T', profileId: 'p', headMessageId: null, workspace: { kind: 'machine', nodeId: store.nodes.self().id, root: ws }, pinned: false, archivedAt: null, ...o.chat } as never);
     const engine = new FakeChatEngine([finish]);
     const projectFiles = vi.fn<NonNullable<TurnRunnerOptions['projectFiles']>>(async (i) =>
-      loadProjectFiles({ workspaceRoot: i.workspaceRoot, configDir: config, userRules: i.profile.toolPolicy.agentUserSettings === true, leaveOutAgentsMd: false, readsFiles: true })
+      loadProjectFiles({ workspaceRoot: i.workspaceRoot, configDir: config, userRules: i.profile.toolPolicy.agentUserSettings === true, leaveOutAgentsMd: false, readsFiles: true, contextWindow: null })
     );
     const runner = new TurnRunner(store, engine, { projectFiles, ...o.options });
     let parentId: string | null = null;
@@ -254,8 +254,8 @@ describe('a turn', () => {
       const t = await turn({ fs: 'readwrite', options: options() });
       expect(t.prompt).toContain('NOTE-LINE');
       expect(names(t)).toEqual(['read_file', 'save_note']);
-      expect(t.requests[0]!.folders).toEqual([{ root: outside, access: 'read' }]);
-      expect(toolContextFor(t.requests[0]!)).toMatchObject({ notesRoot: outside, folders: [{ root: outside, access: 'read' }] });
+      expect(t.requests[0]!.folders).toEqual([{ root: outside, access: 'read', notes: true }]);
+      expect(toolContextFor(t.requests[0]!)).toMatchObject({ notesRoot: outside, folders: [{ root: outside, access: 'read', notes: true }] });
     });
 
     it('leaves a folder inside the workspace to the normal rules', async () => {

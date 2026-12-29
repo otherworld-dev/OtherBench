@@ -49,7 +49,7 @@ describe('collectRules', () => {
   it('names what it skipped: too deep, or a document outside the folder, but not a mention that is no file', () => {
     expect(IMPORT_DEPTH).toBe(5);
     expect(rules(chainOf(7)).skipped).toEqual(['l6.md']);
-    expect(rules({ 'AGENTS.md': 'ask @adam about @types/node, @/lib/x.ts and @gone.md, see @../out.md and @~/home.md' }).skipped).toEqual(['../out.md', '~/home.md']);
+    expect(rules({ 'AGENTS.md': 'ask @name about @types/node, @/lib/x.ts and @gone.md, see @../out.md and @~/home.md' }).skipped).toEqual(['../out.md', '~/home.md']);
   });
 
   it('only asks whether an import past the depth limit is there, never for its text', () => {

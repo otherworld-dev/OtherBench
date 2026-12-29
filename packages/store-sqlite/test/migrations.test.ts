@@ -7,6 +7,7 @@ import { runMigrations, MIGRATIONS, NewerDatabaseError, SCHEMA_VERSION, type Mig
 import { MCP_OAUTH_ALREADY_THERE } from '../src/migrations/025-mcp-oauth.js';
 import { USAGE_SUBAGENT_ALREADY_THERE } from '../src/migrations/026-usage-subagent.js';
 import type { DatabaseSync } from 'node:sqlite';
+import { encodeHlc } from '@otherbench/core/domain/hlc.js';
 import { SqliteStore } from '../src/store.js';
 
 function freshDb(): DatabaseSync {
@@ -1235,6 +1236,70 @@ describe('migration 048: model first seen', () => {
       expect(db.prepare("SELECT first_seen_at FROM model WHERE id = 'model-1'").get()).toEqual({ first_seen_at: null });
     } finally {
       db.close();
+    }
+  });
+});
+
+describe("migration 070: the user's own settings on profiles that aren't on Claude Code", () => {
+  const OLD = encodeHlc(1000, 0, 'pc');
+  const policy = (more: Record<string, unknown> = {}): string => JSON.stringify({ fs: 'read', shell: false, mcpServerIds: ['s'], approvalMode: 'always_ask', ...more });
+  /** At 069, with a profile on each connection kind that has the switch on, all stamped long ago. */
+  function before(): DatabaseSync {
+    const db = freshDb();
+    runMigrations(db, MIGRATIONS.filter((m) => m.version <= 69));
+    const kinds = ['anthropic', 'openai', 'openai_compatible', 'google', 'ollama', 'lmstudio', 'mock', 'claude_code'];
+    for (const kind of kinds) {
+      db.prepare(`INSERT INTO connection (id, name, kind, hlc) VALUES (?, ?, ?, ?)`).run(kind, kind, kind, OLD);
+      db.prepare(`INSERT INTO profile (id, name, connection_id, model_id, tool_policy, hlc) VALUES (?, ?, ?, 'm', ?, ?)`).run(kind, kind, kind, policy({ agentUserSettings: true }), OLD);
+    }
+    const more = db.prepare(`INSERT INTO profile (id, name, connection_id, model_id, tool_policy, archived_at, hlc) VALUES (?, ?, ?, 'm', ?, ?, ?)`);
+    more.run('archived', 'archived', 'ollama', policy({ agentUserSettings: true }), 5, OLD);
+    more.run('off', 'off', 'ollama', policy({ agentUserSettings: false }), null, OLD);
+    more.run('unset', 'unset', 'ollama', policy(), null, OLD);
+    more.run('broken', 'broken', 'ollama', '{ nope', null, OLD);
+    return db;
+  }
+  const rows = (db: DatabaseSync) => new Map((db.prepare('SELECT id, tool_policy, hlc FROM profile').all() as { id: string; tool_policy: string; hlc: string }[]).map((r) => [r.id, r]));
+
+  it('goes off on every one of them, archived ones too, and nothing else is touched', () => {
+    const db = before();
+    try {
+      const was = rows(db);
+      const seq = (db.prepare('SELECT MAX(seq) AS s FROM change_log').get() as { s: number }).s;
+      runMigrations(db);
+      const now = rows(db);
+      const cleared = ['anthropic', 'openai', 'openai_compatible', 'google', 'ollama', 'lmstudio', 'mock', 'archived'];
+      for (const id of cleared) {
+        expect(now.get(id)!.tool_policy, id).toBe(policy({ agentUserSettings: false }));
+        expect(now.get(id)!.hlc > OLD, id).toBe(true);
+      }
+      for (const id of ['claude_code', 'off', 'unset', 'broken']) expect(now.get(id), id).toEqual(was.get(id));
+      // Stamped anew, so each is sent to paired machines once.
+      const logged = (db.prepare(`SELECT tbl, row_id FROM change_log WHERE seq > ?`).all(seq) as { tbl: string; row_id: string }[]).map((r) => `${r.tbl}:${r.row_id}`);
+      expect(logged.sort()).toEqual(cleared.map((id) => `profile:${id}`).sort());
+    } finally {
+      db.close();
+    }
+  });
+
+  it("wins over a paired machine's older row, whichever way they sync", () => {
+    const [db, peer] = [before(), before()];
+    try {
+      for (const d of [db, peer]) d.exec(`DELETE FROM profile WHERE id = 'broken'`);
+      runMigrations(db);
+      runMigrations(peer);
+      db.exec(`UPDATE node_self SET id = 'pc'`);
+      peer.exec(`UPDATE node_self SET id = 'laptop'`);
+      // As it was before the update there.
+      peer.prepare(`UPDATE profile SET tool_policy = ?, hlc = ? WHERE id = 'ollama'`).run(policy({ agentUserSettings: true }), OLD);
+      const [here, there] = [new SqliteStore(db), new SqliteStore(peer)];
+      here.sync.apply(there.sync.changesSince(0, 10_000).rows);
+      expect(here.profiles.get('ollama')!.toolPolicy.agentUserSettings).toBe(false);
+      there.sync.apply(here.sync.changesSince(0, 10_000).rows);
+      expect(there.profiles.get('ollama')!.toolPolicy.agentUserSettings).toBe(false);
+    } finally {
+      db.close();
+      peer.close();
     }
   });
 });

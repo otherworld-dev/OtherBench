@@ -360,9 +360,9 @@ describe('problems, with nothing written', () => {
     expect(existsSync(join(tmp, 'wt', 'AGENTS.md'))).toBe(false);
   });
   it('an import that would name another file from the top folder', async () => {
-    put('.claude/CLAUDE.md', 'See @notes.md, @~/mine.md and @adam. `@code.md`\n');
+    put('.claude/CLAUDE.md', 'See @notes.md, @~/mine.md and @name. `@code.md`\n');
     expect((await plan()).problems).toEqual([]);
-    put('.claude/CLAUDE.md', 'See @notes.md, @../docs/x.md, @~/mine.md and @adam. `@code.md`\n');
+    put('.claude/CLAUDE.md', 'See @notes.md, @../docs/x.md, @~/mine.md and @name. `@code.md`\n');
     put('.claude/notes.md', 'x');
     put('docs/x.md', 'x');
     await refused(/@notes\.md, @\.\.\/docs\/x\.md/);
@@ -493,14 +493,59 @@ describe('moving the notes', () => {
     put('notes/a.md', 'x');
     const old = JSON.stringify(join(repo, 'notes'));
     const settings = (value: string): string => `{\r\n\t"z": [1,  2],\r\n\t"autoMemoryDirectory" :  ${value},\r\n\t"a": {"autoMemoryDirectory": "x"}\r\n}`;
-    put('.claude/settings.json', settings(old));
-    commit('.claude/settings.json', 'CLAUDE.md');
-    expect((await plan()).steps.join('\n')).toMatch(/settings\.json.*will show as a change/);
+    put('.claude/settings.local.json', settings(old));
+    commit('.claude/settings.local.json', 'CLAUDE.md');
+    const { steps } = await plan();
+    expect(steps.join('\n')).toMatch(/settings\.local\.json.*will show as a change/);
+    expect(steps.join('\n')).not.toMatch(/has no effect/);
     await move();
-    expect(text('.claude/settings.json')).toBe(settings(JSON.stringify(join(repo, '.agents', 'memory'))));
-    expect(has('.claude/settings.local.json')).toBe(false);
+    expect(text('.claude/settings.local.json')).toBe(settings(JSON.stringify(join(repo, '.agents', 'memory'))));
+    expect(has('.claude/settings.json')).toBe(false);
     expect(text('moved-notes/a.md')).toBe('x');
     expect(ignored('moved-notes/a.md')).toBe(true);
+  });
+
+  it('leaves a value in the shared settings file alone, as Claude Code does, and says so', async () => {
+    put('CLAUDE.md', RULES);
+    put('notes/a.md', 'not in use');
+    setNotes('.claude/settings.json', join(repo, 'notes'));
+    const shared = text('.claude/settings.json');
+    const own = join(configDir, 'projects', claudeProjectName(repo), 'memory');
+    put('a.md', 'in use', own);
+    const said = /autoMemoryDirectory in \.claude\/settings\.json has no effect/;
+    expect((await plan()).steps.join('\n')).toMatch(said);
+    await move();
+    expect(text('.claude/settings.json')).toBe(shared);
+    expect(notesSetting()).toBe(join(repo, '.agents', 'memory'));
+    expect(text('.agents/memory/a.md')).toBe('in use');
+    expect(text('notes/a.md')).toBe('not in use');
+    const { steps, problems, idle } = await plan();
+    expect({ problems, idle }).toEqual({ problems: [], idle: true });
+    expect(steps.join('\n')).toMatch(said);
+    // One that isn't plain JSON says nothing, and stops nothing.
+    put('.claude/settings.json', '{ // hi\n');
+    expect(await plan()).toMatchObject({ problems: [], idle: true });
+  });
+
+  it('takes ~/ in the local setting for the home folder', async () => {
+    vi.stubEnv('USERPROFILE', tmp);
+    vi.stubEnv('HOME', tmp);
+    put('CLAUDE.md', RULES);
+    put('notes/a.md', 'x');
+    setNotes('.claude/settings.local.json', '~/repo/notes');
+    expect((await plan()).problems).toEqual([]);
+    await move();
+    expect(text('.agents/memory/a.md')).toBe('x');
+    expect(notesSetting()).toBe(join(repo, '.agents', 'memory'));
+  });
+
+  it('still says the .gitignore line is left to commit when all else is done, until it is', async () => {
+    privateProject();
+    await move();
+    const LEFT = 'The new line in .gitignore is left for you to commit.';
+    expect(await plan()).toMatchObject({ idle: true, problems: [], steps: expect.arrayContaining([LEFT, 'There is nothing to do.']) });
+    commit('.gitignore');
+    expect((await plan()).steps).not.toContain(LEFT);
   });
 
   it('moves only the notes once the rules are moved, then has nothing to do', async () => {

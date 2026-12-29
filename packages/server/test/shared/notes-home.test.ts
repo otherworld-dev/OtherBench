@@ -1,7 +1,7 @@
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { claudeProjectName } from '@otherbench/engine-claude-code/skill-folders.js';
 import { NOTES_INDEX_LIMIT } from '@otherbench/core/domain/project-rules.js';
 import { notesHome } from '../../src/shared/notes-home.js';
@@ -17,7 +17,10 @@ beforeEach(() => {
   mkdirSync(ws);
   mkdirSync(config);
 });
-afterEach(() => rmSync(tmp, { recursive: true, force: true }));
+afterEach(() => {
+  vi.unstubAllEnvs();
+  rmSync(tmp, { recursive: true, force: true });
+});
 
 function put(root: string, path: string, content: string | Buffer): void {
   mkdirSync(dirname(join(root, path)), { recursive: true });
@@ -32,21 +35,40 @@ const setting = (root: string, file: string, dir: unknown): void => put(root, fi
 const home = (): string | null => notesHome({ workspaceRoot: ws, configDir: config });
 
 describe('notesHome', () => {
-  it("picks .agents/memory, the local setting, the shared one, the user's, then Claude Code's own folder", () => {
+  it("picks .agents/memory, the project's local setting, the user's, then Claude Code's own folder", () => {
     expect(home()).toBeNull();
     const own = folder(config, 'projects', claudeProjectName(ws), 'memory');
     expect(home()).toBe(own);
     const user = folder(tmp, 'elsewhere');
     setting(config, 'settings.json', user);
     expect(home()).toBe(user);
-    const shared = folder(ws, 'notes-shared');
-    setting(ws, '.claude/settings.json', shared);
-    expect(home()).toBe(shared);
+    // Checked in, so Claude Code ignores it there, and so does OtherBench.
+    setting(ws, '.claude/settings.json', folder(ws, 'notes-shared'));
+    expect(home()).toBe(user);
     const local = folder(ws, 'notes-local');
     setting(ws, '.claude/settings.local.json', local);
     expect(home()).toBe(local);
     const agents = folder(ws, '.agents', 'memory');
     expect(home()).toBe(agents);
+  });
+
+  it('takes ~/ in the local and the own setting for the home folder, and no other ~', () => {
+    vi.stubEnv('USERPROFILE', tmp);
+    vi.stubEnv('HOME', tmp);
+    const mine = folder(tmp, 'mine', 'notes');
+    setting(config, 'settings.json', '~/mine/notes');
+    expect(home()).toBe(mine);
+    const local = folder(ws, 'notes');
+    setting(ws, '.claude/settings.local.json', '~/ws/notes');
+    expect(home()).toBe(local);
+    // A project's own still counts only inside its folder.
+    setting(ws, '.claude/settings.local.json', '~/mine/notes');
+    setting(config, 'settings.json', '');
+    expect(home()).toBeNull();
+    for (const dir of ['~', '~mine/notes', '~\\mine\\notes']) {
+      setting(config, 'settings.json', dir);
+      expect(home(), dir).toBeNull();
+    }
   });
 
   it('ignores a relative or missing folder, a file, and settings that are not readable JSON', () => {
@@ -66,7 +88,7 @@ describe('notesHome', () => {
 
   it("honours a project's setting only inside the chat's folder", () => {
     const outside = folder(tmp, 'outside');
-    const file = '.claude/settings.json';
+    const file = '.claude/settings.local.json';
     for (const dir of [outside, tmp, ws, config, folder(config, 'skills'), folder(config, 'projects'), folder(config, 'projects', 'other', 'memory'), folder(config, 'projects', 'other'), '\\\\127.0.0.1\\none\\x', '//127.0.0.1/none/x']) {
       setting(ws, file, dir);
       expect(home(), dir).toBeNull();
@@ -82,7 +104,7 @@ describe('notesHome', () => {
   });
 
   it('refuses a folder where a note would be an agent-setup file', () => {
-    const file = '.claude/settings.json';
+    const file = '.claude/settings.local.json';
     for (const dir of [folder(ws, '.claude', 'commands'), folder(ws, '.claude', 'agents'), folder(ws, '.claude', 'skills', 'x'), folder(ws, '.claude'), folder(ws, 'sub', '.claude', 'commands'), folder(ws, '.agents', 'skills', 'x'), folder(ws, '.codex')]) {
       setting(ws, file, dir);
       expect(home(), dir).toBeNull();
@@ -132,7 +154,7 @@ describe('notesHome', () => {
 });
 
 describe('the notes in the prompt', () => {
-  const load = (readsFiles = true) => loadProjectFiles({ workspaceRoot: ws, configDir: config, userRules: false, leaveOutAgentsMd: false, readsFiles });
+  const load = (readsFiles = true, contextWindow: number | null = null) => loadProjectFiles({ workspaceRoot: ws, configDir: config, userRules: false, leaveOutAgentsMd: false, readsFiles, contextWindow });
 
   it('holds the index and the folder, after the rules', () => {
     const dir = folder(ws, '.agents', 'memory');
@@ -171,6 +193,51 @@ describe('the notes in the prompt', () => {
     expect(r.prompt).toContain('x'.repeat(NOTES_INDEX_LIMIT));
     expect(r.prompt).not.toContain('LOST');
     expect(r.notice).toBe('The project rules were cut at 100,000 characters. The notes index was cut at 25,000 characters.');
+  });
+
+  // A quarter of the window, at three characters a token.
+  it.each([[8192, 6144], [32_768, 24_576]])('keeps the rules and notes to a quarter of a %i-token window, the notes giving way first', (window, share) => {
+    const dir = folder(ws, '.agents', 'memory');
+    const half = share / 2;
+    put(ws, 'AGENTS.md', 'r'.repeat(half));
+    put(dir, 'MEMORY.md', 'n'.repeat(half));
+    const notesCut = load(true, window)!;
+    expect(notesCut.prompt.length).toBeLessThanOrEqual(share);
+    expect(notesCut.prompt.length).toBeGreaterThan(share - 10);
+    expect(notesCut.prompt).toContain('r'.repeat(half));
+    const kept = /n{100,}/.exec(notesCut.prompt)![0].length;
+    expect(notesCut.notice).toBe(`The notes index was cut at ${kept.toLocaleString('en-GB')} characters: rules and notes get a quarter of this model's context window.`);
+
+    put(ws, 'AGENTS.md', 'r'.repeat(share));
+    const rulesCut = load(true, window)!;
+    expect(rulesCut.prompt.length).toBeLessThanOrEqual(share);
+    expect(rulesCut.prompt).toMatch(/r{1000}/);
+    expect(rulesCut.prompt).not.toMatch(/# Project notes|There are no notes/);
+    expect(rulesCut.notesRoot).toBe(dir);
+    const limit = `${share.toLocaleString('en-GB')} characters: rules and notes get a quarter of this model's context window.`;
+    expect(rulesCut.notice).toBe(`The project rules were cut at ${limit} The project notes were left out: a quarter of this model's context window has no room for them beside the rules.`);
+
+    // What fits is whole, with nothing to say.
+    put(ws, 'AGENTS.md', 'RULE');
+    put(dir, 'MEMORY.md', '- [A](a.md)');
+    expect(load(true, window)).toMatchObject({ notice: null, prompt: load()!.prompt });
+  });
+
+  it('keeps to the quarter with many small imports too', () => {
+    put(ws, 'AGENTS.md', Array.from({ length: 300 }, (_, i) => `@docs/a-file-with-a-long-name-${i}.md`).join(' ').slice(0, 5000));
+    for (let i = 0; i < 300; i++) put(ws, `docs/a-file-with-a-long-name-${i}.md`, `x${i}`);
+    const r = load(true, 8192)!;
+    expect(r.prompt.length).toBeLessThanOrEqual(6144);
+    expect(r.notice).toContain('cut at 6,144 characters');
+  });
+
+  it('never goes above the usual limits, and keeps to them when the window is not known', () => {
+    const dir = folder(ws, '.agents', 'memory');
+    put(dir, 'MEMORY.md', 'n'.repeat(NOTES_INDEX_LIMIT + 1));
+    put(ws, 'AGENTS.md', 'r'.repeat(100_001));
+    const usual = load()!;
+    for (const window of [1_000_000, 0, -1, Number.NaN]) expect(load(true, window), String(window)).toEqual(usual);
+    expect(usual.notice).toBe('The project rules were cut at 100,000 characters. The notes index was cut at 25,000 characters.');
   });
 
   it('says so when the index is there but may not be read', () => {

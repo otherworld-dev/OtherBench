@@ -246,6 +246,23 @@ describe('save_note through the provider', () => {
     provider.resolveApproval(requests[2]!.id, { choice: 'deny' });
     expect(failed(await again)).toBe(true);
 
+    // Written while its card said Save: nothing is replaced, and the next call's card says Replace.
+    const late = tool.execute({ file: 'b.md', content: '# Mine', summary: 'y' }, ctx());
+    await vi.waitFor(() => expect(requests).toHaveLength(4));
+    expect(requests[3]!.summary).toContain('Save the note b.md');
+    writeFileSync(join(home, 'b.md'), '# Theirs');
+    const indexBefore = index();
+    provider.resolveApproval(requests[3]!.id, { choice: 'once' });
+    expect(await late).toMatchObject({ error: true, message: expect.stringContaining('b.md') });
+    expect(readFileSync(join(home, 'b.md'), 'utf8')).toBe('# Theirs');
+    expect(index()).toBe(indexBefore);
+    const replacing = tool.execute({ file: 'b.md', content: '# Mine', summary: 'y' }, ctx());
+    await vi.waitFor(() => expect(requests).toHaveLength(5));
+    expect(requests[4]!.summary).toContain('Replace the note b.md');
+    provider.resolveApproval(requests[4]!.id, { choice: 'once' });
+    expect(await replacing).toMatchObject({ replaced: true });
+    expect(readFileSync(join(home, 'b.md'), 'utf8')).toBe('# Mine');
+
     expect(await listed.get('read_file')!.execute({ path: join(home, 'a.md') }, ctx())).toMatchObject({ content: '# A' });
     expect(failed(await listed.get('write_file')!.execute({ path: join(home, 'a.md'), content: 'x' }, ctx()))).toBe(true);
     expect(readFileSync(join(home, 'a.md'), 'utf8')).toBe('# A');

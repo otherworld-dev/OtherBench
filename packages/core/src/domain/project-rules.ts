@@ -26,7 +26,7 @@ export interface ProjectRules {
   text: string;
   /** The project's files the text came from, in order. */
   files: string[];
-  /** Whether the text stopped at `RULES_CHAR_LIMIT`. */
+  /** Whether the text stopped at `RULES_CHAR_LIMIT`, or at `maxChars`. */
   cut: boolean;
   /** Imports left out for where they are: too deep, or outside the chat's folder. What `read` refused is the caller's to know. */
   skipped: string[];
@@ -41,8 +41,10 @@ const LOCAL_FILE = 'CLAUDE.local.md';
  * The rules for a chat's folder: the user's global ones, the project's main
  * file, then `CLAUDE.local.md`, each file followed by what it imports.
  * `leaveOutAgentsMd` is for an engine that reads `AGENTS.md` itself.
+ * `maxChars` is the most the whole text may be, its headings counted, for a
+ * model with a small context window. `RULES_CHAR_LIMIT` holds either way.
  */
-export function collectRules(i: { read: RuleReader; globalRules: string | null; leaveOutAgentsMd: boolean }): ProjectRules {
+export function collectRules(i: { read: RuleReader; globalRules: string | null; leaveOutAgentsMd: boolean; maxChars?: number }): ProjectRules {
   const parts: string[] = [];
   const files: string[] = [];
   const skipped = new Set<string>();
@@ -50,6 +52,8 @@ export function collectRules(i: { read: RuleReader; globalRules: string | null; 
   /** The fewest imports deep each file was met at: met again nearer the top, its own imports get another go. */
   const metAt = new Map<string, number>();
   let size = 0;
+  /** The same with the headings, and the blank lines between texts. */
+  let whole = 0;
   let cut = false;
   let lookups = 0;
 
@@ -57,12 +61,15 @@ export function collectRules(i: { read: RuleReader; globalRules: string | null; 
   const include = (heading: string, body: string): boolean => {
     if (body === '' || included.has(body)) return false;
     included.add(body);
-    const room = RULES_CHAR_LIMIT - size;
+    const top = `### ${heading}\n\n`;
+    const start = whole + (parts.length === 0 ? 0 : 2) + top.length;
+    const room = Math.min(RULES_CHAR_LIMIT - size, (i.maxChars ?? Infinity) - start);
     if (body.length > room) cut = true;
     if (room <= 0) return false;
     const kept = cutText(body, room);
     size += kept.length;
-    parts.push(`### ${heading}\n\n${kept}`);
+    whole = start + kept.length;
+    parts.push(top + kept);
     return true;
   };
 
@@ -142,7 +149,7 @@ export function cutText(text: string, max: number): string {
   return text.slice(0, /[\uD800-\uDBFF]/.test(text.charAt(max - 1)) ? max - 1 : max);
 }
 
-/** An import worth saying was left out, not a mention in prose (`@adam`, `@/lib/x.ts`). */
+/** An import worth saying was left out, not a mention in prose (`@name`, `@/lib/x.ts`). */
 const looksLikeDocument = (imported: string): boolean => /\.(md|mdx|markdown|txt)$/i.test(imported);
 
 /** The `@path` imports in a CLAUDE.md, outside fenced code and inline code, as Claude Code reads them. */

@@ -6,7 +6,7 @@ import { isProtectedAgentPath, secretPathRefusal } from '@otherbench/core/domain
 import { claudeConfigDir } from '@otherbench/core/domain/claude-config-dir.js';
 import { containPath, PathEscapeError } from '@otherbench/core/domain/paths.js';
 import { importsOf, isRulesPointer } from '@otherbench/core/domain/project-rules.js';
-import { claudeNotesHome, isNetworkPath, isWithin, NOTES_SETTING, userNotesSetting } from './notes-home.js';
+import { claudeNotesHome, fromHome, isNetworkPath, isWithin, NOTES_SETTING, projectNotesHome, userNotesSetting } from './notes-home.js';
 import { ProjectGit } from './project-git.js';
 import { readRuleFile } from './rule-file.js';
 
@@ -37,6 +37,7 @@ const OLD_NOTES = `${WORK}/old-notes`;
 /** The lines that hide the new files. In `.git/info/exclude`, so they hold on every branch, whatever its .gitignore says. */
 const AGENTS_LINE = `/${AGENTS}`;
 const NOTES_LINE = `/${NOTES}/`;
+const LEFT_TO_COMMIT = 'The new line in .gitignore is left for you to commit.';
 const BACKUP = 'If you back up only .claude, AGENTS.md and .agents/memory are outside that backup.';
 
 export interface MoveOptions {
@@ -148,7 +149,7 @@ async function makePlan(c: Context, keepNotes: boolean): Promise<Plan> {
   };
   const rules = await part(() => planRules(c));
   const notes = keepNotes ? { ignore: [], move: [], after: [{ text: 'The notes stay where they are.' }] } : await part(() => planNotes(c));
-  const steps = [...rules.ignore, ...notes.ignore, ...notes.move, ...rules.move, ...rules.after, ...notes.after];
+  const steps = [...rules.ignore, ...notes.ignore, ...notes.move, ...rules.move, ...rules.after, ...notes.after, ...(keepNotes ? [] : sharedSetting(c.root))];
   return { root: c.root, steps: [...steps, { text: isIdle(steps, problems) ? 'There is nothing to do.' : BACKUP }], problems };
 }
 
@@ -190,7 +191,8 @@ async function planRules(c: Context): Promise<PartPlan> {
   const bytes = read(root, file) ?? Buffer.alloc(0);
   const text = bytes.toString('utf8');
   if (isRulesPointer(file, text) && read(root, AGENTS) !== null) {
-    return { ignore: [], move: [], after: [{ text: `The rules are already in AGENTS.md, and ${file} points there.` }] };
+    const left = (await lineLeftToCommit(c)) ? [{ text: LEFT_TO_COMMIT }] : [];
+    return { ignore: [], move: [], after: [{ text: `The rules are already in AGENTS.md, and ${file} points there.` }, ...left] };
   }
   if (isRulesPointer(file, text) || /^@(\.\.\/)?AGENTS\.md$/.test(text.trim())) throw new Problem(`${file} already only points to AGENTS.md, but not to one that is there.`);
   if (text.trim() === '') throw new Problem(`${file} is empty.`);
@@ -213,9 +215,7 @@ async function planRules(c: Context): Promise<PartPlan> {
     const rule = await git.rule(AGENTS);
     const alsoThere = !(rule?.source === GITIGNORE && rule.ignores) && own?.ignores === true && (await namedInGitignore(c, file, own));
     if (alsoThere) ignore.push(addLine(c, GITIGNORE, AGENTS_LINE, AGENTS, () => [AGENTS]));
-    if (alsoThere || (await lineLeftToCommit(c))) {
-      after.push({ text: 'The new line in .gitignore is left for you to commit.' });
-    }
+    if (alsoThere || (await lineLeftToCommit(c))) after.push({ text: LEFT_TO_COMMIT });
     if (own?.ignores !== true) after.push({ text: `Git neither tracks nor ignores ${file}, so its text is treated as private: git won't list AGENTS.md. To share it, take its line out of ${EXCLUDE} and add it.` });
   } else {
     after.push({ text: `Git will show ${file} as changed and AGENTS.md as a new file. Add and commit both yourself.` });
@@ -248,7 +248,7 @@ async function planRules(c: Context): Promise<PartPlan> {
   return { ignore, move, after };
 }
 
-/** The imports in a rules file in `folder` that lead to a file from there, or would from the top folder. A mention of nothing (`@adam`) isn't one. */
+/** The imports in a rules file in `folder` that lead to a file from there, or would from the top folder. A mention of nothing (`@name`) isn't one. */
 function importsThatWouldChange(root: string, folder: string, text: string): string[] {
   const there = (path: string): boolean => {
     try {
@@ -377,17 +377,17 @@ async function planNotes(c: Context): Promise<PartPlan> {
   }
   const moved = old?.inside != null ? freeName(root, old.inside) : null;
   if (!pointed) {
-    const text = setJsonKey(setting.text ?? '{}\n', NOTES_SETTING, target, setting.file);
+    const text = setJsonKey(setting.text ?? '{}\n', NOTES_SETTING, target, LOCAL_SETTINGS);
     move.push({
-      text: `Set ${NOTES_SETTING} in ${setting.file} to ${target}.`,
+      text: `Set ${NOTES_SETTING} in ${LOCAL_SETTINGS} to ${target}.`,
       run: async () => {
         if (old !== null && !holdsAll(old.path, target)) throw new Error(`The notes in ${shown(old)} changed while they were being copied. Remove ${NOTES}, then run this again.`);
         if (old?.inside != null) await write(root, OLD_NOTES, Buffer.from(old.inside), read(root, OLD_NOTES));
-        await write(root, setting.file, Buffer.from(text), setting.text === null ? null : Buffer.from(setting.text));
+        await write(root, LOCAL_SETTINGS, Buffer.from(text), setting.text === null ? null : Buffer.from(setting.text));
       },
     });
-    if ((await git.tracked(setting.file)).length > 0) after.push({ text: `Git tracks ${setting.file}, so it will show as a change, with a path that is only right on this computer.` });
-    else if ((await git.rule(setting.file))?.ignores !== true) after.push({ text: `Git doesn't ignore ${setting.file}, so it will show as an untracked file.` });
+    if ((await git.tracked(LOCAL_SETTINGS)).length > 0) after.push({ text: `Git tracks ${LOCAL_SETTINGS}, so it will show as a change, with a path that is only right on this computer.` });
+    else if ((await git.rule(LOCAL_SETTINGS))?.ignores !== true) after.push({ text: `Git doesn't ignore ${LOCAL_SETTINGS}, so it will show as an untracked file.` });
   }
   if (old?.inside != null && moved !== null) {
     const from = old.inside;
@@ -424,36 +424,45 @@ async function anyPrivate(git: ProjectGit, { path, inside }: OldNotes): Promise<
 
 const shown = (notes: OldNotes): string => notes.inside ?? notes.path;
 
-/** The project's settings file that says where Claude Code keeps the notes; its local one, there or not, when neither does. */
-function notesSetting(root: string): { file: string; text: string | null; dir: string | null } {
-  let local: string | null = null;
-  for (const file of [LOCAL_SETTINGS, SHARED_SETTINGS]) {
-    const text = read(root, file)?.toString('utf8') ?? null;
-    if (file === LOCAL_SETTINGS) local = text;
-    if (text === null) continue;
-    const settings = parseSettings(text, file);
-    if (!Object.hasOwn(settings, NOTES_SETTING)) continue;
-    const dir = settings[NOTES_SETTING];
-    if (typeof dir !== 'string' || !isAbsolute(dir)) throw new Problem(`${NOTES_SETTING} in ${file} isn't a full path to a folder. Correct it, or use --keep-notes.`);
-    refuseNetwork(root, file, dir);
-    return { file, text, dir };
-  }
-  return { file: LOCAL_SETTINGS, text: local, dir: null };
+/** The project's local settings, there or not, and the folder they say Claude Code keeps the notes in. */
+function notesSetting(root: string): { text: string | null; dir: string | null } {
+  const text = read(root, LOCAL_SETTINGS)?.toString('utf8') ?? null;
+  const settings = text === null ? {} : parseSettings(text, LOCAL_SETTINGS);
+  if (!Object.hasOwn(settings, NOTES_SETTING)) return { text, dir: null };
+  const value = settings[NOTES_SETTING];
+  const dir = typeof value === 'string' ? fromHome(value) : '';
+  if (!isAbsolute(dir)) throw new Problem(`${NOTES_SETTING} in ${LOCAL_SETTINGS} isn't a full path to a folder. Correct it, or use --keep-notes.`);
+  refuseNetwork(root, LOCAL_SETTINGS, dir);
+  return { text, dir };
 }
+
+/** What to say of the setting in the project's shared file, which is never followed or changed. Nothing about it can stop a move. */
+function sharedSetting(root: string): Step[] {
+  try {
+    const shared = readRuleFile(root, SHARED_SETTINGS);
+    if (typeof shared === 'string' || !Object.hasOwn(parseSettings(shared.text, SHARED_SETTINGS), NOTES_SETTING)) return [];
+    return [{ text: `${NOTES_SETTING} in ${SHARED_SETTINGS} has no effect: Claude Code ignores it there, and so does OtherBench.` }];
+  } catch {
+    return [];
+  }
+}
+
+const isElsewhere = (root: string, dir: string): boolean => isNetworkPath(dir) && !isWithin(root, dir);
 
 /** Refuses a notes folder on another machine by its text: only looking at it signs in there. */
 function refuseNetwork(root: string, file: string, dir: string): void {
-  if (isNetworkPath(dir) && !isWithin(root, dir)) throw new Problem(`${file} keeps the notes on another machine (${dir}). Move them yourself, or use --keep-notes.`);
+  if (isElsewhere(root, dir)) throw new Problem(`${file} keeps the notes on another machine (${dir}). Move them yourself, or use --keep-notes.`);
 }
 
 /** The notes folder Claude Code uses now, or null when there is none. */
-function oldNotes({ root, configDir }: Context, setting: { file: string; dir: string | null }): OldNotes | null {
-  const { dir, file } = setting;
-  const own = dir === null ? userNotesSetting(configDir) : null;
-  if (own !== null) refuseNetwork(root, 'Your own settings.json', own);
+function oldNotes({ root, configDir }: Context, { dir }: { dir: string | null }): OldNotes | null {
+  const own = userNotesSetting(configDir);
+  if (own !== null && dir === null) refuseNetwork(root, 'Your own settings.json', own);
   if (dir !== null && !existsSync(dir)) return null;
-  const path = claudeNotesHome({ workspaceRoot: root, configDir });
-  if (dir !== null && (path === null || !samePath(path, dir))) throw new Problem(`${file} keeps the notes in ${dir}, which OtherBench won't use for a project's notes. Move them yourself, or use --keep-notes.`);
+  const places = { workspaceRoot: root, configDir };
+  // Your own setting isn't in use here, so one on another machine is no problem, but must not be looked at either.
+  const path = own !== null && isElsewhere(root, own) ? projectNotesHome(places) : claudeNotesHome(places);
+  if (dir !== null && (path === null || !samePath(path, dir))) throw new Problem(`${LOCAL_SETTINGS} keeps the notes in ${dir}, which OtherBench won't use for a project's notes. Move them yourself, or use --keep-notes.`);
   if (path === null) return null;
   const within = [dir, path].find((p) => p !== null && isWithin(root, p));
   if (within == null) return { path, inside: null };

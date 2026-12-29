@@ -1,4 +1,5 @@
 import { existsSync, realpathSync, statSync } from 'node:fs';
+import { homedir } from 'node:os';
 import { isAbsolute, join, relative } from 'node:path';
 import { hasShortNameSegment, isProtectedAgentPath, isSecretAgentPath } from '@otherbench/core/domain/agent-tools.js';
 import { containPath } from '@otherbench/core/domain/paths.js';
@@ -10,8 +11,9 @@ export const NOTES_SETTING = 'autoMemoryDirectory';
 /**
  * The folder a project's notes are kept in, links resolved: `.agents/memory`
  * when it exists; else the `autoMemoryDirectory` setting (the project's local
- * file, its shared one, then the user's own); else Claude Code's own memory
- * folder for the chat's folder. Null when none exists.
+ * file, then the user's own); else Claude Code's own memory folder for the
+ * chat's folder. Null when none exists. In the project's shared
+ * `.claude/settings.json` Claude Code ignores that setting, so it isn't read.
  *
  * A project may be someone else's, and what it names is read into the prompt
  * and written by `save_note`: its choice counts only inside the chat's folder,
@@ -25,11 +27,6 @@ export function notesHome(i: { workspaceRoot: string; configDir: string }): stri
 
 /** The same without `.agents/memory`: where Claude Code keeps the project's notes, which only the settings can move. */
 export function claudeNotesHome(i: { workspaceRoot: string; configDir: string }): string | null {
-  const project = (file: string): string | null => {
-    const dir = settingIn(i.workspaceRoot, file);
-    const found = dir === null ? null : folderInside(i.workspaceRoot, dir);
-    return found === null || holdsSetup(found, i) ? null : found;
-  };
   const user = (): string | null => {
     const dir = userNotesSetting(i.configDir);
     return dir === null ? null : outsideSetup(dir);
@@ -38,12 +35,14 @@ export function claudeNotesHome(i: { workspaceRoot: string; configDir: string })
     const found = folder(dir);
     return found === null || holdsSetup(found, i) ? null : found;
   };
-  return (
-    project('.claude/settings.local.json') ??
-    project('.claude/settings.json') ??
-    user() ??
-    outsideSetup(join(i.configDir, 'projects', claudeProjectName(i.workspaceRoot), 'memory'))
-  );
+  return projectNotesHome(i) ?? user() ?? outsideSetup(join(i.configDir, 'projects', claudeProjectName(i.workspaceRoot), 'memory'));
+}
+
+/** Only the folder the project's own local setting names, when it may be used. */
+export function projectNotesHome(i: { workspaceRoot: string; configDir: string }): string | null {
+  const dir = settingIn(i.workspaceRoot, '.claude/settings.local.json');
+  const found = dir === null ? null : folderInside(i.workspaceRoot, dir);
+  return found === null || holdsSetup(found, i) ? null : found;
 }
 
 /** The folder the user's own settings name, wherever it is, or null. */
@@ -52,14 +51,18 @@ export const userNotesSetting = (configDir: string): string | null => settingIn(
 /** `\\host\share` in any spelling. Judged by the text, since only looking at one signs in to that machine. */
 export const isNetworkPath = (path: string): boolean => process.platform === 'win32' && /^([\\/]{2}|[\\/]\?\?[\\/])/.test(path);
 
+/** A folder as the setting names it, with a leading `~/` as the home folder, as Claude Code reads it. */
+export const fromHome = (dir: string): string => (dir.startsWith('~/') ? join(homedir(), dir.slice(2)) : dir);
+
 /** The absolute folder a settings file names, or null: no such file, not JSON, not set, or a relative path. */
 function settingIn(root: string, file: string): string | null {
   const read = readRuleFile(root, file);
   if (typeof read === 'string') return null;
   try {
     const settings: unknown = JSON.parse(read.text);
-    const dir = typeof settings === 'object' && settings !== null ? (settings as Record<string, unknown>)[NOTES_SETTING] : undefined;
-    return typeof dir === 'string' && isAbsolute(dir) ? dir : null;
+    const value = typeof settings === 'object' && settings !== null ? (settings as Record<string, unknown>)[NOTES_SETTING] : undefined;
+    const dir = typeof value === 'string' ? fromHome(value) : '';
+    return isAbsolute(dir) ? dir : null;
   } catch {
     return null;
   }

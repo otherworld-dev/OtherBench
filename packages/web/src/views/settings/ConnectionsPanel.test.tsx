@@ -24,6 +24,7 @@ vi.mock('../../state/api.js', async (importOriginal) => {
         comfyRecent: vi.fn(async () => []),
         comfyTemplates: vi.fn(async () => ({ templates: [] })),
       },
+      profiles: { list: vi.fn() },
       mediaWorkflows: { list: vi.fn(async () => []), detect: vi.fn(), create: vi.fn(), delete: vi.fn() },
     },
   };
@@ -454,6 +455,37 @@ describe('ConnectionsPanel', () => {
 
     expect(mockedDelete).not.toHaveBeenCalled();
     confirmSpy.mockRestore();
+  });
+
+  it("reads the profiles again when a connection's kind changed, and only then", async () => {
+    const user = userEvent.setup();
+    const policy = makeProfile().toolPolicy;
+    const now = makeProfile({ toolPolicy: { ...policy, agentUserSettings: false } });
+    vi.mocked(api.profiles.list).mockReset().mockResolvedValue([now]);
+    useOtherBenchStore.getState().setConnections([makeConnection({ kind: 'claude_code' })]);
+    useOtherBenchStore.getState().setProfiles([makeProfile({ toolPolicy: { ...policy, agentUserSettings: true } })]);
+    render(<ConnectionsPanel />);
+    await user.click(screen.getByTestId('connection-row-conn-1'));
+
+    mockedPatch.mockResolvedValue(makeConnection({ kind: 'claude_code' }));
+    await user.click(screen.getByRole('button', { name: /^save/i }));
+    await waitFor(() => expect(mockedPatch).toHaveBeenCalledTimes(1));
+    expect(api.profiles.list).not.toHaveBeenCalled();
+
+    mockedPatch.mockResolvedValue(makeConnection({ kind: 'ollama' }));
+    await user.selectOptions(screen.getByLabelText('Connection kind'), 'ollama');
+    await user.click(screen.getByRole('button', { name: /^save/i }));
+    await waitFor(() => expect(useOtherBenchStore.getState().profiles).toEqual([now]));
+
+    // The profiles kept here are old then, and may not be sent back unnoticed.
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+    vi.mocked(api.profiles.list).mockRejectedValue(new Error('offline'));
+    mockedPatch.mockResolvedValue(makeConnection({ kind: 'claude_code' }));
+    await user.selectOptions(screen.getByLabelText('Connection kind'), 'claude_code');
+    await user.click(screen.getByRole('button', { name: /^save/i }));
+    expect(await screen.findByText(/reload the page/i)).toBeInTheDocument();
+    expect(useOtherBenchStore.getState().connections[0]!.kind).toBe('claude_code');
+    logged.mockRestore();
   });
 
   it('explains the Claude Code backends when that kind is picked', async () => {

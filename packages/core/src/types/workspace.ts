@@ -28,6 +28,8 @@ export interface ExtraFolder {
 export interface ResolvedFolder {
   root: string;
   access: FolderAccess;
+  /** The project's notes folder, added for the file tools (`withNotesFolder`) and not by the user: the sandbox isn't given it. */
+  notes?: true;
 }
 
 /** API only: an extra folder as it is on the machine that runs the chat. */

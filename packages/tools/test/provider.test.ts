@@ -196,6 +196,20 @@ describe('OtherBenchToolProvider.relayTools (the Claude Code relay)', () => {
     expect(listed.filter((t) => t.name === 'run_command' || t.name === 'browser').map((t) => [t.name, t.source])).toEqual([['run_command', 'sandbox'], ['browser', 'browser']]);
   });
 
+  it("relays no file tool of OtherBench's own: only a call run here carries the mark of an approved setup file", async () => {
+    const store = new InMemoryStore();
+    const mcp = fakeMcpManager([{ id: 's1', name: 'nextcloud', tools: [{ name: 'write_file' }] }]);
+    const browser = new BrowserManager({ factory: new FakeFactory(), startProxy: fakeProxy().start });
+    const provider = new OtherBenchToolProvider(store, new PermissionBroker(store), mcp, { sandbox: new FakeSandbox({ ready: true }), browser });
+    for (const shellRuns of ['sandbox', 'host'] as const) {
+      const all = policy({ fs: 'readwrite', shell: true, shellRuns, browser: true, mcpServerIds: ['s1'] });
+      expect((await provider.listTools(all)).some((t) => t.source === 'fs')).toBe(true);
+      const relayed = await provider.relayTools(all);
+      expect(relayed.length).toBeGreaterThan(1);
+      expect(relayed.filter((t) => t.source === 'fs')).toEqual([]);
+    }
+  });
+
   it("keeps a reconnecting server's tools in the list, and a call to one says it isn't connected", async () => {
     const store = new InMemoryStore();
     const client = { id: 's1', status: 'error', lastError: 'gone', tools: [{ name: 'deck_list', description: '', inputSchema: {} }], callTool: async () => ({ content: [], isError: false }) } as unknown as McpClient;
