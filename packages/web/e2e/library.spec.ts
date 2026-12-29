@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, test, type APIRequestContext, type Locator, type Page } from '@playwright/test';
@@ -16,12 +17,12 @@ test.beforeEach(() => {
 });
 // The library is the whole run's: what is left in it would be in every other spec's.
 test.afterEach(async ({ request }) => {
-  rmSync(folder, { recursive: true, force: true });
   const headers = { Origin: BASE_URL };
   const { commands } = (await (await request.get(`${BASE_URL}/api/library/commands`)).json()) as { commands: { name: string; version: string }[] };
   for (const { name, version } of commands) await request.delete(`${BASE_URL}/api/library/commands/${name}?version=${version}`, { headers });
   const { skills } = (await (await request.get(`${BASE_URL}/api/library/skills`)).json()) as { skills: { name: string }[] };
   for (const { name } of skills) await request.post(`${BASE_URL}/api/library/skills/${name}/remove`, { headers });
+  await rm(folder, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
 });
 
 function writeSkill(root: string, name: string): void {

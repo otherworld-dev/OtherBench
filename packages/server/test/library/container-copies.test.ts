@@ -80,7 +80,7 @@ it('changes no copy while Claude Code writes a reply, whichever chat it is in, a
   for (const kind of ['mock', 'claude_code'] as const) {
     store.connections.create({ id: kind, name: kind, kind, baseUrl: null, secretRef: null, extraHeaders: {}, status: 'unknown', statusMessage: null, checkedAt: null });
     store.profiles.create({ id: kind, name: kind, description: null, colour: null, connectionId: kind, modelId: 'm', systemPrompt: null, params: {}, toolPolicy: { fs: 'read', shell: false, mcpServerIds: [], approvalMode: 'ask_on_mutate' }, isDefault: false, archivedAt: null });
-    store.chats.create({ id: kind, title: 'T', profileId: kind, headMessageId: null, workspace: null, pinned: false, archivedAt: null } as never);
+    store.chats.create({ id: kind, title: 'T', profileId: kind, headMessageId: null, workspace: null, pinned: false, archivedAt: null });
     store.messages.create({ id: `m-${kind}`, chatId: kind, parentId: null, role: 'assistant', parts: [], status: 'streaming', producedBy: { profileId: kind, connectionId: kind, modelId: 'm', params: {} } } as never);
   }
   const body = (): string => readFileSync(join(claude, 'skills', 'a', 'SKILL.md'), 'utf8');
