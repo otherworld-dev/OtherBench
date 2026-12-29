@@ -49,6 +49,8 @@ export interface PermissionBrokerOptions {
   maxPending?: number;
   /** Tests only (`OTHERBENCH_BROWSER_ALLOW_LOOPBACK_PORTS`): the browser may use 127.0.0.1; the proxy holds it to these ports. */
   allowLoopbackPorts?: readonly number[];
+  /** OtherBench's own library of skills and commands (`<data folder>/library`): a write into it is asked about each time, as one to an AI's setup files. */
+  library?: string;
 }
 
 /**
@@ -167,6 +169,8 @@ export interface PermissionBrokerOptions {
 export class PermissionBroker {
   private readonly pending: PendingApprovals;
   private readonly allowLoopbackPorts: readonly number[];
+  /** For the file tools too, which look again as they open a file (`ToolContext.library`). */
+  readonly library: string | null;
 
   constructor(
     private readonly store: Store,
@@ -174,6 +178,7 @@ export class PermissionBroker {
   ) {
     this.pending = new PendingApprovals(options.maxPending ?? DEFAULT_MAX_PENDING);
     this.allowLoopbackPorts = options.allowLoopbackPorts ?? [];
+    this.library = options.library ?? null;
   }
 
   /** How many approval requests are currently waiting for an answer. */
@@ -232,7 +237,7 @@ export class PermissionBroker {
     // rule here, and anything that reaches past its folder is refused, before
     // any shortcut, grant, card or classifier.
     if (ctx.job === true) {
-      const byJob = jobDecision(tool, args, ctx);
+      const byJob = jobDecision(tool, args, ctx, this.library);
       if (byJob) return byJob;
     }
 
@@ -252,11 +257,11 @@ export class PermissionBroker {
     const readPass = askOnMutateReadPass(tool, policy);
     if (readPass) return readPass;
 
-    // A write to an AI's setup files (see isProtectedAgentPath) is asked about
+    // A write to an AI's setup files (see isProtectedAgentPath), or into OtherBench's own library, is asked about
     // every time (a card, or for Claude Code's own edit in Auto its
     // classifier): no stored grant, however scoped, may cover it. Nor may one
     // cover computer use of a high-risk app.
-    const setupWrite = isProtectedAgentWrite(tool, args, ctx);
+    const setupWrite = isProtectedAgentWrite(tool, args, ctx, this.library);
     const grant = setupWrite || isHighRiskComputerCall(tool, args) ? null : findMatchingGrant(this.store, tool, args, ctx);
     if (grant) {
       // A 'once' grant authorises exactly one call; consume it immediately
@@ -332,7 +337,7 @@ export class PermissionBroker {
       throw new Error(`PermissionBroker.resolve: unknown or already-resolved approval request "${requestId}".`);
     }
     this.pending.delete(requestId);
-    persistAnswer(this.store, pending, choice);
+    persistAnswer(this.store, pending, choice, this.library);
   }
 
   /**

@@ -144,6 +144,8 @@ export interface ToolContext {
    * such a file once they open it.
    */
   setupApproved?: boolean;
+  /** OtherBench's own library, which a file tool's write may be led into as an AI's setup files. Set only by `OtherBenchToolProvider`. */
+  library?: string | null;
   /** Set with `setupApproved`, also only by `OtherBenchToolProvider`: the file tool says what it wrote, so the setup watch doesn't take it for a surprise. */
   setupWrote?: (write: SetupWrite) => void;
   /**

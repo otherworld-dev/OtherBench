@@ -647,7 +647,7 @@ export class OtherBenchToolProvider implements ToolProvider {
   private fileContext(ctx: ToolContext, setupApproved: boolean): ToolContext {
     const { setupWrote: _none, ...rest } = ctx;
     const watch = this.setupWatch;
-    return { ...rest, setupApproved, ...(setupApproved && watch ? { setupWrote: (write: SetupWrite) => watch.approvedWrite(write) } : {}) };
+    return { ...rest, setupApproved, library: this.broker.library, ...(setupApproved && watch ? { setupWrote: (write: SetupWrite) => watch.approvedWrite(write) } : {}) };
   }
 
   /**

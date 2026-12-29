@@ -835,6 +835,39 @@ describe('createGate and the helpers of a reply', () => {
     ]);
   });
 
+  it("asks about every edit of Claude's in OtherBench's own library, whatever was granted", async () => {
+    const data = join(ws, 'data');
+    const outside = mkdtempSync(join(tmpdir(), 'otherbench-cc-library-'));
+    try {
+      mkdirSync(join(data, 'library', 'skills', 'a'), { recursive: true });
+      symlinkSync(join(data, 'library', 'skills'), join(ws, 'linked'), 'junction');
+      symlinkSync(join(data, 'library'), join(outside, 'memory'), 'junction');
+      const store = new InMemoryStore();
+      for (const toolName of ['Write', 'Edit', 'NotebookEdit']) store.grants.create({ id: toolName, chatId: null, profileId: 'p', toolName, source: 'agent', scope: 'always', constraint: null, expiresAt: null });
+      const broker = new PermissionBroker(store, { library: join(data, 'library') });
+      const requestApproval = vi.fn(async (spec: ToolSpec, args: unknown, p: ToolPolicy, c: ToolContext) => {
+        const d = broker.decide(spec, args, p, c);
+        if (d.kind === 'ask') {
+          expect(d.request.onceOnly).toBe(true);
+          broker.resolve(d.request.id, { choice: 'chat' });
+        }
+        return d.kind === 'allow' ? { allowed: true as const, grantedBy: d.grantedBy } : { allowed: false as const, reason: d.kind === 'deny' ? d.reason : 'asked' };
+      });
+      const gate = createGate({ approvals: { requestApproval }, policy, ctx: ctx(), claudeFolders: [{ root: join(outside, 'memory'), access: 'readwrite' }] });
+      const ask = { allow: false, reason: 'asked' };
+      const paths = [join(data, 'library', 'skills', 'a', 'SKILL.md'), 'data/library/commands/x.md', join(ws, 'linked', 'a', 'SKILL.md'), join(outside, 'memory', 'skills', 'a', 'SKILL.md')];
+      for (const file_path of paths) {
+        expect(await gate('Write', { file_path, content: 'x' }, undefined), file_path).toEqual(ask);
+        expect(await gate('Edit', { file_path, old_string: 'a', new_string: 'b' }, undefined), file_path).toEqual(ask);
+      }
+      expect(await gate('NotebookEdit', { notebook_path: join(data, 'library', 'x.ipynb'), new_source: 'x' }, undefined)).toEqual(ask);
+      expect(await gate('Write', { file_path: join(data, 'notes.md'), content: 'x' }, undefined)).toEqual({ allow: true });
+      expect(store.grants.list()).toHaveLength(3);
+    } finally {
+      rmSync(outside, { recursive: true, force: true });
+    }
+  });
+
   it("refuses a helper's set_chat_status through the real broker, and allows the reply's own", async () => {
     const broker = new PermissionBroker(new InMemoryStore());
     const requestApproval = vi.fn(async (spec: ToolSpec, args: unknown, p: ToolPolicy, c: ToolContext) => {

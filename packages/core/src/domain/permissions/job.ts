@@ -16,25 +16,26 @@
  *     OtherBench doesn't know. The job policy turns most of these off already;
  *     this holds whatever reaches here.
  */
-import { relative, sep } from 'node:path';
+import { relative, resolve, sep } from 'node:path';
 import { AGENT_PATH_ARG_KEYS, classifyAgentTool } from '../agent-tools.js';
 import { isJobProtectedPath, JOB_NETWORK_REFUSAL, JOB_TOOL_REFUSAL, jobProtectedReason, plantedCommandIn } from '../job.js';
 import { containPath } from '../paths.js';
 import { PROPOSE_COMMAND_TOOL } from '../propose-command.js';
 import type { ToolContext, ToolSpec } from '../../ports/tool-provider.js';
 import type { Decision } from './decision.js';
+import { isInLibrary } from './library-place.js';
 
 /** The argument keys a write tool names its file with: Claude Code's, and OtherBench's fs tools' `path`. */
 const WRITE_PATH_KEYS: readonly string[] = AGENT_PATH_ARG_KEYS;
 
 /** The job's decision for this call, or null to carry on to the usual branches. Only for `ctx.job`. */
-export function jobDecision(tool: ToolSpec, args: unknown, ctx: ToolContext): Decision | null {
+export function jobDecision(tool: ToolSpec, args: unknown, ctx: ToolContext, library: string | null): Decision | null {
   switch (tool.source) {
     case 'fs':
-      return tool.risk === 'read' ? null : writeDecision(tool, args, ctx);
+      return tool.risk === 'read' ? null : writeDecision(tool, args, ctx, library);
     case 'agent': {
       const category = classifyAgentTool(tool.name).category;
-      if (category === 'file-write') return writeDecision(tool, args, ctx);
+      if (category === 'file-write') return writeDecision(tool, args, ctx, library);
       if (category === 'file-read' || category === 'internal') return null;
       return deny(JOB_TOOL_REFUSAL);
     }
@@ -59,7 +60,7 @@ function deny(reason: string): Decision {
  * isn't protected. A write naming no usable path, or one that doesn't
  * resolve, is refused: it can't be checked.
  */
-function writeDecision(tool: ToolSpec, args: unknown, ctx: ToolContext): Decision {
+function writeDecision(tool: ToolSpec, args: unknown, ctx: ToolContext, library: string | null): Decision {
   const record = typeof args === 'object' && args !== null ? (args as Record<string, unknown>) : {};
   const raws = WRITE_PATH_KEYS.map((key) => record[key]).filter((v) => v !== undefined);
   if (raws.length === 0) return deny(`"${tool.name}" names no file, so this job can't check where it writes.`);
@@ -73,7 +74,7 @@ function writeDecision(tool: ToolSpec, args: unknown, ctx: ToolContext): Decisio
     } catch {
       return deny(`"${tool.name}" was blocked: ${raw} is outside this job's folder.`);
     }
-    if (rel === '' || isJobProtectedPath(rel)) return deny(jobProtectedReason(raw));
+    if (rel === '' || isJobProtectedPath(rel) || (library !== null && isInLibrary(library, [resolve(root, raw.trim()), containPath(root, raw.trim())]))) return deny(jobProtectedReason(raw));
     // A named stream (`git.exe::$DATA` is git.exe itself; `a.txt:x` hides data): Windows paths never need one here.
     if (rel.includes(':')) return deny(`"${tool.name}" was blocked: ${raw} names a file stream, which a job can't write.`);
     // A file at the top level named like a program started by name (git.exe, node.cmd): Windows could run it from here.

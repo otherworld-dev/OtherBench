@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { InMemoryStore } from '@otherbench/core/testing/fakes.js';
 import { COPY_MARKER } from '../../src/library/claude-copies.js';
 import { createClaudeCopies, type ClaudeCopies, type ClaudeCopiesDeps } from '../../src/library/claude-copies-service.js';
+import { installId } from '../../src/library/install-id.js';
 import { createSkillLibrary } from '../../src/library/skills.js';
 import { createProjectTrust } from '../../src/library/trust.js';
 import { SetupWatchService } from '../../src/shared/setup-watch.js';
@@ -48,6 +49,7 @@ let main: string;
 let work: string;
 let project: string;
 let busy: boolean;
+let replying: boolean;
 let logs: string[];
 let store: InMemoryStore;
 let watch: SetupWatchService;
@@ -60,6 +62,7 @@ beforeEach(() => {
   project = join(tmp, 'Project');
   for (const dir of [data, main, work, project]) mkdirSync(dir);
   busy = false;
+  replying = false;
   logs = [];
   store = new InMemoryStore();
   watch = new SetupWatchService({ store: store.setupChanges, changed: () => {}, ended: () => ended() });
@@ -85,7 +88,7 @@ const inProject = (): string[] => namesIn(join(project, '.claude'));
 function service(more: Partial<ClaudeCopiesDeps> = {}) {
   const trust = createProjectTrust(store.settings);
   const library = createSkillLibrary({ dataDir: data, trust });
-  const copies: ClaudeCopies = createClaudeCopies({ library, dataDir: data, owner: 'me', configDirs: () => [main, work], trusted: () => trust.folders(), watch, replyIn: () => busy, log: (m) => logs.push(m), ...more });
+  const copies: ClaudeCopies = createClaudeCopies({ library, dataDir: data, configDirs: () => [main, work], trusted: () => trust.folders(), watch, replyIn: () => busy, claudeReply: () => replying, log: (m) => logs.push(m), ...more });
   const stateOf = (dir: string) => {
     const found = copies.states().find((s) => s.folder.toLowerCase() === join(dir, 'skills').toLowerCase());
     return found && { states: Object.fromEntries(found.states), problems: found.problems.map((p) => p.problem) };
@@ -245,6 +248,73 @@ describe("this machine's skills", () => {
     expect(stateOf(join(tmp, 'link', 'claude'))!.problems).toEqual([expect.stringContaining('another computer')]);
     expect(seenIn(join(tmp, 'link', 'claude'))).toEqual([]);
     await expect(copies.replaceOwnCopy('a')).rejects.toThrow(/no copy of your own/);
+  });
+
+  it('are changed or taken away only when no Claude reply is running, and a new one is added meanwhile', async () => {
+    add('a');
+    add('gone');
+    const { copies, stateOf } = service({ configDirs: () => [main] });
+    await copies.sync();
+    add('a', 'Newer.');
+    add('new');
+    rmSync(join(data, 'library', 'skills', 'gone'), { recursive: true });
+    put(join(main, 'skills', 'mine', 'SKILL.md'), 'mine');
+    add('mine');
+    replying = true;
+    await copies.sync();
+    expect(namesIn(main)).toEqual(['a', 'gone', 'mine', 'new']);
+    expect(readFileSync(join(main, 'skills', 'a', 'SKILL.md'), 'utf8')).not.toContain('Newer.');
+    await expect(copies.replaceOwnCopy('mine')).rejects.toThrow(/A reply is running/);
+    expect(readFileSync(join(main, 'skills', 'mine', 'SKILL.md'), 'utf8')).toBe('mine');
+    // Another reply ended, one is still running.
+    copies.replyEnded();
+    await copies.settled();
+    expect(namesIn(main)).toContain('gone');
+    replying = false;
+    copies.replyEnded();
+    await copies.settled();
+    expect(namesIn(main)).toEqual(['a', 'mine', 'new']);
+    expect(readFileSync(join(main, 'skills', 'a', 'SKILL.md'), 'utf8')).toContain('Newer.');
+    expect(stateOf(main)!.problems).toEqual([]);
+  });
+
+  it('are left alone by another OtherBench, and by this one when its own id cannot be read or kept', async () => {
+    add('a');
+    const { copies, stateOf } = service({ configDirs: () => [main] });
+    await copies.sync();
+    const id = join(data, 'library', 'install-id');
+    const mine = readFileSync(id, 'utf8');
+    expect(mine).toMatch(/^[0-9a-f]{32}\n$/);
+    expect(JSON.parse(readFileSync(join(main, 'skills', 'a', COPY_MARKER), 'utf8'))).toMatchObject({ by: mine.trim() });
+    // Another data folder, with nothing in it.
+    const other = service({ configDirs: () => [main], dataDir: join(tmp, 'other'), library: createSkillLibrary({ dataDir: join(tmp, 'other'), trust: createProjectTrust(store.settings) }) });
+    mkdirSync(join(tmp, 'other'));
+    await other.copies.sync();
+    expect(namesIn(main)).toEqual(['a']);
+    rmSync(join(data, 'library', 'skills', 'a'), { recursive: true });
+    add('b');
+    put(join(main, 'skills', 'b', 'SKILL.md'), 'mine');
+    for (const broken of ['', mine.slice(0, 9), `${mine}${mine}`, null]) {
+      rmSync(id, { recursive: true });
+      if (broken === null) mkdirSync(id);
+      else writeFileSync(id, broken);
+      await copies.sync();
+      expect(namesIn(main)).toEqual(['a', 'b']);
+      expect(stateOf(main)!.problems).toEqual([expect.stringContaining('install-id')]);
+      await expect(copies.replaceOwnCopy('b')).rejects.toThrow(/install-id/);
+      expect(readFileSync(join(main, 'skills', 'b', 'SKILL.md'), 'utf8')).toBe('mine');
+    }
+    rmSync(id, { recursive: true });
+    writeFileSync(id, mine);
+    await copies.sync();
+    expect(namesIn(main)).toEqual(['b']);
+    expect(readdirSync(join(data, 'library')).sort()).toEqual(['install-id', 'skills']);
+  });
+
+  it('get one id when two servers make it at once', async () => {
+    const ids = await Promise.all(Array.from({ length: 8 }, () => installId(data)));
+    expect(new Set(ids).size).toBe(1);
+    expect(readdirSync(join(data, 'library'))).toEqual(['install-id']);
   });
 
   it('start nothing more once stopped', async () => {

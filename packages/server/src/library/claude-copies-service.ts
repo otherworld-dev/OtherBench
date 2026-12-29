@@ -6,6 +6,7 @@ import { ProjectGit } from '../shared/project-git.js';
 import type { SetupWatchService } from '../shared/setup-watch.js';
 import { COPY_MARKER, CopyProblem, copyProblemText, moveOwnCopy, syncClaudeCopies, workPathsOf, type CopyState } from './claude-copies.js';
 import { pluginSkillNames } from './claude-plugins.js';
+import { installId } from './install-id.js';
 import { localPath } from './local-path.js';
 import { readSkillFolder } from './skills.js';
 
@@ -45,8 +46,6 @@ export interface ClaudeCopies {
 export interface ClaudeCopiesDeps {
   library: Pick<SkillLibrary, 'list'>;
   dataDir: string;
-  /** This OtherBench's own id, kept in each copy's marker. */
-  owner: string;
   /** Every Claude config folder this OtherBench runs Claude Code with. */
   configDirs: () => string[];
   /** The library folders of projects allowed at some time (`ProjectTrust.folders`). */
@@ -54,6 +53,8 @@ export interface ClaudeCopiesDeps {
   watch: Pick<SetupWatchService, 'whileUnwatched'>;
   /** Whether a reply is running in this project or a folder around or in it. */
   replyIn: (folder: string) => boolean;
+  /** Whether Claude Code is writing a reply, or runs something one left behind, on this machine: it may be reading its copies. */
+  claudeReply: () => boolean;
   log?: (message: string) => void;
 }
 
@@ -87,15 +88,17 @@ export function createClaudeCopies(d: ClaudeCopiesDeps): ClaudeCopies {
   };
 
   /** Brings one `skills` folder up to date. `change` runs one change there, or gives false when it can't be made now. */
-  const bring = async (i: { change: (act: () => Promise<void>) => Promise<boolean>; folder: string; project: string | null; library: Skill[]; unreadable: ReadonlySet<string>; plugins: ReadonlySet<string>; mayAdd?: ReadonlySet<string>; problems?: ClaudeCopyStates['problems'] }): Promise<void> => {
+  const bring = async (i: { change: (act: () => Promise<void>) => Promise<boolean>; folder: string; project: string | null; library: Skill[]; unreadable: ReadonlySet<string>; owner: string; plugins: ReadonlySet<string>; mayAdd?: ReadonlySet<string>; problems?: ClaudeCopyStates['problems'] }): Promise<void> => {
     const problems = [...(i.problems ?? [])];
     const later = (): void => void waiting.add(i.project ?? MACHINE);
     const states = await syncClaudeCopies({
       library: i.library,
       claudeSkillsDir: i.folder,
       pluginSkillNames: i.plugins,
-      owner: d.owner,
+      owner: i.owner,
       unreadable: i.unreadable,
+      // A project's wait for a reply there, whatever they are.
+      ...(i.project === null ? { hold: d.claudeReply } : {}),
       ...(i.mayAdd ? { mayAdd: i.mayAdd } : {}),
       problem: (name, problem) => problems.push({ name, problem }),
       again: later,
@@ -119,8 +122,12 @@ export function createClaudeCopies(d: ClaudeCopiesDeps): ClaudeCopies {
     all.set(folder, { folder, project, states: all.get(folder)?.states ?? new Map(), problems });
   };
 
+  /** Which OtherBench this is, or why that can't be told: then no copy is made or taken away. */
+  const me = (): Promise<{ id: string } | { problem: string }> => installId(d.dataDir).then((id) => ({ id }), (err) => ({ problem: copyProblemText(err) }));
+
   const machine = async (): Promise<void> => {
     const list = await d.library.list(null);
+    const owner = await me();
     const dirs = distinct(d.configDirs());
     for (const known of [...all.values()]) if (known.project === null && !dirs.some((dir) => join(dir, 'skills') === known.folder)) all.delete(known.folder);
     for (const dir of dirs) {
@@ -129,9 +136,10 @@ export function createClaudeCopies(d: ClaudeCopiesDeps): ClaudeCopies {
       const library = usable(list, join(d.dataDir, 'library', 'skills'));
       if ((await localPath(dir)) === null) leave(folder, null, NETWORK);
       else if (library === null) leave(folder, null, NOT_READ);
+      else if ('problem' in owner) leave(folder, null, owner.problem);
       else {
         const plugins = await pluginSkillNames(dir);
-        await bring({ folder, project: null, library: list.skills, unreadable: library, plugins, change: (act) => d.watch.whileUnwatched(dir, act) });
+        await bring({ folder, project: null, library: list.skills, unreadable: library, owner: owner.id, plugins, change: (act) => d.watch.whileUnwatched(dir, act) });
       }
     }
   };
@@ -144,9 +152,11 @@ export function createClaudeCopies(d: ClaudeCopiesDeps): ClaudeCopies {
     const list = await d.library.list(root);
     const unreadable = usable(list, join(root, '.agents', 'skills'));
     if (unreadable === null) return leave(folder, root, NOT_READ);
+    const owner = await me();
+    if ('problem' in owner) return leave(folder, root, owner.problem);
     // None until allowed; when they changed since, the copies go until that is allowed too, as for the other AIs.
     const library = list.skills.filter((skill) => skill.level === 'project');
-    const mayAdd = await hiddenFromGit(root, library, d.owner);
+    const mayAdd = await hiddenFromGit(root, library, owner.id);
     const shown = library.some((skill) => !mayAdd.has(skill.name));
     if (stopped) return;
     // A plugin's skill of the same name is another skill: here the project's own wins.
@@ -155,6 +165,7 @@ export function createClaudeCopies(d: ClaudeCopiesDeps): ClaudeCopies {
       project: root,
       library,
       unreadable,
+      owner: owner.id,
       plugins: new Set(),
       mayAdd,
       // Asked anew for each skill: a reply may have begun since the last.
@@ -186,19 +197,20 @@ export function createClaudeCopies(d: ClaudeCopiesDeps): ClaudeCopies {
     async replaceOwnCopy(name) {
       const moved = await next(async () => {
         if (!SKILL_NAME.test(name) || !(await d.library.list(null)).skills.some((skill) => skill.name === name)) throw new CopyProblem(`There is no skill "${SKILL_NAME.test(name) ? name : ''}" in the library.`);
+        const owner = await installId(d.dataDir);
         const done: { folder: string; to: string }[] = [];
         const failed: unknown[] = [];
         for (const dir of distinct(d.configDirs())) {
           if (stopped || (await localPath(dir)) === null || (await pluginSkillNames(dir)).has(name)) continue;
           const folder = join(dir, 'skills');
           try {
-            const free = await d.watch.whileUnwatched(dir, async () => {
-              const to = await moveOwnCopy({ name, claudeSkillsDir: folder, owner: d.owner, dataDir: d.dataDir });
+            const free = !d.claudeReply() && (await d.watch.whileUnwatched(dir, async () => {
+              const to = await moveOwnCopy({ name, claudeSkillsDir: folder, owner, dataDir: d.dataDir });
               if (to === false) return;
               done.push({ folder, to });
               const known = all.get(folder);
               if (known) all.set(folder, { ...known, states: new Map(known.states).set(name, 'off') });
-            });
+            }));
             if (!free) throw new CopyProblem('A reply is running there, or a change waits for your answer. Try again after that.');
           } catch (err) {
             failed.push(err);

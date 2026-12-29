@@ -33,6 +33,8 @@ export interface CopiesInput {
   again?: () => void;
   /** Every change is made in a call of this, one skill at a time. False: it wasn't run, and this run changes nothing more. */
   change?: (act: () => Promise<void>) => Promise<boolean>;
+  /** Asked before each change to a copy that is there: while true, none is replaced or taken away. A new one may still be added. */
+  hold?: () => boolean;
   /** Asked before each skill. */
   stopped?: () => boolean;
 }
@@ -99,6 +101,11 @@ async function syncNow(i: CopiesInput): Promise<Map<string, CopyState>> {
     else await act();
     return !refused;
   };
+  const held = (): boolean => {
+    if (!i.hold?.()) return false;
+    i.again?.();
+    return true;
+  };
   const place = new Place(i.claudeSkillsDir);
   /** What is at a name. One that only can't be read now is worth another try. */
   const lookAt = async (name: string): Promise<Found> => {
@@ -108,7 +115,7 @@ async function syncNow(i: CopiesInput): Promise<Map<string, CopyState>> {
   };
   const wanted = new Set(i.library.filter((skill) => !i.pluginSkillNames.has(skill.name)).map((skill) => skill.name));
   /** Skills of which something of the user's is still in a work folder: its place stays free for it. */
-  const held = new Set<string>();
+  const kept = new Set<string>();
   try {
     if (!(await place.hasClaude())) return states;
     if (await place.exists()) {
@@ -120,7 +127,7 @@ async function syncNow(i: CopiesInput): Promise<Map<string, CopyState>> {
         try {
           await change(() => tidyUp(place, work, name, i.owner));
         } catch (err) {
-          if (name !== null && (await statOf(join(place.dir, work, OLD)).catch(() => true)) !== null) held.add(name);
+          if (name !== null && (await statOf(join(place.dir, work, OLD)).catch(() => true)) !== null) kept.add(name);
           problem(name, err);
         }
       }
@@ -131,7 +138,7 @@ async function syncNow(i: CopiesInput): Promise<Map<string, CopyState>> {
         if (!SKILL_NAME.test(name) || wanted.has(name) || (i.unreadable?.has(name) && !i.pluginSkillNames.has(name))) continue;
         try {
           const found = await lookAt(name);
-          if (found.is === 'ours') await change(() => swap(place, name, i.owner, found, null));
+          if (found.is === 'ours' && !held()) await change(() => swap(place, name, i.owner, found, null));
         } catch (err) {
           problem(name, err);
         }
@@ -148,10 +155,10 @@ async function syncNow(i: CopiesInput): Promise<Map<string, CopyState>> {
       const found = await lookAt(skill.name);
       states.set(skill.name, STATE_OF[found.is]);
       if (found.is === 'theirs' || found.is === 'edited') continue;
-      if (found.is === 'nothing' && (held.has(skill.name) || (i.mayAdd && !i.mayAdd.has(skill.name)))) continue;
+      if (found.is === 'nothing' && (kept.has(skill.name) || (i.mayAdd && !i.mayAdd.has(skill.name)))) continue;
       const files = await filesOf(skill);
       const hash = hashSkillFiles(files);
-      if (found.is === 'ours' && found.hash === hash) continue;
+      if (found.is === 'ours' && (found.hash === hash || held())) continue;
       const marker: SkillFile = { path: COPY_MARKER, bytes: Buffer.from(`${JSON.stringify({ hash, by: i.owner })}\n`), executable: false };
       const done = await change(async () => {
         await place.make();
@@ -466,7 +473,12 @@ export function moveOwnCopy(i: { name: string; claudeSkillsDir: string; owner: s
 export async function dataFolder(dataDir: string, parts: string[]): Promise<void> {
   for (let n = 1; n <= parts.length; n++) {
     const path = join(dataDir, ...parts.slice(0, n));
-    if (!(await isFolder(path, `${path} is a link, so nothing is moved there.`))) await mkdir(path);
+    const there = (): Promise<boolean> => isFolder(path, `${path} is a link, so nothing is moved there.`);
+    if (await there()) continue;
+    await mkdir(path).catch(async (err: NodeJS.ErrnoException) => {
+      // Another OtherBench may have just made it; what is there is looked at like any other.
+      if (err.code !== 'EEXIST' || !(await there())) throw err;
+    });
   }
 }
 

@@ -22,6 +22,7 @@ import { browserDecision } from './browser.js';
 import { computerDecision } from './computer.js';
 import type { Decision } from './decision.js';
 import { stringField } from './fields.js';
+import { isInLibrary } from './library-place.js';
 import { UNATTENDED_REASON } from './modes.js';
 import { SUBAGENT_CHATS_REFUSAL } from '../chat-sends.js';
 import { STATUS_TOOL, SUBAGENT_STATUS_REFUSAL } from '../chat-status-tool.js';
@@ -257,9 +258,12 @@ export function askOnMutateReadPass(tool: ToolSpec, policy: ToolPolicy): Decisio
  * name or by where the workspace sits (`isSetupPlace`).
  * A file-write call with no usable `path` cannot be checked, so it counts as
  * protected too (fail closed: ask, store nothing).
+ *
+ * `library` is OtherBench's own library of skills and commands, wherever the
+ * data folder is: a write into it counts as well (`isInLibrary`).
  */
-export function isProtectedAgentWrite(tool: ToolSpec, args: unknown, ctx: ToolContext): boolean {
-  if (tool.source === 'fs') return tool.risk !== 'read' && isProtectedFsWrite(args, ctx);
+export function isProtectedAgentWrite(tool: ToolSpec, args: unknown, ctx: ToolContext, library: string | null): boolean {
+  if (tool.source === 'fs') return tool.risk !== 'read' && isProtectedFsWrite(args, ctx, library);
   if (tool.source !== 'agent' || classifyAgentTool(tool.name).category !== 'file-write') return false;
   const path = stringField(args, 'path');
   if (path === null || isProtectedAgentPath(path)) return true;
@@ -267,7 +271,10 @@ export function isProtectedAgentWrite(tool: ToolSpec, args: unknown, ctx: ToolCo
   // others (`file_path`, `notebook_path`). Any protected one protects the call.
   for (const key of AGENT_PATH_ARG_KEYS) {
     const raw = stringField(args, key);
-    if (raw !== null && (isProtectedAgentPath(raw) || leadsToSetup(ctx, raw.trim()) === true)) return true;
+    if (raw === null) continue;
+    if (isProtectedAgentPath(raw) || leadsToSetup(ctx, raw.trim(), library) === true) return true;
+    // Also one of Claude Code's own folders, which the context doesn't name.
+    if (library !== null && isInLibrary(library, [resolve(ctx.workspaceRoot ?? '.', raw.trim())])) return true;
   }
   return false;
 }
@@ -278,17 +285,17 @@ export function isProtectedAgentWrite(tool: ToolSpec, args: unknown, ctx: ToolCo
  * `.claude/commands` is still read from there. A path that can't be judged
  * (missing, or in none of the chat's folders) counts as one.
  */
-function isProtectedFsWrite(args: unknown, ctx: ToolContext): boolean {
+function isProtectedFsWrite(args: unknown, ctx: ToolContext, library: string | null): boolean {
   const raw = stringField(args, 'path');
-  return raw === null || raw.trim() === '' || leadsToSetup(ctx, raw) !== false;
+  return raw === null || raw.trim() === '' || leadsToSetup(ctx, raw, library) !== false;
 }
 
 /** `isSetupPlace` for a path as a call gave it, or null when it can't be judged: it is in none of the chat's folders. */
-function leadsToSetup(ctx: ToolContext, raw: string): boolean | null {
+function leadsToSetup(ctx: ToolContext, raw: string, library: string | null): boolean | null {
   if (!ctx.workspaceRoot) return null;
   try {
     const { root, path } = containPathIn(ctx.workspaceRoot, ctx.folders ?? [], raw);
-    return isSetupPlace(ctx.workspaceRoot, root, raw, path);
+    return isSetupPlace(ctx.workspaceRoot, root, raw, path, library);
   } catch {
     return null;
   }
@@ -296,13 +303,13 @@ function leadsToSetup(ctx: ToolContext, raw: string): boolean | null {
 
 /**
  * Whether a path in one of a chat's folders (`folder`: the workspace or an
- * extra one) is an AI's setup, by where it leads (`path`, links resolved) or
- * by how it is written (`raw`). The file tools ask it again as they open the
+ * extra one) is an AI's setup, or in OtherBench's own `library`, by where it
+ * leads (`path`, links resolved) or by how it is written (`raw`). The file tools ask it again as they open the
  * file, about the very path they open.
  */
-export function isSetupPlace(workspace: string, folder: string, raw: string, path: string): boolean {
+export function isSetupPlace(workspace: string, folder: string, raw: string, path: string, library: string | null): boolean {
   const written = isAbsolute(raw) ? resolve(raw) : resolve(workspace, raw);
-  return isSetupIn(workspace, folder, path) || isSetupIn(workspace, folder, written);
+  return isSetupIn(workspace, folder, path) || isSetupIn(workspace, folder, written) || (library !== null && isInLibrary(library, [path, written]));
 }
 
 /**

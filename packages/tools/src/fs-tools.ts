@@ -336,7 +336,7 @@ function locateForWrite(ctx: ToolContext, candidate: string): Located & { refuse
   if (!located.writable) throw new ReadOnlyFolderError(`"${candidate}" is in a read-only folder (${located.root}); it can be read but not changed.`);
   const refuse = (resolved: string): void => {
     located.refuseSecret(resolved);
-    if (ctx.setupApproved !== true && isSetupPlace(ctx.workspaceRoot!, located.root, candidate, resolved)) {
+    if (ctx.setupApproved !== true && isSetupPlace(ctx.workspaceRoot!, located.root, candidate, resolved, ctx.library ?? null)) {
       throw new SetupFileError(`"${candidate}" now leads to a file that sets up an AI, which it didn't when this call was approved, so nothing was changed. Try again: a write there needs its own approval.`);
     }
   };

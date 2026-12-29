@@ -6,6 +6,7 @@ import { mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { query } from '@anthropic-ai/claude-agent-sdk';
+import { engineOfMessage } from '@otherbench/core/domain/engine-traits.js';
 import { claudeConfigDir } from '@otherbench/core/domain/claude-config-dir.js';
 import { runArtifactCommand } from '@otherbench/core/domain/artifacts.js';
 import { CHAT_STATUS_OFFERED } from '@otherbench/core/domain/chat-status-tool.js';
@@ -450,6 +451,19 @@ function replyIn(container: Container, folder: string): boolean {
   });
 }
 
+/**
+ * Whether Claude Code is at work on this machine, on any account: a chat's account can change while something it left
+ * running goes on, so they aren't told apart. A reply on a paired machine reads that one's folders.
+ */
+function claudeReplyRunning({ events, store, remoteRuns }: Container): boolean {
+  if ((events?.backgroundChats() ?? []).length > 0) return true;
+  return (events?.runningTurns() ?? []).some(({ messageId }) => {
+    if (remoteRuns?.messageNode(messageId) !== undefined) return false;
+    const message = store.messages.get(messageId);
+    return message !== undefined && message !== null && engineOfMessage(message, (id) => store.connections.get(id)?.kind ?? null) === 'claude_code';
+  });
+}
+
 /** The desktop shell's version when it started this server; otherwise this package's (a checkout run). */
 function appVersion(): string {
   const fromShell = process.env['OTHERBENCH_APP_VERSION'];
@@ -581,11 +595,11 @@ async function openContainer(options: ContainerOptions, onStoreClosed: () => voi
   if (allowLoopbackPorts.length > 0) {
     console.warn(`[otherbench-server] OTHERBENCH_BROWSER_ALLOW_LOOPBACK_PORTS is set: the model's browser may reach 127.0.0.1 on port(s) ${allowLoopbackPorts.join(', ')}. This is for tests only.`);
   }
-  const broker = new PermissionBroker(store, { allowLoopbackPorts });
+  const dataDir = options.dbPath === ':memory:' ? join(tmpdir(), `otherbench-data-${process.pid}`) : dirname(options.dbPath);
+  const broker = new PermissionBroker(store, { allowLoopbackPorts, library: join(dataDir, 'library') });
   const mcpManager = new McpServerManager(store, secrets);
   announceMcpChanges(events, mcpManager);
   // Next to the database, like its attachments; a :memory: database (tests) uses the temp folder.
-  const dataDir = options.dbPath === ':memory:' ? join(tmpdir(), `otherbench-data-${process.pid}`) : dirname(options.dbPath);
   const sandbox = await createSandbox({ store, dataDir, serverPort: options.serverPort ?? (() => null) });
   // Job chats' git (docs/features/jobs.md): OtherBench's own folder beside the database, holding the empty hooks folder.
   const jobGitRoot = join(dataDir, 'job-git');
@@ -1199,11 +1213,11 @@ async function openContainer(options: ContainerOptions, onStoreClosed: () => voi
         },
       },
       dataDir,
-      owner: store.nodes.self().id,
       configDirs: () => [mainClaudeDir, ...accounts.list().map((account) => account.configDir)],
       trusted: () => trust.folders(),
       watch: setupWatch,
       replyIn: (folder) => replyIn(container, folder),
+      claudeReply: () => claudeReplyRunning(container),
       log: (message) => console.warn(`[otherbench-server] ${message}`),
     });
     container.claudeCopies = copies;
