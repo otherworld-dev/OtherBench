@@ -7,8 +7,8 @@ import type { Skill } from '@otherbench/core/domain/skills.js';
 import { COPY_MARKER, moveOwnCopy, syncClaudeCopies, type CopiesInput } from '../../src/library/claude-copies.js';
 import { createSkillLibrary } from '../../src/library/skills.js';
 
-/** Runs before each rename and each file written, to change something, or fail, at that moment. */
-const hooks = vi.hoisted((): { rename: ((from: string, to: string) => void) | null; write: ((path: string) => void) | null; opened: string[] } => ({ rename: null, write: null, opened: [] }));
+/** Runs before each rename, each file written and each file deleted, to change something, or fail, at that moment. */
+const hooks = vi.hoisted((): { rename: ((from: string, to: string) => void) | null; write: ((path: string) => void) | null; unlink: ((path: string) => void) | null; opened: string[] } => ({ rename: null, write: null, unlink: null, opened: [] }));
 vi.mock('node:fs/promises', async (original) => {
   const real = await original<typeof import('node:fs/promises')>();
   const rename: typeof real.rename = async (from, to) => {
@@ -19,11 +19,15 @@ vi.mock('node:fs/promises', async (original) => {
     hooks.write?.(String(path));
     return real.writeFile(path, ...rest);
   };
+  const unlink: typeof real.unlink = async (path) => {
+    hooks.unlink?.(String(path));
+    return real.unlink(path);
+  };
   const open: typeof real.open = async (path, ...rest) => {
     hooks.opened.push(String(path));
     return real.open(path, ...rest);
   };
-  return { ...real, rename, writeFile, open, default: { ...real, rename, writeFile, open } };
+  return { ...real, rename, writeFile, unlink, open, default: { ...real, rename, writeFile, unlink, open } };
 });
 
 let tmp: string;
@@ -39,7 +43,7 @@ beforeEach(() => {
   mkdirSync(claude);
 });
 afterEach(() => {
-  hooks.rename = hooks.write = null;
+  hooks.rename = hooks.write = hooks.unlink = null;
   hooks.opened.length = 0;
   rmSync(tmp, { recursive: true, force: true });
 });
@@ -370,6 +374,23 @@ describe('syncClaudeCopies', () => {
     expect(await sync()).toEqual({ a: what === 'without its marker' ? 'own-copy' : 'edited' });
     expect(problems).toEqual([]);
     expect(tree(join(dir, 'a'))).toEqual(before);
+    expect(names()).toEqual(['a']);
+  });
+
+  it('knows a copy whose removal was cut off after two files as its own still', async () => {
+    add('a');
+    put(inLibrary('a', 'z.md'), 'z');
+    await sync();
+    let deleted = 0;
+    hooks.unlink = () => {
+      if (++deleted > 2) throw Object.assign(new Error('cut off'), { code: 'EIO' });
+    };
+    await sync({ library: [] });
+    hooks.unlink = null;
+    expect(names()).toHaveLength(1);
+    // Not 'own-copy', which would say the user made it.
+    expect(await sync()).toEqual({ a: 'edited' });
+    expect(Object.keys(tree(join(dir, 'a')))).toContain(COPY_MARKER);
     expect(names()).toEqual(['a']);
   });
 

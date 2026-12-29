@@ -191,6 +191,8 @@ async function launch(logPath: string): Promise<{ app: DesktopApp; close: () => 
     OTHERBENCH_CLAUDE_DESKTOP_CONFIG: join(root, 'claude_desktop_config.json'),
     USERPROFILE: home,
     HOME: home,
+    // In the scratch home whatever the caller has set: the server keeps copies of the skills library there.
+    CLAUDE_CONFIG_DIR: join(home, '.claude'),
     APPDATA: roamingDir,
     LOCALAPPDATA: localDir,
     WEBVIEW2_USER_DATA_FOLDER: join(root, 'webview'),

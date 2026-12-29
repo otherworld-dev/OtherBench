@@ -390,8 +390,10 @@ async function drop(place: Place, inside: string[], files: SkillFile[]): Promise
   const gone = (err: NodeJS.ErrnoException): void => {
     if (err.code !== 'ENOENT') throw err;
   };
-  // SKILL.md first: with any other gone before it, a run cut off here could leave Claude Code half a skill.
-  const inOrder = [...files.filter((file) => file.path === 'SKILL.md'), ...files.filter((file) => file.path !== 'SKILL.md')];
+  // SKILL.md first: with any other gone before it, a run cut off here could leave Claude Code half a skill. The marker
+  // last, so what is left is still known as ours.
+  const turnOf = (path: string): number => (path === 'SKILL.md' ? 0 : path === COPY_MARKER ? 2 : 1);
+  const inOrder = [...files].sort((a, b) => turnOf(a.path) - turnOf(b.path));
   for (const file of inOrder) await retried(() => unlink(place.at([...inside, ...file.path.split('/')]))).catch(gone);
   for (const folder of foldersOf(files)) await rmdir(place.at([...inside, ...folder.split('/')])).catch(gone);
   await rmdir(place.at(inside)).catch(gone);
