@@ -281,9 +281,10 @@ export interface SkillFile {
 /**
  * Every file of the one folder at `parts` below `base`, read as the library reads its skills: no link on the way or in
  * it, no second name for a file, within the limits, and each the very file that was looked at. `folders` are the
- * folders in it. `refuse` is asked of each path first: with one refused, nothing is read. A problem is in words.
+ * folders in it. `refuse` is asked of each path first: with one refused, nothing is read. A problem is in words; `busy`:
+ * something had a file of it open.
  */
-export async function readSkillFolder(base: string, parts: string[], refuse: (path: string) => boolean = () => false): Promise<{ files: SkillFile[]; folders: string[] } | { problem: string }> {
+export async function readSkillFolder(base: string, parts: string[], refuse: (path: string) => boolean = () => false): Promise<{ files: SkillFile[]; folders: string[] } | { problem: string; busy?: boolean }> {
   try {
     if (!(await isThere(base, parts))) return { problem: 'It is gone.' };
     const outer = parts.slice(0, -1);
@@ -301,9 +302,12 @@ export async function readSkillFolder(base: string, parts: string[], refuse: (pa
     );
     return { files, folders: inside.filter((entry) => entry.kind === 'folder').map((entry) => entry.inside) };
   } catch (err) {
-    return { problem: err instanceof ReadProblem ? err.message : "It couldn't be read." };
+    return { problem: err instanceof ReadProblem ? err.message : "It couldn't be read.", busy: isInUse(err) };
   }
 }
+
+/** Whether a file system error is Windows' for a file something has open (a virus scanner, an editor); it can also be one that may not be changed. */
+export const isInUse = (err: unknown): boolean => ['EPERM', 'EACCES', 'EBUSY'].includes((err as NodeJS.ErrnoException)?.code ?? '');
 
 /** `Skill.hash` of these files, in any order. */
 export function hashSkillFiles(files: readonly Pick<SkillFile, 'path' | 'bytes'>[]): string {

@@ -1,14 +1,46 @@
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { dirname, join, sep } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { InMemoryStore } from '@otherbench/core/testing/fakes.js';
 import { COPY_MARKER } from '../../src/library/claude-copies.js';
 import { createClaudeCopies, type ClaudeCopies, type ClaudeCopiesDeps } from '../../src/library/claude-copies-service.js';
 import { createSkillLibrary } from '../../src/library/skills.js';
 import { createProjectTrust } from '../../src/library/trust.js';
 import { SetupWatchService } from '../../src/shared/setup-watch.js';
+
+/** Runs before each rename, to fail or change something then. `links`: where a link is said to point, whatever it is; `seen`: what was looked at. */
+const hooks = vi.hoisted((): { rename: ((from: string, to: string) => void) | null; links: Map<string, string>; seen: string[] } => ({ rename: null, links: new Map(), seen: [] }));
+vi.mock('node:fs/promises', async (original) => {
+  const real = await original<typeof import('node:fs/promises')>();
+  const see = (path: unknown): void => {
+    hooks.seen.push(String(path));
+    if (/^[\\/]{2}/.test(String(path))) throw new Error('a network path was touched');
+  };
+  const rename: typeof real.rename = async (from, to) => {
+    hooks.rename?.(String(from), String(to));
+    return real.rename(from, to);
+  };
+  const lstat = (async (path: string, options: undefined) => {
+    see(path);
+    return real.lstat(path, options);
+  }) as unknown as typeof real.lstat;
+  const readlink = (async (path: string) => {
+    see(path);
+    return hooks.links.get(path.toLowerCase()) ?? real.readlink(path);
+  }) as unknown as typeof real.readlink;
+  return { ...real, rename, lstat, readlink, default: { ...real, rename, lstat, readlink } };
+});
+/** A link that says it leads to another computer. It really leads to a local folder, so nothing can reach out. */
+function toNetwork(path: string): void {
+  const near = join(tmp, 'stands-for-far');
+  mkdirSync(near, { recursive: true });
+  symlinkSync(near, path, 'junction');
+  hooks.links.set(path.toLowerCase(), '\\\\far.invalid\\share');
+}
+/** What was looked at below this path. Folders allowed at some time are in lower case. */
+const seenIn = (start: string): string[] => hooks.seen.filter((path) => path.toLowerCase().startsWith(start.toLowerCase()));
 
 let tmp: string;
 let data: string;
@@ -19,6 +51,7 @@ let busy: boolean;
 let logs: string[];
 let store: InMemoryStore;
 let watch: SetupWatchService;
+let ended: () => void;
 beforeEach(() => {
   tmp = realpathSync.native(mkdtempSync(join(tmpdir(), 'otherbench-copies-service-')));
   data = join(tmp, 'data');
@@ -29,9 +62,15 @@ beforeEach(() => {
   busy = false;
   logs = [];
   store = new InMemoryStore();
-  watch = new SetupWatchService({ store: store.setupChanges, changed: () => {} });
+  watch = new SetupWatchService({ store: store.setupChanges, changed: () => {}, ended: () => ended() });
+  ended = () => {};
 });
-afterEach(() => rmSync(tmp, { recursive: true, force: true }));
+afterEach(() => {
+  hooks.rename = null;
+  hooks.links.clear();
+  hooks.seen.length = 0;
+  rmSync(tmp, { recursive: true, force: true });
+});
 
 function put(path: string, content: string): void {
   mkdirSync(dirname(path), { recursive: true });
@@ -132,6 +171,82 @@ describe("this machine's skills", () => {
     expect(namesIn(main)).toEqual(['a', 'other']);
   });
 
+  it("say where the user's folder now is when no copy took its place", async () => {
+    add('a');
+    put(join(main, 'skills', 'a', 'SKILL.md'), 'mine');
+    const { copies, stateOf } = service();
+    await copies.sync();
+    hooks.rename = (from) => {
+      if (from.endsWith('new')) throw Object.assign(new Error('no'), { code: 'EIO' });
+    };
+    const failed = await copies.replaceOwnCopy('a').then(() => '', (err: Error) => err.message);
+    const [kept] = readdirSync(join(data, 'library', 'replaced'));
+    expect(failed).toContain(join(data, 'library', 'replaced', kept!));
+    expect(failed).toContain('EIO');
+    expect(stateOf(main)!.states).toEqual({ a: 'off' });
+  });
+
+  it("say so too when a reply that began meanwhile keeps the copy waiting", async () => {
+    add('a');
+    put(join(main, 'skills', 'a', 'SKILL.md'), 'mine');
+    let calls = 0;
+    const { copies, stateOf } = service({ configDirs: () => [main], watch: { whileUnwatched: async (_folder, act) => ++calls === 1 && (await act().then(() => true)) } });
+    await copies.replaceOwnCopy('a').then(
+      () => expect.unreachable(),
+      (err: Error) => expect(err.message).toMatch(/Your folder is now in .*replaced/)
+    );
+    expect(stateOf(main)!.states).toEqual({ a: 'off' });
+  });
+
+  it('are tried again when a reply ends after a file was open, and the log says so once', async () => {
+    add('a');
+    const { copies, stateOf } = service({ configDirs: () => [main] });
+    hooks.rename = () => {
+      throw Object.assign(new Error('in use'), { code: 'EBUSY' });
+    };
+    await copies.sync();
+    copies.replyEnded();
+    await copies.settled();
+    expect(stateOf(main)).toEqual({ states: { a: 'off' }, problems: [expect.stringContaining('in use')] });
+    expect(logs).toHaveLength(1);
+    hooks.rename = null;
+    copies.replyEnded();
+    await copies.settled();
+    expect(stateOf(main)).toEqual({ states: { a: 'copied' }, problems: [] });
+    // Nothing waits any more.
+    rmSync(join(main, 'skills'), { recursive: true });
+    copies.replyEnded();
+    await copies.settled();
+    expect(namesIn(main)).toEqual([]);
+  });
+
+  it("hold up a reply's first command for one skill, not for them all", async () => {
+    for (const name of ['a', 'b', 'c']) add(name);
+    const { copies, stateOf } = service({ configDirs: () => [main] });
+    let beginning: Promise<string> | undefined;
+    hooks.rename = () => {
+      hooks.rename = null;
+      beginning = watch.begin({ chatId: 'c', messageId: 'm', folder: main });
+    };
+    await copies.sync();
+    expect(stateOf(main)!.states).toEqual({ a: 'copied', b: 'off', c: 'off' });
+    ended = () => void setTimeout(() => copies.replyEnded(), 0);
+    // It ends with nothing changed: no card, no other event.
+    expect(await watch.end(await beginning!)).toMatchObject({ waiting: false });
+    await vi.waitFor(() => expect(namesIn(main)).toEqual(['a', 'b', 'c']));
+    await copies.settled();
+  });
+
+  it.runIf(process.platform === 'win32')('are not made in a Claude folder a link says is on another computer', async () => {
+    add('a');
+    toNetwork(join(tmp, 'link'));
+    const { copies, stateOf } = service({ configDirs: () => [join(tmp, 'link', 'claude')] });
+    await copies.sync();
+    expect(stateOf(join(tmp, 'link', 'claude'))!.problems).toEqual([expect.stringContaining('another computer')]);
+    expect(seenIn(join(tmp, 'link', 'claude'))).toEqual([]);
+    await expect(copies.replaceOwnCopy('a')).rejects.toThrow(/no copy of your own/);
+  });
+
   it('start nothing more once stopped', async () => {
     add('a');
     const { copies } = service();
@@ -170,6 +285,7 @@ describe("a project's skills", () => {
     ["can't say", null],
     ['ignores no such folder', 'node_modules/\n'],
     ['shows some of what would be there', '.claude/skills/**\n!.claude/skills/**/\n!*.md\n'],
+    ['ignores only the skill itself', '.claude/skills/own/\n'],
     ['would show another file there', '.claude/skills/**/SKILL.md\n.claude/skills/**/.otherbench-copy.json\n'],
   ])('are not copied where git %s', async (_what, ignore) => {
     if (ignore === null) {
@@ -202,6 +318,29 @@ describe("a project's skills", () => {
     expect(existsSync(join(project, '.claude', 'skills', 'own', COPY_MARKER))).toBe(true);
     expect(stateOf(join(project, '.claude'))!.states).toEqual({ own: 'copied', kept: 'own-copy', new: 'off' });
     expect(readFileSync(join(project, '.claude', 'skills', 'kept', 'SKILL.md'), 'utf8')).toBe('mine');
+  });
+
+  it.each(['.claude', '.claude/skills'])('are not looked for behind a link at %s', async (at) => {
+    git('init', '-q');
+    put(join(project, '.gitignore'), '.claude\n');
+    addOwn('own');
+    if (at !== '.claude') mkdirSync(join(project, '.claude'));
+    toNetwork(join(project, ...at.split('/')));
+    const { copies, stateOf, allow } = service();
+    await allow();
+    hooks.seen.length = 0;
+    await copies.sync();
+    expect(seenIn(join(project, ...at.split('/')) + sep)).toEqual([]);
+    expect(stateOf(join(project, '.claude'))).toEqual({ states: { own: 'off' }, problems: [expect.stringContaining('is a link')] });
+    expect(readdirSync(join(tmp, 'stands-for-far'))).toEqual([]);
+  });
+
+  it.runIf(process.platform === 'win32')('are left alone where a link says the project is on another computer', async () => {
+    toNetwork(join(tmp, 'moved'));
+    const { copies, stateOf } = service();
+    await copies.sync(join(tmp, 'moved', 'Project'));
+    expect(stateOf(join(tmp, 'moved', 'Project', '.claude'))!.problems).toEqual([expect.stringContaining('another computer')]);
+    expect(seenIn(join(tmp, 'moved') + sep)).toEqual([]);
   });
 
   it('make no .claude folder', async () => {

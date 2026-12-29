@@ -22,6 +22,8 @@ const BASE = `https://127.0.0.1:${PORT}`;
 const PASSWORD = 'e2e remote password';
 const TOKEN = 'e2e-remote-token';
 const root = mkdtempSync(join(tmpdir(), 'otherbench-remote-e2e-'));
+/** Never the real Claude folder: a server copies skills there. */
+const env = { ...process.env, CLAUDE_CONFIG_DIR: join(root, 'claude') };
 const db = join(root, 'otherbench.db');
 let server: ChildProcess | null = null;
 let api: APIRequestContext;
@@ -33,7 +35,7 @@ test.use({ ignoreHTTPSErrors: true });
 
 function run(args: string[], stdin?: string): Promise<number> {
   return new Promise((resolve, reject) => {
-    const child = spawn(process.execPath, ['../server/dist/cli.js', ...args], { cwd: webDir, stdio: ['pipe', 'ignore', 'inherit'] });
+    const child = spawn(process.execPath, ['../server/dist/cli.js', ...args], { cwd: webDir, stdio: ['pipe', 'ignore', 'inherit'], env });
     child.once('error', reject);
     child.once('exit', (code) => resolve(code ?? 1));
     child.stdin.end(stdin ?? '');
@@ -46,7 +48,7 @@ test.beforeAll(async () => {
   server = spawn(process.execPath, ['../server/dist/cli.js', 'serve', '--port', String(PORT), '--db', db, '--public-url', BASE, '--tls', 'auto', '--trust-proxy', '127.0.0.1'], {
     cwd: webDir,
     stdio: 'ignore',
-    env: { ...process.env, OTHERBENCH_TOKEN: TOKEN },
+    env: { ...env, OTHERBENCH_TOKEN: TOKEN },
   });
   api = await playwrightRequest.newContext({ baseURL: BASE, ignoreHTTPSErrors: true, extraHTTPHeaders: { Authorization: `Bearer ${TOKEN}` } });
   const deadline = Date.now() + 15_000;

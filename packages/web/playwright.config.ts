@@ -19,6 +19,11 @@ export const COWORK_SESSION = { id: 'local_e2e_cowork', title: 'Cowork e2e sessi
 // :memory:`), and guarantees each run starts from an empty database.
 const dbDir = mkdtempSync(join(tmpdir(), 'otherbench-e2e-'));
 
+// Not there, so a server never copies a skill to the real one, nor reads its login. On the runner itself too, so
+// whatever a spec starts inherits it.
+const claudeDir = join(dbDir, 'claude');
+process.env.CLAUDE_CONFIG_DIR = claudeDir;
+
 // A Cowork folder laid out as Claude Desktop keeps one, so the server never
 // reads the real one on the machine running the tests (OTHERBENCH_COWORK_ROOT).
 const coworkDir = join(dbDir, 'cowork');
@@ -83,8 +88,7 @@ export default defineConfig({
       env: {
         ...(process.env as Record<string, string>),
         OTHERBENCH_COWORK_ROOT: coworkDir,
-        // Not there, so the server never copies a skill to the real one, nor reads its login.
-        CLAUDE_CONFIG_DIR: join(dbDir, 'claude'),
+        CLAUDE_CONFIG_DIR: claudeDir,
         OTHERBENCH_CLAUDE_DESKTOP_CONFIG: desktopConfig,
         OTHERBENCH_SANDBOX: 'fake',
         // The model's browser may reach the fixture site on 127.0.0.1 (tests only).

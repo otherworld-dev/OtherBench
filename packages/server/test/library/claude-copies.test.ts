@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -65,6 +66,8 @@ function tree(root: string): Record<string, string> {
   if (!existsSync(root)) return {};
   return Object.fromEntries((readdirSync(root, { recursive: true, withFileTypes: true })).filter((e) => e.isFile()).map((e) => join(e.parentPath, e.name)).sort().map((path) => [path.slice(root.length + 1).replaceAll('\\', '/'), readFileSync(path, 'utf8')]));
 }
+/** The start of this OtherBench's work folders. */
+const readWorkName = (): string => `.otherbench-${createHash('sha256').update('me').digest('hex').slice(0, 12)}-`;
 const names = (): string[] => (existsSync(dir) ? readdirSync(dir).sort() : []);
 
 describe('syncClaudeCopies', () => {
@@ -304,30 +307,173 @@ describe('syncClaudeCopies', () => {
     hooks.write = (path) => {
       if (path.endsWith(COPY_MARKER)) put(join(dir, 'a', 'SKILL.md'), 'mine');
     };
-    expect(await sync()).toEqual({ a: 'off' });
+    expect(await sync()).toEqual({ a: 'own-copy' });
     expect(tree(dir)).toEqual({ 'a/SKILL.md': 'mine' });
     expect(names()).toEqual(['a']);
   });
 
-  it('clears what a run that was cut off left, but nothing it did not write', async () => {
+  it('never writes over a file that appeared between two tries', async () => {
+    add('a');
+    const inUse = (): never => {
+      put(join(dir, 'a'), 'my file');
+      throw Object.assign(new Error('in use'), { code: 'EPERM' });
+    };
+    hooks.rename = inUse;
+    expect(await sync()).toEqual({ a: 'own-copy' });
+    expect(readFileSync(join(dir, 'a'), 'utf8')).toBe('my file');
+    expect(names()).toEqual(['a']);
+    // Nor when it goes back: the folder of the user's stays where it is.
+    hooks.rename = null;
+    rmSync(join(dir, 'a'));
+    await sync();
+    put(inLibrary('a', 'SKILL.md'), skillText('a', 'Newer.'));
+    hooks.rename = (from) => {
+      if (from.endsWith('new')) inUse();
+    };
+    expect(await sync()).toEqual({ a: 'own-copy' });
+    expect(readFileSync(join(dir, 'a'), 'utf8')).toBe('my file');
+    expect(problems).toEqual([['a', expect.stringMatching(/couldn't be put back.*may hold your own changes/)]]);
+  });
+
+  /** As if the server had died with the copy of `a` moved out of the way, and this then done to it there. */
+  async function cutOff(then: (old: string) => void = () => {}): Promise<string> {
     add('a');
     await sync();
     let work = '';
-    hooks.rename = (from, to) => {
+    hooks.rename = (_from, to) => {
       work = dirname(to);
       hooks.rename = null;
     };
     put(inLibrary('a', 'SKILL.md'), skillText('a', 'Newer.'));
     await sync();
-    // As if the server had died with the old copy moved out of the way.
     mkdirSync(work);
     renameSync(join(dir, 'a'), join(work, 'old'));
+    then(join(work, 'old'));
+    return work;
+  }
+
+  it('clears what a run that was cut off left', async () => {
+    await cutOff();
     expect(await sync()).toEqual({ a: 'copied' });
+    expect(problems).toEqual([]);
     expect(names()).toEqual(['a']);
-    put(join(work, 'old', 'SKILL.md'), 'half');
+    expect(tree(dir)['a/SKILL.md']).toContain('Newer.');
+  });
+
+  it.each<[string, (old: string) => void]>([
+    ['edited', (old) => writeFileSync(join(old, 'SKILL.md'), 'MINE')],
+    ['half gone', (old) => rmSync(join(old, 'SKILL.md'))],
+    ['without its marker', (old) => rmSync(join(old, COPY_MARKER))],
+  ])('puts back an old copy that a cut-off run left %s, before anything takes its place', async (what, change) => {
+    const work = await cutOff(change);
+    const before = tree(join(work, 'old'));
+    expect(await sync()).toEqual({ a: what === 'without its marker' ? 'own-copy' : 'edited' });
+    expect(problems).toEqual([]);
+    expect(tree(join(dir, 'a'))).toEqual(before);
+    expect(names()).toEqual(['a']);
+  });
+
+  it('puts it back also when its skill is gone from the library, or is a plugin now', async () => {
+    await cutOff((old) => writeFileSync(join(old, 'SKILL.md'), 'MINE'));
+    await sync({ library: [], pluginSkillNames: new Set(['a']) });
+    expect(tree(dir)['a/SKILL.md']).toBe('MINE');
+    expect(names()).toEqual(['a']);
+  });
+
+  it('leaves an old copy whose name was taken meanwhile, and never calls it safe to delete', async () => {
+    const work = await cutOff((old) => writeFileSync(join(old, 'SKILL.md'), 'MINE'));
+    put(join(dir, 'a', 'SKILL.md'), 'another of mine');
+    for (let n = 0; n < 2; n++) {
+      expect(await sync()).toEqual({ a: 'own-copy' });
+      expect(problems).toEqual([['a', expect.stringContaining('It may hold your own changes.')]]);
+      expect(problems[0]![1]).toContain(join(work, 'old'));
+      expect(problems[0]![1]).not.toMatch(/delete/);
+    }
+    expect(tree(work)['old/SKILL.md']).toBe('MINE');
+    expect(tree(dir)['a/SKILL.md']).toBe('another of mine');
+    // Its place is free again.
+    rmSync(join(dir, 'a'), { recursive: true });
+    expect(await sync()).toEqual({ a: 'edited' });
+    expect(tree(dir)['a/SKILL.md']).toBe('MINE');
+  });
+
+  it('copies nothing to the place of an old copy that cannot be put back, and tries again', async () => {
+    add('a');
+    await sync();
+    put(inLibrary('a', 'SKILL.md'), skillText('a', 'Newer.'));
+    let moves = 0;
+    hooks.rename = () => {
+      if (++moves === 1) writeFileSync(join(dir, 'a', 'SKILL.md'), 'MINE NOW');
+      else throw Object.assign(new Error('in use'), { code: 'EBUSY' });
+    };
+    const again = vi.fn();
+    for (let n = 0; n < 2; n++) {
+      again.mockClear();
+      expect(await sync({ again })).toEqual({ a: 'off' });
+      expect(problems).toEqual([['a', expect.stringMatching(/couldn't be put back.*may hold your own changes/)]]);
+      expect(again).toHaveBeenCalled();
+      expect(existsSync(join(dir, 'a'))).toBe(false);
+    }
+    hooks.rename = null;
+    expect(await sync({ again })).toEqual({ a: 'edited' });
+    expect(tree(dir)['a/SKILL.md']).toBe('MINE NOW');
+  });
+
+  it('says a folder can be deleted only when all that is left is a new copy half written', async () => {
+    add('a');
+    await sync();
+    const start = `${readWorkName()}a-`;
+    const work = join(dir, `${start}abc123`);
+    put(join(work, 'new', 'SKILL.md'), 'half');
+    put(inLibrary('a', 'SKILL.md'), skillText('a', 'Newer.'));
+    // It doesn't hold up the skill either.
     expect(await sync()).toEqual({ a: 'copied' });
-    expect(problems).toEqual([[null, expect.stringContaining(work)]]);
-    expect(readFileSync(join(work, 'old', 'SKILL.md'), 'utf8')).toBe('half');
+    expect(tree(dir)['a/SKILL.md']).toContain('Newer.');
+    expect(problems).toEqual([['a', expect.stringMatching(/You can delete that folder/)]]);
+    put(join(work, 'notes.md'), 'mine');
+    await sync();
+    expect(problems).toEqual([['a', expect.not.stringMatching(/delete/)]]);
+    expect(Object.keys(tree(work))).toEqual(['new/SKILL.md', 'notes.md']);
+  });
+
+  it('follows no link where a work folder or something in it should be', async () => {
+    const work = await cutOff();
+    const far = join(tmp, 'far');
+    renameSync(join(work, 'old'), far);
+    symlinkSync(far, join(work, 'old'), 'junction');
+    const before = tree(far);
+    expect(await sync()).toEqual({ a: 'off' });
+    expect(problems).toEqual([['a', expect.stringMatching(/may hold/)]]);
+    rmSync(work, { recursive: true });
+    symlinkSync(far, work, 'junction');
+    expect(await sync()).toEqual({ a: 'copied' });
+    expect(tree(far)).toEqual(before);
+  });
+
+  it.runIf(process.platform === 'win32')("takes a removed skill's copy away when only the letter case of its folder was changed", async () => {
+    add('a');
+    await sync();
+    renameSync(join(dir, 'a'), join(dir, 'A'));
+    expect(await sync()).toEqual({ a: 'copied' });
+    expect(names()).toEqual(['A']);
+    put(join(dir, 'Mine', 'SKILL.md'), 'mine');
+    await sync({ library: [] });
+    expect(names()).toEqual(['Mine']);
+  });
+
+  it('makes each change in a call of its own, and none after one was refused', async () => {
+    for (const name of ['a', 'b', 'c']) add(name);
+    let calls = 0;
+    const change = async (act: () => Promise<void>): Promise<boolean> => {
+      if (++calls === 2) return false;
+      await act();
+      return true;
+    };
+    expect(await sync({ change })).toEqual({ a: 'copied', b: 'off', c: 'off' });
+    expect([calls, names()]).toEqual([2, ['a']]);
+    calls = 2;
+    expect(await sync({ change })).toEqual({ a: 'copied', b: 'copied', c: 'copied' });
+    expect(calls).toBe(4);
   });
 
   it("refuses a skill that isn't what the library listed any more, and one with a name that isn't one", async () => {

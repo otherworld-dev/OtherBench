@@ -1,10 +1,10 @@
-import { createHash } from 'node:crypto';
-import type { Stats } from 'node:fs';
+import { createHash, randomBytes } from 'node:crypto';
+import { lstatSync, type Stats } from 'node:fs';
 import { lstat, mkdir, mkdtemp, readdir, rename, rmdir, unlink, writeFile } from 'node:fs/promises';
 import { basename, dirname, join, resolve } from 'node:path';
 import { containPath } from '@otherbench/core/domain/paths.js';
 import { isSecretSkillPath, parseSkill, SKILL_NAME, type Skill } from '@otherbench/core/domain/skills.js';
-import { hashSkillFiles, readSkillFolder, type SkillFile } from './skills.js';
+import { hashSkillFiles, isInUse, readSkillFolder, type SkillFile } from './skills.js';
 
 /** In each copy, `{ "hash": ..., "by": ... }`: of its other files, and which OtherBench made it. */
 export const COPY_MARKER = '.otherbench-copy.json';
@@ -12,7 +12,8 @@ export const COPY_MARKER = '.otherbench-copy.json';
 /**
  * What Claude Code has of a library skill. 'copied': OtherBench's copy. 'own-copy': a folder of that name OtherBench
  * didn't make. 'from-plugin': an installed plugin's, so no copy is made. 'edited': a copy that was changed since, or
- * can't be told to be unchanged. 'off': nothing; `CopiesInput.problem` was told why when that isn't plain.
+ * can't be told to be unchanged. 'off': nothing; `CopiesInput.problem` was told why when that isn't plain. It is what is
+ * there after the run, whatever went wrong.
  */
 export type CopyState = 'copied' | 'own-copy' | 'from-plugin' | 'edited' | 'off';
 
@@ -29,15 +30,25 @@ export interface CopiesInput {
   mayAdd?: ReadonlySet<string>;
   /** Told what went wrong, for one skill or (null) for them all. */
   problem?: (name: string | null, problem: string) => void;
+  /** Something had a file open, so another run soon may do what this one couldn't. */
+  again?: () => void;
+  /** Every change is made in a call of this, one skill at a time. False: it wasn't run, and this run changes nothing more. */
+  change?: (act: () => Promise<void>) => Promise<boolean>;
   /** Asked before each skill. */
   stopped?: () => boolean;
 }
 
 /** Why something wasn't done, in words for the Skills page. */
-export class CopyProblem extends Error {}
+export class CopyProblem extends Error {
+  /** `busy`: something had a file open. */
+  constructor(message: string, readonly busy = false) {
+    super(message);
+  }
+}
+const isBusy = (err: unknown): boolean => (err instanceof CopyProblem ? err.busy : isInUse(err));
 
 /** What is at a skill's name in a `skills` folder. */
-type Found = { is: 'nothing' } | { is: 'theirs' } | { is: 'edited' } | Ours;
+type Found = { is: 'nothing' } | { is: 'theirs' } | { is: 'edited'; busy?: boolean } | Ours;
 /** Our own copy, unchanged. `files` has its marker too. */
 interface Ours {
   is: 'ours';
@@ -46,6 +57,8 @@ interface Ours {
 }
 
 const ANOTHER_DRIVE = "It is on another drive than OtherBench's data folder, so it can't be moved there. Move it out of the way yourself.";
+const LINKED = 'There is a link on the way to it, so OtherBench leaves it alone.';
+const MAY_HOLD = 'It may hold your own changes.';
 const TRIES = 5;
 
 /** The last run in each `skills` folder: one at a time in each. */
@@ -76,27 +89,53 @@ export function syncClaudeCopies(i: CopiesInput): Promise<Map<string, CopyState>
 
 async function syncNow(i: CopiesInput): Promise<Map<string, CopyState>> {
   const states = new Map<string, CopyState>(i.library.map((skill) => [skill.name, i.pluginSkillNames.has(skill.name) ? 'from-plugin' : 'off']));
-  const problem = (name: string | null, err: unknown): void => i.problem?.(name, copyProblemText(err));
+  const problem = (name: string | null, err: unknown): void => {
+    i.problem?.(name, copyProblemText(err));
+    if (isBusy(err)) i.again?.();
+  };
+  let refused = false;
+  const change = async (act: () => Promise<void>): Promise<boolean> => {
+    if (refused) return false;
+    if (i.change) refused = !(await i.change(act));
+    else await act();
+    return !refused;
+  };
   const place = new Place(i.claudeSkillsDir);
-  let there: boolean;
+  /** What is at a name. One that only can't be read now is worth another try. */
+  const lookAt = async (name: string): Promise<Found> => {
+    const found = await look(place, [name], i.owner);
+    if (found.is === 'edited' && found.busy) i.again?.();
+    return found;
+  };
+  const wanted = new Set(i.library.filter((skill) => !i.pluginSkillNames.has(skill.name)).map((skill) => skill.name));
+  /** Skills of which something of the user's is still in a work folder: its place stays free for it. */
+  const held = new Set<string>();
   try {
     if (!(await place.hasClaude())) return states;
-    there = await place.exists();
-    if (there) await tidyUp(place, i.owner, problem);
-  } catch (err) {
-    problem(null, err);
-    return states;
-  }
-  const wanted = new Set(i.library.filter((skill) => !i.pluginSkillNames.has(skill.name)).map((skill) => skill.name));
-  try {
-    for (const name of there ? await readdir(place.dir) : []) {
-      if (i.stopped?.()) return states;
-      if (!SKILL_NAME.test(name) || wanted.has(name) || (i.unreadable?.has(name) && !i.pluginSkillNames.has(name))) continue;
-      try {
-        const found = await look(place, [name], i.owner);
-        if (found.is === 'ours') await swap(place, name, i.owner, found, null);
-      } catch (err) {
-        problem(name, err);
+    if (await place.exists()) {
+      // Before anything is copied: what an earlier run moved out of the way goes back first.
+      for (const work of await readdir(place.dir)) {
+        if (!work.startsWith(workPrefix(i.owner))) continue;
+        if (i.stopped?.()) return states;
+        const name = nameOfWork(work, i.owner);
+        try {
+          await change(() => tidyUp(place, work, name, i.owner));
+        } catch (err) {
+          if (name !== null && (await statOf(join(place.dir, work, OLD)).catch(() => true)) !== null) held.add(name);
+          problem(name, err);
+        }
+      }
+      for (const entry of await readdir(place.dir)) {
+        if (i.stopped?.()) return states;
+        // Where letter case doesn't count, a copy whose folder's case was changed is still the one at its name. Elsewhere nothing is there.
+        const name = entry.toLowerCase();
+        if (!SKILL_NAME.test(name) || wanted.has(name) || (i.unreadable?.has(name) && !i.pluginSkillNames.has(name))) continue;
+        try {
+          const found = await lookAt(name);
+          if (found.is === 'ours') await change(() => swap(place, name, i.owner, found, null));
+        } catch (err) {
+          problem(name, err);
+        }
       }
     }
   } catch (err) {
@@ -105,40 +144,38 @@ async function syncNow(i: CopiesInput): Promise<Map<string, CopyState>> {
   }
   for (const skill of i.library) {
     if (i.stopped?.()) return states;
-    if (!wanted.has(skill.name)) continue;
+    if (!wanted.has(skill.name) || !SKILL_NAME.test(skill.name)) continue;
     try {
-      if (!SKILL_NAME.test(skill.name)) continue;
-      const found = there ? await look(place, [skill.name], i.owner) : ({ is: 'nothing' } as const);
-      if (found.is === 'theirs' || found.is === 'edited') {
-        states.set(skill.name, found.is === 'theirs' ? 'own-copy' : 'edited');
-        continue;
-      }
-      if (found.is === 'nothing' && i.mayAdd && !i.mayAdd.has(skill.name)) continue;
-      // Stays so when the update fails: the older copy is still there.
-      if (found.is === 'ours') states.set(skill.name, 'copied');
+      const found = await lookAt(skill.name);
+      states.set(skill.name, STATE_OF[found.is]);
+      if (found.is === 'theirs' || found.is === 'edited') continue;
+      if (found.is === 'nothing' && (held.has(skill.name) || (i.mayAdd && !i.mayAdd.has(skill.name)))) continue;
       const files = await filesOf(skill);
       const hash = hashSkillFiles(files);
       if (found.is === 'ours' && found.hash === hash) continue;
-      if (!there) {
-        await place.make();
-        there = true;
-      }
       const marker: SkillFile = { path: COPY_MARKER, bytes: Buffer.from(`${JSON.stringify({ hash, by: i.owner })}\n`), executable: false };
-      await swap(place, skill.name, i.owner, found.is === 'ours' ? found : null, { is: 'ours', hash, files: [...files, marker] });
-      states.set(skill.name, 'copied');
+      const done = await change(async () => {
+        await place.make();
+        await swap(place, skill.name, i.owner, found.is === 'ours' ? found : null, { is: 'ours', hash, files: [...files, marker] });
+      });
+      if (done) states.set(skill.name, 'copied');
     } catch (err) {
-      if (err instanceof Edited) states.set(skill.name, 'edited');
-      else problem(skill.name, err);
+      // The older copy may be there still, or the user's folder, or nothing.
+      states.set(skill.name, await look(place, [skill.name], i.owner).then((now) => STATE_OF[now.is], () => 'off' as const));
+      if (!(err instanceof Edited)) problem(skill.name, err);
+      else if (err.busy) i.again?.();
     }
   }
   return states;
 }
 
+const STATE_OF = { nothing: 'off', theirs: 'own-copy', edited: 'edited', ours: 'copied' } as const satisfies Record<Found['is'], CopyState>;
+
 /** The files of a library skill that are copied: no secret, and no marker (a skill imported from a copy has one). Refused when they aren't the ones the library listed. */
 async function filesOf(skill: Skill): Promise<SkillFile[]> {
   const read = await readSkillFolder(resolve(skill.folder, '..', '..', '..'), [basename(dirname(dirname(skill.folder))), basename(dirname(skill.folder)), basename(skill.folder)]);
-  if ('problem' in read) throw new CopyProblem(read.problem);
-  if (hashSkillFiles(read.files) !== skill.hash) throw new CopyProblem('The skill changed while it was being copied.');
+  if ('problem' in read) throw new CopyProblem(read.problem, read.busy);
+  if (hashSkillFiles(read.files) !== skill.hash) throw new CopyProblem('The skill changed while it was being copied.', true);
   return read.files.filter((file) => !isMarker(file.path) && !isSecretSkillPath(file.path));
 }
 
@@ -146,8 +183,8 @@ const isMarker = (path: string): boolean => path.toLowerCase() === COPY_MARKER;
 
 /** The copy was changed at the very moment it was to be replaced, and has been put back. */
 class Edited extends CopyProblem {
-  constructor() {
-    super('It was changed just now, so it was left as it is.');
+  constructor(busy: boolean) {
+    super('It was changed just now, so it was left as it is.', busy);
   }
 }
 
@@ -177,22 +214,30 @@ class Place {
   }
 
   async make(): Promise<void> {
-    // Another OtherBench may have just made it.
+    this.at([]);
+    // It is there as a rule, or another OtherBench may have just made it.
     await mkdir(this.dir).catch((err: NodeJS.ErrnoException) => {
       if (err.code !== 'EEXIST') throw err;
     });
     this.at([]);
   }
 
-  /** The full path of something in it, checked anew each time: throws when a link anywhere on the way leads elsewhere. */
+  /** The full path of something in it, checked anew each time: throws when there is a link anywhere on the way, or it is one. None is followed to tell. */
   at(inside: string[]): string {
     const path = join(this.base, this.name, ...inside);
+    let on = this.base;
+    for (const part of ['', this.name, ...inside]) {
+      on = join(on, part);
+      const stat = lstatSync(on, { throwIfNoEntry: false });
+      if (stat === undefined) break;
+      if (stat.isSymbolicLink()) throw new CopyProblem(LINKED);
+    }
     try {
       if (containPath(this.base, path) === join(containPath(this.base, '.'), this.name, ...inside)) return path;
     } catch {
       // Out of the Claude folder: refused below.
     }
-    throw new CopyProblem('There is a link on the way to it, so OtherBench leaves it alone.');
+    throw new CopyProblem(LINKED);
   }
 }
 
@@ -225,7 +270,7 @@ async function look(place: Place, inside: string[], owner: string, expected: str
   if ((await statOf(join(path, COPY_MARKER))) === null) return { is: 'theirs' };
   // From here it has a marker: ours only when every file is what we wrote. A secret put in it since isn't even opened.
   const read = await readSkillFolder(...place.parts(inside), isSecretSkillPath);
-  if ('problem' in read) return { is: 'edited' };
+  if ('problem' in read) return { is: 'edited', busy: read.busy ?? false };
   const marker = markerOf(read.files);
   if (marker === null) return { is: 'edited' };
   if (marker.by !== owner) return { is: 'theirs' };
@@ -251,33 +296,45 @@ function markerOf(files: SkillFile[]): { hash: string; by: string } | null {
 
 /** The start of the names of this OtherBench's work folders. Another's are never touched, as it may be at work in them. */
 const workPrefix = (owner: string): string => `.otherbench-${createHash('sha256').update(owner).digest('hex').slice(0, 12)}-`;
+/** One is for one skill, whose name is in it (`mkdtemp` adds six letters or digits): what is in it may not tell any more. */
+const workStart = (owner: string, name: string): string => `${workPrefix(owner)}${name}-`;
+/** In a work folder: the copy being made, and the one it replaces. */
 const NEW = 'new';
 const OLD = 'old';
+
+/** The skill a work folder is for, or null when its name doesn't say. */
+function nameOfWork(work: string, owner: string): string | null {
+  const name = /^(.+)-[A-Za-z0-9]{6}$/.exec(work.slice(workPrefix(owner).length))?.[1] ?? '';
+  return SKILL_NAME.test(name) ? name : null;
+}
+
+/** Where a file of this skill's copy may be for a moment, below the `skills` folder: for asking git whether it would show it. */
+export function workPathsOf(owner: string, name: string, file: string): string[] {
+  return [NEW, OLD].map((part) => `${workStart(owner, name)}${randomBytes(3).toString('hex')}/${part}/${file}`);
+}
 
 /**
  * Takes our copy `old` away (null: there is none), and puts `next` in its place (null: nothing). The old one is first
  * renamed out of the way and looked at once more there, where no editor finds it: changed after all, it goes back.
  */
 async function swap(place: Place, name: string, owner: string, old: Ours | null, next: Ours | null): Promise<void> {
-  const work = basename(await mkdtemp(place.at([workPrefix(owner)])));
+  const work = basename(await mkdtemp(place.at([workStart(owner, name)])));
   try {
     if (next) {
       await write(place, [work, NEW], next.files);
       const written = await look(place, [work, NEW], owner, name);
-      if (written.is !== 'ours' || written.hash !== next.hash) throw new CopyProblem("The copy isn't what was written.");
+      if (written.is !== 'ours' || written.hash !== next.hash) throw new CopyProblem("The copy isn't what was written.", written.is === 'edited' && written.busy);
     }
     if (old) {
       await move(place.at([name]), place.at([work, OLD]));
       const moved = await look(place, [work, OLD], owner, name).catch((): Found => ({ is: 'edited' }));
       if (moved.is !== 'ours' || moved.hash !== old.hash) {
         await putBack(place, name, work);
-        throw new Edited();
+        throw new Edited(moved.is === 'edited' && moved.busy === true);
       }
     }
     if (next) {
       try {
-        // Only where nothing is: whatever appeared there meanwhile is somebody's.
-        if ((await statOf(place.at([name]))) !== null) throw new CopyProblem('Something else was put there meanwhile.');
         await move(place.at([work, NEW]), place.at([name]));
       } catch (err) {
         if (old) await putBack(place, name, work);
@@ -294,28 +351,32 @@ async function swap(place: Place, name: string, owner: string, old: Ours | null,
 
 async function putBack(place: Place, name: string, work: string): Promise<void> {
   try {
-    if ((await statOf(place.at([name]))) !== null) throw new Error('taken');
     await move(place.at([work, OLD]), place.at([name]));
-  } catch {
-    throw new CopyProblem(`It couldn't be put back. It is in ${join(place.dir, work, OLD)}.`);
+  } catch (err) {
+    throw new CopyProblem(`It couldn't be put back. It is in ${join(place.dir, work, OLD)}. ${MAY_HOLD}`, isBusy(err));
   }
 }
 
-/** Clears what a run that was cut off left: only copies of ours that are whole, and folders that are empty. */
-async function tidyUp(place: Place, owner: string, problem: (name: null, err: unknown) => void): Promise<void> {
-  for (const work of await readdir(place.dir)) {
-    if (!work.startsWith(workPrefix(owner))) continue;
-    try {
-      if (!(await statOf(place.at([work])))?.isDirectory()) continue;
-      for (const part of [NEW, OLD]) {
-        const found = await look(place, [work, part], owner, null);
-        if (found.is === 'ours') await drop(place, [work, part], found.files);
-      }
-      await rmdir(place.at([work]));
-    } catch {
-      problem(null, new CopyProblem(`A copy that was cut off is left in ${join(place.dir, work)}. You can delete that folder.`));
-    }
+/**
+ * Clears what a run that was cut off left in one work folder. The copy it had moved out of the way goes back to its
+ * place when that is free, whatever is in it: the user may have changed it. When it isn't free, only one that is ours,
+ * whole and unchanged, is deleted. Throws a `CopyProblem` when anything is left.
+ */
+async function tidyUp(place: Place, work: string, name: string | null, owner: string): Promise<void> {
+  // Not a link either.
+  if (!(await statOf(join(place.dir, work)))?.isDirectory()) return;
+  const where = join(place.dir, work);
+  const old = await look(place, [work, OLD], owner, name);
+  if (old.is !== 'nothing') {
+    if (name !== null && (await statOf(join(place.dir, name))) === null) await putBack(place, name, work);
+    else if (old.is === 'ours') await drop(place, [work, OLD], old.files);
+    else throw new CopyProblem(`An earlier copy is left in ${join(where, OLD)}. ${MAY_HOLD}`, old.is === 'edited' && old.busy);
   }
+  const made = await look(place, [work, NEW], owner, name);
+  if (made.is === 'ours') await drop(place, [work, NEW], made.files);
+  const left = await readdir(place.at([work]));
+  if (left.length === 0) await rmdir(place.at([work]));
+  else throw new CopyProblem(left.length === 1 && left[0] === NEW ? `A copy that was cut off is left in ${where}. You can delete that folder.` : `Something is left in ${where}. ${MAY_HOLD}`);
 }
 
 async function write(place: Place, inside: string[], files: SkillFile[]): Promise<void> {
@@ -329,7 +390,9 @@ async function drop(place: Place, inside: string[], files: SkillFile[]): Promise
   const gone = (err: NodeJS.ErrnoException): void => {
     if (err.code !== 'ENOENT') throw err;
   };
-  for (const file of files) await unlink(place.at([...inside, ...file.path.split('/')])).catch(gone);
+  // SKILL.md first: with any other gone before it, a run cut off here could leave Claude Code half a skill.
+  const inOrder = [...files.filter((file) => file.path === 'SKILL.md'), ...files.filter((file) => file.path !== 'SKILL.md')];
+  for (const file of inOrder) await retried(() => unlink(place.at([...inside, ...file.path.split('/')]))).catch(gone);
   for (const folder of foldersOf(files)) await rmdir(place.at([...inside, ...folder.split('/')])).catch(gone);
   await rmdir(place.at(inside)).catch(gone);
 }
@@ -341,17 +404,28 @@ function foldersOf(files: SkillFile[]): string[] {
   return [...folders].sort((a, b) => b.split('/').length - a.split('/').length);
 }
 
-/** Renames, trying a few more times when Windows says something has it open (a virus scanner, an editor). */
-async function move(from: string, to: string): Promise<void> {
+/** Tries a few more times when Windows says something has a file open. */
+async function retried(act: () => Promise<void>): Promise<void> {
   for (let tries = 1; ; tries++) {
     try {
-      await rename(from, to);
-      return;
+      return await act();
     } catch (err) {
-      if (tries === TRIES || !['EPERM', 'EACCES', 'EBUSY'].includes((err as NodeJS.ErrnoException).code ?? '')) throw err;
+      if (tries === TRIES || !isInUse(err)) throw err;
       await new Promise((done) => setTimeout(done, 50 * tries));
     }
   }
+}
+
+/**
+ * Renames, only to where nothing is: whatever appeared there meanwhile is somebody's. Renaming alone doesn't keep to
+ * that, as on Windows a folder takes the place of a plain file, and elsewhere of an empty folder. So it is looked at
+ * just before each try; between that look and the rename there is no lock, only no time to speak of.
+ */
+function move(from: string, to: string): Promise<void> {
+  return retried(() => {
+    if (lstatSync(to, { throwIfNoEntry: false }) !== undefined) throw new CopyProblem('Something else was put there meanwhile.');
+    return rename(from, to);
+  });
 }
 
 /**
@@ -395,5 +469,5 @@ async function freePlace(dataDir: string, name: string): Promise<string> {
 export function copyProblemText(err: unknown): string {
   if (err instanceof CopyProblem) return err.message;
   const code = (err as NodeJS.ErrnoException)?.code ?? 'error';
-  return ['EPERM', 'EACCES', 'EBUSY'].includes(code) ? `A file in it is in use, or can't be changed (${code}).` : `It couldn't be done (${code}).`;
+  return isInUse(err) ? `A file in it is in use, or can't be changed (${code}).` : `It couldn't be done (${code}).`;
 }

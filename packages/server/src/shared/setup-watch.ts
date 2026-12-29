@@ -57,6 +57,8 @@ export interface SetupWatchDeps {
   store: SetupChangeStore;
   /** A change started or stopped waiting. */
   changed: () => void;
+  /** A folder is no longer watched for a reply, and nothing had changed there. */
+  ended?: () => void;
   now?: () => number;
   log?: (message: string) => void;
   /** Tests shorten the walk. */
@@ -205,13 +207,18 @@ export class SetupWatchService {
   /**
    * Runs `act`, a change OtherBench itself makes to setup files in `folder`, unless a reply is being watched or a
    * change waits for an answer near there: false then, and nothing was run. A reply that is to be watched there
-   * meanwhile waits for `act`, so no card ever blames it for the change.
+   * meanwhile waits for `act`, so no card ever blames it for the change. One that waited has begun its first look by the
+   * time this returns, so of several changes made one by one it waits for only one.
    */
   async whileUnwatched(folder: string, act: () => Promise<void>): Promise<boolean> {
     const real = realFolderPath(folder);
     // Checked and entered in one step.
     if (this.near(folder, ['open', 'waiting']).length > 0 || [...this.looking].some((look) => overlaps(look.folder, real)) || busyNear(this.turns, real) !== null) return false;
-    await during(this.own, real, act);
+    try {
+      await during(this.own, real, act);
+    } finally {
+      await new Promise((resolve) => setImmediate(resolve));
+    }
     return true;
   }
 
@@ -232,6 +239,7 @@ export class SetupWatchService {
       const told = this.announced.delete(id);
       this.over.delete(id);
       if (result.surprise || told) this.deps.changed();
+      if (!result.surprise) this.deps.ended?.();
       return { waiting: result.surprise, checked: result.checked };
     } catch (err) {
       this.over.add(id);

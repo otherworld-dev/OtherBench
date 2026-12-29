@@ -79,3 +79,14 @@ it("waits for a reply in a project before changing that project's copies", async
   events!.emit({ type: 'turn-finished', chatId: 'chat', messageId: 'm', status: 'complete' });
   await vi.waitFor(() => expect(skillsIn(join(project, '.claude'))).toEqual(['own']));
 });
+
+it('tries again when a command that outlived its reply ends and changed nothing', async () => {
+  const { claudeCopies, setupWatch } = await open({ claudeConfigDir: claude });
+  await claudeCopies!.settled();
+  put(join(data, 'library', 'skills', 'b', 'SKILL.md'), text('b'));
+  const id = await setupWatch!.begin({ chatId: 'c', messageId: 'm', folder: claude });
+  await claudeCopies!.sync();
+  expect(skillsIn(claude)).toEqual(['a']);
+  await setupWatch!.end(id);
+  await vi.waitFor(() => expect(skillsIn(claude)).toEqual(['a', 'b']));
+});

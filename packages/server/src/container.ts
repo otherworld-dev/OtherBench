@@ -540,9 +540,11 @@ async function openContainer(options: ContainerOptions, onStoreClosed: () => voi
   }
 
   // Before anything below can start Claude Code: a reply the last run never finished may have changed its setup files.
+  let retryCopies = (): void => {};
   const setupWatch = new SetupWatchService({
     store: store.setupChanges,
     changed: () => events.emit({ type: 'setup-changes-changed' }),
+    ended: () => retryCopies(),
     log: (message) => console.warn(`[otherbench-server] ${message}`),
   });
   await setupWatch.recover();
@@ -1169,9 +1171,10 @@ async function openContainer(options: ContainerOptions, onStoreClosed: () => voi
       log: (message) => console.warn(`[otherbench-server] ${message}`),
     });
     container.claudeCopies = copies;
+    // After the event's other listeners, by when the reply is no longer among those running.
+    retryCopies = () => void setTimeout(() => copies.replyEnded(), 0);
     events.subscribe((e) => {
-      // After the event's other listeners, by when the reply is no longer among those running.
-      if (e.type === 'turn-finished' || e.type === 'background-tasks' || e.type === 'setup-changes-changed') setTimeout(() => copies.replyEnded(), 0);
+      if (e.type === 'turn-finished' || e.type === 'background-tasks' || e.type === 'setup-changes-changed') retryCopies();
     });
     void copies.sync();
   }
