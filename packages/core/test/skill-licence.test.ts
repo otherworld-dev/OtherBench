@@ -25,6 +25,9 @@ describe('isTiedLicence', () => {
     ['its security plugin', PLUGIN],
     ['curly quotes and Markdown', '**Use** is allowed only\n> with **Claude** products.'],
     ["one sentence that's enough", 'You may keep no copies outside of the Services.'],
+    ['use in connection with Claude', 'You may use the Skill solely in connection with Claude.'],
+    ["use in connection with Anthropic's products", "The Skill may be used only in connection with Anthropic's products or services."],
+    ['the same, over lines and in bold', '**Solely** for use in connection with\n> your use of the **Claude** products.'],
     ['all rights reserved, and nothing granted', 'Copyright 2026 Anthropic. All rights reserved.'],
   ])('is true for %s', (_what, text) => {
     expect(isTiedLicence([text], ['Proprietary. LICENSE.txt has complete terms'])).toBe(true);
@@ -34,6 +37,9 @@ describe('isTiedLicence', () => {
   it('is false for an open licence, whoever wrote it, and for none', () => {
     expect(isTiedLicence([MIT], ['MIT'])).toBe(false);
     expect(isTiedLicence([APACHE], ['Complete terms in LICENSE.txt'])).toBe(false);
+    // Anthropic only holds the copyright.
+    expect(isTiedLicence([MIT.replace('Jesse Vincent', 'Anthropic, PBC')], ['MIT'])).toBe(false);
+    expect(isTiedLicence([`${APACHE}\n\n   Contributions are used in connection with the Work. Anthropic is a trademark of Anthropic, PBC.`], ['Apache-2.0'])).toBe(false);
     expect(isTiedLicence([], ['Apache-2.0', null])).toBe(false);
     expect(isTiedLicence([], [null])).toBe(false);
   });

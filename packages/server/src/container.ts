@@ -666,8 +666,11 @@ async function openContainer(options: ContainerOptions, onStoreClosed: () => voi
   };
   const trust = createProjectTrust(store.settings);
   const skillLibrary = createSkillLibrary({ dataDir, trust });
-  // Read once now, with nothing waiting on it, so the first reply doesn't have to read every file.
-  void skillLibrary.list(null).catch((err: unknown) => console.error('[otherbench-server] could not read the skills library:', err));
+  const skillImport = createSkillImport({ dataDir, settings: store.settings });
+  // Read once now, with nothing waiting on it, so the first reply doesn't have to read every file; first what an import
+  // that was cut off had moved out of the way goes back.
+  const settled = options.dbPath === ':memory:' ? Promise.resolve() : skillImport.settle();
+  void settled.then(() => skillLibrary.list(null)).catch((err: unknown) => console.error('[otherbench-server] could not read the skills library:', err));
   const turnSkills = createTurnSkills(skillLibrary);
   const toolProvider = new OtherBenchToolProvider(store, broker, mcpManager, { skills: skillLibrary, sandbox, browser, media, chats, setupWatch: setupReplies, gitFacts: jobGit.branchFacts(), ...(computer ? { computer } : {}) });
   const claudeScratchRoot =
@@ -894,7 +897,7 @@ async function openContainer(options: ContainerOptions, onStoreClosed: () => voi
     peerInfluence,
     engine,
     setupWatch,
-    skills: { library: skillLibrary, imports: createSkillImport({ dataDir, settings: store.settings }), trust, dataDir },
+    skills: { library: skillLibrary, imports: skillImport, trust, dataDir },
     claudeAccounts: accounts,
     claudeLogin,
     registry,
@@ -1175,7 +1178,15 @@ async function openContainer(options: ContainerOptions, onStoreClosed: () => voi
   const mainClaudeDir = options.claudeConfigDir;
   if (mainClaudeDir !== undefined && options.dbPath !== ':memory:') {
     const copies = createClaudeCopies({
-      library: skillLibrary,
+      library: {
+        async list(root) {
+          // A skill an import had moved out of the way when it was cut off is there still, only not in its place: like one
+          // that can't be read, so its copy stays.
+          const cutOff = await skillImport.settle();
+          const found = await skillLibrary.list(root);
+          return { ...found, problems: [...found.problems, ...cutOff.map(({ name, problem }) => ({ folder: join(dataDir, 'library', 'skills', name), problem }))] };
+        },
+      },
       dataDir,
       owner: store.nodes.self().id,
       configDirs: () => [mainClaudeDir, ...accounts.list().map((account) => account.configDir)],

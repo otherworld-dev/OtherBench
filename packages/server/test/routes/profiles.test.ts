@@ -11,7 +11,9 @@ import { FakeComputerDriver } from '@otherbench/core/testing/fake-computer.js';
 import { createApp } from '../../src/app.js';
 import { sandboxHostProblem } from '../../src/validation.js';
 import { ComputerSessions } from '../../src/computer/sessions.js';
+import type { AppEvent } from '@otherbench/core/types/events.js';
 import type { Container } from '../../src/container.js';
+import { AppEventBus } from '../../src/stream/events.js';
 import { StreamRegistry } from '../../src/stream/registry.js';
 
 let container: Container;
@@ -168,6 +170,27 @@ describe('POST /api/profiles', () => {
       expect((await send('POST', '/api/profiles', { ...basicProfileBody, skillsOff: bad })).status, JSON.stringify(bad)?.slice(0, 40)).toBe(400);
       expect((await send('PATCH', `/api/profiles/${id}`, { skillsOff: bad })).status).toBe(400);
     }
+  });
+
+  it('switches one skill in the stored list, whatever the sender knew of it, and tells every window', async () => {
+    const send = (method: 'POST' | 'PATCH', path: string, body: unknown) =>
+      app().request(path, { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    const { id } = (await (await send('POST', '/api/profiles', { ...basicProfileBody, skillsOff: ['commit'] })).json()) as { id: string };
+    const events: AppEvent[] = [];
+    container.events = new AppEventBus();
+    container.events.subscribe((e) => void events.push(e));
+    const change = async (body: unknown): Promise<unknown> => ((await (await send('POST', `/api/profiles/${id}/skills`, body)).json()) as { skillsOff?: unknown }).skillsOff;
+    expect(await change({ name: 'tidy', off: true })).toEqual(['commit', 'tidy']);
+    expect(await change({ name: 'tidy', off: true })).toEqual(['commit', 'tidy']);
+    expect(await change({ name: 'commit', off: false })).toEqual(['tidy']);
+    expect(events).toEqual([1, 2, 3].map(() => ({ type: 'profile-changed', profileId: id })));
+    // The Profiles form's own save says nothing of skills.
+    await send('PATCH', `/api/profiles/${id}`, { ...basicProfileBody, name: 'Renamed' });
+    expect(container.store.profiles.get(id)?.skillsOff).toEqual(['tidy']);
+    for (const bad of [{ name: '../x', off: true }, { name: 'a' }, { off: true }, { name: 'a', off: 'yes' }]) expect((await send('POST', `/api/profiles/${id}/skills`, bad)).status).toBe(400);
+    expect((await send('POST', '/api/profiles/nope/skills', { name: 'a', off: true })).status).toBe(404);
+    container.store.profiles.update(id, { skillsOff: Array.from({ length: 1000 }, (_, i) => `s${i}`) });
+    expect((await send('POST', `/api/profiles/${id}/skills`, { name: 'one-more', off: true })).status).toBe(400);
   });
 
   it('refuses a blocked-site entry that is not a plain hostname or IP address, naming it', async () => {

@@ -286,6 +286,7 @@ export function profilesRoutes(container: Container): Hono {
     }
 
     const updated = container.store.profiles.update(id, patch);
+    if (patch.skillsOff !== undefined) container.events?.emit({ type: 'profile-changed', profileId: id });
     // Computer use turned off on this profile: the chat on it that holds the computer (in control, or its
     // start dialog up) is stopped as by the banner's Stop. Its session ends and its replies are cancelled,
     // so a reply already running can't carry on with a tool the profile no longer allows.
@@ -300,6 +301,20 @@ export function profilesRoutes(container: Container): Hono {
       clearMemoryProfile(container.store, id);
       clearEngineDefault(container.store, id);
     }
+    return c.json(updated);
+  });
+
+  // One skill on or off, `{ name, off }`, in the list as it is now: a window may hold an older one (Profile.skillsOff).
+  app.post('/:id/skills', async (c) => {
+    const id = c.req.param('id');
+    const body = await readJsonBody(c);
+    const { name, off } = body;
+    if (typeof off !== 'boolean') throw new HTTPException(400, { message: '"off" must be a boolean.' });
+    if (typeof name !== 'string' || !SKILL_NAME.test(name)) throw new HTTPException(400, { message: '"name" must be a skill\'s name.' });
+    // Read and written with no wait between, so no other change is lost.
+    const others = (getProfileOrThrow(container, id).skillsOff ?? []).filter((one) => one !== name);
+    const updated = container.store.profiles.update(id, { skillsOff: parseSkillsOff(off ? [...others, name] : others) });
+    container.events?.emit({ type: 'profile-changed', profileId: id });
     return c.json(updated);
   });
 

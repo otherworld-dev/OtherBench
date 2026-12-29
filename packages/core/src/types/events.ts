@@ -103,6 +103,10 @@ export type AppEvent =
   | { type: 'terminals-changed'; appId: string }
   /** The Overview's GitHub and Deck check started or finished, or something was ticked off: re-read it (spec 2026-10-26-overview-design). */
   | { type: 'overview-changed' }
+  /** A skill was switched on or off for a profile: re-read that profile, as each window holds its own. */
+  | { type: 'profile-changed'; profileId: string }
+  /** A project's own skills were allowed: re-read what still waits in a chat's project. */
+  | { type: 'project-skills-changed' }
   /** GitHub or Nextcloud was turned on or off (Settings, Features): re-read the settings, as each window holds its own. */
   | { type: 'settings-changed' }
   /** Something an add-on shows changed (docs/features/addons.md): its settings page re-reads. */

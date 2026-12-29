@@ -1,13 +1,13 @@
-import { lstat, mkdtemp, readdir, readFile, rmdir } from 'node:fs/promises';
+import { lstat, mkdtemp, readdir, readFile, rmdir, unlink, writeFile } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, parse, resolve } from 'node:path';
 import { cardLine, revealHidden } from '@otherbench/core/domain/card-text.js';
 import { isLicenceFile, isTiedLicence, licenceLabel } from '@otherbench/core/domain/skill-licence.js';
 import { isSecretSkillPath, MAX_SKILL_DESCRIPTION, SKILL_NAME } from '@otherbench/core/domain/skills.js';
 import type { SettingsRepo } from '@otherbench/core/ports/store.js';
 import { MAX_SKILL_TEXT, type ImportableSkill, type NewerSkill, type SkillImportPreview, type SkillImportResult, type SkillLeftOut, type SkillPick, type SkillView } from '@otherbench/core/types/skill-library.js';
-import { isNetworkPath, isWithin } from '../shared/notes-home.js';
+import { isWithin } from '../shared/notes-home.js';
 import { COPY_MARKER, CopyProblem, copyProblemText, dataFolder, drop, freePlace, inTurn, move, Place, statOf, write } from './claude-copies.js';
-import { localPath } from './local-path.js';
+import { followLinks, localPath, type NotLocal } from './local-path.js';
 import { hashSkillFiles, namesIn, parseBytes, readSkillFolder, SKILL_LIMITS, type SkillFile } from './skills.js';
 
 /** Why a skill couldn't be looked at, imported or removed, in words for the Skills page. */
@@ -25,6 +25,14 @@ export interface SkillSource {
   licence: string | null;
 }
 
+/** A skill an import had moved out of the way when it was cut off, which isn't back in the library. */
+export interface CutOffImport {
+  name: string;
+  /** Where the skill is now. */
+  at: string;
+  problem: string;
+}
+
 export interface SkillImport {
   previewImport(folder: string): Promise<SkillImportPreview>;
   /**
@@ -36,6 +44,12 @@ export interface SkillImport {
   newerVersions(): Promise<NewerSkill[]>;
   /** Moves a skill out of the library, whole, and gives where it is now. */
   removeSkill(name: string): Promise<string>;
+  /**
+   * Puts back what an import had moved out of the way when it was cut off (a crash between its two moves), when nothing
+   * took its place and it is surely that skill; else gives it, and touches nothing. For the start, and each look at
+   * the library. It never throws.
+   */
+  settle(): Promise<CutOffImport[]>;
   sources(): ReadonlyMap<string, SkillSource>;
   /** One skill of this machine's library as text, or null when it isn't there. */
   view(name: string): Promise<SkillView | null>;
@@ -46,11 +60,27 @@ export interface SkillImport {
 const KEY = 'skillSources';
 /** In the data folder's `library`, where a skill is written before it is moved into place. Nothing reads skills from here. */
 const WORK = 'importing';
-const ON_ANOTHER = 'That folder is on another computer, or a link leads to one. Copy it to this computer first.';
+/** In a skill's folder there: the skill as it goes in, and what the import is about to replace. */
+const NEW = 'new';
+const NOTE = 'note.json';
+const NOT_LOCAL: Record<NotLocal, string> = {
+  'another-computer': 'That folder is on another computer, or a link leads to one. Copy it to this computer first.',
+  'cannot-tell': "That folder can't be opened. You may not be allowed to read it, or the links in its path go round in a circle.",
+};
 const TIED = "Its licence only allows its use with Anthropic's services, so it can't be imported.";
 const MAX_LICENCE_BYTES = 1024 * 1024;
 /** How far above a skill its plugin is looked for. */
 const PLUGIN_ABOVE = 4;
+
+/** Kept while an import replaces a skill: enough to know the old one again and put it back. */
+interface Note {
+  name: string;
+  /** The old one's name in `library/replaced`. */
+  to: string;
+  /** `Skill.hash` of the old one, and of the new. */
+  had: string;
+  hash: string;
+}
 
 /** A skill read from a source folder. */
 interface Found {
@@ -103,7 +133,8 @@ export function createSkillImport(i: { dataDir: string; settings: Pick<SettingsR
     await dataFolder(i.dataDir, ['library', 'skills']);
     await dataFolder(i.dataDir, ['library', WORK]);
     const work = basename(await mkdtemp(place.at([WORK, `${skill.name}-`])));
-    const made = [WORK, work, 'new'];
+    const made = [WORK, work, NEW];
+    let cutOff = false;
     try {
       await write(place, made, skill.files);
       const written = await readSkillFolder(i.dataDir, ['library', ...made]);
@@ -116,20 +147,76 @@ export function createSkillImport(i: { dataDir: string; settings: Pick<SettingsR
         return null;
       }
       const to = await freePlace(i.dataDir, skill.name, i.now?.());
+      const note: Note = { name: skill.name, to: basename(to), had: there.version, hash: skill.hash };
+      // On the disk before anything moves.
+      await writeFile(place.at([WORK, work, NOTE]), JSON.stringify(note), { flag: 'wx', flush: true });
       await move(target, to);
       try {
         await move(place.at(made), target);
       } catch (err) {
         await move(to, target).catch(() => {
+          cutOff = true;
           throw new CopyProblem(`${copyProblemText(err)} The one it was to replace couldn't be put back either. It is in ${to}.`);
         });
         throw err;
       }
       return to;
     } finally {
-      // Only what was written here, file by file; gone already when it was moved into place.
-      await drop(place, made, skill.files).catch(() => undefined);
-      await rmdir(place.at([WORK, work])).catch(() => undefined);
+      // With the old one not back in its place, all of it stays for the next try (`settle`).
+      if (!cutOff) await clear(work, skill.files);
+    }
+  };
+
+  /** Takes a work folder away: the note first, as with no note there is nothing to put back. Only what an import wrote, file by file. */
+  const clear = async (work: string, files: SkillFile[]): Promise<void> => {
+    try {
+      await unlink(place.at([WORK, work, NOTE])).catch((err: NodeJS.ErrnoException) => {
+        if (err.code !== 'ENOENT') throw err;
+      });
+      // Gone already when it was moved into place.
+      await drop(place, [WORK, work, NEW], files);
+      await rmdir(place.at([WORK, work]));
+    } catch {
+      // Nothing reads what is left, and the next look tries again while there is a note.
+    }
+  };
+
+  const noteOf = async (work: string): Promise<Note | null> => {
+    try {
+      const { name, to, had, hash } = JSON.parse(await readFile(place.at([WORK, work, NOTE]), 'utf8')) as Partial<Record<keyof Note, unknown>>;
+      if (typeof name !== 'string' || !SKILL_NAME.test(name) || typeof to !== 'string' || typeof had !== 'string' || typeof hash !== 'string') return null;
+      // As `freePlace` names it, so never a path to elsewhere.
+      return to.startsWith(`${name}-`) && /^\d{4}-\d\d-\d\d(?:-\d+)?$/.test(to.slice(name.length + 1)) ? { name, to, had, hash } : null;
+    } catch {
+      return null;
+    }
+  };
+
+  /** Settles one work folder that has a note; gives what is still to be settled, or null. */
+  const settleOne = async (work: string, note: Note): Promise<CutOffImport | null> => {
+    const { name } = note;
+    const at = join(library, 'replaced', note.to);
+    const target = join(library, 'skills', name);
+    const said = (rest: string): CutOffImport => ({ name, at, problem: `An import was cut off while it was replacing ${name}. ${rest}` });
+    try {
+      place.at(['skills']);
+      const made = await readSkillFolder(i.dataDir, ['library', WORK, work, NEW]);
+      const done = async (): Promise<null> => {
+        await clear(work, 'files' in made && hashSkillFiles(made.files) === note.hash ? made.files : []);
+        return null;
+      };
+      // Something is there: the old one that never moved, the new one, or what the user put there.
+      if ((await statOf(target)) !== null) return await done();
+      // The new one did take its place, and was removed since; or the old one isn't here any more.
+      if ((await statOf(place.at([WORK, work, NEW]))) === null || (await statOf(at)) === null) return await done();
+      const old = await readSkillFolder(i.dataDir, ['library', 'replaced', note.to]);
+      if ('problem' in old || hashSkillFiles(old.files) !== note.had) {
+        return said(`This is probably the ${name} you had, but OtherBench can't be sure, so it didn't put it back. To use it again, move it to ${target}`);
+      }
+      await move(place.at(['replaced', note.to]), place.at(['skills', name]));
+      return await done();
+    } catch (err) {
+      return said(`This is the ${name} you had. It couldn't be put back: ${copyProblemText(err)} OtherBench tries again when this page is opened.`);
     }
   };
 
@@ -138,9 +225,9 @@ export function createSkillImport(i: { dataDir: string; settings: Pick<SettingsR
     // Windows' "Copy as path" puts quotes round it.
     const text = folder.trim().replace(/^"(.*)"$/, '$1');
     if (text === '' || text.includes('\0') || !isAbsolute(text)) throw new SkillProblem('Give the full path of a folder.');
-    if (isNetworkPath(text)) throw new SkillProblem(ON_ANOTHER);
-    const real = await localPath(text);
-    if (real === null) throw new SkillProblem(ON_ANOTHER);
+    const found = await followLinks(text);
+    if ('not' in found) throw new SkillProblem(NOT_LOCAL[found.not]);
+    const real = found.path;
     if (parse(real).root === real) throw new SkillProblem('Choose a folder, not a whole drive.');
     if (samePath(real, join(library, 'skills')) || isWithin(fold(join(library, 'skills')), fold(real))) throw new SkillProblem('That is in the library already.');
     if (isSecretSkillPath(real)) throw new SkillProblem('That folder may hold secrets, so nothing is read from it.');
@@ -227,6 +314,20 @@ export function createSkillImport(i: { dataDir: string; settings: Pick<SettingsR
         await move(from, to);
         remember(name, null);
         return to;
+      });
+    },
+
+    settle() {
+      return inTurn(library, async () => {
+        const left: CutOffImport[] = [];
+        // None there as a rule. When it, or the library, is a link, nothing is looked at.
+        const works = await Promise.resolve().then(() => readdir(place.at([WORK]))).catch((): string[] => []);
+        for (const work of works) {
+          const note = await noteOf(work);
+          const still = note && (await settleOne(work, note));
+          if (still) left.push(still);
+        }
+        return left;
       });
     },
 

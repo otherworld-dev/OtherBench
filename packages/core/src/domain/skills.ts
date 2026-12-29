@@ -41,13 +41,16 @@ export const MAX_SKILL_DESCRIPTION = 1024;
 const MAX_LICENSE = 200;
 
 /**
- * Whether a path in a skill's folder may hold a secret: a `.env` or `.env.*`, a `certificates` folder, or a key or
- * certificate file. Such a file is never copied or imported with the skill.
+ * Whether a path in a skill's folder may hold a secret: a `.env` or `.env.*`, a `certificates` folder, a key or
+ * certificate file, or a file programs keep a login in. Such a file is never copied or imported with the skill.
  */
 export function isSecretSkillPath(path: string): boolean {
   const segments = pathSegments(path);
-  return isSecretAgentPath(path) || segments.some((s) => s === '.env' || s.startsWith('.env.') || s === 'certificates') || /\.(?:pem|key|p12|pfx|crt|cer)$/.test(segments.at(-1) ?? '');
+  const last = segments.at(-1) ?? '';
+  return isSecretAgentPath(path) || segments.some((s) => s === '.env' || s.startsWith('.env.') || s === 'certificates') || /\.(?:pem|key|p12|pfx|crt|cer)$/.test(last) || LOGIN_FILES.has(last);
 }
+/** In lower case. A public key (`id_rsa.pub`) is no secret. */
+const LOGIN_FILES = new Set(['credentials.json', 'auth.json', '.npmrc', '.netrc', '.git-credentials', 'id_rsa', 'id_dsa', 'id_ecdsa', 'id_ed25519']);
 
 /** The tool that loads one (tools/src/skill-tool.ts), for an engine that has no skills of its own. */
 export const LOAD_SKILL = 'load_skill';

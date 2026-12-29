@@ -79,6 +79,8 @@ export interface LibrarySkill {
 
 export interface SkillLibraryView {
   skills: LibrarySkill[];
+  /** Whether this window may change the library: only the desktop app's own may. */
+  canChange: boolean;
   problems: { folder: string; problem: string }[];
   /** Where a skill or a copy that is replaced or removed goes. */
   replacedFolder: string;

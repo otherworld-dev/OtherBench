@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { MAX_SKILL_DESCRIPTION, parseSkill, SKILL_NAME } from '../src/domain/skills.js';
+import { isSecretSkillPath, MAX_SKILL_DESCRIPTION, parseSkill, SKILL_NAME } from '../src/domain/skills.js';
 
 const file = (header: string, body = 'Do it.'): string => `---\n${header}\n---\n${body}`;
 const description = (header: string): string => {
@@ -7,6 +7,15 @@ const description = (header: string): string => {
   if ('problem' in skill) throw new Error(skill.problem);
   return skill.description;
 };
+
+describe('isSecretSkillPath', () => {
+  it.each(['credentials.json', 'auth.json', '.npmrc', '.netrc', '.git-credentials', 'id_rsa', 'id_dsa', 'id_ecdsa', 'id_ed25519', '.env', '.env.local', 'keys/server.pem', 'certificates/a.txt'])('is true for %s, in any folder and letter case', (path) => {
+    for (const one of [path, `scripts/${path}`, `scripts\\${path.toUpperCase()}`]) expect(isSecretSkillPath(one), one).toBe(true);
+  });
+  it.each(['SKILL.md', 'id_rsa.pub', 'id_ed25519.pub', 'auth.json.md', 'my-credentials.json', 'npmrc', 'scripts/auth.ts', 'environment.md'])('is false for %s', (path) => {
+    expect(isSecretSkillPath(path)).toBe(false);
+  });
+});
 
 describe('parseSkill', () => {
   it('reads the name, description, licence and body', () => {

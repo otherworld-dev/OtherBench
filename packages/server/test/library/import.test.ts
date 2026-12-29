@@ -1,4 +1,4 @@
-import { existsSync, linkSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, linkSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -7,7 +7,7 @@ import { createSkillImport, type SkillImport } from '../../src/library/import.js
 import { createSkillLibrary } from '../../src/library/skills.js';
 
 /** Runs before each rename, to change something, or fail, at that moment; and what was looked at on the disk. */
-const hooks = vi.hoisted((): { rename: ((from: string, to: string) => void) | null; looked: string[] } => ({ rename: null, looked: [] }));
+const hooks = vi.hoisted((): { rename: ((from: string, to: string) => void) | null; looked: string[]; closed: string | null } => ({ rename: null, looked: [], closed: null }));
 vi.mock('node:fs/promises', async (original) => {
   const real = await original<typeof import('node:fs/promises')>();
   const rename: typeof real.rename = async (from, to) => {
@@ -18,6 +18,7 @@ vi.mock('node:fs/promises', async (original) => {
     ((...args: never[]) => {
       hooks.looked.push(String(args[0]));
       if (/^[\\/]{2}/.test(String(args[0]))) throw new Error('a network path was touched');
+      if (hooks.closed !== null && String(args[0]) === hooks.closed) throw Object.assign(new Error('no'), { code: 'EACCES' });
       return act(...args);
     }) as T;
   const all = { ...real, rename, lstat: looked(real.lstat), open: looked(real.open), opendir: looked(real.opendir), readdir: looked(real.readdir), readFile: looked(real.readFile) };
@@ -41,6 +42,7 @@ beforeEach(() => {
 afterEach(() => {
   hooks.rename = null;
   hooks.looked.length = 0;
+  hooks.closed = null;
   rmSync(tmp, { recursive: true, force: true });
 });
 
@@ -122,6 +124,18 @@ describe('previewImport', () => {
     await expect(imports.previewImport(inLibrary('a'))).rejects.toThrow(/in the library already/);
     put(join(from, 'certificates', 'SKILL.md'), text('a'));
     await expect(imports.previewImport(join(from, 'certificates'))).rejects.toThrow(/secrets/);
+  });
+
+  it("doesn't say a folder here is on another computer when it only can't be read", async () => {
+    put(join(from, 'a', 'SKILL.md'), text('a'));
+    hooks.closed = from;
+    const why = await imports.previewImport(join(from, 'a')).catch((err: Error) => err.message);
+    expect(why).toMatch(/can't be opened/);
+    expect(why).not.toMatch(/computer/);
+    hooks.closed = null;
+    symlinkSync(join(tmp, 'round-b'), join(tmp, 'round-a'), 'junction');
+    symlinkSync(join(tmp, 'round-a'), join(tmp, 'round-b'), 'junction');
+    await expect(imports.previewImport(join(tmp, 'round-a'))).rejects.toThrow(/can't be opened/);
   });
 
   it('follows a link that is the folder itself, to a folder on this machine, but none in it', async () => {
@@ -286,6 +300,95 @@ describe('importSkills', () => {
     expect((await imports.previewImport(from)).skills[0]!.existing).toBeNull();
     await importAll(from);
     expect(imports.sources().get('constructor')).toMatchObject({ folder: from });
+  });
+});
+
+describe('an import that was cut off', () => {
+  /** What a crash just before the rename number `at` leaves, in a data folder of its own, with the import that then starts there. */
+  async function cutOff(at: number): Promise<{ left: string; next: SkillImport }> {
+    put(join(from, 'SKILL.md'), text('a', 'Theirs.'));
+    put(inLibrary('a', 'SKILL.md'), text('a', 'Mine.'));
+    put(inLibrary('a', 'notes', 'more.md'), 'more');
+    const agreed = await picks(from, true);
+    const left = join(tmp, `left-${at}`);
+    let renames = 0;
+    hooks.rename = () => {
+      if (++renames === at) cpSync(data, left, { recursive: true });
+    };
+    await imports.importSkills(from, agreed);
+    hooks.rename = null;
+    if (!existsSync(left)) cpSync(data, left, { recursive: true });
+    return { left, next: createSkillImport({ dataDir: left, settings: { getValue: () => null, setValue: () => {} } }) };
+  }
+  const importing = (left: string): string[] => readdirSync(join(left, 'library', 'importing'));
+
+  it('between its two moves puts the old skill back', async () => {
+    const { left, next } = await cutOff(2);
+    expect(existsSync(join(left, 'library', 'skills', 'a'))).toBe(false);
+    expect(await next.settle()).toEqual([]);
+    expect(tree(join(left, 'library'))).toEqual({ 'skills/a/SKILL.md': text('a', 'Mine.'), 'skills/a/notes/more.md': 'more' });
+    expect(importing(left)).toEqual([]);
+  });
+
+  it('before the first move leaves the skill alone and clears up', async () => {
+    const { left, next } = await cutOff(1);
+    expect(await next.settle()).toEqual([]);
+    expect(tree(join(left, 'library'))).toEqual({ 'skills/a/SKILL.md': text('a', 'Mine.'), 'skills/a/notes/more.md': 'more' });
+    expect(importing(left)).toEqual([]);
+  });
+
+  it("says where the old skill is when it isn't surely that one, and touches nothing", async () => {
+    const { left, next } = await cutOff(2);
+    const old = join(left, 'library', 'replaced', 'a-2026-12-29');
+    put(join(old, 'SKILL.md'), text('a', 'Changed since.'));
+    const before = tree(join(left, 'library'));
+    const said = await next.settle();
+    expect(said).toEqual([{ name: 'a', at: old, problem: expect.stringMatching(/cut off/) as string }]);
+    expect(said[0]!.problem).toContain(join(left, 'library', 'skills', 'a'));
+    expect(await next.settle()).toEqual(said);
+    expect(tree(join(left, 'library'))).toEqual(before);
+    // Moved back by hand, as it says.
+    mkdirSync(join(left, 'library', 'skills'), { recursive: true });
+    cpSync(old, join(left, 'library', 'skills', 'a'), { recursive: true });
+    expect(await next.settle()).toEqual([]);
+    expect(importing(left)).toEqual([]);
+  });
+
+  it("doesn't bring back a skill the user removed after an import that ended", async () => {
+    const { left, next } = await cutOff(2);
+    // As after the second move: the new one took its place, and was removed since.
+    const [work] = importing(left);
+    rmSync(join(left, 'library', 'importing', work!, 'new'), { recursive: true });
+    expect(await next.settle()).toEqual([]);
+    expect(existsSync(join(left, 'library', 'skills', 'a'))).toBe(false);
+    expect(replaced()).toEqual(['a-2026-12-29']);
+    expect(importing(left)).toEqual([]);
+  });
+
+  it('is tried again when the old skill could not be put back at the time', async () => {
+    put(join(from, 'SKILL.md'), text('a', 'Theirs.'));
+    put(inLibrary('a', 'SKILL.md'), text('a', 'Mine.'));
+    const agreed = await picks(from, true);
+    let renames = 0;
+    hooks.rename = () => {
+      if (++renames > 1) throw Object.assign(new Error('no'), { code: 'EIO' });
+    };
+    await imports.importSkills(from, agreed);
+    expect(await imports.settle()).toEqual([{ name: 'a', at: join(data, 'library', 'replaced', 'a-2026-12-29'), problem: expect.stringContaining('EIO') as string }]);
+    hooks.rename = null;
+    expect(await imports.settle()).toEqual([]);
+    expect(tree(join(data, 'library'))).toEqual({ 'skills/a/SKILL.md': text('a', 'Mine.') });
+  });
+
+  it('a note that names another place moves nothing', async () => {
+    const { left, next } = await cutOff(2);
+    const [work] = importing(left);
+    const note = join(left, 'library', 'importing', work!, 'note.json');
+    put(join(left, 'private', 'SKILL.md'), text('a', 'Mine.'));
+    writeFileSync(note, JSON.stringify({ ...(JSON.parse(readFileSync(note, 'utf8')) as object), to: '../../private' }));
+    await next.settle();
+    expect(existsSync(join(left, 'private', 'SKILL.md'))).toBe(true);
+    expect(existsSync(join(left, 'library', 'skills', 'a'))).toBe(false);
   });
 });
 

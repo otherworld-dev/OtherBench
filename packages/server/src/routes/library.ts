@@ -12,22 +12,22 @@ import { readJsonBody, requireNonEmptyString } from '../validation.js';
 import { workspaceResolver } from '../workspace-view.js';
 
 const HERE_ONLY = 'Skills can only be seen at this computer.';
-const DESKTOP_ONLY = 'Skills can only be changed in the OtherBench desktop app on this computer.';
+const DESKTOP_ONLY = 'Skills can be changed only in the OtherBench desktop app.';
 const CHANGED = "The project's skills changed since they were shown. Look at them again.";
 const MAX_PICKS = 1000;
 
 /**
  * The skills library (Settings, Skills) and a project's own skills that wait to be allowed:
  *
- *   GET    /api/library/skills                         this machine's skills, and what Claude Code has of each
+ *   GET    /api/library/skills                         this machine's skills, what Claude Code has of each, and whether the caller may change them
  *   POST   /api/library/skills/check                   the same, after bringing Claude Code's copies up to date
  *   GET    /api/library/skills/:name                   one, as text
  *   POST   /api/library/skills/import/preview          { folder }
  *   POST   /api/library/skills/import                  { folder, skills: [{ name, hash, replace? }] }
  *   POST   /api/library/skills/:name/remove
  *   POST   /api/library/skills/:name/use-library-copy  in place of the user's own copy in Claude's folder
- *   GET    /api/library/project-skills?chatId=         what waits in a chat's project, or null
- *   POST   /api/library/project-skills/allow           { chatId, hash }: exactly what was shown, or 409
+ *   GET    /api/library/project-skills?chatId=         what waits in a chat's project, or null: also for who may not allow it
+ *   POST   /api/library/project-skills/allow           { chatId, hash }: exactly what was shown, or 409; fine when that is allowed already
  *
  * A skill is instructions every AI follows, so what changes one, or reads a folder of the caller's choice, is only for
  * the desktop app's own window at this machine (as switching on remote access is): not a browser tab, a signed-in
@@ -41,8 +41,8 @@ export function libraryRoutes(container: Container, desktopOrigins: readonly str
     const origin = c.req.header('Origin');
     if (!(container.atThisMachine?.(c) ?? false) || (origin !== undefined && !fromTheDesktopApp(origin, desktopOrigins))) throw new HTTPException(403, { message: HERE_ONLY });
   };
-  const change = (c: Context): Response | null =>
-    (container.atThisMachine?.(c) ?? false) && fromTheDesktopApp(c.req.header('Origin'), desktopOrigins) ? null : c.json({ error: DESKTOP_ONLY, kind: 'desktop_app_only' }, 403);
+  const mayChange = (c: Context): boolean => (container.atThisMachine?.(c) ?? false) && fromTheDesktopApp(c.req.header('Origin'), desktopOrigins);
+  const change = (c: Context): Response | null => (mayChange(c) ? null : c.json({ error: DESKTOP_ONLY, kind: 'desktop_app_only' }, 403));
   const service = (): SkillsService => {
     if (!container.skills) throw new HTTPException(503, { message: 'The skills library is not available.' });
     return container.skills;
@@ -58,8 +58,10 @@ export function libraryRoutes(container: Container, desktopOrigins: readonly str
     }
   };
 
-  const view = async (): Promise<SkillLibraryView> => {
+  const view = async (canChange: boolean): Promise<SkillLibraryView> => {
     const { library, imports, dataDir } = service();
+    // Before the list, as it may put a skill back.
+    const cutOff = await imports.settle();
     const [{ skills, problems }, newer] = await Promise.all([library.list(null), imports.newerVersions()]);
     const sources = imports.sources();
     const folders = await Promise.all(
@@ -82,7 +84,8 @@ export function libraryRoutes(container: Container, desktopOrigins: readonly str
           };
         })
       ),
-      problems,
+      canChange,
+      problems: [...problems, ...cutOff.map(({ at, problem }) => ({ folder: at, problem }))],
       replacedFolder: join(dataDir, 'library', 'replaced'),
     };
   };
@@ -92,14 +95,14 @@ export function libraryRoutes(container: Container, desktopOrigins: readonly str
 
   app.get('/skills', async (c) => {
     here(c);
-    return c.json(await view());
+    return c.json(await view(mayChange(c)));
   });
 
   app.post('/skills/check', async (c) => {
     const refused = change(c);
     if (refused) return refused;
     await changed();
-    return c.json(await view());
+    return c.json(await view(true));
   });
 
   app.get('/skills/:name', async (c) => {
@@ -141,7 +144,7 @@ export function libraryRoutes(container: Container, desktopOrigins: readonly str
     const copies = container.claudeCopies;
     if (!copies) throw new HTTPException(503, { message: 'This OtherBench keeps no copies for Claude Code.' });
     await said(() => copies.replaceOwnCopy(c.req.param('name')));
-    return c.json(await view());
+    return c.json(await view(true));
   });
 
   /** The folder on this machine of a chat that is offered a project's skills, or null: a job, a guided and an incognito chat get none. */
@@ -156,7 +159,8 @@ export function libraryRoutes(container: Container, desktopOrigins: readonly str
   app.get('/project-skills', async (c) => {
     here(c);
     const root = projectOf(requireNonEmptyString(c.req.query('chatId'), 'chatId'));
-    if (root === null) return c.json({ waiting: null });
+    // Nobody is asked where the answer would be refused.
+    if (root === null || !mayChange(c)) return c.json({ waiting: null });
     const { library } = service();
     const { notAllowed } = await library.list(root);
     if (notAllowed === null) return c.json({ waiting: null });
@@ -178,9 +182,15 @@ export function libraryRoutes(container: Container, desktopOrigins: readonly str
     const root = projectOf(requireNonEmptyString(body['chatId'], 'chatId'));
     const hash = requireNonEmptyString(body['hash'], 'hash');
     const { library, trust } = service();
-    const { notAllowed } = root === null ? { notAllowed: null } : await library.list(root);
-    if (root === null || notAllowed === null || notAllowed.hash !== hash) throw new HTTPException(409, { message: CHANGED });
-    trust.allow(notAllowed.folder, hash);
+    if (root === null) throw new HTTPException(409, { message: CHANGED });
+    const { notAllowed, skills } = await library.list(root);
+    // Allowed already, in another pane or window, and still the same: what was asked for is so.
+    const already = notAllowed === null && skills.some((skill) => skill.level === 'project') && trust.allowed(join(root, '.agents', 'skills'), hash);
+    if (!already) {
+      if (notAllowed === null || notAllowed.hash !== hash) throw new HTTPException(409, { message: CHANGED });
+      trust.allow(notAllowed.folder, hash);
+    }
+    container.events?.emit({ type: 'project-skills-changed' });
     await container.claudeCopies?.sync(root);
     return c.body(null, 204);
   });

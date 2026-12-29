@@ -14,7 +14,7 @@ const TIES = [
   // Its Claude Security plugin.
   /proprietary to anthropic/,
   /\bnon-anthropic\b/,
-  /\b(?:only|solely|exclusively) (?:be used |for use )?(?:with|within|in|on|through) (?:the )?(?:claude|anthropic)/,
+  /\b(?:only|solely|exclusively) (?:be used |for use )?(?:with|within|in|on|through|in connection with) (?:the |your use of (?:the )?)?(?:claude|anthropic)/,
   /anthropic's (?:consumer|commercial) terms/,
 ];
 /** A licence that lets anybody use the text anywhere, whoever wrote it. */

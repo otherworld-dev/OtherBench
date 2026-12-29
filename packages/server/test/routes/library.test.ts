@@ -1,10 +1,11 @@
 import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import type { Hono } from 'hono';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import type { AppEvent } from '@otherbench/core/types/events.js';
 import type { SkillImportPreview, SkillLibraryView, WaitingSkills } from '@otherbench/core/types/skill-library.js';
 import { createApp } from '../../src/app.js';
 import { createContainer, type Container } from '../../src/container.js';
@@ -101,12 +102,59 @@ describe('who may call', () => {
   });
 });
 
+it('tells a plain browser that it may only look, and offers it no project skills to allow', async () => {
+  put(join(data, 'library', 'skills', 'a', 'SKILL.md'), text('a'));
+  put(join(project, '.agents', 'skills', 'b', 'SKILL.md'), text('b'));
+  const chat = await chatIn(project);
+  expect((await send('GET', '/skills', undefined, {})).json).toMatchObject({ canChange: false, skills: [{ name: 'a' }] });
+  expect((await send('GET', `/project-skills?chatId=${chat}`, undefined, {})).json).toEqual({ waiting: null });
+  expect((await send('GET', `/project-skills?chatId=${chat}`)).json).toMatchObject({ waiting: { skills: [{ name: 'b' }] } });
+});
+
+describe('an import that was cut off between its two moves', () => {
+  async function cutOff(): Promise<string> {
+    put(join(data, 'library', 'skills', 'a', 'SKILL.md'), text('a'));
+    await send('POST', '/skills/check');
+    const hash = (await list()).skills[0]!.hash;
+    expect(existsSync(join(claude, 'skills', 'a', 'SKILL.md'))).toBe(true);
+    container.close();
+    await container.settled?.();
+    const old = join(data, 'library', 'replaced', 'a-2026-12-29');
+    mkdirSync(dirname(old), { recursive: true });
+    renameSync(join(data, 'library', 'skills', 'a'), old);
+    const work = join(data, 'library', 'importing', 'a-Ab12Cd');
+    put(join(work, 'new', 'SKILL.md'), text('a', 'New.'));
+    put(join(work, 'note.json'), JSON.stringify({ name: 'a', to: 'a-2026-12-29', had: hash, hash: 'x' }));
+    return old;
+  }
+
+  it('is put right at the next start', async () => {
+    const old = await cutOff();
+    await open();
+    expect(existsSync(old)).toBe(false);
+    expect(await list()).toMatchObject({ problems: [], skills: [{ name: 'a', claude: [{ state: 'copied' }] }] });
+  });
+
+  it('is said on the page when it cannot be, and Claude Code keeps its copy until then', async () => {
+    const old = await cutOff();
+    put(join(old, 'SKILL.md'), text('a', 'Changed.'));
+    await open();
+    await send('POST', '/skills/check');
+    expect(await list()).toMatchObject({ skills: [], problems: [{ folder: old, problem: expect.stringContaining('cut off') as string }] });
+    expect(existsSync(join(claude, 'skills', 'a', 'SKILL.md'))).toBe(true);
+    // The user moves it back.
+    renameSync(old, join(data, 'library', 'skills', 'a'));
+    await send('POST', '/skills/check');
+    expect(await list()).toMatchObject({ problems: [], skills: [{ name: 'a', claude: [{ state: 'copied' }] }] });
+  });
+});
+
 describe('the library', () => {
   it('lists, imports, shows, and removes a skill, and keeps Claude Code’s copies in step', async () => {
     const from = join(tmp, 'from');
     put(join(from, 'SKILL.md'), text('a'));
     put(join(from, '.env'), 'PRIVATE');
-    expect(await list()).toEqual({ skills: [], problems: [], replacedFolder: join(data, 'library', 'replaced') });
+    expect(await list()).toEqual({ skills: [], canChange: true, problems: [], replacedFolder: join(data, 'library', 'replaced') });
     expect(await importFrom(from)).toBe(200);
     expect((await list()).skills).toEqual([
       expect.objectContaining({ name: 'a', description: 'About a.', licence: null, imported: { from, edited: false }, newer: null, claude: [{ folder: join(claude, 'skills'), state: 'copied', why: null }] }),
@@ -159,12 +207,21 @@ describe("a project's own skills", () => {
     put(join(project, '.agents', 'skills', 'a', 'run.sh'), 'echo something else');
     expect((await send('POST', '/project-skills/allow', { chatId: chat, hash: shown.hash })).status).toBe(409);
     expect((await container.skills!.library.list(project)).skills).toEqual([]);
-    expect((await send('POST', '/project-skills/allow', { chatId: chat, hash: (await waiting(chat))!.hash })).status).toBe(204);
+    const allowed = (await waiting(chat))!.hash;
+    expect((await send('POST', '/project-skills/allow', { chatId: chat, hash: allowed })).status).toBe(204);
     expect((await container.skills!.library.list(project)).skills).toMatchObject([{ name: 'a', level: 'project' }]);
     expect(await waiting(chat)).toBeNull();
+    // Another pane, or window, that still shows the same: it is allowed, so there is nothing to refuse, and all are told.
+    const events: AppEvent[] = [];
+    container.events!.subscribe((e) => void events.push(e));
+    expect((await send('POST', '/project-skills/allow', { chatId: chat, hash: allowed })).status).toBe(204);
+    expect(events).toContainEqual({ type: 'project-skills-changed' });
+    expect((await send('POST', '/project-skills/allow', { chatId: chat, hash: shown.hash })).status).toBe(409);
     // And again when they change.
     put(join(project, '.agents', 'skills', 'a', 'run.sh'), 'echo more');
     expect(await waiting(chat)).not.toBeNull();
+    // What was allowed isn't what is there now.
+    expect((await send('POST', '/project-skills/allow', { chatId: chat, hash: allowed })).status).toBe(409);
   });
 
   it('are copied for Claude Code once allowed, where git ignores them', async () => {
