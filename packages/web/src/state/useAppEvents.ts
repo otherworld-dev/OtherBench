@@ -99,6 +99,13 @@ function refreshProfile(id: string): void {
     .catch((err: unknown) => console.error('[otherbench-web] failed to reload a profile:', err));
 }
 
+/** Every profile again, after what may have been missed; in the same queue, so an older answer never lands last. */
+function refreshProfiles(): void {
+  lastProfileRead = lastProfileRead
+    .then(async () => useOtherBenchStore.getState().setProfiles(await api.profiles.list()))
+    .catch((err: unknown) => console.error('[otherbench-web] failed to reload the profiles:', err));
+}
+
 /** The window holding `chatId` (desktop/windows.ts), which a notification about it opens and whose focus hides it. */
 function windowOfChat(chatId: string | null): 'main' | 'code' {
   const { chats, undocked } = useOtherBenchStore.getState();
@@ -139,6 +146,8 @@ export function useAppEvents(): void {
         emitAppEventsHello();
         // Missed a switch while disconnected, or this is start-up.
         refreshFeatures();
+        // A `profile-changed` may have been missed too, which would leave an old skill switch on show.
+        refreshProfiles();
         // And what paired machines said meanwhile (replies running, cards waiting, a session controlling one): the
         // `peer-activity` events that would have re-read it may have been missed too.
         refreshMachines();

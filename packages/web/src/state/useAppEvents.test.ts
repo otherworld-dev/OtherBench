@@ -86,6 +86,17 @@ describe('useAppEvents', () => {
     useOtherBenchStore.getState().setProfiles([]);
   });
 
+  it('a hello re-reads the profiles, as a switch in another window may have been missed', async () => {
+    const profile = { id: 'p1', name: 'P', archivedAt: null, skillsOff: ['b'] } as unknown as Profile;
+    useOtherBenchStore.getState().setProfiles([{ ...profile, skillsOff: [] }]);
+    const list = vi.spyOn(api.profiles, 'list').mockResolvedValue([profile]);
+    renderHook(() => useAppEvents());
+    sse.onHello!({ pendingApprovals: [], runningTurns: [] });
+    await vi.waitFor(() => expect(useOtherBenchStore.getState().profiles).toEqual([profile]));
+    list.mockRestore();
+    useOtherBenchStore.getState().setProfiles([]);
+  });
+
   it('a hello also tells the hello listeners (the Inspector re-reads MCP, grants and audit)', () => {
     let hellos = 0;
     const off = onAppEventsHello(() => hellos++);
