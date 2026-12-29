@@ -122,6 +122,12 @@ export interface ToolContext {
   setupApproved?: boolean;
   /** Set with `setupApproved`, also only by `OtherBenchToolProvider`: the file tool says what it wrote, so the setup watch doesn't take it for a surprise. */
   setupWrote?: (write: SetupWrite) => void;
+  /**
+   * The folder Claude Code's own shell is in now, by Claude Code's word (its
+   * PreToolUse hook's `cwd`): a `cd` there lasts from one call to the next.
+   * Only the git safety rules read it, for Claude Code's own shell tools.
+   */
+  shellCwd?: string;
   signal: AbortSignal;
   /** The model's id for this tool call, when the engine knows it. */
   toolCallId?: string;

@@ -4,7 +4,7 @@ import { ApiError, api } from '../../state/api.js';
 import { applyFeatures, refreshFeatures, useFeatures } from '../../state/features.js';
 import { StartCommandsSection } from './StartCommandsSection.js';
 
-type FeatureKey = 'githubEnabled' | 'nextcloudEnabled' | 'chatAgenda' | 'chatNotes' | NextcloudPartKey;
+type FeatureKey = 'githubEnabled' | 'nextcloudEnabled' | 'chatAgenda' | 'chatNotes' | 'gitRules' | NextcloudPartKey;
 type NextcloudPartKey = 'nextcloudDeck' | 'nextcloudWiki' | 'nextcloudLinks' | 'appNotesToCollectives';
 
 const FEATURES: { key: FeatureKey; label: string; detail: string }[] = [
@@ -28,6 +28,11 @@ const FEATURES: { key: FeatureKey; label: string; detail: string }[] = [
     key: 'chatNotes',
     label: 'Chat notes',
     detail: "Off by default. A My note button on the message bar opens a box above it for your own reminder about each chat. Only you see it: it's never sent to a model.",
+  },
+  {
+    key: 'gitRules',
+    label: 'Git safety rules',
+    detail: 'Stops every AI committing straight to main, force-pushing, or pushing private branches to GitHub. Off by default. It checks the shell commands AIs run on this machine; your own git and the Git tab are not affected.',
   },
 ];
 
@@ -59,6 +64,7 @@ export function FeaturesPanel(): JSX.Element {
     nextcloudEnabled: features.nextcloud,
     chatAgenda: features.chatAgenda,
     chatNotes: features.chatNotes,
+    gitRules: features.gitRules,
     nextcloudDeck: features.deck,
     nextcloudWiki: features.wiki,
     nextcloudLinks: features.links,

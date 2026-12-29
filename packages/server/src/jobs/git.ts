@@ -3,6 +3,7 @@ import { appendFileSync, constants as fsConstants, copyFileSync, lstatSync, mkdi
 import { basename, dirname, join } from 'node:path';
 import { withoutServerSecrets } from '@otherbench/core/domain/child-env.js';
 import { isCiConfigPath, jobGitProblem, plantedCommandInFolder, plantedCommandReason } from '@otherbench/core/domain/job.js';
+import type { GitFacts } from '@otherbench/core/domain/git-rules.js';
 import { appRepoGitArgs, hardenedGitArgs, UNSAFE_GIT_ENV } from '@otherbench/core/domain/hardened-git.js';
 import { importsOf, resolveImport } from '@otherbench/core/domain/project-rules.js';
 import { ExecutableNotFoundError, resolveExecutable } from '@otherbench/tools/mcp/spawn.js';
@@ -102,6 +103,8 @@ const DIFFSTAT_TEXT_MAX = 20_000;
 const MINUTE = 60_000;
 /** The publish step's push and its ls-remote reads. */
 const PUSH_TIMEOUT_MS = 120_000;
+/** One question for the git safety rules; a command waits for it. */
+const FACTS_TIMEOUT_MS = 10_000;
 /** The base branch's fetch from the app's remote. */
 const FETCH_TIMEOUT_MS = 90_000;
 
@@ -213,9 +216,9 @@ export class JobGit {
   }
 
   /** One git call: hardened, from OtherBench's own folder unless `cwd` (a folder OtherBench trusts) is given. */
-  private async exec(args: string[], o: { cwd?: string; timeoutMs?: number } = {}): Promise<RunResult> {
+  private async exec(args: string[], o: { cwd?: string; timeoutMs?: number; env?: Record<string, string> } = {}): Promise<RunResult> {
     const noHooks = this.ensureNoHooksDir();
-    return this.run(this.git(), [...hardenedGitArgs(noHooks), '--no-pager', ...args], { cwd: o.cwd ?? this.root, timeoutMs: o.timeoutMs ?? MINUTE, env: this.env() });
+    return this.run(this.git(), [...hardenedGitArgs(noHooks), '--no-pager', ...args], { cwd: o.cwd ?? this.root, timeoutMs: o.timeoutMs ?? MINUTE, env: { ...this.env(), ...o.env } });
   }
 
   private async must(args: string[], what: string, o: { cwd?: string; timeoutMs?: number } = {}): Promise<string> {
@@ -295,6 +298,38 @@ export class JobGit {
   private async execApp(appRepo: string, args: string[], timeoutMs = MINUTE, env: Record<string, string> = {}): Promise<RunResult> {
     const noHooks = this.ensureNoHooksDir();
     return this.run(this.git(), [...appRepoGitArgs(noHooks), '--no-pager', '-C', appRepo, ...args], { cwd: this.root, timeoutMs, env: { ...this.env(), ...env } });
+  }
+
+  /**
+   * What the git safety rules ask about the folder a command runs in (docs/features/git-rules.md). Any folder, trusted
+   * or not: every call is the hardened kind, and none of these reads the working tree or runs a hook, an alias or
+   * fsmonitor. Throws when git can't say, a missing folder included.
+   */
+  branchFacts(): GitFacts {
+    const ask = async (dir: string, args: string[], okCodes: number[] = []): Promise<RunResult> => {
+      const r = await this.exec(['-C', dir, ...args], { timeoutMs: FACTS_TIMEOUT_MS });
+      if (r.code !== 0 && !okCodes.includes(r.code ?? -1)) throw new JobGitError(`git ${args[0] ?? ''} failed: ${r.stderr.trim()}`);
+      return r;
+    };
+    return {
+      hasHead: async (dir) => {
+        const r = await this.exec(['-C', dir, 'rev-parse', '--verify', '--quiet', 'HEAD'], { timeoutMs: FACTS_TIMEOUT_MS, env: { LC_ALL: 'C' } });
+        if (r.code === 0) return true;
+        // 1: no commit yet. Outside any repository there is nothing to commit to either.
+        if (r.code === 1 || /not a git repository/i.test(r.stderr)) return false;
+        throw new JobGitError(`git rev-parse failed: ${r.stderr.trim()}`);
+      },
+      branch: async (dir) => {
+        const r = await ask(dir, ['symbolic-ref', '--quiet', 'HEAD'], [1]);
+        return r.code === 0 ? r.stdout.trim().replace(/^refs\/heads\//, '') : null;
+      },
+      root: async (dir) => (await ask(dir, ['rev-parse', '--show-toplevel'])).stdout.trim(),
+      hasBranch: async (dir, name) => {
+        if (!isSafeBranchName(name)) return false;
+        const refs = (await ask(dir, ['for-each-ref', '--format=%(refname)', `refs/heads/${name}`, `refs/remotes/*/${name}`])).stdout.split(/\r?\n/);
+        return refs.some((ref) => ref === `refs/heads/${name}` || (ref.startsWith('refs/remotes/') && ref.split('/').slice(3).join('/') === name));
+      },
+    };
   }
 
   /** Reads app repositories at a commit, from their objects only. `folders` are the ones it may read. */

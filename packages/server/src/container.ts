@@ -622,7 +622,7 @@ async function openContainer(options: ContainerOptions, onStoreClosed: () => voi
     list: async (ctx) => (chatSends ? chatSends.list(ctx) : { chats: [], apps: [] }),
     send: async (ctx, targets) => (chatSends ? chatSends.send(ctx, targets) : { refused: 'OtherBench is still starting. Try again in a moment.' }),
   };
-  const toolProvider = new OtherBenchToolProvider(store, broker, mcpManager, { sandbox, browser, media, chats, setupWatch: setupReplies, ...(computer ? { computer } : {}) });
+  const toolProvider = new OtherBenchToolProvider(store, broker, mcpManager, { sandbox, browser, media, chats, setupWatch: setupReplies, gitFacts: jobGit.branchFacts(), ...(computer ? { computer } : {}) });
   const claudeScratchRoot =
     options.dbPath === ':memory:' ? mkdtempSync(join(tmpdir(), 'otherbench-claude-scratch-')) : join(dirname(options.dbPath), 'claude-scratch');
   // Built after the engine, which reads it only once a request is made.

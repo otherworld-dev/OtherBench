@@ -41,6 +41,8 @@ export function denialText(decision: { reason: string; about?: string }): string
  * PreToolUse hook's `agent_id`, canUseTool's `agentID`); absent for the main
  * agent's calls.
  *
+ * `opts.shellCwd`: the folder Claude Code's shell is in now (the hook's `cwd`).
+ *
  * `opts.own`: the call is to one of this process's own OtherBench tools -- the
  * engine matched the exact per-process name (otherbench-server.ts), never a name
  * alone. One of artifact, recall or plan, or `{ relay }`: a tool relayed from one of
@@ -51,7 +53,7 @@ export type Gate = (
   toolName: string,
   input: Record<string, unknown>,
   signal?: AbortSignal,
-  opts?: { mayDefer?: boolean; own?: OtherBenchTool | { relay: ToolSpec }; toolUseId?: string; agentId?: string }
+  opts?: { mayDefer?: boolean; own?: OtherBenchTool | { relay: ToolSpec }; toolUseId?: string; agentId?: string; shellCwd?: string }
 ) => Promise<GateDecision>;
 
 /** OtherBench's own tools on its per-process server, as the broker knows them. */
@@ -217,6 +219,8 @@ export function createGate(deps: {
     return { allow: true, updatedInput: { ...input, answers: answersByQuestion(questions, outcome.reply.answers) } };
   };
 
+  // canUseTool can ask about a call again and isn't told the shell's folder: it is the one the hook named.
+  const shellFolders = new Map<string, string>();
   const decide: Gate = async (toolName, input, callSignal, opts) => {
     if (deps.handover) return { allow: false, reason: HANDOVER_NO_TOOLS };
     // OtherBench's own tools have no path arguments; each is checked as
@@ -287,6 +291,8 @@ export function createGate(deps: {
       // for the background tasks to learn whose call it is before it's decided.
       const toolUseId = opts?.toolUseId;
       const agentId = opts?.agentId;
+      const shellCwd = category === 'shell' && !own ? (opts?.shellCwd ?? (toolUseId === undefined ? undefined : shellFolders.get(toolUseId))) : undefined;
+      if (shellCwd !== undefined && toolUseId !== undefined) shellFolders.set(toolUseId, shellCwd);
       // A generation or a send to other chats (which no helper may make either) waits to learn whose call it is.
       const media = relay?.source === 'media' || relay?.source === 'chats';
       let helper = deps.helpers?.ownerOf(toolUseId) ?? null;
@@ -294,7 +300,7 @@ export function createGate(deps: {
       // A helper's call nothing can name yet keeps the helper a between-replies context names, else is "a helper".
       const tag = helper ?? (agentId !== undefined && !deps.ctx.shownSubagent ? { callId: agentId, label: UNNAMED_HELPER } : null);
       const shown = tag ? { shownSubagent: { callId: tag.callId, label: tag.label, parentProfileId: deps.ctx.profileId } } : {};
-      const outcome = await deps.approvals.requestApproval(spec, normalised.args, deps.policy, { ...deps.ctx, signal, ...shown }, { deferAsk, ...(deferAsk && approve ? { approveDeferrable: true } : {}) });
+      const outcome = await deps.approvals.requestApproval(spec, normalised.args, deps.policy, { ...deps.ctx, signal, ...shown, ...(shellCwd !== undefined ? { shellCwd } : {}) }, { deferAsk, ...(deferAsk && approve ? { approveDeferrable: true } : {}) });
       if ('deferred' in outcome && outcome.deferred === true) {
         return deferAsk ? { defer: true } : { allow: false, reason: 'OtherBench could not check this tool call: unexpected deferral.' };
       }
@@ -345,7 +351,7 @@ function couldNotCheck(err: unknown, computer: boolean): Extract<GateDecision, {
   return { allow: false, reason: message, about };
 }
 
-async function safely(gate: Gate, toolName: string, input: Record<string, unknown>, signal: AbortSignal | undefined, opts?: { mayDefer?: boolean; toolUseId?: string; agentId?: string }): Promise<GateDecision> {
+async function safely(gate: Gate, toolName: string, input: Record<string, unknown>, signal: AbortSignal | undefined, opts?: { mayDefer?: boolean; toolUseId?: string; agentId?: string; shellCwd?: string }): Promise<GateDecision> {
   try {
     return await gate(toolName, input, signal, opts);
   } catch (err) {
@@ -368,7 +374,8 @@ export function preToolUseHook(gate: Gate): HookCallback {
     if (input.hook_event_name !== 'PreToolUse') return {};
     const id = toolUseId ?? input.tool_use_id;
     const agentId = typeof input.agent_id === 'string' && input.agent_id ? input.agent_id : undefined;
-    const decision = await safely(gate, input.tool_name, (input.tool_input ?? {}) as Record<string, unknown>, options?.signal, { mayDefer: true, ...(id ? { toolUseId: id } : {}), ...(agentId ? { agentId } : {}) });
+    const shellCwd = typeof input.cwd === 'string' && input.cwd ? input.cwd : undefined;
+    const decision = await safely(gate, input.tool_name, (input.tool_input ?? {}) as Record<string, unknown>, options?.signal, { mayDefer: true, ...(id ? { toolUseId: id } : {}), ...(agentId ? { agentId } : {}), ...(shellCwd ? { shellCwd } : {}) });
     if ('defer' in decision) return { ...DEFER_TO_AUTO_MODE };
     return {
       hookSpecificOutput: {

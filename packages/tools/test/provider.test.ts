@@ -7,6 +7,7 @@ import { createPlanGate, PLAN_REFUSAL } from '@otherbench/core/domain/thread-too
 import { FakeSandbox, InMemoryStore } from '@otherbench/core/testing/fakes.js';
 import type { ApprovalChoice, ApprovalRequest, ToolApprovalEvent, ToolContext, ToolSpec } from '@otherbench/core/ports/tool-provider.js';
 import { COMPUTER_LIMITS } from '@otherbench/core/domain/computer-apps.js';
+import type { GitFacts } from '@otherbench/core/domain/git-rules.js';
 import type { ToolPolicy } from '@otherbench/core/types/config.js';
 import { OtherBenchToolProvider } from '../src/provider.js';
 import type { McpClient } from '../src/mcp/client.js';
@@ -1425,5 +1426,109 @@ describe('watching the files that set up AIs', () => {
     expect(forged).not.toHaveBeenCalled();
     const told = setupWatch.approvedWrite.mock.calls.map(([w]) => [String(w.path).endsWith('AGENTS.md'), w.from && String(w.from), String(w.bytes)]);
     expect(told).toEqual([[true, null, 'one'], [true, 'one', 'two']]);
+  });
+});
+
+describe('git safety rules', () => {
+  const FORCE = 'git push --force';
+  const setUp = (on = true, facts: GitFacts = { hasHead: vi.fn(async () => true), branch: vi.fn(async () => 'main') }) => {
+    const store = new InMemoryStore();
+    if (on) store.settings.update({ gitRules: true });
+    const sandbox = new FakeSandbox({ ready: true });
+    const provider = new OtherBenchToolProvider(store, new PermissionBroker(store), emptyMcp, { sandbox, gitFacts: facts });
+    const cards: ApprovalRequest[] = [];
+    provider.onApprovalEvent((e) => {
+      if (e.type !== 'request') return;
+      cards.push(e.request);
+      queueMicrotask(() => provider.resolveApproval(e.request.id, { choice: 'deny' }));
+    });
+    const run = async (command: string, p = policy(), over: Partial<ToolContext> = {}) => (await provider.listTools(p)).find((t) => t.name === 'run_command')!.execute({ command }, ctx(over));
+    const claude = (name: string): ToolSpec => ({ name, description: '', parameters: {}, risk: 'execute', source: 'agent', execute: async () => undefined });
+    return { store, sandbox, provider, cards, facts, run, claude };
+  };
+
+  it('changes nothing while off, and never looks at the repository', async () => {
+    const { run, cards, facts } = setUp(false);
+    await run(FORCE);
+    await run('git commit -m x');
+    expect(cards.map((c) => (c.args as { command: string }).command)).toEqual([FORCE, 'git commit -m x']);
+    expect(facts.hasHead).not.toHaveBeenCalled();
+  });
+
+  it('refuses run_command here and in the sandbox before any card, and audits it as a refusal by the rules', async () => {
+    const { run, cards, store, sandbox, facts } = setUp();
+    for (const p of [policy(), policy({ shellRuns: 'sandbox' })]) {
+      expect(await run(FORCE, p)).toMatchObject({ error: true, code: 'permission_denied', message: expect.stringContaining('force push') });
+      expect(await run('git commit -m x', p)).toMatchObject({ error: true, message: expect.stringContaining("'main'") });
+    }
+    expect(cards).toEqual([]);
+    expect(sandbox.requests).toEqual([]);
+    expect(store.audit.list('chat-1').map((a) => a.grantedBy)).toEqual(['deny:policy', 'deny:policy', 'deny:policy', 'deny:policy']);
+    expect(facts.hasHead).toHaveBeenCalledWith(ws);
+  });
+
+  it('asks nothing about a command without git, which still gets its card', async () => {
+    const { run, cards, facts } = setUp();
+    await run('echo hi');
+    expect(cards).toHaveLength(1);
+    expect(facts.hasHead).not.toHaveBeenCalled();
+  });
+
+  it.each(['Bash', 'PowerShell', 'Monitor'])("refuses Claude Code's %s, in Auto and endpoint Auto too", async (name) => {
+    const { provider, claude, cards } = setUp();
+    for (const opts of [{}, { deferAsk: true }, { deferAsk: true, approveDeferrable: true }]) {
+      expect(await provider.requestApproval(claude(name), { command: FORCE }, policy(), ctx(), opts)).toMatchObject({ allowed: false, reason: expect.stringContaining('force push') });
+    }
+    expect(await provider.requestApproval(claude(name), { command: 'git status' }, policy(), ctx(), { deferAsk: true })).toEqual({ deferred: true });
+    expect(cards).toEqual([]);
+  });
+
+  it('refuses the sandboxed run_command relayed to Claude Code, and leaves its other tools alone', async () => {
+    const { provider, claude } = setUp();
+    const [relay] = await provider.relayTools(policy({ shellRuns: 'sandbox', chatMessages: false }));
+    expect(await provider.requestApproval(relay!, { command: FORCE }, policy({ shellRuns: 'sandbox' }), ctx(), { deferAsk: true })).toMatchObject({ allowed: false });
+    expect(await provider.requestApproval(claude('Task'), { command: FORCE }, policy(), ctx(), { deferAsk: true })).toMatchObject({ allowed: true });
+    expect(await provider.requestApproval(claude('KillShell'), { shell_id: 'git push --force' }, policy(), ctx(), { deferAsk: true })).toEqual({ deferred: true });
+  });
+
+  it('is not lifted by a grant or by a job', async () => {
+    const outcomes = [];
+    for (const on of [false, true]) {
+      const { provider, claude, store } = setUp(on);
+      store.grants.create({ id: 'g', scope: 'chat', chatId: 'chat-1', profileId: 'profile-1', toolName: 'Bash', source: 'agent', constraint: { commandExact: FORCE }, expiresAt: null });
+      outcomes.push(await provider.requestApproval(claude('Bash'), { command: FORCE }, policy(), ctx()));
+    }
+    // The grant holds while the rules are off.
+    expect(outcomes).toMatchObject([{ allowed: true }, { allowed: false, reason: expect.stringContaining('force push') }]);
+    const { run, sandbox } = setUp();
+    expect(await run(FORCE, policy({ shellRuns: 'sandbox' }), { job: true })).toMatchObject({ error: true, message: expect.stringContaining('force push') });
+    expect(sandbox.requests).toEqual([]);
+  });
+
+  it("judges Claude Code's shell by the folder it is in, and run_command always by the workspace", async () => {
+    const { provider, claude, facts, run } = setUp(true, { hasHead: vi.fn(async () => true), branch: vi.fn(async (dir: string) => (dir === ws ? 'main' : 'dev')) });
+    const shellCwd = join(ws, 'sub');
+    expect(await provider.requestApproval(claude('Bash'), { command: 'git commit -m x' }, policy(), ctx({ shellCwd }), { deferAsk: true })).toEqual({ deferred: true });
+    expect(facts.branch).toHaveBeenCalledWith(shellCwd);
+    expect(await run('git commit -m x', policy(), { shellCwd })).toMatchObject({ error: true });
+    expect(await provider.requestApproval(claude('Bash'), { command: 'git commit -m x' }, policy(), ctx(), { deferAsk: true })).toMatchObject({ allowed: false });
+  });
+
+  it("refuses a commit when git can't be asked, or the sandbox has none of the chat's folders", async () => {
+    const store = new InMemoryStore();
+    store.settings.update({ gitRules: true });
+    const provider = new OtherBenchToolProvider(store, new PermissionBroker(store), emptyMcp);
+    const run = (await provider.listTools(policy())).find((t) => t.name === 'run_command')!;
+    expect(await run.execute({ command: 'git commit' }, ctx())).toMatchObject({ message: expect.stringContaining("couldn't check which branch this is on") });
+    const { run: boxed, facts } = setUp();
+    expect(await boxed('git commit', policy({ fs: 'off', shellRuns: 'sandbox' }))).toMatchObject({ message: expect.stringContaining("couldn't check which branch this is on") });
+    expect(facts.hasHead).not.toHaveBeenCalled();
+  });
+
+  it('a reply stopped while git was asked is a stop, not a refusal', async () => {
+    const stop = new AbortController();
+    const { run, store } = setUp(true, { hasHead: async () => (stop.abort(), true), branch: async () => 'main' });
+    expect(await run('git commit', policy(), { signal: stop.signal })).toMatchObject({ code: 'cancelled' });
+    expect(store.audit.list('chat-1').map((a) => a.grantedBy)).toEqual(['deny:cancelled']);
   });
 });

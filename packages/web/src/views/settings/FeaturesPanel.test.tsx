@@ -13,7 +13,7 @@ import { FeaturesPanel } from './FeaturesPanel.js';
 
 const mockedGet = vi.mocked(api.settings.get);
 const mockedPatch = vi.mocked(api.settings.patch);
-const settings = (githubEnabled: boolean, nextcloudEnabled: boolean) => ({ memoryProfileId: null, githubEnabled, nextcloudEnabled, peerComputerControl: true, peerScheduleControl: false, peerChatSends: false, remoteAccess: false, remoteAccessPort: 4747, remoteAccessAddress: null, handoverEnabled: true, handoverThresholdTokens: 300_000, deckStartCommand: '', issueStartCommand: '', chatAgenda: false, chatNotes: false, nextcloudDeck: true, nextcloudWiki: true, nextcloudLinks: true, appNotesToCollectives: true, engineDefaults: {} });
+const settings = (githubEnabled: boolean, nextcloudEnabled: boolean) => ({ memoryProfileId: null, githubEnabled, nextcloudEnabled, peerComputerControl: true, peerScheduleControl: false, peerChatSends: false, remoteAccess: false, remoteAccessPort: 4747, remoteAccessAddress: null, handoverEnabled: true, handoverThresholdTokens: 300_000, deckStartCommand: '', issueStartCommand: '', chatAgenda: false, chatNotes: false, gitRules: false, nextcloudDeck: true, nextcloudWiki: true, nextcloudLinks: true, appNotesToCollectives: true, engineDefaults: {} });
 
 beforeEach(() => {
   window.localStorage.clear();
@@ -38,7 +38,7 @@ describe('FeaturesPanel', () => {
     expect(mockedPatch).toHaveBeenCalledWith({ githubEnabled: false });
     await waitFor(() => expect(useFeatures.getState().github).toBe(false));
     expect(screen.getByTestId('feature-githubEnabled')).not.toBeChecked();
-    expect(JSON.parse(window.localStorage.getItem('otherbench.features') ?? '{}')).toEqual({ github: false, nextcloud: true, handoverEnabled: true, handoverThresholdTokens: 300_000, deckStartCommand: '', issueStartCommand: '', chatAgenda: false, chatNotes: false, deck: true, wiki: true, links: true, notesToCollectives: true, engineDefaults: {} });
+    expect(JSON.parse(window.localStorage.getItem('otherbench.features') ?? '{}')).toEqual({ github: false, nextcloud: true, handoverEnabled: true, handoverThresholdTokens: 300_000, deckStartCommand: '', issueStartCommand: '', chatAgenda: false, chatNotes: false, gitRules: false, deck: true, wiki: true, links: true, notesToCollectives: true, engineDefaults: {} });
   });
 
   it('lists the Nextcloud parts and the notes copy under Nextcloud, saves each, and greys them out while Nextcloud is off', async () => {
@@ -68,6 +68,17 @@ describe('FeaturesPanel', () => {
     await userEvent.setup().click(screen.getByTestId('feature-chatNotes'));
     expect(mockedPatch).toHaveBeenCalledWith({ chatNotes: true });
     await waitFor(() => expect(useFeatures.getState().chatNotes).toBe(true));
+  });
+
+  it('saves the Git safety rules switch, which starts off', async () => {
+    mockedPatch.mockResolvedValue({ ...settings(true, true), gitRules: true });
+    render(<FeaturesPanel />);
+    expect(screen.getByText('Git safety rules')).toBeInTheDocument();
+    expect(screen.getByText(/Stops every AI committing straight to main, force-pushing, or pushing private branches to GitHub\./)).toBeInTheDocument();
+    expect(screen.getByTestId('feature-gitRules')).not.toBeChecked();
+    await userEvent.setup().click(screen.getByTestId('feature-gitRules'));
+    expect(mockedPatch).toHaveBeenCalledWith({ gitRules: true });
+    await waitFor(() => expect(screen.getByTestId('feature-gitRules')).toBeChecked());
   });
 
   it("says why when the server won't save it, and leaves the switch as it was", async () => {

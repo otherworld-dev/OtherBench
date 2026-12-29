@@ -28,6 +28,7 @@ interface SettingsBody {
   handoverThresholdTokens?: unknown;
   chatAgenda?: unknown;
   chatNotes?: unknown;
+  gitRules?: unknown;
   nextcloudDeck?: unknown;
   nextcloudWiki?: unknown;
   nextcloudLinks?: unknown;
@@ -126,6 +127,11 @@ export function settingsRoutes(container: Container, desktopOrigins: readonly st
       if (typeof body.chatNotes !== 'boolean') throw new HTTPException(400, { message: '"chatNotes" must be true or false.' });
       patch.chatNotes = body.chatNotes;
     }
+    // The tool provider reads it on every command (docs/features/git-rules.md).
+    if (body.gitRules !== undefined) {
+      if (typeof body.gitRules !== 'boolean') throw new HTTPException(400, { message: '"gitRules" must be true or false.' });
+      patch.gitRules = body.gitRules;
+    }
     if (body.handoverThresholdTokens !== undefined) {
       const n = body.handoverThresholdTokens;
       if (typeof n !== 'number' || !Number.isInteger(n) || n < HANDOVER_THRESHOLD_MIN || n > HANDOVER_THRESHOLD_MAX) {
@@ -188,7 +194,7 @@ export function settingsRoutes(container: Container, desktopOrigins: readonly st
     const before = container.store.settings.get();
     const after = container.store.settings.update(patch);
     const handoverChanged =
-      before.handoverEnabled !== after.handoverEnabled || before.handoverThresholdTokens !== after.handoverThresholdTokens || before.chatAgenda !== after.chatAgenda || before.chatNotes !== after.chatNotes;
+      before.handoverEnabled !== after.handoverEnabled || before.handoverThresholdTokens !== after.handoverThresholdTokens || before.chatAgenda !== after.chatAgenda || before.chatNotes !== after.chatNotes || before.gitRules !== after.gitRules;
     const startCommandsChanged = START_COMMANDS.some((key) => before[key] !== after[key]);
     const engineDefaultsChanged = JSON.stringify(before.engineDefaults) !== JSON.stringify(after.engineDefaults);
     const partsChanged = NEXTCLOUD_PARTS.some((key) => before[key] !== after[key]);
