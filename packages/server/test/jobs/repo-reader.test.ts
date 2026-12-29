@@ -151,7 +151,7 @@ describe('RepoReader', () => {
 
 describe('isSecretPath', () => {
   it('knows the usual secret files, in any folder and case', () => {
-    for (const p of ['.env', 'a/.ENV.production', 'x/server.pem', 'id_ed25519', 'deploy/id_rsa.pub', '.npmrc', 'android/keystore.properties', 'a/release.jks', '.ssh/config', 'secrets.yml', 'credentials.json', 'appstore.token', 'x/.git/config', '.envrc', 'deploy/prod.env', 'infra/prod.tfvars', 'a/x.auto.tfvars.json', 'auth.json', '.docker/config.json', 'appsettings.json', 'src/appsettings.Production.json', 'web/wp-config.php']) expect(isSecretPath(p), p).toBe(true);
-    for (const p of ['.env.example', 'src/environment.ts', 'docs/secrets-policy.md', 'src/keyboard.ts', 'package.json', 'tokenizer.py', 'a/.gitignore', 'wp-config-sample.php', 'src/auth.ts', 'config.json', 'docker/config.json']) expect(isSecretPath(p), p).toBe(false);
+    for (const p of ['.env', 'a/.ENV.production', 'x/server.pem', 'id_ed25519', 'deploy/id_rsa.pub', '.npmrc', 'android/keystore.properties', 'a/release.jks', '.ssh/config', 'secrets.yml', 'credentials.json', 'appstore.token', 'x/.git/config', '.envrc', 'deploy/prod.env', 'infra/prod.tfvars', 'a/x.auto.tfvars.json', 'auth.json', '.docker/config.json', 'appsettings.json', 'src/appsettings.Production.json', 'web/wp-config.php', '.claude/certificates/README.md', 'a/.Claude/Certificates/x/k.txt']) expect(isSecretPath(p), p).toBe(true);
+    for (const p of ['.env.example', 'src/environment.ts', 'docs/secrets-policy.md', 'src/keyboard.ts', 'package.json', 'tokenizer.py', 'a/.gitignore', 'wp-config-sample.php', 'src/auth.ts', 'config.json', 'docker/config.json', '.claude/settings.json', 'docs/certificates/a.md', '.claude/x/certificates/a.md']) expect(isSecretPath(p), p).toBe(false);
   });
 });

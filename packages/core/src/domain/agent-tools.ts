@@ -170,7 +170,10 @@ export function hasShortNameSegment(path: string): boolean {
  */
 export function secretPathRefusal(raw: string, contained: { root: string; path: string }): string | null {
   const { root, path } = contained;
-  const inFolder = path.slice(0, root.length).toLowerCase() === root.toLowerCase() ? path.slice(root.length) : path;
+  const rest = path.slice(root.length);
+  // `E:\ws~1\a` isn't under `E:\ws`: a separator ends the root, or starts the rest.
+  const isUnder = path.slice(0, root.length).toLowerCase() === root.toLowerCase() && (rest === '' || /[\\/]$/.test(root) || /^[\\/]/.test(rest));
+  const inFolder = isUnder ? rest : path;
   if (isSecretAgentPath(raw) || isSecretAgentPath(path) || isSecretAgentPath(inFolder)) return `"${raw}" is a secret file that OtherBench keeps from every AI.`;
   if (hasShortNameSegment(inFolder)) return `"${raw}" uses a Windows short name, which could stand for a secret file. Use the long name.`;
   return null;

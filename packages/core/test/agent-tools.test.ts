@@ -181,6 +181,14 @@ describe('secretPathRefusal', () => {
     // A path that isn't under the folder named is judged whole.
     expect(secretPathRefusal('a.txt', at(`${short}\\a.txt`))).toMatch(/short name/);
   });
+  it('takes a folder whose name only starts like the root for another folder', () => {
+    // Under `E:\ws` this would leave `~1\a`, which is no short name.
+    expect(secretPathRefusal('a', at('E:\\ws~1\\a', 'E:\\ws'))).toMatch(/short name/);
+    expect(secretPathRefusal('a', at('/x/ws~1/a', '/x/ws'))).toMatch(/short name/);
+    // A root that ends in its separator, a drive's top.
+    expect(secretPathRefusal('a.txt', at('E:\\a.txt', 'E:\\'))).toBeNull();
+    expect(secretPathRefusal('a.txt', at('C:\\RUNNER~1\\a.txt', 'C:\\RUNNER~1\\'))).toBeNull();
+  });
   it('lets ordinary files through, in a worktree under .claude too', () => {
     const tree = '/x/.claude/worktrees/w';
     for (const p of ['src/a.ts', '.envrc', 'notes~old.txt', 'my-long-name~1.txt', '.claude/private/p.md']) expect(secretPathRefusal(p, at(`${tree}/${p}`, tree)), p).toBeNull();

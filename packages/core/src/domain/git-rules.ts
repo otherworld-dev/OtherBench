@@ -66,7 +66,8 @@ export function mayRunGit(command: string): boolean {
 
 function mayCommitOrPush(command: string): boolean {
   const words = /\b(commit|cherry-pick|revert|merge|am|push)\b/i;
-  return words.test(command) || words.test(unquoted(command));
+  // An escape in `$'...'` can stand for any letter.
+  return words.test(command) || words.test(unquoted(command)) || /\$'[^']*\\/.test(command);
 }
 
 /** Why this command line may not run, or null. The rules of the maintainer's git-guard hook. `cwd` null: it starts in a folder that isn't known here. */
@@ -229,6 +230,8 @@ class Judge {
   private readonly windows: boolean;
   private walked = 0;
   private charsRead = 0;
+  /** An `&&` follows the command being judged, so what comes next runs only if it worked. */
+  private mustWork = false;
 
   constructor(
     private readonly cwd: string | null,
@@ -302,6 +305,7 @@ class Judge {
         const refusal = await this.list(inner, shell, { ...here }, depth);
         if (refusal !== null) return refusal;
       }
+      this.mustWork = command.after === '&&';
       const refusal = group !== undefined ? await this.list(group, shell, here, depth) : await this.command(words, command.heredocs, shell, here, depth);
       if (refusal !== null) return refusal;
       if (ownShell || (otherwise && place.dir !== before.dir)) continue;
@@ -484,6 +488,7 @@ class Judge {
   // --- folders ----------------------------------------------------------------
 
   private async changeFolder(args: readonly ShellWord[], shell: ShellKind, place: Place): Promise<void> {
+    const { mustWork } = this;
     const rest = shell === 'powershell' ? powerShellFolder(args) : [...args];
     let driveToo = shell !== 'cmd';
     while (shell !== 'powershell' && rest.length > 0) {
@@ -505,20 +510,25 @@ class Judge {
     const drive = /^([A-Za-z]):/.exec(to.text)?.[1];
     if (!driveToo && to.literal && drive !== undefined && place.dir !== null && !place.dir.toLowerCase().startsWith(`${drive.toLowerCase()}:`)) return;
     goTo(place, await this.folderOrTop(to, shell, place));
-    if (shell === 'posix' && to.substitution !== undefined && this.makesFolder(to.substitution)) place.fresh = 'made';
+    if (shell === 'posix' && mustWork && to.substitution !== undefined && this.makesFolder(to.substitution)) place.fresh = 'made';
   }
 
-  /** `folder` from where `place` is, or for `$(git rev-parse --show-toplevel)` the top of the repository the shell is in. */
+  /** `folder` from where `place` is, or for `$(git rev-parse --show-toplevel)`, with or without a folder after it, the top of the repository the shell is in. */
   private async folderOrTop(word: ShellWord, shell: ShellKind, place: Place): Promise<string | null> {
-    if (word.substitution === undefined || word.substitution.trim().replace(/\s+/g, ' ') !== TOP_FOLDER) return this.folder(place.dir, word, shell);
+    const source = word.substitution ?? word.prefix?.substitution ?? '';
+    if ((shell === 'posix' ? withoutErrors(source) : source).trim().replace(/\s+/g, ' ') !== TOP_FOLDER) return this.folder(place.dir, word, shell);
+    const below = word.prefix?.rest ?? '';
+    if (below !== '' && !/^[\\/]/.test(below)) return null;
     const dir = place.shellDir ?? null;
     // In a folder the line itself makes, what is there now says nothing.
     if (dir === null || this.steered || place.gitDir !== undefined || this.switched.some((s) => s.kind !== 'branch' && isInside(dir, s.dir))) return null;
+    let top: string | null;
     try {
-      return this.ownPath(await this.facts.root(dir));
+      top = this.ownPath(await this.facts.root(dir));
     } catch {
       return null;
     }
+    return top === null || below === '' ? top : this.folder(top, { text: `.${below}`, literal: true, quoted: true }, shell);
   }
 
   /** A path as git prints it, in this machine's form. */
@@ -532,10 +542,30 @@ class Judge {
     return dir.startsWith('\\\\') && (this.cwd === null || win32.parse(dir).root.toLowerCase() !== win32.parse(this.cwd).root.toLowerCase()) ? null : dir;
   }
 
-  /** `mktemp -d`, however it is told where: the folder it prints is new and empty. */
+  /**
+   * `mktemp -d` alone, told only where and with what name: the folder it prints
+   * is new and empty. With any other option it may make or print none
+   * (`--dry-run`), and `cd ""` stays where it is.
+   */
   private makesFolder(source: string): boolean {
-    if (!source.startsWith('mktemp')) return false;
-    return this.read(source, 'posix').every((c) => c.group === undefined && c.defines === undefined && c.words[0]?.text === 'mktemp' && c.words.some((w) => /^(-[a-z]*d[a-z]*|--directory)$/.test(w.text)));
+    const plain = withoutErrors(source).trim();
+    // Outside quotes, a variable could be an option, or several words.
+    if (!/^mktemp\s/.test(plain) || /[<>\\]/.test(plain) || /[$`*?[{]/.test(plain.replace(/"[^"`]*"|'[^']*'/g, ''))) return false;
+    const [only, more] = this.read(plain, 'posix');
+    if (only === undefined || more !== undefined || only.group !== undefined || only.inner.length > 0 || only.after !== ';') return false;
+    const args = only.words.slice(1).map((w) => w.text);
+    let isFolder = false;
+    let templates = 0;
+    for (let i = 0; i < args.length; i++) {
+      const arg = args[i] ?? '';
+      if (arg === '--directory') isFolder = true;
+      else if (/^-(?=.)[dt]*p?$/.test(arg)) {
+        isFolder ||= arg.includes('d');
+        // `-p` takes the next word, whatever it is.
+        if (arg.endsWith('p') && ++i >= args.length) return false;
+      } else if (!/^--tmpdir(=|$)/.test(arg) && (arg.startsWith('-') || !arg.includes('XXX') || ++templates > 1)) return false;
+    }
+    return isFolder;
   }
 
   /** The folder a word names from `base`, as this machine has it; null when that can't be worked out. */
@@ -861,6 +891,9 @@ class Judge {
     this.switched.push({ dir, kind: 'folder', branch: detached ? null : name.literal && name.text !== '-' ? name.text : undefined });
   }
 }
+
+/** A substitution's text without a last `2>/dev/null`, which changes nothing it prints. */
+const withoutErrors = (source: string): string => source.trim().replace(/\s2>\s*\/dev\/null$/, '');
 
 function goTo(place: Place, dir: string | null): void {
   place.dir = dir;

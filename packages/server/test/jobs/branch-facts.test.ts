@@ -145,7 +145,7 @@ describe.runIf(process.platform === 'win32')('a repository that points at anothe
   };
   const refusesAll = async (dir: string): Promise<void> => {
     asked = [];
-    for (const ask of [guarded.hasHead(dir), guarded.branch(dir), guarded.root!(dir), guarded.hasBranch!(dir, 'dev')]) await expect(ask).rejects.toThrow('another machine');
+    for (const ask of [() => guarded.hasHead(dir), () => guarded.branch(dir), () => guarded.root!(dir), () => guarded.hasBranch!(dir, 'dev')]) await expect(ask()).rejects.toThrow('another machine');
     expect(asked).toEqual([]);
     expect(await gitRuleRefusal('git commit -m x', dir, guarded)).toContain("couldn't check");
     expect(asked).toEqual([]);
@@ -178,6 +178,41 @@ describe.runIf(process.platform === 'win32')('a repository that points at anothe
       await refusesAll(join(dir, 'a', 'b'));
     }
   );
+
+  it.each(['\\??\\UNC\\otherbench.invalid\\share\\r', '\\??\\C:\\r', '/??/C:/r', '\\\\?\\GLOBALROOT\\Device\\Mup\\otherbench.invalid\\share', '\\\\.\\pipe\\x', '\\\\?\\Volume{00000000-0000-0000-0000-000000000000}\\r', '\\\\?\\C:\\r\\..\\x', '\\\\.\\C:r', 'real.', 'real ', 'x /../real', 'real\\...\\y'])(
+    'a .git file with a path Windows reads in its own way: %j',
+    async (to) => {
+      const dir = own();
+      fakeRepo(join(dir, 'real'));
+      writeFileSync(join(dir, '.git'), `gitdir: ${to}\n`);
+      asked = [];
+      for (const ask of [() => guarded.hasHead(dir), () => guarded.branch(dir)]) await expect(ask()).rejects.toThrow();
+      expect(asked).toEqual([]);
+      expect(await gitRuleRefusal('git commit -m x', dir, guarded)).toContain("couldn't check");
+    }
+  );
+
+  it('a folder it names that is not there', async () => {
+    const dir = own();
+    writeFileSync(join(dir, '.git'), 'gitdir: gone\n');
+    const other = own();
+    fakeRepo(join(other, '.git'));
+    writeFileSync(join(other, '.git', 'commondir'), 'gone\n');
+    asked = [];
+    for (const d of [dir, other]) await expect(guarded.branch(d)).rejects.toThrow('is not there');
+    expect(asked).toEqual([]);
+  });
+
+  it("a HEAD git doesn't take for one, with a repository further up", async () => {
+    const outer = own();
+    writeFileSync(join(outer, '.git'), `gitdir: ${SHARE}\n`);
+    fakeRepo(join(outer, 'inner', '.git'));
+    // A no-break space is no white space to git, which looks further up then.
+    writeFileSync(join(outer, 'inner', '.git', 'HEAD'), 'ref:\u00a0refs/heads/main\n');
+    await refusesAll(join(outer, 'inner'));
+    writeFileSync(join(outer, 'inner', '.git', 'HEAD'), 'ref: \t refs/heads/main\n');
+    await asksAll(join(outer, 'inner'));
+  });
 
   it('a commondir, in what a .git file or folder names, or beside a HEAD in the folder itself', async () => {
     const dir = own();

@@ -45,7 +45,7 @@ An add-on runs in the server's own process with full access to Node, so it is tr
 
 - Only the folders of `apps()`, as they are at each call, each the top folder of its own repository (or worktree): one inside a bigger repository is refused. Only a full commit id.
 - A path is never given to git: it is looked up in the commit's own listing and the blob read by its id. Links and submodules aren't listed.
-- `isSecretPath` leaves out files that usually hold secrets (`.env` but not `.env.example`, keys, certificates, keystores, credentials, `.npmrc` and the like) from listing, reading and searching. It goes by name, so a secret committed in an ordinary file is not caught.
+- `isSecretPath` leaves out files that usually hold secrets (`.env` but not `.env.example`, keys, certificates, keystores, credentials, `.npmrc` and the like, and everything in `.claude/certificates`) from listing, reading and searching. It goes by name, so a secret committed in an ordinary file is not caught.
 - A file is read up to 1 MB and only as text; a search is one line taken as it is, at most 200 results.
 
 ## Settings → Add-ons

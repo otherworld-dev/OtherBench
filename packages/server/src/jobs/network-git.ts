@@ -72,7 +72,7 @@ class Check {
     const text = this.read(dotGit);
     if (text !== null) {
       // A file ends the search, whatever is in it.
-      if (text.startsWith('gitdir: ')) await this.repository(this.follow(text.slice('gitdir: '.length).replace(/[\r\n]+$/, ''), folder));
+      if (text.startsWith('gitdir: ')) await this.repository(this.namedFolder(text.slice('gitdir: '.length), folder));
       return true;
     }
     if (await this.repository(dotGit)) return true;
@@ -86,8 +86,9 @@ class Check {
     const head = this.read(this.follow(win32.join(gitDir, 'HEAD')));
     if (head === null) return false;
     const common = this.read(this.follow(win32.join(gitDir, 'commondir')));
-    const shared = common === null ? gitDir : this.follow(common.replace(/[\r\n]+$/, ''), gitDir);
-    const ref = /^ref:\s*(refs\/[^\s\\:]+)/.exec(head)?.[1];
+    const shared = common === null ? gitDir : this.namedFolder(common, gitDir);
+    // git's own white space: with any other after `ref:` it takes the folder for no repository, and looks further up.
+    const ref = /^ref:[ \t\r\n]*(refs\/[^ \t\r\n\\:]+)/.exec(head)?.[1];
     for (const place of new Set([gitDir, shared])) {
       for (const name of ref === undefined ? OPENED : [...OPENED, ref]) this.follow(win32.join(place, name));
       for (const name of ['config', 'config.worktree']) await this.config(win32.join(place, name), place);
@@ -95,6 +96,13 @@ class Check {
     const objects = win32.join(shared, 'objects');
     this.alternates(objects);
     return (ref !== undefined || /^[\da-f]{40}/i.test(head)) && isFolder(this.follow(objects)) && isFolder(this.follow(win32.join(shared, 'refs')));
+  }
+
+  /** The folder a `.git` file or `commondir` names. One that isn't there may be read otherwise by git than here. */
+  private namedFolder(text: string, base: string): string {
+    const folder = this.follow(text.replace(/[\r\n]+$/, ''), base);
+    if (!isFolder(folder)) throw new Error("The folder this repository's .git names is not there.");
+    return folder;
   }
 
   /** A config file's work tree and includes, whether or not an include's condition holds. */
@@ -134,8 +142,15 @@ class Check {
   private path(to: string, base = this.dir): string {
     // Asked of the text first: resolving `//host` alone makes a local folder of it.
     if (isNetworkPath(to) && shareOf(to) !== this.share) throw elsewhere();
-    // git doesn't open every `\\?\C:\...`; without its prefix it is the same file.
-    const full = win32.resolve(base, to.replace(/^[\\/]{2}[?.][\\/](?=[A-Za-z]:[\\/])/, ''));
+    // git doesn't open every `\\?\C:\...`; without its prefix it is the same file, if that is all it is.
+    const isDevice = /^[\\/]{2}[?.][\\/]/.test(to);
+    const plain = isDevice ? to.slice(4) : to;
+    const parts = plain.split(/[\\/]/);
+    // Windows drops a dot or space at the end of a name, at times, and `\??\` is the system's own prefix.
+    if (/^[\\/]\?\?[\\/]/.test(to) || (isDevice && (!/^[A-Za-z]:[\\/]/.test(plain) || parts.includes('..'))) || parts.some((p) => p !== '.' && p !== '..' && /[. ]$/.test(p))) {
+      throw new Error('The repository names a path Windows could read in more than one way.');
+    }
+    const full = win32.resolve(base, plain);
     if (isNetworkPath(full) && shareOf(full) !== this.share) throw elsewhere();
     return full;
   }

@@ -23,6 +23,8 @@ export interface ShellWord {
   quoted: boolean;
   /** The word is one command substitution and nothing else: what is in it. */
   substitution?: string;
+  /** The word is one command substitution with only plain text after it: what is in it, and that text. */
+  prefix?: { substitution: string; rest: string };
 }
 
 export interface ShellCommand {
@@ -41,6 +43,9 @@ export interface ShellCommand {
 
 const MAX_DEPTH = 40;
 const NAME_START = /[A-Za-z_]/;
+/** Text that is only itself after a substitution: nothing a shell or Windows reads in its own way. */
+const PLAIN_REST = /^[\p{L}\p{N}_./@+=, -]+$/u;
+const PLAIN_REST_WINDOWS = /^[\p{L}\p{N}_./\\@+=, -]+$/u;
 /** What may stand before a function's name in a POSIX line. */
 const BEFORE_NAME = /^(function|if|then|elif|else|do|while|until|!|\{)$/;
 /** What a PowerShell block follows as a statement of its own, so that a `cd` in it lasts. */
@@ -66,8 +71,10 @@ class Reader {
   private commands: ShellCommand[] = [];
   private command: ShellCommand = emptyCommand();
   private word: ShellWord | null = null;
-  /** How long the open word was when its substitution ended: any longer, and it is more than that. */
+  /** How long the open word was when its `substitution` ended: any longer, and it is more than that. */
   private substitutionEnd = 0;
+  /** What follows that `substitution` is the same word: in PowerShell only inside quotes. */
+  private restJoins = true;
   /** The next word is a redirection's target, not an argument. */
   private target = false;
   /** That target is a here-string's text (`<<<`). */
@@ -180,12 +187,16 @@ class Reader {
   private endWord(): void {
     const { word, command } = this;
     if (word === null) return;
-    if (word.substitution !== undefined && word.text.length !== this.substitutionEnd) delete word.substitution;
+    if (word.substitution !== undefined && word.text.length !== this.substitutionEnd) {
+      const rest = word.text.slice(this.substitutionEnd);
+      if (this.restJoins && (this.shell === 'posix' ? PLAIN_REST : PLAIN_REST_WINDOWS).test(rest)) word.prefix = { substitution: word.substitution, rest };
+      delete word.substitution;
+    }
     if (!this.target) {
       command.words.push(word);
       // `function f {`
-      const name = command.words.length > 2 ? command.words[command.words.length - 2] : undefined;
-      if (name && this.shell === 'posix' && word.text === '{' && !word.quoted && command.words[command.words.length - 3]?.text === 'function') this.startFunction(name.text, [word]);
+      const [keyword, name] = command.words.slice(-3);
+      if (this.shell === 'posix' && word.text === '{' && !word.quoted && command.words.length > 2 && keyword?.text === 'function' && name && canName(name, command.words.slice(0, -2))) this.startFunction(name.text, [word]);
     } else if (this.hereText) command.heredocs.push(word.text);
     this.target = false;
     this.hereText = false;
@@ -203,7 +214,7 @@ class Reader {
     const empty = /\([ \t]*\)/y;
     empty.lastIndex = this.at;
     const name = word ?? command.words[command.words.length - 1];
-    if (this.shell !== 'posix' || name === undefined || command.words.length > 20 || name.quoted || name.text.includes('=') || !empty.test(this.s) || !command.words.every((w) => w === name || BEFORE_NAME.test(w.text))) return false;
+    if (this.shell !== 'posix' || name === undefined || !empty.test(this.s) || !canName(name, word === null ? command.words.slice(0, -1) : command.words)) return false;
     this.word = null;
     this.startFunction(name.text, []);
     this.at = empty.lastIndex;
@@ -257,10 +268,17 @@ class Reader {
     if (this.shell !== 'powershell') return;
     // In PowerShell its result is an argument.
     const word = this.open();
-    if (word.text === '') word.substitution = this.s.slice(from + 1, this.at - 1).trim();
+    this.substituted(word, word.text === '' ? this.s.slice(from + 1, this.at - 1) : null, this.s.slice(from, this.at), false);
+  }
+
+  /** Adds a substitution to the word as it is written: `source` is what is in it when the word starts with it, else null. */
+  private substituted(word: ShellWord, source: string | null, written: string, restJoins: boolean): void {
     word.literal = false;
-    word.text += this.s.slice(from, this.at);
+    word.text += written;
+    if (source === null) return;
+    word.substitution = source.trim();
     this.substitutionEnd = word.text.length;
+    this.restJoins = restJoins;
   }
 
   /** `$(( ... ))` or `(( ... ))`: sums, where `<<` is no heredoc. */
@@ -430,18 +448,16 @@ class Reader {
     const word = this.open();
     const from = this.at;
     if (next === '(') {
-      const alone = word.text === '';
-      word.literal = false;
+      const isFirst = word.text === '';
       if (posix && s[this.at + 2] === '(') {
         this.at++;
         this.skipArithmetic();
+        this.substituted(word, null, s.slice(from, this.at), true);
       } else {
         this.at += 2;
         this.command.inner.push(this.nested());
-        if (alone) word.substitution = s.slice(from + 2, this.at - 1).trim();
+        this.substituted(word, isFirst ? s.slice(from + 2, this.at - 1) : null, s.slice(from, this.at), posix || inQuotes);
       }
-      word.text += s.slice(from, this.at);
-      this.substitutionEnd = word.text.length;
     } else if (posix && !inQuotes && next === "'") {
       const body = /(?:[^'\\]|\\[^])*/y;
       body.lastIndex = this.at + 2;
@@ -469,10 +485,7 @@ class Reader {
     while (end < s.length && s[end] !== '`') end += s[end] === '\\' ? 2 : 1;
     const source = s.slice(this.at + 1, end).replace(/\\([`$\\])/g, '$1');
     const word = this.open();
-    if (word.text === '') word.substitution = source.trim();
-    word.literal = false;
-    word.text += s.slice(this.at, end + 1);
-    this.substitutionEnd = word.text.length;
+    this.substituted(word, word.text === '' ? source : null, s.slice(this.at, end + 1), true);
     this.command.inner.push(new Reader(source, this.shell, this.depth + 1).list(false));
     this.at = end + 1;
   }
@@ -509,6 +522,11 @@ class Reader {
       else if (c === '}' && --open === 0) return;
     }
   }
+}
+
+/** Whether `name`, after those words, can be a function's: a plain word where a command starts. */
+function canName(name: ShellWord, before: readonly ShellWord[]): boolean {
+  return before.length < 20 && !name.quoted && !name.text.includes('=') && before.every((w) => !w.quoted && BEFORE_NAME.test(w.text));
 }
 
 function emptyCommand(): ShellCommand {

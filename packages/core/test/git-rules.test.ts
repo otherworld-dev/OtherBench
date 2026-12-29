@@ -371,9 +371,28 @@ describe('the top of the repository, asked for on the line', () => {
     await allowed(`cd "$(${TOP})" && git commit`, win('dev'), { sandbox: true }, cwd);
   });
 
+  it('with a folder below it, or with its errors thrown away', async () => {
+    for (const c of [`cd "$(${TOP})/sub/folder" && git commit`, `cd $(${TOP})/sub && git commit`, `git -C "$(${TOP} 2>/dev/null)/sub" commit`, `cd "$(${TOP} 2>/dev/null)" && git commit`, `cd "$(${TOP} 2> /dev/null)"/sub; git commit`]) {
+      await allowed(c, DEV);
+      expect(await refused(c, MAIN)).toContain("'main'");
+      await allowed(`cd /other && ${c}`, MAIN);
+    }
+    // Judged by the folder it comes to, not by the top.
+    await allowed(`cd "$(${TOP})/.wt/x" && git commit`, MAIN);
+    expect(await refused(`cd /repo/.wt/x && cd "$(git rev-parse --show-toplevel)/../.." && git commit`, MAIN)).toContain("'main'");
+    const win: GitFacts = { ...facts({ 'E:\\Git\\app': 'main', 'E:\\Git\\app\\sub': 'dev' }), root: async () => 'E:/Git/app' };
+    await allowed(`cd "$(${TOP})/sub" && git commit`, win, {}, 'E:\\Git\\app');
+    await allowed(`Set-Location "$(${TOP})\\sub"; git commit`, win, { shell: 'powershell' }, 'E:\\Git\\app');
+  });
+
   it.each([
-    `cd "$(${TOP})/sub" && git commit`,
-    `cd "$(${TOP} 2>/dev/null)" && git commit`,
+    `cd "$(${TOP})sub" && git commit`,
+    `cd "$(${TOP})/$X" && git commit`,
+    `cd "$(${TOP})/$(echo x)" && git commit`,
+    `cd "$(${TOP})$(echo /x)" && git commit`,
+    `cd $(${TOP})/s* && git commit`,
+    `cd "$(${TOP} 2>/tmp/x)" && git commit`,
+    `cd "$(${TOP} >/dev/null)" && git commit`,
     `cd "$(git -C /x rev-parse --show-toplevel)" && git commit`,
     `cd $X && cd "$(${TOP})" && git commit`,
     `export GIT_DIR=/repo/.git; cd "$(${TOP})"; unset GIT_DIR; git commit`,
@@ -394,8 +413,11 @@ describe('a repository made in a new temporary folder', () => {
   it.each([
     'cd "$(mktemp -d)" && git init -q && git commit --allow-empty -m x',
     'cd $(mktemp -d) && git init -b main && git add . && git commit -m x && git commit -m y',
-    'cd "$(mktemp -d /tmp/x.XXXXXX)"; git init --initial-branch=main; git commit -m x',
-    'cd "$(mktemp -d -p "${TMPDIR:-/tmp}")" || exit 1; git init; git commit -m x',
+    'cd "$(mktemp -d /tmp/x.XXXXXX)" && git init --initial-branch=main; git commit -m x',
+    'cd "$(mktemp -d -p "${TMPDIR:-/tmp}")" && git init; git commit -m x',
+    'cd "$(mktemp -dt x.XXXXXX)" && git init && git commit -m x',
+    'cd "$(mktemp -dp /tmp "$NAME.XXXXXX" 2>/dev/null)" && git init && git commit -m x',
+    'cd "$(mktemp --directory --tmpdir=/tmp)" && git init && git commit -m x',
     '(cd "$(mktemp -d)" && git init && git commit -m x)',
   ])('%s is allowed', (c) => allowed(c));
 
@@ -408,6 +430,20 @@ describe('a repository made in a new temporary folder', () => {
     'cd "$(mktemp -d)" && git -C $X init && git commit -m x',
     'cd "$(mktemp -d)" && git init $X && git commit -m x',
     'cd "$(mktemp -d)" && git init --separate-git-dir $X && git commit -m x',
+    // The `cd` may have failed, and then these run where the line started.
+    'cd "$(mktemp -d)"; git init && git commit -m x',
+    'cd "$(mktemp -d)" || exit 1; git init; git commit -m x',
+    // No new folder, or none that is printed: `cd ""` stays where it is.
+    'cd "$(mktemp -du)" && git init && git commit -m x',
+    'cd "$(mktemp -d --dry-run)" && git init && git commit -m x',
+    'cd "$(mktemp -d --help)" && git init && git commit -m x',
+    'cd "$(mktemp -d --suffix x)" && git init && git commit -m x',
+    'cd "$(mktemp -d plain)" && git init && git commit -m x',
+    'cd "$(mktemp -d $X)" && git init && git commit -m x',
+    'cd "$(mktemp -d -p $X)" && git init && git commit -m x',
+    'cd "$(mktemp -d a.XXXXXX b.XXXXXX)" && git init && git commit -m x',
+    'cd "$(mktemp -d >/dev/null)" && git init && git commit -m x',
+    'cd "$(mktemp -d -p)" && git init && git commit -m x',
     'cd "$(mktemp -d)" && git init && GIT_DIR=$X git commit -m x',
   ])("%s can't be worked out", async (c) => {
     expect(await refused(c)).toContain(GIT_BRANCH_UNCHECKED);
@@ -446,6 +482,12 @@ describe('functions defined on the line', () => {
     expect(await refused('f() {\n  cd /other\n}\ngit commit')).toContain("'main'");
     await allowed('retry() { git fetch || retry; }; retry && git commit', DEV);
     await allowed('a=(); f() { echo "git push --force"; }; f && git commit', DEV);
+  });
+
+  it('takes `function f {` for one only where a command starts', async () => {
+    // Plain words of `echo`, so the `cd` after them is one that runs.
+    for (const c of ['echo function f {', 'echo "function" f {', 'echo a function f {']) expect(await refused(`cd /other; { ${c}; cd /repo; }; git commit -m x`, MAIN), c).toContain("'main'");
+    for (const c of ['if true; then function f { git push --force; }; f; fi', '{ function f { git push --force; }; f; }']) await refused(c, DEV);
   });
 
   it('in PowerShell', async () => {
@@ -785,6 +827,9 @@ describe('cost and failure', () => {
       expect(await refused(`echo ${'a'.repeat(100_001)}; ${c}`, DEV)).toContain('too long');
       await allowed(`echo ${'a'.repeat(50_000)}; ${'echo a;'.repeat(500)} ${c}`, DEV);
     }
+    // `push` written in escapes. Text in `$'...'` with none in it is what it says.
+    expect(await refused(`echo ${'a'.repeat(100_001)}; git $'\\x70ush' origin dev`, DEV)).toContain('too long');
+    await allowed(`echo ${'a'.repeat(100_001)}; git log $'a'`, DEV);
   });
 
   it('a command run apart from the shell does not move it', async () => {

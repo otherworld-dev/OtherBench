@@ -1,6 +1,7 @@
 import { realpathSync } from 'node:fs';
 import { resolve } from 'node:path';
 import type { AddonRepoReader, RepoFile } from '@otherbench/addon-api';
+import { pathSegments } from '@otherbench/core/domain/agent-tools.js';
 import type { RunResult } from '../code/process.js';
 
 /** The biggest file `read` gives. */
@@ -15,6 +16,7 @@ const COMMIT = /^[0-9a-f]{40}([0-9a-f]{24})?$/;
  * a path, or searches, can be shown one. It is a list of the usual names, not a promise that no other file holds a secret.
  */
 export function isSecretPath(path: string): boolean {
+  if (pathSegments(path).some((s, i, all) => s === '.claude' && all[i + 1] === 'certificates')) return true;
   const name = (path.split('/').pop() ?? '').toLowerCase();
   if (/^\.env($|[.-])/.test(name)) return !/\.(example|sample|template|dist)$/.test(name);
   if (/(^\.envrc|.\.env|\.tfvars(\.json)?)$/.test(name)) return true;
