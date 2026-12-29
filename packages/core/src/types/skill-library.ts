@@ -111,6 +111,8 @@ export interface WaitingCommands {
   commands: { name: string; description: string; argumentHint: string; text: string }[];
   /** What else is in the folder, and not used as a command. */
   others: string[];
+  /** What can't be used, by its name in the folder, and why. There may be nothing else. */
+  broken: { name: string; problem: string }[];
 }
 
 /** The most of a skill's or a licence's text that is shown. */

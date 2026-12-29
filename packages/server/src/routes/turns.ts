@@ -276,7 +276,7 @@ export function turnsRoutes(container: Container): Hono {
       if (!profile) return c.json({ error: NOTHING_TO_COMPACT }, 409);
       profiles = [profile];
     } else {
-      const filled = await withCommandFilled(container, chatId, parts);
+      const filled = await withCommandFilled(container, chatId, parts, profiles);
       if ('refused' in filled) return c.json({ kind: 'command', error: filled.refused }, 409);
       userParts = filled;
     }

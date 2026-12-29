@@ -22,7 +22,8 @@ let tmp: string;
 let container: Container;
 let asked: EngineRequest[];
 let offAutoTitle: () => void;
-const engineRows: CommandRow[] = [{ name: 'release', description: "Claude's", argumentHint: '', aliases: [] }, { name: 'start', description: 'Start', argumentHint: '', aliases: [] }];
+let engineRows: CommandRow[];
+const ROWS: CommandRow[] = [{ name: 'release', description: "Claude's", argumentHint: '', aliases: [] }, { name: 'start', description: 'Start', argumentHint: '', aliases: [] }];
 
 const FILLED = '[Command /release]\nRelease v1 now';
 const PART = { type: 'text', text: FILLED, command: { name: 'release', args: 'v1' } };
@@ -51,6 +52,7 @@ beforeEach(() => {
   mkdirSync(join(tmp, 'data'));
   mkdirSync(join(tmp, 'project'));
   asked = [];
+  engineRows = ROWS;
   const store = new InMemoryStore();
   const engine: ChatEngine = {
     async *stream(req: EngineRequest): AsyncIterable<EngineEvent> {
@@ -143,6 +145,15 @@ describe('a command the user sends', () => {
     expect(container.store.messages.searchText('/release v1', 5)).toMatchObject([{ chatId: id, snippet: expect.not.stringContaining('[Command') as string }]);
   });
 
+  it('is sent as typed when edited and sent again after the command has gone', async () => {
+    const id = chat();
+    expect(await stored(id, '/release v1')).toEqual([PART]);
+    rmSync(join(tmp, 'data', 'library', 'commands', 'release.md'));
+    // As the edit box sends it: what was typed, beside the first one.
+    expect(await stored(id, '/release v1')).toEqual([{ type: 'text', text: '/release v1' }]);
+    expect(container.store.messages.roots(id)).toHaveLength(2);
+  });
+
   it('is refused when it makes too long a message, writing nothing', async () => {
     const id = chat();
     const res = await post(id, `/release ${'x'.repeat(MAX_FILLED_COMMAND)}`);
@@ -172,6 +183,67 @@ describe("a project's command", () => {
   it('is not there in a chat elsewhere', async () => {
     await allow();
     expect(await stored(chat({ workspaceRoot: null }), '/deploy')).toEqual([{ type: 'text', text: '/deploy' }]);
+  });
+});
+
+describe("a project's command that isn't allowed, where Claude Code answers", () => {
+  // As the Deck button sends it.
+  const TYPED = '/start d1';
+  const refusal = { kind: 'command', error: "This project's /start isn't allowed yet." };
+  const send = async (profileIds: string[]): Promise<unknown> => {
+    const res = await post(chat(), TYPED, profileIds);
+    const json = (await res.json()) as { userParts?: Part[] };
+    return res.status === 202 ? json.userParts : json;
+  };
+  const makes: [string, () => void][] = [
+    ['with a header', () => theirs('start', 'Start $ARGUMENTS.')],
+    ['with none', () => {
+      theirs('start', '');
+      writeFileSync(join(tmp, 'project', '.agents', 'commands', 'start.md'), 'Start $ARGUMENTS.');
+    }],
+  ];
+
+  describe.each(makes)('%s', (_, make) => {
+    beforeEach(() => {
+      make();
+      vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    });
+
+    it("doesn't stand in the way of one Claude Code lists", async () => {
+      expect(await send(['claude'])).toEqual([{ type: 'text', text: TYPED }]);
+    });
+
+    it('is refused when Claude Code lists others and not this one', async () => {
+      engineRows = [ROWS[0]!];
+      expect(await send(['claude'])).toEqual(refusal);
+    });
+
+    it("goes to Claude Code when it can't say: a new chat's list is empty, or it doesn't answer", async () => {
+      engineRows = [];
+      expect(await send(['claude'])).toEqual([{ type: 'text', text: TYPED }]);
+      container.engine.listCommands = async () => {
+        throw new Error('no list');
+      };
+      expect(await send(['claude'])).toEqual([{ type: 'text', text: TYPED }]);
+    });
+
+    it('is refused for an API profile, and goes as typed to a whole compare with Claude Code in it', async () => {
+      expect(await send(['api'])).toEqual(refusal);
+      expect(await send(['api', 'claude'])).toEqual([{ type: 'text', text: TYPED }]);
+      engineRows = [ROWS[0]!];
+      expect(await send(['api', 'claude'])).toEqual(refusal);
+    });
+
+    it('waits for the reply to end, as any command of Claude Code’s', async () => {
+      container.notes = { isBusy: () => true, hasWaiting: () => false, heldAttachmentIds: () => [], send: vi.fn(async () => ({ id: 'n' })) } as never;
+      const note = async (p: string): Promise<unknown> => (await request(`${chat()}/notes`, { text: TYPED, parentId: null, profileIds: [p], clientId: 'c' })).json();
+      expect(await note('claude')).toEqual({ kind: 'command', error: COMMAND_MID_REPLY });
+      expect(await note('api')).toEqual(refusal);
+      engineRows = [];
+      expect(await note('claude')).toEqual({ kind: 'command', error: COMMAND_MID_REPLY });
+      engineRows = [ROWS[0]!];
+      expect(await note('claude')).toEqual(refusal);
+    });
   });
 });
 

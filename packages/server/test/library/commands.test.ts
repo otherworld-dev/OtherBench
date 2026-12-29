@@ -68,7 +68,7 @@ describe("this machine's commands", () => {
     const { commands, problems } = await library().list(null);
     expect(commands).toEqual([]);
     expect(problems).toEqual([{ path: mine('release.md'), name: 'release', problem: expect.stringContaining(why) as string }]);
-    expect(await library().find(null, 'release')).toEqual({ refused: expect.stringMatching(/^\/release can't be used\. /) as string });
+    expect(await library().find(null, 'release')).toEqual({ refused: expect.stringMatching(/^\/release can't be used\. /) as string, notAllowed: false });
   });
 
   it('takes a file of exactly 100 KB', async () => {
@@ -104,9 +104,9 @@ describe("a project's commands", () => {
   it("aren't used until allowed, hide nothing until then, and say so when typed", async () => {
     expect(await names()).toEqual(['machine:shared']);
     expect((await library().list(project)).notAllowed).toEqual({
-      folder: theirs(), hash: expect.stringMatching(/^[0-9a-f]{64}$/) as string, commands: [expect.objectContaining({ name: 'release', instructions: 'Release.' }), expect.objectContaining({ name: 'shared' })], others: ['README.txt'],
+      folder: theirs(), hash: expect.stringMatching(/^[0-9a-f]{64}$/) as string, commands: [expect.objectContaining({ name: 'release', instructions: 'Release.' }), expect.objectContaining({ name: 'shared' })], others: ['README.txt'], broken: [],
     });
-    expect(await library().find(project, 'release')).toEqual({ refused: "This project's /release isn't allowed yet." });
+    expect(await library().find(project, 'release')).toEqual({ refused: "This project's /release isn't allowed yet.", notAllowed: true });
     expect(await library().find(project, 'shared')).toMatchObject({ level: 'machine' });
     expect(await library().find(null, 'release')).toBeNull();
   });
@@ -137,6 +137,27 @@ describe("a project's commands", () => {
   it("can't be allowed when not all of the folder can be looked through", async () => {
     put(theirs('a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i', 'j', 'x'), 'x');
     expect((await library().list(project)).notAllowed).toBeNull();
-    expect(await library().find(project, 'release')).toEqual({ refused: expect.stringMatching(/^This project's \/release can't be used\. Some of this folder/) as string });
+    expect(await library().find(project, 'release')).toEqual({ refused: expect.stringMatching(/^This project's \/release can't be used\. Some of this folder/) as string, notAllowed: true });
+  });
+
+  it("with a file that can't be used: it isn't allowed yet either, and there is something to look at", async () => {
+    put(theirs('start.md'), 'Start $ARGUMENTS.');
+    expect((await library().list(project)).notAllowed).toMatchObject({ others: ['README.txt'], broken: [{ name: 'start.md', problem: 'It has no header between two "---" lines.' }] });
+    expect(await library().find(project, 'start')).toEqual({ refused: "This project's /start isn't allowed yet.", notAllowed: true });
+    await allow();
+    expect(await library().find(project, 'start')).toEqual({ refused: 'This project\'s /start can\'t be used. It has no header between two "---" lines.', notAllowed: false });
+  });
+
+  it('are something to look at when none of them can be used, but not when nothing is meant as one', async () => {
+    rmSync(theirs(), { recursive: true });
+    put(theirs('README.txt'), 'x');
+    expect((await library().list(project)).notAllowed).toBeNull();
+    put(theirs('start.md'), 'Start.');
+    expect((await library().list(project)).notAllowed).toMatchObject({ commands: [], broken: [{ name: 'start.md' }] });
+  });
+
+  it("change nothing about this machine's until allowed, a broken one included", async () => {
+    put(mine('release.md'), 'No header.');
+    expect(await library().find(project, 'release')).toEqual({ refused: '/release can\'t be used. It has no header between two "---" lines.', notAllowed: false });
   });
 });

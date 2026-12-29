@@ -23,6 +23,8 @@ export interface NotAllowedCommands {
   commands: Command[];
   /** What else is there and counts in the hash, but is no command: names, a folder's with a `/`. */
   others: string[];
+  /** What can't be used and why, by name; not in `others`. */
+  broken: { name: string; problem: string }[];
 }
 
 export interface CommandList {
@@ -36,9 +38,10 @@ export interface CommandLibrary {
   list(workspaceRoot: string | null): Promise<CommandList>;
   /**
    * The command `/name` is here, or null when there is none. `refused`: there is one, but it can't be used, in words
-   * for whoever typed it. Read afresh each time.
+   * for whoever typed it. `notAllowed`: the only one is in a project that isn't allowed, so it must not stand in the way
+   * of an engine's own command of that name. Read afresh each time.
    */
-  find(workspaceRoot: string | null, name: string): Promise<Command | { refused: string } | null>;
+  find(workspaceRoot: string | null, name: string): Promise<Command | { refused: string; notAllowed: boolean } | null>;
 }
 
 interface Scan extends NotAllowedCommands {
@@ -64,10 +67,11 @@ export function createCommandLibrary(i: { dataDir: string; trust: ProjectTrust }
       const [project, own] = await Promise.all([projectOf(workspaceRoot), machine()]);
       const first = project?.allowed ? project.commands : [];
       const taken = new Set(first.map((command) => command.name));
-      const waits = project !== null && !project.allowed && project.whole && project.commands.length > 0;
+      // One that can't be used is shown too: whoever types it is told that it isn't allowed, and has to be able to look.
+      const waits = project !== null && !project.allowed && project.whole && (project.commands.length > 0 || project.problems.some((problem) => problem.name !== null));
       return {
         commands: [...first, ...own.commands.filter((command) => !taken.has(command.name))],
-        notAllowed: waits ? { folder: project.folder, hash: project.hash, commands: project.commands, others: project.others } : null,
+        notAllowed: waits ? { folder: project.folder, hash: project.hash, commands: project.commands, others: project.others, broken: project.broken } : null,
         problems: [...(project?.problems ?? []), ...own.problems],
       };
     },
@@ -75,7 +79,7 @@ export function createCommandLibrary(i: { dataDir: string; trust: ProjectTrust }
       const [project, own] = await Promise.all([projectOf(workspaceRoot), machine()]);
       const commandIn = (found: Scan): Command | undefined => found.commands.find((command) => command.name === name);
       const problemIn = (found: Scan): CommandProblem | undefined => found.problems.find((problem) => problem.name === name);
-      const unusable = (whose: string, problem: string): { refused: string } => ({ refused: `${whose}/${name} can't be used. ${problem}` });
+      const unusable = (whose: string, problem: string, notAllowed = false): { refused: string; notAllowed: boolean } => ({ refused: `${whose}/${name} can't be used. ${problem}`, notAllowed });
 
       if (project?.allowed) {
         const command = commandIn(project);
@@ -85,20 +89,18 @@ export function createCommandLibrary(i: { dataDir: string; trust: ProjectTrust }
       }
       const command = commandIn(own);
       if (command) return command;
-      if (project && !project.allowed && commandIn(project)) {
-        return project.whole ? { refused: `This project's /${name} isn't allowed yet.` } : unusable("This project's ", project.problems.find((problem) => problem.path === project.folder)?.problem ?? '');
-      }
-      const wrong = project ? problemIn(project) : undefined;
-      if (wrong) return unusable("This project's ", wrong.problem);
       const broken = problemIn(own);
-      return broken ? unusable('', broken.problem) : null;
+      if (broken) return unusable('', broken.problem);
+      if (!project || project.allowed || !(commandIn(project) ?? problemIn(project))) return null;
+      if (project.whole) return { refused: `This project's /${name} isn't allowed yet.`, notAllowed: true };
+      return unusable("This project's ", project.problems.find((problem) => problem.path === project.folder)?.problem ?? '', true);
     },
   };
 }
 
 async function scan(level: Command['level'], base: string, parts: string[]): Promise<Scan> {
   const folder = join(base, ...parts);
-  const result: Scan = { folder, hash: '', commands: [], others: [], problems: [], whole: false };
+  const result: Scan = { folder, hash: '', commands: [], others: [], broken: [], problems: [], whole: false };
   const wrong = (problem: string, item?: string): void => {
     const name = item === undefined ? null : (nameOf(item)?.toLowerCase() ?? null);
     result.problems.push({ path: item === undefined ? folder : join(folder, item), name: name !== null && COMMAND_NAME.test(name) ? name : null, problem });
@@ -134,9 +136,14 @@ async function scan(level: Command['level'], base: string, parts: string[]): Pro
         result.commands.push({ ...command, level });
         continue;
       }
-      result.others.push(cardLine(isFile ? item.name : `${item.name}/`, 200));
+      const shown = cardLine(isFile ? item.name : `${item.name}/`, 200);
       const said = command?.problem ?? read.why;
-      if (said !== null && !item.name.startsWith('.')) wrong(said, item.name);
+      if (said === null || item.name.startsWith('.')) {
+        result.others.push(shown);
+        continue;
+      }
+      wrong(said, item.name);
+      result.broken.push({ name: shown, problem: said });
     }
     for (const { name, problem: why } of missed) if (!seen.some((item) => item.name === name)) wrong(why, name);
     result.hash = sha256(lines.join('\n'));
@@ -146,7 +153,7 @@ async function scan(level: Command['level'], base: string, parts: string[]): Pro
       wrong(problem ?? `Some of this folder can't be looked through.${first ? ` ${JSON.stringify(cardLine(first.name, 100))}: ${first.problem}` : ''}`);
     }
   } catch (err) {
-    return { folder, hash: '', commands: [], others: [], whole: false, problems: [{ path: folder, name: null, problem: err instanceof ReadProblem ? err.message : "This folder couldn't be read." }] };
+    return { folder, hash: '', commands: [], others: [], broken: [], whole: false, problems: [{ path: folder, name: null, problem: err instanceof ReadProblem ? err.message : "This folder couldn't be read." }] };
   }
   return result;
 }

@@ -255,7 +255,7 @@ describe("a project's own commands", () => {
     put(join(project, '.agents', 'skills', 'a', 'SKILL.md'), text('a'));
     const chat = await chatIn(project);
     const shown = (await waiting(chat))!;
-    expect(shown).toEqual({ folder: join(project, '.agents', 'commands'), hash: shown.hash, commands: [{ name: 'release', description: 'About it.', argumentHint: '[version]', text: expect.stringMatching(/^Release<U\+202E> now\.$/) as string }], others: ['run.sh'] });
+    expect(shown).toEqual({ folder: join(project, '.agents', 'commands'), hash: shown.hash, commands: [{ name: 'release', description: 'About it.', argumentHint: '[version]', text: expect.stringMatching(/^Release<U\+202E> now\.$/) as string }], others: ['run.sh'], broken: [] });
     // Not to a plain browser, which couldn't allow them.
     expect((await send('GET', `/project-commands?chatId=${chat}`, undefined, {})).json).toEqual({ waiting: null });
     put(file('release.md'), command('Something else.'));
@@ -270,6 +270,11 @@ describe("a project's own commands", () => {
     expect((await container.skills!.library.list(project)).skills).toEqual([]);
     // Another window that still shows the same.
     expect((await send('POST', '/project-commands/allow', { chatId: chat, hash })).status).toBe(204);
+  });
+
+  it("are shown with why when they can't be used, and there is nothing to allow", async () => {
+    put(file('start.md'), 'Start.');
+    expect(await waiting(await chatIn(project))).toMatchObject({ commands: [], others: [], broken: [{ name: 'start.md', problem: 'It has no header between two "---" lines.' }] });
   });
 
   it('are not offered in a chat that gets none', async () => {

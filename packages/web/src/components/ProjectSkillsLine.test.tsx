@@ -23,6 +23,7 @@ const commands = (hash: string, ...names: string[]): WaitingCommands => ({
   hash,
   commands: names.map((name) => ({ name, description: `About ${name}.`, argumentHint: '[version]', text: `Text of ${name}` })),
   others: ['run.sh'],
+  broken: [],
 });
 
 beforeEach(() => {
@@ -135,4 +136,15 @@ it('says a command where only one waits, and a failure to read the skills does n
   await userEvent.click(screen.getByRole('button', { name: 'Look at it' }));
   await userEvent.click(screen.getByRole('button', { name: 'Not now' }));
   expect(screen.queryByTestId('project-skills-line')).toBeNull();
+});
+
+it("says so when a command file can't be used, and shows why with nothing to allow", async () => {
+  library.waiting.mockResolvedValue({ waiting: null });
+  library.waitingCommands.mockResolvedValue({ waiting: { ...commands('k8'), broken: [{ name: 'start.md', problem: 'It has no header.' }] } });
+  render(<ProjectSkillsLine chat={chat()} />);
+  expect(await screen.findByTestId('project-skills-line')).toHaveTextContent("This project has a command file that can't be used.");
+  await userEvent.click(screen.getByRole('button', { name: 'Look at it' }));
+  const dialog = screen.getByRole('dialog', { name: "This project's commands" });
+  expect(dialog).toHaveTextContent("start.md can't be used. It has no header.");
+  expect(within(dialog).queryByRole('button', { name: /^Allow/ })).toBeNull();
 });

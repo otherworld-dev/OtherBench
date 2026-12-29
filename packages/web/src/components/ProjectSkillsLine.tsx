@@ -82,11 +82,18 @@ export function ProjectSkillsLine({ chat }: { chat: Chat }): JSX.Element | null 
     commands: all.commands && !putOff.has(keyOf(all.commands)) ? all.commands : null,
   };
   if (isNone(waiting)) return view && createPortal(view, document.body);
-  const single = (waiting.skills?.skills.length ?? 0) + (waiting.commands?.commands.length ?? 0) === 1;
+  const usable = (waiting.skills?.skills.length ?? 0) + (waiting.commands?.commands.length ?? 0);
+  const single = (usable || (waiting.commands?.broken.length ?? 0)) === 1;
+  const says =
+    usable === 0
+      ? `This project has ${single ? 'a command file' : 'command files'} that can't be used.`
+      : single
+        ? `This project has a ${waiting.skills ? 'skill' : 'command'} that waits for you to allow it.`
+        : `This project has ${countsOf(waiting)} that wait for you to allow them.`;
   return (
     <>
       <div data-testid="project-skills-line" role="note" className="mx-4 mb-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-[var(--text-muted)]">
-        <span>{single ? `This project has a ${waiting.skills ? 'skill' : 'command'} that waits for you to allow it.` : `This project has ${countsOf(waiting)} that wait for you to allow them.`}</span>
+        <span>{says}</span>
         <button type="button" className="btn px-2 py-0.5" onClick={() => setShown(waiting)}>
           Look at {single ? 'it' : 'them'}
         </button>
@@ -136,11 +143,12 @@ function WaitingView(props: { chatId: string; waiting: Waiting; onLater: () => v
             key={`commands ${commands.hash}`}
             about="A command is text that is sent to your AI when you type its name. Allow only what you trust. If anything in this folder changes, you are asked again."
             folder={commands.folder}
-            allowLabel={commands.commands.length === 1 ? 'Allow this command' : `Allow these ${commands.commands.length} commands`}
+            allowLabel={commands.commands.length === 0 ? null : commands.commands.length === 1 ? 'Allow this command' : `Allow these ${commands.commands.length} commands`}
             allow={() => api.library.allowCommands(chatId, commands.hash)}
             again={async () => onNow({ commands: await readCommands(chatId) })}
             onAllowed={() => done('commands')}
             others={commands.others}
+            broken={commands.broken}
           >
             {commands.commands.map(({ name, description, argumentHint, text }) => (
               <WaitingItem key={name} testId={`waiting-command-${name}`} name={`/${name}`} hint={argumentHint} description={description}>
@@ -157,7 +165,7 @@ function WaitingView(props: { chatId: string; waiting: Waiting; onLater: () => v
   );
 }
 
-function WaitingSection(props: { about: string; folder: string; allowLabel: string; allow: () => Promise<void>; again: () => Promise<void>; onAllowed: () => void; others?: string[]; children: ReactNode }): JSX.Element {
+function WaitingSection(props: { about: string; folder: string; /** Null when there is nothing to allow. */ allowLabel: string | null; allow: () => Promise<void>; again: () => Promise<void>; onAllowed: () => void; others?: string[]; broken?: WaitingCommands['broken']; children: ReactNode }): JSX.Element {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -189,6 +197,11 @@ function WaitingSection(props: { about: string; folder: string; allowLabel: stri
         <p className="font-mono text-xs text-[var(--text-muted)] [overflow-wrap:anywhere]">{props.folder}</p>
       </div>
       <ul className="space-y-2">{props.children}</ul>
+      {props.broken?.slice(0, MAX_OTHERS).map(({ name, problem }) => (
+        <p key={name} className="[overflow-wrap:anywhere]">
+          <span className="font-mono">{name}</span> can't be used. {problem}
+        </p>
+      ))}
       {props.others !== undefined && props.others.length > 0 && <p className="text-xs text-[var(--text-muted)] [overflow-wrap:anywhere]">Also in this folder, and not a command: {props.others.slice(0, MAX_OTHERS).join(', ')}{props.others.length > MAX_OTHERS && ` and ${props.others.length - MAX_OTHERS} more`}</p>}
       {error && (
         <p role="alert" className="text-xs text-[var(--danger)]">
@@ -198,9 +211,11 @@ function WaitingSection(props: { about: string; folder: string; allowLabel: stri
           </button>
         </p>
       )}
-      <button type="button" aria-disabled={busy || undefined} onClick={() => void allow()} className="btn btn-primary px-2.5 py-1">
-        {props.allowLabel}
-      </button>
+      {props.allowLabel !== null && (
+        <button type="button" aria-disabled={busy || undefined} onClick={() => void allow()} className="btn btn-primary px-2.5 py-1">
+          {props.allowLabel}
+        </button>
+      )}
     </section>
   );
 }
