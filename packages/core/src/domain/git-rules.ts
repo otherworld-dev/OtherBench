@@ -6,7 +6,7 @@ import { readShellLine, type ShellCommand, type ShellKind, type ShellWord } from
  * git-guard hook refuses in Claude Code, for a shell command from any AI.
  *
  *   - no commit straight to main or master;
- *   - no force push, in any spelling, but for `--force-with-lease=<ref>:<sha>`;
+ *   - no force push, in any spelling and `--mirror` too, but for `--force-with-lease=<ref>:<sha>`;
  *   - `claude-files`, `archive/*` and `private/*` never go to GitHub.
  *
  * It judges the command line as text and asks only `GitFacts` about the
@@ -753,10 +753,12 @@ class Judge {
         if (/^--for/.test(name)) {
           const lease = name.length > '--force-'.length && '--force-with-lease'.startsWith(name);
           if (!lease && ('--force'.startsWith(name) || '--force-if-includes'.startsWith(name))) return forced(text);
-          if (lease && !/^[^:]+:.+$/s.test(value ?? '')) {
+          // Only an id written out is one somebody looked at: a branch or a variable is whatever it is by then.
+          if (lease && !/^[^:]+:[\da-f]{6,64}$/i.test(value ?? '')) {
             return `OtherBench's git safety rules don't allow ${text} without the commit it expects. Push without it; only if the user asked for this rewrite, use --force-with-lease=<ref>:<expected sha>.`;
           }
-        } else if (isOption(name, '--all', 4) || isOption(name, '--mirror', 3) || isOption(name, '--branches', 3)) everything = text;
+        } else if (isOption(name, '--mirror', 3)) return forced(text); // It overwrites and deletes whatever differs there.
+        else if (isOption(name, '--all', 4) || isOption(name, '--branches', 3)) everything = text;
         else if (isOption(name, '--tags', 4)) tags = true;
         else if (isOption(name, '--repo', 5)) repo = value ?? args[++i]?.text;
         else if (value === undefined && (isOption(name, '--push-option', 4) || isOption(name, '--receive-pack', 6) || isOption(name, '--exec', 3) || isOption(name, '--recurse-submodules', 6))) i++;
@@ -989,9 +991,9 @@ function switchTarget(sub: string, args: readonly ShellWord[]): { branch: string
 /** Commands whose output is the branch you are on. */
 const CURRENT_BRANCH: ReadonlySet<string> = new Set(['git branch --show-current', 'git rev-parse --abbrev-ref HEAD', 'git symbolic-ref --short HEAD', 'git symbolic-ref --short -q HEAD']);
 
-/** `claude-files`, `archive/*` or `private/*`, however the ref is spelt; or a pattern that would take them in. */
+/** `claude-files`, `archive/*` or `private/*`, however the ref is spelt, in any letter case (one file on Windows); or a pattern that would take them in. */
 function isPrivateRef(ref: string): boolean {
-  const name = ref.replace(/^refs\/heads\/|^heads\//, '');
+  const name = ref.toLowerCase().replace(/^refs\/heads\/|^heads\//, '');
   const star = name.indexOf('*');
   if (star !== -1 && ['claude-files', 'archive/', 'private/', 'refs/heads/'].some((p) => p.startsWith(name.slice(0, star)))) return true;
   return /(^|\/)(claude-files($|[~^@/])|archive\/|private\/)/.test(name);

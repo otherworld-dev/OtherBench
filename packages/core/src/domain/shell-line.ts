@@ -43,6 +43,8 @@ const MAX_DEPTH = 40;
 const NAME_START = /[A-Za-z_]/;
 /** What may stand before a function's name in a POSIX line. */
 const BEFORE_NAME = /^(function|if|then|elif|else|do|while|until|!|\{)$/;
+/** What a PowerShell block follows as a statement of its own, so that a `cd` in it lasts. */
+const BEFORE_BLOCK = /^(function|filter|if|elseif|else|while|for|foreach|foreach-object|where-object|switch|do|until|try|catch|finally|trap|begin|process|end|[%?.])($|\()/i;
 /** The quotes PowerShell takes for its own, typographic ones included. */
 const PS_SINGLE = "'\u2018\u2019\u201a\u201b";
 const PS_DOUBLE = '"\u201c\u201d\u201e';
@@ -72,6 +74,9 @@ class Reader {
   private hereText = false;
   /** This list ends at a `)`. */
   private closes = false;
+  /** This list is a PowerShell block's: it ends at the `}` that closes it. */
+  private block = false;
+  private braces = 0;
 
   constructor(
     private readonly s: string,
@@ -132,11 +137,14 @@ class Reader {
         this.at++;
         if (closes) return this.commands;
       } else if (shell === 'powershell' && (c === '{' || c === '}')) {
-        // `function f{` starts its body there; any other brace inside a word is the word's own (`stash@{0}`).
-        if (c === '{' && this.word !== null && !/^(function|filter)$/i.test(this.command.words[0]?.text ?? '')) this.copyBraces();
+        const { word } = this;
+        const first = this.command.words[0] ?? word;
+        // `if ($x){`, `function f{`: a new statement, as with a space before it.
+        if (c === '{' && word !== null && (first?.quoted === true || !BEFORE_BLOCK.test(first?.text ?? ''))) this.gluedBraces(word);
         else {
           this.endCommand(';');
           this.at++;
+          if (this.block && (this.braces += c === '{' ? 1 : -1) < 0) return this.commands;
         }
       } else if (c === ';') {
         this.endCommand(';');
@@ -477,7 +485,20 @@ class Reader {
     this.at++;
   }
 
-  /** `{ ... }` inside a word (`stash@{0}`, `${name}`), as it is written. */
+  /** PowerShell's `{` right after a word: a hashtable or ref (`@{`) and a member (`$x.{`) are the word's own text, anything else also a block that may run (`-Process{`). */
+  private gluedBraces(word: ShellWord): void {
+    const isText = /(@|\.|::)$/.test(word.text);
+    const from = this.at++;
+    const inner = new Reader(this.s, this.shell, this.depth + 1);
+    inner.at = this.at;
+    inner.block = true;
+    const list = inner.list(false);
+    if (!isText) this.command.inner.push(list);
+    this.at = inner.at;
+    word.text += this.s.slice(from, this.at);
+  }
+
+  /** The `{ ... }` of a `${name}`, as it is written. */
   private copyBraces(): void {
     const word = this.open();
     let open = 0;

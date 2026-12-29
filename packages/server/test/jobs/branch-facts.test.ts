@@ -1,9 +1,11 @@
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { gitRuleRefusal, type GitFacts } from '@otherbench/core/domain/git-rules.js';
+import { runProcess } from '../../src/code/process.js';
+import { linkTarget } from '../../src/jobs/network-git.js';
 import { JobGit, type JobGitOptions } from '../../src/jobs/git.js';
 
 /** The git safety rules' questions, put to real repositories made here. No judged command is ever run. */
@@ -98,6 +100,184 @@ describe('JobGit.branchFacts', () => {
     await asked.branch(repo, signal);
     await asked.root!(repo, signal);
     await asked.hasBranch!(repo, 'x', signal);
-    expect(seen).toEqual([signal, signal, signal, signal]);
+    // One a question, and any that read a config file first.
+    expect(seen.length).toBeGreaterThanOrEqual(4);
+    expect(seen.every((s) => s === signal)).toBe(true);
+  });
+});
+
+/**
+ * The questions are asked before anyone approves the command, so nothing in a folder may lead git to another machine.
+ * Every .git here is made up, and git is only started to read a config file, never in a folder: no share is ever touched.
+ */
+describe.runIf(process.platform === 'win32')('a repository that points at another machine', () => {
+  const SHARE = '//otherbench.invalid/share/repo.git';
+  let n = 0;
+  let asked: string[][];
+  let guarded: GitFacts;
+  const own = (): string => {
+    const dir = join(tmp, `made-${++n}`);
+    mkdirSync(dir);
+    return dir;
+  };
+  /** A folder that looks like a repository, on main. */
+  const fakeRepo = (gitDir: string, config = ''): string => {
+    for (const d of ['objects/info', 'refs/heads']) mkdirSync(join(gitDir, d), { recursive: true });
+    writeFileSync(join(gitDir, 'HEAD'), 'ref: refs/heads/main\n');
+    writeFileSync(join(gitDir, 'config'), `[core]\n\trepositoryformatversion = 0\n${config}`);
+    return gitDir;
+  };
+  const refusesAll = async (dir: string): Promise<void> => {
+    asked = [];
+    for (const ask of [guarded.hasHead(dir), guarded.branch(dir), guarded.root!(dir), guarded.hasBranch!(dir, 'dev')]) await expect(ask).rejects.toThrow('another machine');
+    expect(asked).toEqual([]);
+    expect(await gitRuleRefusal('git commit -m x', dir, guarded)).toContain("couldn't check");
+    expect(asked).toEqual([]);
+  };
+  const asksAll = async (dir: string): Promise<void> => {
+    asked = [];
+    await guarded.hasHead(dir);
+    await guarded.branch(dir);
+    expect(asked).toHaveLength(2);
+  };
+  /** Links to a share, by path. Windows lets only some accounts make a real one. */
+  const links = new Map<string, string>();
+
+  beforeAll(() => {
+    const run: NonNullable<JobGitOptions['run']> = async (command, args, o) => {
+      if (args.includes('config')) return runProcess(command, args, o);
+      asked.push(args);
+      return { code: 0, stdout: 'refs/heads/dev', stderr: '', timedOut: false, truncated: false };
+    };
+    guarded = new JobGit({ root: join(tmp, 'own3'), branchPrefix: 'job', run, linkTarget: (path) => links.get(path) ?? linkTarget(path) }).branchFacts();
+  });
+
+  it.each([SHARE, SHARE.replaceAll('/', '\\'), '\\\\?\\UNC\\otherbench.invalid\\share\\r', '//?/UNC/otherbench.invalid/share/r', '\\\\.\\UNC\\otherbench.invalid\\share\\r', '/\\otherbench.invalid/share/r', '///otherbench.invalid/share/r', '//otherbench.invalid'])(
+    'a .git file with gitdir: %s',
+    async (to) => {
+      const dir = own();
+      writeFileSync(join(dir, '.git'), `gitdir: ${to}\n`);
+      await refusesAll(dir);
+      mkdirSync(join(dir, 'a', 'b'), { recursive: true });
+      await refusesAll(join(dir, 'a', 'b'));
+    }
+  );
+
+  it('a commondir, in what a .git file or folder names, or beside a HEAD in the folder itself', async () => {
+    const dir = own();
+    fakeRepo(join(dir, 'real'));
+    writeFileSync(join(dir, 'real', 'commondir'), `${SHARE}\n`);
+    mkdirSync(join(dir, 'wt'));
+    writeFileSync(join(dir, 'wt', '.git'), 'gitdir: ../real\n');
+    await refusesAll(join(dir, 'wt'));
+    await refusesAll(join(dir, 'real'));
+    const other = own();
+    fakeRepo(join(other, '.git'));
+    writeFileSync(join(other, '.git', 'commondir'), SHARE);
+    await refusesAll(other);
+  });
+
+  it.each([
+    `[include]\n\tpath = ${SHARE}/config\n`,
+    `[include] path = "${SHARE}/config"\n`,
+    '[INCLUDE]\n\tPATH = \\\\\\\\otherbench.invalid\\\\share\\\\c\n',
+    `[include]\n\tpath = /\\\n/otherbench.invalid/share/c\n`,
+    `[includeIf "gitdir:~/x/"]\n\tpath = ${SHARE}/config\n`,
+    `[core]\n\tworktree = ${SHARE}\n`,
+    '[include]\n\tpath = more.inc\n',
+  ])('a config with %j', async (config) => {
+    const dir = own();
+    fakeRepo(join(dir, '.git'), config);
+    writeFileSync(join(dir, '.git', 'more.inc'), `[include]\n\tpath = ${SHARE}/config\n`);
+    await refusesAll(dir);
+  });
+
+  it("a work tree's own config, and the objects it borrows", async () => {
+    const dir = own();
+    fakeRepo(join(dir, '.git'));
+    writeFileSync(join(dir, '.git', 'config.worktree'), `[core]\n\tworktree = ${SHARE}\n`);
+    await refusesAll(dir);
+    for (const line of [`${SHARE}/objects`, `"${SHARE}/objects"`, `# borrowed\n${SHARE}/objects`, '../../lender/objects']) {
+      const borrower = own();
+      fakeRepo(join(borrower, '.git'));
+      writeFileSync(join(borrower, '.git', 'objects', 'info', 'alternates'), `${line}\n`);
+      mkdirSync(join(borrower, 'lender', 'objects', 'info'), { recursive: true });
+      writeFileSync(join(borrower, 'lender', 'objects', 'info', 'alternates'), `${SHARE}/objects\n`);
+      await refusesAll(borrower);
+    }
+  });
+
+  it.each(['\\\\otherbench.invalid\\share\\r', '\\\\?\\UNC\\otherbench.invalid\\share\\r'])('a link to %s on the way', async (share) => {
+    const dir = own();
+    mkdirSync(join(dir, 'sub'));
+    links.set(join(dir, '.git'), share);
+    await refusesAll(dir);
+    await refusesAll(join(dir, 'sub'));
+    const viaLink = own();
+    links.set(join(viaLink, 'out'), share);
+    writeFileSync(join(viaLink, '.git'), 'gitdir: out/x\n');
+    await refusesAll(viaLink);
+    // Through a local link first, and as the folder asked about.
+    const twice = own();
+    links.set(join(twice, 'hop'), '..\\' + basename(viaLink) + '\\out');
+    writeFileSync(join(twice, '.git'), 'gitdir: hop/x\n');
+    await refusesAll(twice);
+    await refusesAll(join(twice, 'hop', 'x'));
+    for (const name of ['HEAD', 'config', 'packed-refs', 'refs', 'refs\\heads', 'refs\\heads\\main', 'objects', 'objects\\info']) {
+      const inside = own();
+      fakeRepo(join(inside, '.git'));
+      links.set(join(inside, '.git', name), share);
+      await refusesAll(inside);
+    }
+  });
+
+  it('gives up on links that go round in a circle', async () => {
+    const dir = own();
+    links.set(join(dir, '.git'), '.git');
+    asked = [];
+    await expect(guarded.branch(dir)).rejects.toThrow();
+    expect(asked).toEqual([]);
+  });
+
+  it('leaves everything local alone', async () => {
+    const dir = own();
+    fakeRepo(join(dir, '.git'), `[remote "origin"]\n\turl = ${SHARE}\n[include]\n\tpath = local.inc\n[include]\n\tpath = ~/otherbench-none.inc\n[extensions]\n\tworktreeConfig = true\n`);
+    writeFileSync(join(dir, '.git', 'local.inc'), '[include]\n\tpath = local.inc\n');
+    writeFileSync(join(dir, '.git', 'objects', 'info', 'alternates'), '# none\n../../../elsewhere/objects\n');
+    await asksAll(dir);
+    mkdirSync(join(dir, 'sub'));
+    await asksAll(join(dir, 'sub'));
+    // Nothing above the repository a folder is in is read.
+    const outer = own();
+    writeFileSync(join(outer, '.git'), `gitdir: ${SHARE}`);
+    fakeRepo(join(outer, 'inner', '.git'));
+    await asksAll(join(outer, 'inner'));
+    // A device path to this machine's own drive, and a junction.
+    const device = own();
+    writeFileSync(join(device, '.git'), `gitdir: \\\\?\\${join(dir, '.git')}\n`);
+    await asksAll(device);
+    const joined = own();
+    symlinkSync(join(dir, '.git'), join(joined, '.git'), 'junction');
+    await asksAll(joined);
+    symlinkSync(dir, join(joined, 'there'), 'junction');
+    await asksAll(join(joined, 'there', 'sub'));
+    await asksAll(own());
+  });
+
+  it('answers for a real work tree, a submodule and a work tree with its own config', async () => {
+    const top = own();
+    git(top, 'init', '-q', '-b', 'main');
+    git(top, '-c', 'protocol.file.allow=always', 'submodule', 'add', '-q', repo, 'mod');
+    git(join(top, 'mod'), 'checkout', '-q', '-b', 'in-mod');
+    git(top, '-c', 'user.name=Alex', '-c', 'user.email=alex@example.invalid', 'commit', '-q', '-m', 'one');
+    git(top, 'config', 'extensions.worktreeConfig', 'true');
+    git(top, 'worktree', 'add', '-q', '-b', 'side', join(top, 'wt'));
+    git(join(top, 'wt'), 'config', '--worktree', 'user.name', 'Sam');
+    expect(await facts.branch(join(top, 'mod'))).toBe('in-mod');
+    mkdirSync(join(top, 'mod', 'sub'));
+    expect(await facts.branch(join(top, 'mod', 'sub'))).toBe('in-mod');
+    expect(await facts.branch(join(top, 'wt'))).toBe('side');
+    expect(await facts.branch(top)).toBe('main');
+    expect(await facts.hasHead(join(top, 'mod'))).toBe(true);
   });
 });

@@ -41,6 +41,9 @@ const PUSHES = [
   'git push --force-with-lease=dev',
   'git push github --all',
   'git push --mirror github',
+  'git push --mirror origin',
+  'git push --mirror',
+  'git push --force-with-lease=dev:HEAD',
   'git push github claude-files',
   'git push github private/x',
   'git push github archive/x',
@@ -100,6 +103,20 @@ describe('pushes', () => {
     'git push origin claude-files',
     'git push origin private/x',
     'git push origin --all',
+    'git push origin --branches',
+    'git push --all',
+    'git push --no-mirror origin dev',
+    'git push origin mirror',
+    'git push origin Private/x',
+    'git push origin CLAUDE-FILES',
+    'git push github Docs/Archive-notes',
+    'git push github Claude-Files-Tool',
+    "git push github 'Release/*'",
+    'git push --force-with-lease=dev:ABC123',
+    'git push --force-with-lease=refs/heads/dev:0123456789abcdef0123456789abcdef01234567 origin dev',
+    `git push --force-with-lease=dev:${'a1'.repeat(32)}`,
+    'git push "--force-with-lease=dev:abc123" origin dev',
+    'git push --force-with-lease=$BRANCH:abc123',
     'git push --force-with-lease=dev:abc123',
     'git push --force-with=dev:abc123',
     'git push --follow-tags origin dev',
@@ -145,13 +162,50 @@ describe('pushes', () => {
     'git push -- github claude-files',
     'git push https://github.com/me/x.git private/y',
     'git push git@github.com:me/x.git claude-files',
+    'git push github Private/x',
+    'git push github CLAUDE-FILES',
+    'git push github Claude-Files~1:refs/heads/x',
+    'git push github Archive/old',
+    'git push github dev:refs/heads/PRIVATE/x',
+    'git push github dev:Refs/Heads/Archive/x',
+    "git push github 'Archive/*'",
+    "git push github 'refs/heads/PRIV*'",
+    "git push github 'Claude*:Claude*'",
   ])('refuses %s', async (c) => void (await refused(c, DEV)));
+
+  it.each(['git push --mirror', 'git push --mirror origin', 'git push origin --mirror', 'git push --mirr gitea', 'git push --mi origin', 'git push --m', 'git push --mirror https://git.example/x.git', 'git push --repo=origin --mirror'])(
+    'calls %s a force push, whatever the remote',
+    async (c) => expect(await refused(c, DEV)).toContain('force push')
+  );
+
+  it.each([
+    '--force-with-lease=dev:$SHA',
+    '--force-with-lease=dev:${SHA}',
+    '"--force-with-lease=dev:$SHA"',
+    '--force-with-lease=dev:$(git rev-parse origin/dev)',
+    '"--force-with-lease=dev:$(git rev-parse origin/dev)"',
+    '--force-with-lease=dev:`git rev-parse origin/dev`',
+    '--force-with-lease=dev:origin/dev',
+    '--force-with-lease=dev:dev',
+    '--force-with-lease=dev:HEAD~1',
+    '--force-with-lease=dev:',
+    '--force-with-lease=:abc123',
+    '--force-with-lease=dev:abc12',
+    '--force-with-lease=dev:abc123~1',
+    '--force-with-lease=dev:abc123$X',
+    `--force-with-lease=dev:${'a'.repeat(65)}`,
+    '--force-with-l=dev:origin/dev',
+    '--force-with-lease=dev:abc123 --force-with-lease=x:HEAD',
+  ])('refuses %s, whose expected commit is not a literal id', async (o) => {
+    for (const c of [`git push ${o} origin dev`, `git push origin dev ${o}`]) expect(await refused(c, DEV)).toContain('without the commit it expects');
+  });
 
   it('judges a push of the branch you are on by its name', async () => {
     for (const c of ['git push github', 'git push -u github HEAD', 'git push github @', 'git push github HEAD:dev', 'git push --repo=github', 'git push --repo github', 'git push github "$(git branch --show-current)"']) {
       await refused(c, PRIVATE);
       await refused(c, facts({ '/repo': 'claude-files' }));
       await refused(c, facts({ '/repo': 'archive/old' }));
+      for (const name of ['Private/plan', 'CLAUDE-FILES', 'Archive/old']) await refused(c, facts({ '/repo': name }));
       await allowed(c, DEV);
     }
     await allowed('git push origin', PRIVATE);
@@ -542,6 +596,96 @@ describe('ways of writing the same command', () => {
     await refused('git push github (git branch --show-current)', PRIVATE, { shell: 'powershell' });
     await refused("$env:GIT_DIR = '/other/.git'; git commit", DEV, { shell: 'powershell' });
     await refused('set GIT_DIR=/other/.git&& git commit', DEV, { shell: 'cmd' });
+  });
+});
+
+describe('PowerShell blocks with no space before the brace', () => {
+  const ps: GitRuleOptions = { shell: 'powershell' };
+  const blocks = (c: string): string[] => [
+    `if ($x){${c}}`,
+    `if($x){${c}}`,
+    `if ($x){ ${c} }`,
+    `if ($x){\n  ${c}\n}`,
+    `if ($x){echo a}else{${c}}`,
+    `if ($x){echo a}elseif ($y){${c}}`,
+    `if ($x) {echo a} else{${c}}`,
+    `if ($x){if ($y){${c}}}`,
+    `if ($x){echo '}'; ${c}}`,
+    `if (Test-Path "a b"){${c}}`,
+    `try{${c}}catch{echo no}`,
+    `try{echo a}catch{${c}}`,
+    `try{echo a}catch [System.Exception]{${c}}`,
+    `try{echo a}finally{${c}}`,
+    `foreach ($r in $all){${c}}`,
+    `foreach($r in $all){${c}}`,
+    `for ($i=0; $i -lt 2; $i++){${c}}`,
+    `while($true){${c}; break}`,
+    `do{${c}}while($false)`,
+    `switch ($x){1{${c}}}`,
+    `switch($x){'a'{echo a} default{${c}}}`,
+    `1..2 | %{${c}}`,
+    `1..2 | ForEach-Object{${c}}`,
+    `1..2 | ForEach-Object -Process{${c}}`,
+    `1..2 | ?{${c}}`,
+    `&{${c}}`,
+    `.{${c}}`,
+    `Measure-Command{${c}}`,
+    `Measure-Command{echo '}'; ${c}}`,
+    `Invoke-Command -ScriptBlock:{${c}}`,
+    `$out=if ($x){${c}}`,
+    `$b={${c}}; & $b`,
+    `if ($x){$h=@{a=1; b='}'}}; ${c}`,
+    `$h=@{b='}'}; ${c}`,
+    `if ($x){echo a}; ${c}`,
+  ];
+
+  it.each(['git push --force', 'git push --mirror', 'git commit -m x', "git commit -m 'a } b'"])('looks inside for %s', async (c) => {
+    for (const line of blocks(c)) await refused(line, MAIN, ps);
+    await refused(`powershell -Command "if (1){${c}}"`);
+  });
+
+  it('allows ordinary work in them', async () => {
+    for (const c of ['git commit -m x', 'git push origin dev', "git commit -m 'no git push --force; here'", 'git status']) for (const line of blocks(c)) await allowed(line, DEV, ps);
+  });
+
+  it('follows a folder or a branch changed in one, as with a space', async () => {
+    for (const space of ['', ' ']) {
+      await allowed(`if ($x)${space}{cd /other}; git commit`, MAIN, ps);
+      expect(await refused(`if ($x)${space}{cd /other}; git commit`, DEV, ps)).toContain("'main'");
+      await allowed(`if ($x)${space}{git switch -c y}; git commit`, MAIN, ps);
+    }
+  });
+
+  it.each([
+    "$h = @{a='git push --force'; b=2}; git status",
+    '$h=@{git=1; commit=2}; git status',
+    'Invoke-Thing @{a=1}; git commit -m x',
+    '$h=@{a=@{b=1}}; git commit -m x',
+    'git show stash@{0}',
+    'git log HEAD@{1}..HEAD',
+    'git rev-parse HEAD^{commit}',
+    'git rev-parse main@{upstream}; git commit -m x',
+    'echo ${git push --force}',
+    'echo ${env:X}; git commit -m x',
+    'echo a${x}b; git commit -m x',
+    'echo $x.{git push --force}',
+    'echo $x.{a}.b; git commit -m x',
+    "echo 'if ($x){git push --force}'",
+    'echo "if (1){git push --force}"',
+    'git commit -m "if (1){git push --force}"',
+    "git log --format='{git push --force}'",
+  ])('reads %s as it is written', (c) => allowed(c, DEV, ps));
+
+  it('still sees what follows a brace in an argument', async () => {
+    for (const c of ['git push origin x{0} --force', 'git show stash@{0}; git push --force', 'echo $x.{a}; git push --force', 'echo ${x}; git push --force']) await refused(c, DEV, ps);
+  });
+
+  it('quickly, however many there are', async () => {
+    for (const part of ['a{', 'if ($x){', 'a{}', '%{a}', '@{', '}']) {
+      const from = Date.now();
+      await judge(`${part.repeat(Math.floor(90_000 / part.length))} git status`, DEV, ps);
+      expect(Date.now() - from, part).toBeLessThan(1500);
+    }
   });
 });
 

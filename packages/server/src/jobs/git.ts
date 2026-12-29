@@ -8,6 +8,7 @@ import { appRepoGitArgs, hardenedGitArgs, UNSAFE_GIT_ENV } from '@otherbench/cor
 import { importsOf, resolveImport } from '@otherbench/core/domain/project-rules.js';
 import { ExecutableNotFoundError, resolveExecutable } from '@otherbench/tools/mcp/spawn.js';
 import { runProcess, type RunResult } from '../code/process.js';
+import { refuseNetworkGit, type NetworkGitOptions } from './network-git.js';
 import { RepoReader } from './repo-reader.js';
 
 export { importsOf, resolveImport };
@@ -128,6 +129,8 @@ export interface JobGitOptions {
   run?: typeof runProcess;
   /** Tests: the git to run. Defaults to the one on PATH. */
   gitPath?: string;
+  /** Tests: what reads a link, in place of the file system's. */
+  linkTarget?: NetworkGitOptions['linkTarget'];
   /**
    * Runs a fixed command in a job chat's sandbox, in its folder, with no network (`updateBranch` merges there, never on
    * this machine). Null when the chat isn't a job chat for that folder or there is no sandbox. Without it, `updateBranch`
@@ -151,6 +154,7 @@ export class JobGit {
   private readonly root: string;
   private readonly run: typeof runProcess;
   private gitPath: string | null;
+  private readonly linkTarget: NetworkGitOptions['linkTarget'];
   // A true private field behind a getter: an add-on is handed this object, and must not be able to move its prefix.
   readonly #branchPrefix: string;
   readonly #sandboxRun: JobGitOptions['sandboxRun'];
@@ -163,6 +167,7 @@ export class JobGit {
     this.noHooksDir = join(o.root, 'no-git-hooks');
     this.run = o.run ?? runProcess;
     this.gitPath = o.gitPath ?? null;
+    this.linkTarget = o.linkTarget;
   }
 
   /**
@@ -303,17 +308,22 @@ export class JobGit {
   /**
    * What the git safety rules ask about the folder a command runs in (docs/features/git-rules.md). Any folder, trusted
    * or not: every call is the hardened kind, and none of these reads the working tree or runs a hook, an alias or
-   * fsmonitor. Throws when git can't say, a missing folder included. `signal` stops the git that is running.
+   * fsmonitor, nor starts in a repository that leads to another machine (network-git.ts). Throws when git can't say, a
+   * missing folder included. `signal` stops the git that is running.
    */
   branchFacts(): GitFacts {
+    const inFolder = async (dir: string, signal: AbortSignal | undefined, args: string[], env: Record<string, string> = {}): Promise<RunResult> => {
+      await refuseNetworkGit(dir, { readConfig: (file) => this.readConfig(file, signal), linkTarget: this.linkTarget });
+      return this.exec(['-C', dir, ...args], { timeoutMs: FACTS_TIMEOUT_MS, env, signal });
+    };
     const ask = async (dir: string, signal: AbortSignal | undefined, args: string[], okCodes: number[] = []): Promise<RunResult> => {
-      const r = await this.exec(['-C', dir, ...args], { timeoutMs: FACTS_TIMEOUT_MS, signal });
+      const r = await inFolder(dir, signal, args);
       if (r.code !== 0 && !okCodes.includes(r.code ?? -1)) throw new JobGitError(`git ${args[0] ?? ''} failed: ${r.stderr.trim()}`);
       return r;
     };
     return {
       hasHead: async (dir, signal) => {
-        const r = await this.exec(['-C', dir, 'rev-parse', '--verify', '--quiet', 'HEAD'], { timeoutMs: FACTS_TIMEOUT_MS, env: { LC_ALL: 'C' }, signal });
+        const r = await inFolder(dir, signal, ['rev-parse', '--verify', '--quiet', 'HEAD'], { LC_ALL: 'C' });
         if (r.code === 0) return true;
         // 1: no commit yet. Outside any repository there is nothing to commit to either.
         if (r.code === 1 || /not a git repository/i.test(r.stderr)) return false;
@@ -330,6 +340,16 @@ export class JobGit {
         return refs.some((ref) => ref === `refs/heads/${name}` || (ref.startsWith('refs/remotes/') && ref.split('/').slice(3).join('/') === name));
       },
     };
+  }
+
+  /** What one config file says itself, as git reads it; its includes are not followed, and no folder's repository is opened. */
+  private async readConfig(file: string, signal: AbortSignal | undefined): Promise<[string, string][]> {
+    const r = await this.exec(['config', '--file', file, '--no-includes', '--null', '--list'], { timeoutMs: FACTS_TIMEOUT_MS, signal });
+    if (r.code !== 0 || r.truncated) throw new JobGitError(`git config failed: ${r.stderr.trim()}`);
+    return r.stdout.split('\0').flatMap((entry): [string, string][] => {
+      const at = entry.indexOf('\n');
+      return at === -1 ? [] : [[entry.slice(0, at), entry.slice(at + 1)]];
+    });
   }
 
   /** Reads app repositories at a commit, from their objects only. `folders` are the ones it may read. */
