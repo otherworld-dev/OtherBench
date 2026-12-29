@@ -329,4 +329,6 @@ Known gaps:
   own." by the turns route, and the engine refuses any `/clear`, `/reset` or
   `/new` that still reaches it, so Claude Code's own clear never runs. Any
   other `/command` goes to Claude Code as a command, with inline shell (the
-  `!` form) still disabled.
+  `!` form) still disabled, unless OtherBench has one of that name: then
+  Claude Code gets that command's text, not the command
+  ([Skills and commands](skills-and-commands.md)).

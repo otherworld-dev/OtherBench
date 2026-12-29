@@ -14,7 +14,7 @@ export const COMMANDS_WARNING = "Couldn't load this chat's own commands.";
  * `GET /chats/:id/commands?profileId=<id>` (spec 2026-10-17-claude-slash-commands):
  * the slash menu for a chat: OtherBench's own commands (/clear and /compact,
  * only where Claude Code holds the conversation), the library's, a project's
- * first (docs/features/shared-rules.md), then those its engine reports (a
+ * first (docs/features/skills-and-commands.md), then those its engine reports (a
  * Claude Code chat's skills and allowed built-ins). The profile defaults to
  * the chat's. When the engine can't say in time, or fails, the menu is without
  * its commands and has a warning. `unknown`: Claude Code is to answer and can't

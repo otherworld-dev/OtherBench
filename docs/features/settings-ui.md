@@ -1,7 +1,7 @@
 # Settings UI
 
 A **Settings** button in the header (`App.tsx`) opens a full-screen overlay
-(`packages/web/src/views/SettingsView.tsx`) with four tabs, each its own
+(`packages/web/src/views/SettingsView.tsx`) with tabs, each its own
 panel under `packages/web/src/views/settings/`:
 
 - **Connections** (`ConnectionsPanel.tsx`) — add/edit/delete a connection for
@@ -31,6 +31,9 @@ panel under `packages/web/src/views/settings/`:
   `app_setting`, never synced). One that is gone or can't be used falls back
   to that AI's first profile (`carryOnTargets`, core `engine-traits.ts`). The
   button itself is `CarryOnWith.tsx`, and `server/src/carry-on.ts` behind it.
+- **Skills** and **Commands** (`SkillsPanel.tsx`, `CommandsPanel.tsx`): the
+  library every AI shares, on a page of its own:
+  [Skills and commands](skills-and-commands.md).
 - **MCP Servers** (`McpServersPanel.tsx`) — full CRUD (create/edit/delete)
   for stdio and HTTP servers, env vars and headers (write-only, same pattern
   as connection API keys), and live health read the same way as the

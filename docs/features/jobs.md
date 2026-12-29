@@ -25,7 +25,7 @@ The job rules (core `permissions/job.ts`, `jobDecision`) are applied by `Permiss
 - So is a write naming no path, one outside the folder, one naming a file stream (`git.exe::$DATA` is `git.exe` itself), and one making a file at the top of the folder named like a program Windows starts by name (`git`, `node`, `where` and so on, with any `PATHEXT` extension).
 - The sandbox's network (any host, grants never consulted), Claude Code's shell, web, MCP and SendMessage, and any tool OtherBench doesn't know are refused outright.
 
-Every refusal is audited as `deny:job`. Reads, Claude Code's internal tools, the sandboxed `run_command` and the thread tools go on as usual. The tool provider never hands a job call to the classifier, and a job's questions get the unattended answer.
+Every refusal is audited as `deny:job`. Reads, Claude Code's internal tools, the sandboxed `run_command` and the thread tools go on as usual, but for `propose_command`, which is refused. A job is offered no [skills](skills-and-commands.md) either. The tool provider never hands a job call to the classifier, and a job's questions get the unattended answer.
 
 ## Claude Code in a job
 

@@ -30,7 +30,7 @@ Spec: `docs/superpowers/specs/2026-10-18-send-while-replying-design.md` (Deck #9
   - When Claude Code batches several notes into one turn and its frames name only some of them, the others may be reported dropped and come back, although Claude read them.
   - A started note whose turn never emits anything keeps its process busy (`inTurn`) until the process closes, so the next message in that chat waits.
   - Notes sent from a paired machine that become a turn there aren't kept on the sending machine if the peer drops: the sending tab's copy is all that's left.
-  - When Claude Code can't list its commands within 3 seconds, a `/name` note other than /clear or /compact goes through as text, as the composer's menu then offers only those two.
+  - When Claude Code can't list its commands within 3 seconds, a `/name` note other than /clear or /compact goes through as text, as the composer's menu then has none of Claude Code's own. One of [OtherBench's commands](skills-and-commands.md) is still refused, as OtherBench knows those itself.
   - Waiting notes are in memory only and don't survive a server restart; the sending tab puts them back in the box.
   - A tab restored after the browser crashed (no `pagehide`) looks like a copy: it gets a new client id and drops its note copies, so a note it sent before the crash doesn't come back to it.
   - A lost note is recognised as read only when a reply shows it as a `user-note` part; one that became a turn or follow-on carries no note id, so with its outcome gone (over 200 later outcomes in the chat, or a server restart) it could come back although it was sent.

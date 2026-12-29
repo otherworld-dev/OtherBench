@@ -58,6 +58,7 @@ setup have their own pages (see Where to look).
 - [Chat notes: your own note on each chat](features/chat-notes.md)
 - [Incognito chats: a blank chat with no memory in or out](features/incognito-chat.md)
 - [Shared rules and notes: AGENTS.md for every AI, and moving a project to it](features/shared-rules.md)
+- [Skills and commands: one library for every AI, a project's own once allowed, and Claude Code's copies](features/skills-and-commands.md)
 - [Setup files a command changed: Keep or Undo, and Claude Code held until then](features/setup-changes.md)
 - [Git safety rules: no commits on main, force pushes or private branches on GitHub, for every AI](features/git-rules.md)
 - [Job chats: unattended work under fixed rules](features/jobs.md)
@@ -1097,7 +1098,7 @@ this on startup.
   chat making one with relayed tool names; viewing from the paired laptop.
 - **Scheduled tasks phase 2 is partly built.** Every-N-hours and cron rules (with Quartz's `L`, `W` and `#`), choosing and changing a schedule's time zone, files sent with the prompt, browser notifications for scheduled runs and the schedule count in the chat, project and profile delete dialogs are done (see "Scheduled tasks"). A paired machine's schedules show in the overlay while it is reachable, with their run history, and can be run, paused, edited, deleted and made from there once the machine holding them turns on "Let paired machines manage this machine's schedules" (files can't be added from there). Still missing: schedules don't sync or move between machines, a running scheduled run can't be stopped from another machine's Scheduled overlay (only from its chat), the record of changes from paired machines (`schedule_peer_change`) has no view beyond the row's newest line, and there are no phone notifications. A cron rule has no seconds field. The e2e spec doesn't cover the new rule kinds, a zone change, a schedule's files or a paired machine's schedules (their unit and route tests do).
 - **Slash commands.** Claude Code's own automatic compaction draws no line in
-  the thread. A chat's own commands appear in the `/` menu only after its first
+  the thread. Claude Code's own commands appear in the `/` menu only after a chat's first
   reply since the server started; listing them any other way would run the
   folder's SessionStart hooks.
 
