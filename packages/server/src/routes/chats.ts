@@ -5,6 +5,7 @@ import { rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { Hono } from 'hono';
 import { HTTPException } from 'hono/http-exception';
+import { typedTexts } from '@otherbench/core/domain/commands.js';
 import { chatToJson, chatToMarkdown, exportFilename } from '@otherbench/core/domain/export.js';
 import { projectParentOf } from '@otherbench/core/domain/projects.js';
 import { tickOffAt } from '@otherbench/core/domain/overview.js';
@@ -564,11 +565,8 @@ const TITLE_GENERATION_TIMEOUT_MS = 10_000;
 const CLAUDE_CODE_TITLE_GENERATION_TIMEOUT_MS = 30_000;
 
 function textOf(parts: Part[]): string {
-  return parts
-    .filter((p): p is Extract<Part, { type: 'text' }> => p.type === 'text')
-    .map((p) => p.text)
-    .join(' ')
-    .trim();
+  // A command by what was typed, so its chat isn't named after the command's instructions.
+  return typedTexts(parts).join(' ').trim();
 }
 
 function truncateTitle(raw: string): string {

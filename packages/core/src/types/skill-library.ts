@@ -104,5 +104,14 @@ export interface WaitingSkills {
   skills: SkillView[];
 }
 
+/** A project's own commands that wait to be allowed, whole; apart from its skills. `hash` as for them. */
+export interface WaitingCommands {
+  folder: string;
+  hash: string;
+  commands: { name: string; description: string; argumentHint: string; text: string }[];
+  /** What else is in the folder, and not used as a command. */
+  others: string[];
+}
+
 /** The most of a skill's or a licence's text that is shown. */
 export const MAX_SKILL_TEXT = 60_000;

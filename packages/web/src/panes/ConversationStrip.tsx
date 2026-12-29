@@ -1,6 +1,7 @@
 import { ReadOnlyChip } from '../components/ReadOnlyChip.js';
 import { useEffect, useMemo, useState, type JSX } from 'react';
 import { showsCodePanel } from '../code/panelOwner.js';
+import { typedTexts } from '@otherbench/core/domain/commands.js';
 import { contextLineOf } from '@otherbench/core/domain/context-lines.js';
 import { activePath, childrenOf, extendToTip } from '@otherbench/core/domain/tree.js';
 import type { Chat } from '@otherbench/core/ports/store.js';
@@ -25,9 +26,9 @@ function clip(text: string, max: number): string {
   return line.length > max ? `${line.slice(0, max)}…` : line;
 }
 
-/** Text parts only, as one clipped line. */
+/** Text parts only, as one clipped line; a command as it was typed. */
 function oneLine(message: CanonMessage, max: number): string {
-  return clip(message.parts.map((p) => (p.type === 'text' ? p.text : '')).join(' '), max);
+  return clip(typedTexts(message.parts).join(' '), max);
 }
 
 /** How a prompt reads in the outline: a /clear or /compact line by what it did. */

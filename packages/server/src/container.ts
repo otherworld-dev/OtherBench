@@ -103,6 +103,7 @@ import { createClaudeCopies, type ClaudeCopies } from './library/claude-copies-s
 import { createSkillLibrary } from './library/skills.js';
 import type { SkillLibrary } from '@otherbench/core/domain/skills.js';
 import { createSkillImport, type SkillImport } from './library/import.js';
+import { createCommandLibrary, type CommandLibrary } from './library/commands.js';
 import { createProjectTrust, type ProjectTrust } from './library/trust.js';
 import { createTurnSkills } from './library/turn-skills.js';
 import { killTree } from './terminal/kill-tree.js';
@@ -185,6 +186,8 @@ export interface Container {
   setupWatch?: SetupWatchService;
   /** The skills library. Always set by `createContainer`; optional so route tests can build a Container without one. */
   skills?: SkillsService;
+  /** The commands library: this machine's and each project's. Set and optional as `skills` is. */
+  commands?: CommandLibrary;
   /** Claude Code's copies of the skills library: `sync()` after any change to it. Absent when `ContainerOptions.claudeConfigDir` isn't given. */
   claudeCopies?: ClaudeCopies;
   /**
@@ -898,6 +901,7 @@ async function openContainer(options: ContainerOptions, onStoreClosed: () => voi
     engine,
     setupWatch,
     skills: { library: skillLibrary, imports: skillImport, trust, dataDir },
+    commands: createCommandLibrary({ dataDir, trust }),
     claudeAccounts: accounts,
     claudeLogin,
     registry,

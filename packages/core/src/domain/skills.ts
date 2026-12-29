@@ -103,16 +103,22 @@ export function engineSkillNote(offered: ReadonlySet<string>): string {
  * kinder than YAML to a plain description with `: ` or ` #` in it, which many skills have: it is kept whole.
  */
 export function parseSkill(text: string): { name: string; description: string; license: string | null; body: string } | { problem: string } {
-  const lines = text.replace(/^\uFEFF/, '').split(/\r\n|\n|\r/);
-  const end = lines[0]?.trimEnd() === '---' ? lines.findIndex((line, i) => i > 0 && line.trimEnd() === '---') : -1;
-  if (end === -1) return { problem: 'SKILL.md has no header between two "---" lines.' };
-  const header = headerValues(lines.slice(1, end));
+  const found = readHeader(text);
+  if (found === null) return { problem: 'SKILL.md has no header between two "---" lines.' };
+  const header = found.values;
   const name = header.get('name') ?? '';
   if (name === '') return { problem: 'SKILL.md has no name in its header.' };
   if (!SKILL_NAME.test(name)) return { problem: `The name ${JSON.stringify(cardLine(name, 64))} in SKILL.md is not allowed: use lower case letters, digits and hyphens, 64 at most.` };
   const description = cardLine(header.get('description'), MAX_SKILL_DESCRIPTION);
   if (description === '') return { problem: 'SKILL.md has no description in its header.' };
-  return { name, description, license: cardLine(header.get('license'), MAX_LICENSE) || null, body: lines.slice(end + 1).join('\n') };
+  return { name, description, license: cardLine(header.get('license'), MAX_LICENSE) || null, body: found.body };
+}
+
+/** The header between two `---` lines at the start of a file, and the text after it (line ends as `\n`); null when there is none. */
+export function readHeader(text: string): { values: ReadonlyMap<string, string>; body: string } | null {
+  const lines = text.replace(/^\uFEFF/, '').split(/\r\n|\n|\r/);
+  const end = lines[0]?.trimEnd() === '---' ? lines.findIndex((line, i) => i > 0 && line.trimEnd() === '---') : -1;
+  return end === -1 ? null : { values: headerValues(lines.slice(1, end)), body: lines.slice(end + 1).join('\n') };
 }
 
 /** The keys whose plain value ends at a comment, as YAML has it. A plain description keeps its ` #`. */

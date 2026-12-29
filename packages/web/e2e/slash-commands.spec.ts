@@ -49,7 +49,7 @@ test('/clear from the menu cuts what the next reply is sent, and leaves the thre
     await expect(page.getByLabel('streaming')).toHaveCount(0, { timeout: 15_000 });
   }
 
-  // The menu is for Claude Code profiles only: not offered while the mock is selected.
+  // /clear and /compact are for Claude Code profiles only, and this chat has no commands of its own: no menu while the mock is selected.
   await box.fill('/');
   await expect(page.getByRole('listbox', { name: 'Commands' })).toHaveCount(0);
 

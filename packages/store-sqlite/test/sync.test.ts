@@ -242,6 +242,22 @@ describe('sync (Task 50)', () => {
     expect(latest(a)).toBe(aLog);
   });
 
+  it("what was typed for a command travels with its text, and both are searched for on each machine", () => {
+    const a = node('a');
+    const b = node('b');
+    seedProfile(a);
+    chat(a, 'c');
+    // An older version keeps a text part's `type` and `text` and reads no further, so it shows the whole text.
+    const parts: CanonMessage['parts'] = [{ type: 'text', text: '[Command /release]\nInstructions for v1', command: { name: 'release', args: 'v1' } }];
+    message(a, 'm1', 'c', null, { parts });
+    pair(a, b).aToB();
+    expect(b.store.messages.get('m1')!.parts).toEqual(parts);
+    for (const n of [a, b]) {
+      expect(n.store.messages.searchText('/release v1', 5)).toHaveLength(1);
+      expect(n.store.messages.searchText('Instructions', 5)).toMatchObject([{ messageId: 'm1', snippet: expect.not.stringContaining('[Command') as string }]);
+    }
+  });
+
   // Peers on different schema versions refuse to sync (server peer/syncer.ts), so an older build never
   // meets this column in practice; this pins the fallback if that gate relaxes: upsert writes only known columns.
   it("when a reply stopped travels with it, so a paired machine orders Needs you the same; an older build takes the reply without it", () => {

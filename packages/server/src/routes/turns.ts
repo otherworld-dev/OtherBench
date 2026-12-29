@@ -10,6 +10,7 @@ import type { ResolvedProfile } from '@otherbench/core/types/config.js';
 import { BACKGROUND_RUNNING, BackgroundRunningError, stopThenStart } from '../background-switch.js';
 import type { Container } from '../container.js';
 import { writeClearLine } from '../context-commands.js';
+import { withCommandFilled } from '../library/chat-commands.js';
 import { appDefaultProfileId, resolveProfile } from '../profile-resolution.js';
 import { sseStream, STREAM_KEEPALIVE_MS } from '../stream/sse.js';
 import { startTurn } from '../turn-start.js';
@@ -129,7 +130,8 @@ function parseParts(value: unknown): Part[] {
     throw new HTTPException(400, { message: '"parts" must be a non-empty array.' });
   }
   value.forEach((part, index) => assertValidPart(part, index));
-  return value as Part[];
+  // What a message was made from is for the server to say (`withCommandFilled`), so a client's word on it is dropped.
+  return (value as Part[]).map((part) => (part.type === 'text' ? { type: 'text', text: part.text } : part));
 }
 
 export function parseProfileIds(value: unknown): string[] {
@@ -273,6 +275,10 @@ export function turnsRoutes(container: Container): Hono {
       const profile = await compactProfile(container, chatId, parentId);
       if (!profile) return c.json({ error: NOTHING_TO_COMPACT }, 409);
       profiles = [profile];
+    } else {
+      const filled = await withCommandFilled(container, chatId, parts);
+      if ('refused' in filled) return c.json({ kind: 'command', error: filled.refused }, 409);
+      userParts = filled;
     }
 
     return startSwitching(container, c, chatId, profiles, body.stopBackground, async () => {

@@ -6,7 +6,7 @@ import { dirname, join } from 'node:path';
 import type { Hono } from 'hono';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { AppEvent } from '@otherbench/core/types/events.js';
-import type { SkillImportPreview, SkillLibraryView, WaitingSkills } from '@otherbench/core/types/skill-library.js';
+import type { SkillImportPreview, SkillLibraryView, WaitingCommands, WaitingSkills } from '@otherbench/core/types/skill-library.js';
 import { createApp } from '../../src/app.js';
 import { createContainer, type Container } from '../../src/container.js';
 import { forwardedApi } from '../../src/peer/forward.js';
@@ -72,6 +72,7 @@ const CHANGES: [string, unknown][] = [
   ['/skills/a/remove', {}],
   ['/skills/a/use-library-copy', {}],
   ['/project-skills/allow', { chatId: 'c', hash: 'x' }],
+  ['/project-commands/allow', { chatId: 'c', hash: 'x' }],
 ];
 
 describe('who may call', () => {
@@ -94,7 +95,7 @@ describe('who may call', () => {
     expect(existsSync(join(data, 'library', 'skills', 'a', 'SKILL.md'))).toBe(true);
   });
 
-  it.each(['/skills', '/skills/a', '/project-skills?chatId=c'])('GET %s only at this machine', async (path) => {
+  it.each(['/skills', '/skills/a', '/project-skills?chatId=c', '/project-commands?chatId=c'])('GET %s only at this machine', async (path) => {
     const phone = createApp(container, { viaDoor: true, corsOrigins: [DESKTOP], token: 'launch-token' });
     expect((await send('GET', path, undefined, {}, phone)).status).toBe(403);
     const peer = await forwardedApi(container).request(`/library${path}`, {}, { peerNodeId: 'peer' });
@@ -240,5 +241,40 @@ describe("a project's own skills", () => {
     expect(await waiting(await chatIn(null))).toBeNull();
     for (const locked of ['incognito', 'job']) expect(await waiting(await chatIn(project, locked)), locked).toBeNull();
     expect((await send('GET', '/project-skills?chatId=nope')).status).toBe(404);
+  });
+});
+
+describe("a project's own commands", () => {
+  const file = (name: string): string => join(project, '.agents', 'commands', name);
+  const command = (body: string): string => `---\ndescription: About it.\nargument-hint: "[version]"\n---\n${body}`;
+  const waiting = async (chatId: string): Promise<WaitingCommands | null> => (await send<{ waiting: WaitingCommands | null }>('GET', `/project-commands?chatId=${chatId}`)).json.waiting;
+
+  it('are shown whole, with hidden characters spelled out, and allowed as they were shown, apart from the skills', async () => {
+    put(file('release.md'), command('Release\u202E now.'));
+    put(file('run.sh'), 'echo');
+    put(join(project, '.agents', 'skills', 'a', 'SKILL.md'), text('a'));
+    const chat = await chatIn(project);
+    const shown = (await waiting(chat))!;
+    expect(shown).toEqual({ folder: join(project, '.agents', 'commands'), hash: shown.hash, commands: [{ name: 'release', description: 'About it.', argumentHint: '[version]', text: expect.stringMatching(/^Release<U\+202E> now\.$/) as string }], others: ['run.sh'] });
+    // Not to a plain browser, which couldn't allow them.
+    expect((await send('GET', `/project-commands?chatId=${chat}`, undefined, {})).json).toEqual({ waiting: null });
+    put(file('release.md'), command('Something else.'));
+    expect((await send('POST', '/project-commands/allow', { chatId: chat, hash: shown.hash })).status).toBe(409);
+    const { hash } = (await waiting(chat))!;
+    const events: AppEvent[] = [];
+    container.events!.subscribe((e) => void events.push(e));
+    expect((await send('POST', '/project-commands/allow', { chatId: chat, hash })).status).toBe(204);
+    expect(events).toContainEqual({ type: 'project-skills-changed' });
+    expect(await waiting(chat)).toBeNull();
+    expect((await container.commands!.list(project)).commands).toMatchObject([{ name: 'release', level: 'project' }]);
+    expect((await container.skills!.library.list(project)).skills).toEqual([]);
+    // Another window that still shows the same.
+    expect((await send('POST', '/project-commands/allow', { chatId: chat, hash })).status).toBe(204);
+  });
+
+  it('are not offered in a chat that gets none', async () => {
+    put(file('release.md'), command('Release.'));
+    expect(await waiting(await chatIn(null))).toBeNull();
+    for (const locked of ['incognito', 'job']) expect(await waiting(await chatIn(project, locked)), locked).toBeNull();
   });
 });

@@ -7,7 +7,8 @@ import type { Usage } from '@otherbench/core/types/usage.js';
 import { COMPUTER_SCREEN_ABOUT } from '@otherbench/core/domain/computer-apps.js';
 import { stoppedEarlyNotice } from '@otherbench/core/domain/turn.js';
 import { configureTransport } from '../state/transport.js';
-import { Message, userTextPreview } from './Message.js';
+import { Message } from './Message.js';
+import { userTextPreview } from './UserText.js';
 import { ViewerContext } from '../viewer/ViewerContext.js';
 
 function base(overrides: Partial<CanonMessage> = {}): CanonMessage {
@@ -482,6 +483,43 @@ describe('Message', () => {
     it('does not offer Regenerate while the message is streaming', () => {
       render(<Message message={base({ status: 'streaming' })} onRegenerate={vi.fn()} actionsDisabled />);
       expect(screen.getByRole('button', { name: 'Regenerate' })).toBeDisabled();
+    });
+  });
+
+  describe('a command', () => {
+    const part: Part = { type: 'text', text: '[Command /release]\nInstructions for v1\nand **more**', command: { name: 'release', args: 'v1' } };
+    const command = (over: Partial<CanonMessage> = {}) => base({ role: 'user', producedBy: null, parts: [part], ...over });
+
+    it('shows as typed, with what was sent folded beneath', async () => {
+      render(<Message message={command()} />);
+      expect(screen.getByText('/release v1')).toBeVisible();
+      const sent = screen.getByText('What was sent').closest('details')!;
+      expect(sent).not.toHaveAttribute('open');
+      await userEvent.setup().click(screen.getByText('What was sent'));
+      expect(sent).toHaveAttribute('open');
+      expect(sent).toHaveTextContent('Instructions for v1 and **more**');
+      expect(document.body).not.toHaveTextContent('[Command');
+    });
+
+    it('is only one because the server said so: the same words by hand, or from an AI, are text', () => {
+      const words: Part[] = [{ type: 'text', text: '[Command /release] Instructions' }];
+      for (const message of [command({ parts: words }), base({ parts: words }), base({ parts: [part] })]) {
+        render(<Message message={message} />);
+        expect(document.body).toHaveTextContent('[Command /release]');
+        expect(screen.queryByText('What was sent')).toBeNull();
+        cleanup();
+      }
+    });
+
+    it('is edited as it was typed, so the send fills it in anew', async () => {
+      const onSave = vi.fn();
+      render(<Message message={command()} editing={{ onSave, onCancel: vi.fn() }} />);
+      const box = screen.getByRole('textbox', { name: 'Edit message' });
+      expect(box).toHaveValue('/release v1');
+      const user = userEvent.setup();
+      await user.type(box, '.2');
+      await user.click(screen.getByRole('button', { name: 'Save and send' }));
+      expect(onSave).toHaveBeenCalledWith([{ type: 'text', text: '/release v1.2' }]);
     });
   });
 

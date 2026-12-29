@@ -8,6 +8,7 @@ import type { ReplyNote } from '@otherbench/core/types/notes.js';
 import { CLIENT_ID } from '../lib/clientId.js';
 import { OWN_COMMANDS, type CommandRow } from '@otherbench/core/domain/context-lines.js';
 import type { AccountView } from '@otherbench/core/types/claude-accounts.js';
+import { emitAppEvent } from '../state/appEventListeners.js';
 import { useClaudeAccounts } from '../state/claudeAccounts.js';
 import { useOtherBenchStore } from '../state/store.js';
 import { hasUnsentText } from '../state/unsent.js';
@@ -21,7 +22,7 @@ vi.mock('../state/api.js', () => ({
       cancel: vi.fn(),
       setHead: vi.fn(),
     },
-    chats: { patch: vi.fn(), stop: vi.fn(async () => ({ stopped: [] })), commands: vi.fn(async () => ({ commands: [...OWN_COMMANDS] })) },
+    chats: { patch: vi.fn(), stop: vi.fn(async () => ({ stopped: [] })), commands: vi.fn(async () => ({ commands: [] as CommandRow[] })) },
     notes: { send: vi.fn(), withdraw: vi.fn() },
     appNotes: { addFact: vi.fn() },
     claude: { planUsage: vi.fn(async () => ({ usage: null })), accounts: { list: vi.fn(async () => ({ accounts: [] })) } },
@@ -1359,9 +1360,61 @@ describe('Composer / command menu', () => {
     await waitFor(() => expect(mockedCreate).toHaveBeenCalled());
   });
 
-  it('opens no menu in an API-only chat', async () => {
+  const release: CommandRow = { name: 'release', description: 'Release a version', argumentHint: '[version]', aliases: [], library: 'machine' };
+  const deploy: CommandRow = { name: 'deploy', description: 'Ship it', argumentHint: '', aliases: [], library: 'project' };
+
+  it('opens no menu in an API-only chat with no commands', async () => {
+    vi.mocked(api.chats.commands).mockResolvedValue({ commands: [] });
     await userEvent.setup().type((render(<Composer chat={makeChat({ profileId: 'qwen' })} />), box()), '/');
+    await waitFor(() => expect(api.chats.commands).toHaveBeenCalledWith('chat-1', 'qwen'));
     expect(screen.queryByRole('listbox', { name: 'Commands' })).not.toBeInTheDocument();
+  });
+
+  it("offers the user's own commands with any AI, by the keyboard, a project's marked", async () => {
+    vi.mocked(api.chats.commands).mockResolvedValue({ commands: [deploy, release] });
+    const user = userEvent.setup();
+    render(<Composer chat={makeChat({ profileId: 'qwen' })} />);
+    await user.type(box(), '/');
+    expect((await screen.findAllByRole('option')).map((o) => o.textContent)).toEqual(['/deployprojectShip it', '/release[version]Release a version']);
+    await user.keyboard('{ArrowDown}{Enter}');
+    expect(box()).toHaveValue('/release ');
+    expect(mockedCreate).not.toHaveBeenCalled();
+  });
+
+  it('stays shut for a path', async () => {
+    vi.mocked(api.chats.commands).mockResolvedValue({ commands: [deploy, release] });
+    const user = userEvent.setup();
+    render(<Composer chat={makeChat({ profileId: 'qwen' })} />);
+    await user.type(box(), '/');
+    await screen.findByRole('listbox', { name: 'Commands' });
+    for (const path of ['/etc', '/etc/hosts', '/e/Git/release']) {
+      await user.clear(box());
+      await user.type(box(), path);
+      expect(screen.queryByRole('listbox', { name: 'Commands' }), path).not.toBeInTheDocument();
+    }
+  });
+
+  it("keeps what was typed when the server refuses a command, with the server's words", async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    mockedCreate.mockRejectedValue(new ApiError(409, "This project's /deploy isn't allowed yet.", 'command'));
+    const user = userEvent.setup();
+    render(<Composer chat={makeChat({ profileId: 'qwen' })} />);
+    await user.type(box(), '/deploy the site{Enter}');
+    expect(await screen.findByRole('alert')).toHaveTextContent("This project's /deploy isn't allowed yet.");
+    expect(box()).toHaveValue('/deploy the site');
+  });
+
+  it("asks again once a project's commands were allowed, and drops an answer from before", async () => {
+    let early!: (v: { commands: CommandRow[] }) => void;
+    vi.mocked(api.chats.commands).mockReturnValueOnce(new Promise((r) => (early = r)));
+    const user = userEvent.setup();
+    render(<Composer chat={makeChat({ profileId: 'qwen' })} />);
+    await user.type(box(), '/');
+    vi.mocked(api.chats.commands).mockResolvedValue({ commands: [deploy] });
+    act(() => emitAppEvent({ type: 'project-skills-changed' }));
+    expect(await screen.findByRole('option', { name: /\/deploy/ })).toBeInTheDocument();
+    await act(async () => early({ commands: [release] }));
+    expect(screen.queryByRole('option', { name: /\/release/ })).not.toBeInTheDocument();
   });
 
   it('Esc closes the menu and keeps the text', async () => {
@@ -1541,6 +1594,23 @@ describe('Composer while a reply runs (notes)', () => {
     mockedNoteSend.mockResolvedValue(note('n1'));
     await user.clear(box());
     await user.type(box(), '/etc/hosts is wrong{Enter}');
+    await waitFor(() => expect(mockedNoteSend).toHaveBeenCalled());
+  });
+
+  it('refuses one of ours mid-reply with any AI, and still sends what is none', async () => {
+    useOtherBenchStore.getState().registerMessage(streamingMessage('a1'));
+    vi.mocked(api.chats.commands).mockResolvedValue({ commands: [{ name: 'release', description: '', argumentHint: '', aliases: [], library: 'machine' }] });
+    mockedNoteSend.mockResolvedValue(note('n1'));
+    const user = userEvent.setup();
+    render(<Composer chat={makeChat()} parentId="a1" />);
+    await user.type(box(), '/');
+    await screen.findByRole('option', { name: /\/release/ });
+    await user.type(box(), 'release v1{Enter}');
+    expect(await screen.findByRole('alert')).toHaveTextContent('Wait for the reply to finish, or stop it, before sending a command.');
+    expect(box()).toHaveValue('/release v1');
+    expect(mockedNoteSend).not.toHaveBeenCalled();
+    await user.clear(box());
+    await user.type(box(), '/clear{Enter}');
     await waitFor(() => expect(mockedNoteSend).toHaveBeenCalled());
   });
 

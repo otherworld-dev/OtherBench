@@ -5,6 +5,7 @@ import { COMMAND_MID_REPLY } from '@otherbench/core/domain/notes.js';
 import type { ResolvedProfile } from '@otherbench/core/types/config.js';
 import type { NoteAttachment } from '@otherbench/core/types/messages.js';
 import type { Container } from '../container.js';
+import { typedChatCommand } from '../library/chat-commands.js';
 import { resolveProfile } from '../profile-resolution.js';
 import { requireNonEmptyString, readJsonBody } from '../validation.js';
 import { engineCommands } from './commands.js';
@@ -56,7 +57,7 @@ function parseAttachments(container: Container, chatId: string, value: unknown):
 /**
  * Whether a note's text is a command, which can't be sent while a reply
  * runs: /clear or /compact, or, for a Claude Code profile, a `/name` its
- * Claude Code lists (asked only when the text starts with one). The same
+ * Claude Code lists; the library's own are looked for before this (asked only when the text starts with one). The same
  * rule as the composer's (`isCommandText`), so it doesn't matter whether the
  * composer had loaded the chat's list. A list that can't be had counts as
  * none, as the composer's menu then has only OtherBench's own commands.
@@ -101,6 +102,8 @@ export function notesRoutes(container: Container): Hono {
 
     const notes = container.notes;
     if (!notes?.isBusy(chatId)) return c.json({ kind: 'idle' }, 409);
+    const ours = await typedChatCommand(container, chatId, text);
+    if (ours !== null) return c.json({ kind: 'command', error: 'refused' in ours ? ours.refused : COMMAND_MID_REPLY }, 409);
     if (await isCommandNote(container, chatId, text, profiles)) return c.json({ kind: 'command', error: COMMAND_MID_REPLY }, 409);
 
     // Checked again after the awaits above, with nothing awaited between here and the note being held:

@@ -443,8 +443,8 @@ export function viewOf(skill: Pick<Found, 'name' | 'description' | 'licence' | '
     paths: skill.files.map((file) => cardLine(file.path, 300)).sort(),
   };
 }
-// The mark after an emoji only says to draw it in colour.
-const readable = (text: string): string => revealHidden(text.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n').replace(/(?<=\p{Extended_Pictographic})\uFE0F/gu, ''));
+/** Text to look at before trusting it: hidden characters are spelled out. The mark after an emoji only says to draw it in colour. */
+export const readable = (text: string): string => revealHidden(text.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n').replace(/(?<=\p{Extended_Pictographic})\uFE0F/gu, ''));
 
 /** One skill of a folder of skills, such as a project's, as text; `hash` is `Skill.hash`. */
 export async function viewSkillIn(base: string, parts: string[]): Promise<(SkillView & { hash: string }) | null> {

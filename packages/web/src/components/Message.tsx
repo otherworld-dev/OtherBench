@@ -6,6 +6,7 @@ import { AGENDA_TOOL, failedAgendaCalls } from '@otherbench/core/domain/chat-age
 import { ChatStatusCard } from './ChatStatusCard.js';
 import type { CanonMessage, Part, SubagentStatus } from '@otherbench/core/types/messages.js';
 import type { MediaProgress } from '@otherbench/core/ports/media.js';
+import { typedTexts } from '@otherbench/core/domain/commands.js';
 import { contextLineOf } from '@otherbench/core/domain/context-lines.js';
 import { editDiffOf } from '../lib/editDiff.js';
 import { formatStamp } from '../lib/relativeTime.js';
@@ -21,6 +22,7 @@ import { HandoverCard } from './HandoverCard.js';
 import { canCarryOn } from '@otherbench/core/domain/engine-traits.js';
 import { isHandoverRequest } from '@otherbench/core/domain/handover.js';
 import { useOtherBenchStore } from '../state/store.js';
+import { CommandText, commandPartOf } from './CommandText.js';
 import { ContextLine } from './ContextLine.js';
 import { AuthedImage } from './AuthedImage.js';
 import { EditDiff } from './EditDiff.js';
@@ -38,6 +40,7 @@ import { formatDuration, SubagentCard, subagentDisplayStatus } from './SubagentC
 import { useNow } from '../lib/useNow.js';
 import { TodoChecklist } from './TodoChecklist.js';
 import { UserNoteBlock } from './UserNoteBlock.js';
+import { UserText } from './UserText.js';
 import { artifactOutcomeOf, isArtifactTool, toolPath } from '../viewer/paths.js';
 import { browserCallLabel, browserPageOf, displayLines, oneLine } from '../viewer/browser.js';
 import { useViewer } from '../viewer/ViewerContext.js';
@@ -348,46 +351,6 @@ function ToolResultBlock({ name, result, isError, scope }: { name: string; resul
         <pre className="mt-1 overflow-x-auto whitespace-pre-wrap">{typeof result === 'string' ? result : JSON.stringify(result, null, 2)}</pre>
       )}
     </div>
-  );
-}
-
-/** A user message longer than this shows its start, folded: past this many lines, or characters for one long line. */
-const USER_TEXT_LINES = 40;
-const USER_TEXT_CHARS = 4000;
-
-/** The start a long user message is folded to, or null when it's short enough to show whole. */
-export function userTextPreview(text: string): string | null {
-  const lines = text.split('\n');
-  if (lines.length <= USER_TEXT_LINES && text.length <= USER_TEXT_CHARS) return null;
-  return lines.slice(0, USER_TEXT_LINES).join('\n').slice(0, USER_TEXT_CHARS);
-}
-
-/**
- * A user message's plain text, folded when it's long. A pasted log of 2,500 lines laid out at 60,000px and froze the
- * window for over 100ms each time its chat opened; its start says what it is, and the rest is a click away.
- * `reveal` opens it (find going to a match in the folded part), and it stays open after, as if Show all was clicked.
- */
-function UserText({ text, reveal }: { text: string; reveal: boolean }): JSX.Element {
-  const [open, setOpen] = useState(reveal);
-  const [revealed, setRevealed] = useState(reveal);
-  if (reveal !== revealed) {
-    setRevealed(reveal);
-    if (reveal) setOpen(true);
-  }
-  const preview = userTextPreview(text);
-  if (preview === null) return <>{text}</>;
-  const lines = text.split('\n').length;
-  const size = lines > USER_TEXT_LINES ? `${lines.toLocaleString()} lines` : `${text.length.toLocaleString()} characters`;
-  return (
-    <>
-      {open ? text : preview}
-      {!open && '…'}
-      <span data-find-skip="" className="mt-1 block">
-        <button type="button" onClick={() => setOpen(!open)} className="btn px-2 py-0.5 text-xs">
-          {open ? 'Show less' : `Show all (${size})`}
-        </button>
-      </span>
-    </>
   );
 }
 
@@ -802,10 +765,8 @@ function MessageEditor({
   editing: NonNullable<MessageProps['editing']>;
 }): JSX.Element {
   const [text, setText] = useState(() =>
-    message.parts
-      .map((p) => (p.type === 'text' ? p.text : ''))
-      .filter(Boolean)
-      .join('\n')
+    // A command as it was typed: sent again, it is filled in afresh.
+    typedTexts(message.parts).filter(Boolean).join('\n')
   );
   const [attachments, setAttachments] = useState<AttachmentPart[]>(() =>
     message.parts.filter((p): p is AttachmentPart => p.type === 'image' || p.type === 'file')
@@ -999,6 +960,7 @@ export const Message = memo(function Message({
   const userAttachmentParts = isUser
     ? message.parts.filter((p): p is Extract<Part, { type: 'image' | 'file' }> => p.type === 'image' || p.type === 'file')
     : [];
+  const commandPart = isUser ? commandPartOf(message.parts) : null;
   const todos = isUser ? null : latestTodos(message.parts);
   // Not on a reply that failed or was stopped: its row says so, and the card would say Done.
   // Nor at all while the tool is switched off: an earlier reply's status isn't drawn either.
@@ -1058,7 +1020,9 @@ export const Message = memo(function Message({
       // The message's text, which find in the chat searches (lib/findInDom.ts): all of it for a user, the top-level text blocks of a reply.
       <div data-message-body="" className={isUser ? 'whitespace-pre-wrap text-sm [overflow-wrap:anywhere]' : ''}>
         {isUser
-          ? <UserText text={message.parts.map((p) => (p.type === 'text' ? p.text : '')).join('\n')} reveal={showAllText} />
+          ? commandPart
+            ? <CommandText part={commandPart} reveal={showAllText} />
+            : <UserText text={message.parts.map((p) => (p.type === 'text' ? p.text : '')).join('\n')} reveal={showAllText} />
           : renderParts(message.parts, { pendingApprovals, replyStreaming: message.status === 'streaming', ...(progressByCall ? { progress: progressByCall } : {}), askingTools: new Set(pendingAsks.flatMap((a) => (a.kind === 'generation' ? [a.toolName] : []))), scope: { chatId: message.chatId, messageId: message.id } })}
         {message.status === 'streaming' && <span className="streaming-caret" aria-label="streaming" />}
       </div>

@@ -26,6 +26,15 @@ describe('the history a fresh Claude Code session is given', () => {
     expect(block?.type === 'text' ? block.text : '').toContain('SUMMARY TEXT');
   });
 
+  it("sends a command of ours as its text, never as Claude's own command of that name", () => {
+    const part: Part = { type: 'text', text: '[Command /release]\nRelease v1 now', command: { name: 'release', args: 'v1' } };
+    const req = { messages: [m('u1', 'user', [part])] } as EngineRequest;
+    expect(userContent(req, leadOf(req, { mode: 'fresh' }), [])).toEqual([{ type: 'text', text: part.text }]);
+    const history = { messages: [m('u0', 'user', [part]), ...messages] } as EngineRequest;
+    const [block] = userContent(history, leadOf(history, { mode: 'fresh' }), []);
+    expect(block?.type === 'text' ? block.text : '').toContain('Release v1 now');
+  });
+
   it('says nothing of it for a chat Claude Code alone worked in', () => {
     expect(seeded({ engineOf: (x) => (x.role === 'assistant' ? 'claude_code' : null) })).not.toContain(OTHERS_WORKED_HERE);
   });

@@ -98,6 +98,10 @@ describe('messageFindText', () => {
     expect(messageFindText(reply)).toBe('Here is the answer\nand more');
   });
 
+  it("is what was typed and what was sent for a command, without the line in front", () => {
+    expect(messageFindText(msg('u', 'user', [{ type: 'text', text: '[Command /release]\nInstructions for v1', command: { name: 'release', args: 'v1' } }]))).toBe('/release v1\nInstructions for v1');
+  });
+
   it('is empty for a context line (/clear, /compact), which shows no message text', () => {
     expect(messageFindText(msg('c', 'user', [{ type: 'context', kind: 'clear' }]))).toBe('');
   });

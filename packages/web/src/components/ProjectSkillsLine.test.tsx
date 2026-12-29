@@ -2,9 +2,9 @@ import { cleanup, render, screen, waitFor, within } from '@testing-library/react
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { Chat } from '@otherbench/core/ports/store.js';
-import type { WaitingSkills } from '@otherbench/core/types/skill-library.js';
+import type { WaitingCommands, WaitingSkills } from '@otherbench/core/types/skill-library.js';
 
-vi.mock('../state/api.js', async (importOriginal) => ({ ...(await importOriginal<typeof import('../state/api.js')>()), api: { library: { waiting: vi.fn(), allow: vi.fn() } } }));
+vi.mock('../state/api.js', async (importOriginal) => ({ ...(await importOriginal<typeof import('../state/api.js')>()), api: { library: { waiting: vi.fn(), allow: vi.fn(), waitingCommands: vi.fn(), allowCommands: vi.fn() } } }));
 
 import { ApiError, api } from '../state/api.js';
 import { emitAppEvent } from '../state/appEventListeners.js';
@@ -18,7 +18,17 @@ const waiting = (hash: string, ...names: string[]): WaitingSkills => ({
   skills: names.map((name) => ({ name, description: `About ${name}.`, licence: null, licenceText: null, text: `Text of ${name}`, textCut: false, paths: ['SKILL.md'] })),
 });
 
-beforeEach(() => vi.clearAllMocks());
+const commands = (hash: string, ...names: string[]): WaitingCommands => ({
+  folder: '/project/.agents/commands',
+  hash,
+  commands: names.map((name) => ({ name, description: `About ${name}.`, argumentHint: '[version]', text: `Text of ${name}` })),
+  others: ['run.sh'],
+});
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  library.waitingCommands.mockResolvedValue({ waiting: null });
+});
 afterEach(cleanup);
 
 it('is one line, and shows the folder, the skills and their text before allowing what was shown', async () => {
@@ -89,5 +99,40 @@ it('shows nothing with no folder, with none waiting, or where it may not ask', a
   library.waiting.mockRejectedValue(new ApiError(403, 'no'));
   rerender(<ProjectSkillsLine chat={chat({ headMessageId: 'm3' })} />);
   await waitFor(() => expect(library.waiting).toHaveBeenCalledTimes(2));
+  expect(screen.queryByTestId('project-skills-line')).toBeNull();
+});
+
+it('counts skills and commands on the one line, and allows each apart', async () => {
+  library.waiting.mockResolvedValue({ waiting: waiting('h6', 'a', 'b') });
+  library.waitingCommands.mockResolvedValue({ waiting: commands('k6', 'release') });
+  library.allow.mockResolvedValue(undefined);
+  library.allowCommands.mockResolvedValue(undefined);
+  render(<ProjectSkillsLine chat={chat()} />);
+  expect(await screen.findByTestId('project-skills-line')).toHaveTextContent('This project has 2 skills and 1 command that wait for you to allow them.');
+  await userEvent.click(screen.getByRole('button', { name: 'Look at them' }));
+  const dialog = screen.getByRole('dialog', { name: "This project's skills and commands" });
+  expect(dialog).toHaveTextContent('/project/.agents/commands');
+  expect(dialog).toHaveTextContent('Also in this folder, and not a command: run.sh');
+  expect(within(dialog).getByTestId('waiting-command-release')).toHaveTextContent('/release[version]');
+  await userEvent.click(within(dialog).getByRole('button', { name: 'View /release' }));
+  expect(within(dialog).getByRole('region', { name: 'The text of /release' })).toHaveTextContent('Text of release');
+  await userEvent.click(within(dialog).getByRole('button', { name: 'Allow this command' }));
+  expect(library.allowCommands).toHaveBeenCalledWith('c1', 'k6');
+  expect(library.allow).not.toHaveBeenCalled();
+  await waitFor(() => expect(within(dialog).queryByTestId('waiting-command-release')).toBeNull());
+  // The skills still wait, there and on the line.
+  expect(screen.getByTestId('project-skills-line')).toHaveTextContent('This project has 2 skills that wait');
+  await userEvent.click(within(dialog).getByRole('button', { name: 'Allow these 2 skills' }));
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  expect(screen.queryByTestId('project-skills-line')).toBeNull();
+});
+
+it('says a command where only one waits, and a failure to read the skills does not hide it', async () => {
+  library.waiting.mockRejectedValue(new ApiError(500, 'no'));
+  library.waitingCommands.mockResolvedValue({ waiting: commands('k7', 'release') });
+  render(<ProjectSkillsLine chat={chat()} />);
+  expect(await screen.findByTestId('project-skills-line')).toHaveTextContent('This project has a command that waits for you to allow it.');
+  await userEvent.click(screen.getByRole('button', { name: 'Look at it' }));
+  await userEvent.click(screen.getByRole('button', { name: 'Not now' }));
   expect(screen.queryByTestId('project-skills-line')).toBeNull();
 });

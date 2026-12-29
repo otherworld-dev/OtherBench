@@ -42,6 +42,7 @@ export function CommandMenu({ commands, query, activeIndex, onPick, id, warning 
           className={`cursor-pointer px-3 py-1.5 text-sm ${i === activeIndex ? 'bg-[var(--bg-sunken)]' : 'hover:bg-[var(--bg-sunken)]'}`}
         >
           <span className="font-mono">/{c.name}</span>
+          {c.library === 'project' && <span className="ml-2 rounded-sm border border-[var(--border)] px-1 text-xs text-[var(--text-muted)]">project</span>}
           {c.argumentHint && <span className="ml-1 font-mono text-[var(--text-faint)]">{c.argumentHint}</span>}
           {c.description && <span className="block truncate text-xs text-[var(--text-muted)]">{c.description}</span>}
         </li>

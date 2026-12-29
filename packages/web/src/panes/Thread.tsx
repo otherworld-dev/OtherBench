@@ -21,7 +21,8 @@ import { IncognitoBanner } from '../components/IncognitoBanner.js';
 import { ElsewhereWorking } from '../components/ElsewhereWorking.js';
 import { BackgroundHelpers } from '../components/BackgroundHelpers.js';
 import { WorkspacePrompt } from '../components/WorkspacePrompt.js';
-import { Message, userTextPreview } from '../components/Message.js';
+import { foldedTextOf } from '../components/CommandText.js';
+import { Message } from '../components/Message.js';
 import { VariantTabs } from '../components/VariantTabs.js';
 import { MESSAGE_CHANGED, NotSentError, REPLY_RUNNING } from '../components/sendFailure.js';
 import { isBackgroundRunning, useSwitchQuestion } from '../components/useSwitchQuestion.js';
@@ -31,7 +32,7 @@ import { WaitingNotes } from '../components/WaitingNotes.js';
 import { api, ApiError } from '../state/api.js';
 import { escapeStopsReply } from '../lib/escapeStopsReply.js';
 import { toast } from '../lib/toasts.js';
-import { findMatches, firstMatchFrom, isFindShortcut, isMacPlatform, messageFindText, stepMatch, type FindMatch } from '../lib/chatFind.js';
+import { findMatches, firstMatchFrom, isFindShortcut, isMacPlatform, stepMatch, type FindMatch } from '../lib/chatFind.js';
 import { findRoots, locateMatch, showFindHighlight } from '../lib/findInDom.js';
 import { clampWindow, windowFor, type DrawnWindow } from '../lib/threadWindow.js';
 import { chatMessagesOf, useChatExtras, useChatMessages } from '../state/chatMessages.js';
@@ -432,7 +433,7 @@ export function Thread({ chat }: { chat: Chat | null }): JSX.Element {
   const findTarget = findIndex >= 0 ? matches[findIndex] : undefined;
   // A long user message is drawn folded; one whose match is past the fold is drawn open.
   const findMessage = findTarget ? searchPath[findTarget.index] : undefined;
-  const findPreview = findMessage?.role === 'user' ? userTextPreview(messageFindText(findMessage)) : null;
+  const findPreview = findMessage?.role === 'user' ? foldedTextOf(findMessage) : null;
   const unfoldId = findTarget && findPreview !== null && findTarget.start + findQuery.length > findPreview.length ? findTarget.messageId : null;
   const sectionRef = useRef<HTMLElement | null>(null);
   const findInputRef = useRef<HTMLInputElement | null>(null);
@@ -698,7 +699,7 @@ export function Thread({ chat }: { chat: Chat | null }): JSX.Element {
       // The edit stays open, with its text, until it has gone.
       if (askToStop(err, profile.name, original, blockedByReply, () => send(true))) return;
       console.error('[otherbench-web] failed to send edited message:', err);
-      setSwitchError("Couldn't send the edited message. Please try again.");
+      setSwitchError(err instanceof ApiError && err.kind === 'command' ? err.message : "Couldn't send the edited message. Please try again.");
     } finally {
       setEditBusy(false);
     }

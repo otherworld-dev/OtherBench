@@ -2,18 +2,20 @@ import { lstat } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { Hono, type Context } from 'hono';
 import { HTTPException } from 'hono/http-exception';
-import type { SkillLibraryView, SkillPick, WaitingSkills } from '@otherbench/core/types/skill-library.js';
+import type { SkillLibraryView, SkillPick, WaitingCommands, WaitingSkills } from '@otherbench/core/types/skill-library.js';
 import { SKILL_NAME } from '@otherbench/core/domain/skills.js';
 import { fromTheDesktopApp } from '../computer/desktop-only.js';
 import type { Container, SkillsService } from '../container.js';
 import { CopyProblem } from '../library/claude-copies.js';
-import { SkillProblem, viewSkillIn } from '../library/import.js';
+import type { CommandLibrary } from '../library/commands.js';
+import { readable, SkillProblem, viewSkillIn } from '../library/import.js';
 import { readJsonBody, requireNonEmptyString } from '../validation.js';
 import { workspaceResolver } from '../workspace-view.js';
 
 const HERE_ONLY = 'Skills can only be seen at this computer.';
 const DESKTOP_ONLY = 'Skills can be changed only in the OtherBench desktop app.';
 const CHANGED = "The project's skills changed since they were shown. Look at them again.";
+const COMMANDS_CHANGED = "The project's commands changed since they were shown. Look at them again.";
 const MAX_PICKS = 1000;
 
 /**
@@ -28,6 +30,8 @@ const MAX_PICKS = 1000;
  *   POST   /api/library/skills/:name/use-library-copy  in place of the user's own copy in Claude's folder
  *   GET    /api/library/project-skills?chatId=         what waits in a chat's project, or null: also for who may not allow it
  *   POST   /api/library/project-skills/allow           { chatId, hash }: exactly what was shown, or 409; fine when that is allowed already
+ *   GET    /api/library/project-commands?chatId=       the same two for a project's commands, which are allowed apart
+ *   POST   /api/library/project-commands/allow         { chatId, hash }
  *
  * A skill is instructions every AI follows, so what changes one, or reads a folder of the caller's choice, is only for
  * the desktop app's own window at this machine (as switching on remote access is): not a browser tab, a signed-in
@@ -192,6 +196,41 @@ export function libraryRoutes(container: Container, desktopOrigins: readonly str
     }
     container.events?.emit({ type: 'project-skills-changed' });
     await container.claudeCopies?.sync(root);
+    return c.body(null, 204);
+  });
+
+  const commands = (): CommandLibrary => {
+    if (!container.commands) throw new HTTPException(503, { message: 'The commands library is not available.' });
+    return container.commands;
+  };
+
+  app.get('/project-commands', async (c) => {
+    here(c);
+    const root = projectOf(requireNonEmptyString(c.req.query('chatId'), 'chatId'));
+    if (root === null || !mayChange(c)) return c.json({ waiting: null });
+    const { notAllowed } = await commands().list(root);
+    const waiting: WaitingCommands | null = notAllowed && {
+      ...notAllowed,
+      commands: notAllowed.commands.map(({ name, description, argumentHint, instructions }) => ({ name, description, argumentHint, text: readable(instructions) })),
+    };
+    return c.json({ waiting });
+  });
+
+  app.post('/project-commands/allow', async (c) => {
+    const refused = change(c);
+    if (refused) return refused;
+    const body = await readJsonBody(c);
+    const root = projectOf(requireNonEmptyString(body['chatId'], 'chatId'));
+    const hash = requireNonEmptyString(body['hash'], 'hash');
+    const { trust } = service();
+    if (root === null) throw new HTTPException(409, { message: COMMANDS_CHANGED });
+    const { notAllowed, commands: usable } = await commands().list(root);
+    const already = notAllowed === null && usable.some((command) => command.level === 'project') && trust.allowed(join(root, '.agents', 'commands'), hash);
+    if (!already) {
+      if (notAllowed === null || notAllowed.hash !== hash) throw new HTTPException(409, { message: COMMANDS_CHANGED });
+      trust.allow(notAllowed.folder, hash);
+    }
+    container.events?.emit({ type: 'project-skills-changed' });
     return c.body(null, 204);
   });
 

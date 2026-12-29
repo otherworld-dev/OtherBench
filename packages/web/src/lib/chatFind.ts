@@ -1,3 +1,4 @@
+import { commandOf, searchableTexts } from '@otherbench/core/domain/commands.js';
 import { contextLineOf } from '@otherbench/core/domain/context-lines.js';
 import type { CanonMessage } from '@otherbench/core/types/messages.js';
 
@@ -109,7 +110,8 @@ export function messageFindText(message: CanonMessage): string {
   let text = '';
   if (message.role === 'user') {
     // As typed, joined exactly as Message joins it for UserText, so a match's offset says whether it's past the fold.
-    if (!contextLineOf(message)) text = message.parts.map((p) => (p.type === 'text' ? p.text : '')).join('\n');
+    if (message.parts.some((p) => commandOf(p) !== null)) text = searchableTexts(message.parts).join('\n');
+    else if (!contextLineOf(message)) text = message.parts.map((p) => (p.type === 'text' ? p.text : '')).join('\n');
   } else {
     text = message.parts.flatMap((p) => (p.type === 'text' ? [markdownText(p.text)] : [])).join('\n');
   }

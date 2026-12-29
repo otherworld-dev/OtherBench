@@ -85,7 +85,7 @@ export function Composer({ chat, parentId, continuesFrom = null, onPrimaryProfil
   const appName = useOtherBenchStore((s) => (chat.appId ? (s.apps.find((a) => a.id === chat.appId)?.name ?? null) : null));
   const [noteReturned, setNoteReturned] = useState(false);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
-  // The `/` menu: open while the box holds just `/name` (no space yet) and a selected profile runs Claude Code.
+  // The `/` menu: open while the box holds just `/name` (no space yet) and there is a command of that name to offer.
   const [menuDismissed, setMenuDismissed] = useState(false);
   const [menuIndex, setMenuIndex] = useState(0);
   const menuId = useId();
@@ -144,8 +144,8 @@ export function Composer({ chat, parentId, continuesFrom = null, onPrimaryProfil
   const claudeCodeProfiles = selectedProfiles.filter((p) => isClaudeCodeProfile(p, connections));
   const showAutoToggle = claudeCodeProfiles.length > 0;
   const slashTyped = /^\/\S*$/.test(text);
-  const chatCommands = useChatCommands(chat.id, claudeCodeProfiles[0]?.id ?? null, slashTyped && !menuDismissed);
-  const menuRows = slashTyped && claudeCodeProfiles.length > 0 ? filterCommands(chatCommands.commands, text.slice(1)) : [];
+  const chatCommands = useChatCommands(chat.id, claudeCodeProfiles[0]?.id ?? primaryId, slashTyped && !menuDismissed, claudeCodeProfiles.length > 0);
+  const menuRows = slashTyped && primaryId !== null ? filterCommands(chatCommands.commands, text.slice(1)) : [];
   const menuOpen = menuRows.length > 0 && !menuDismissed;
   const activeRow = menuRows[Math.min(menuIndex, menuRows.length - 1)];
   const endpointOnly = showAutoToggle && claudeCodeProfiles.every((p) => !!connections.find((c) => c.id === p.connectionId)?.baseUrl);

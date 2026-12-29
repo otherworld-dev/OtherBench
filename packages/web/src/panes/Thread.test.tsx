@@ -1240,6 +1240,23 @@ describe('Thread regenerate, edit and branch switching', () => {
     expect(screen.queryByRole('textbox', { name: 'Edit message' })).not.toBeInTheDocument();
   });
 
+  it('says why an edit into a command was refused, and keeps the edit open', async () => {
+    vi.spyOn(console, 'error').mockImplementationOnce(() => undefined);
+    seedProfile();
+    load(usr('u1', null, 1, 'first'), asst('a1', 'u1', 2));
+    useOtherBenchStore.getState().setChats([makeChat({ headMessageId: 'a1' })]);
+    mockedCreate.mockRejectedValue(new ApiError(409, "This project's /deploy isn't allowed yet.", 'command'));
+    render(<ThreadForChat chatId="chat-1" />);
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: 'Edit' }));
+    const box = screen.getByRole('textbox', { name: 'Edit message' });
+    await user.clear(box);
+    await user.type(box, '/deploy');
+    await user.click(screen.getByRole('button', { name: 'Save and send' }));
+    expect(await screen.findByText("This project's /deploy isn't allowed yet.")).toBeInTheDocument();
+    expect(screen.getByRole('textbox', { name: 'Edit message' })).toHaveValue('/deploy');
+  });
+
   it("says so when an edit was sent but the chat's place couldn't be saved", async () => {
     const logged = vi.spyOn(console, 'error').mockImplementation(() => undefined);
     useToasts.setState({ toasts: [] });

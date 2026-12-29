@@ -105,7 +105,7 @@ export type AppEvent =
   | { type: 'overview-changed' }
   /** A skill was switched on or off for a profile: re-read that profile, as each window holds its own. */
   | { type: 'profile-changed'; profileId: string }
-  /** A project's own skills were allowed: re-read what still waits in a chat's project. */
+  /** A project's own skills or commands were allowed: re-read what still waits in a chat's project. */
   | { type: 'project-skills-changed' }
   /** GitHub or Nextcloud was turned on or off (Settings, Features): re-read the settings, as each window holds its own. */
   | { type: 'settings-changed' }

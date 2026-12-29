@@ -13,12 +13,12 @@ export const SKILL_LIMITS = { entries: 1000, depth: 8, fileBytes: MB, bytes: 20 
 /** A file changed this recently may change again without its times moving on (a coarse clock), so what was read of it isn't kept. */
 const SETTLE_MS = 3000;
 /** How many of a library's files are open at once. */
-const READS_AT_ONCE = 12;
+export const READS_AT_ONCE = 12;
 /** How many libraries' reads are kept. */
 const MAX_CACHED = 50;
 
 /** Something in a library folder, by its path from there with forward slashes. */
-interface Entry {
+export interface Entry {
   path: string;
   kind: 'file' | 'folder' | 'link' | 'other';
   stat: BigIntStats;
@@ -27,14 +27,14 @@ interface Entry {
 }
 
 /** One thing directly in a library folder, looked at but not read. */
-interface Seen {
+export interface Seen {
   name: string;
   entries: Entry[];
   /** Why nothing of it may be read. */
   problem: string | null;
 }
 
-interface Read {
+export interface Read {
   hash: string;
   /** What its SKILL.md says; null when it has none. */
   parsed: ReturnType<typeof parseSkill> | null;
@@ -49,7 +49,7 @@ class NotAllSeen extends Error {
   }
 }
 /** Why a file can't be read, in words for the Skills page. */
-class ReadProblem extends Error {}
+export class ReadProblem extends Error {}
 
 interface Scan {
   folder: string;
@@ -188,7 +188,7 @@ async function scanLibrary(i: ScanInput): Promise<Scan> {
 }
 
 /** False when there is no such folder. Throws a `ReadProblem` when one of `parts` is a link or not a folder. */
-async function isThere(base: string, parts: string[]): Promise<boolean> {
+export async function isThere(base: string, parts: string[]): Promise<boolean> {
   let path = base;
   for (const part of parts) {
     path = join(path, part);
@@ -208,7 +208,7 @@ async function isThere(base: string, parts: string[]): Promise<boolean> {
  * Everything directly in the library folder, by name, each looked through to the bottom. `missed` are those that
  * couldn't be and why, and `problem` says why when it is the library itself and not one skill.
  */
-async function lookThrough(folder: string): Promise<{ seen: Seen[]; missed: { name: string; problem: string }[]; problem: string | null }> {
+export async function lookThrough(folder: string): Promise<{ seen: Seen[]; missed: { name: string; problem: string }[]; problem: string | null }> {
   const seen: Seen[] = [];
   const tooMany = `There are over ${SKILL_LIMITS.libraryEntries.toLocaleString('en-GB')} files here, too many to look through.`;
   let left: number = SKILL_LIMITS.libraryEntries;
@@ -352,7 +352,7 @@ function refusal(entry: Entry): string | null {
 }
 
 /** Where one scan reads from. */
-interface ReadFrom {
+export interface ReadFrom {
   base: string;
   /** `base` with links resolved. */
   real: string;
@@ -362,7 +362,7 @@ interface ReadFrom {
 }
 
 /** Runs at most `max` at once, the rest in the order they came. */
-function turns(max: number): ReadFrom['turn'] {
+export function turns(max: number): ReadFrom['turn'] {
   let running = 0;
   const waiting: (() => void)[] = [];
   return async (run) => {
@@ -379,8 +379,8 @@ function turns(max: number): ReadFrom['turn'] {
   };
 }
 
-/** Reads every file of one item for its hash, and what its SKILL.md says. */
-async function readItem(from: ReadFrom, item: Seen): Promise<Read> {
+/** Reads every file of one item for its hash, and what its SKILL.md says. `take` is given each file's bytes, by its path in the item (a loose file's is its name). */
+export async function readItem(from: ReadFrom, item: Seen, take?: (path: string, bytes: Buffer) => void): Promise<Read> {
   let parsed: Read['parsed'] = null;
   // The item's own name is left out of the hash, which is of what is in the folder.
   const inside = item.entries[0]!.kind === 'file' ? 0 : item.name.length + 1;
@@ -396,6 +396,7 @@ async function readItem(from: ReadFrom, item: Seen): Promise<Read> {
             const bytes = await readFileOf(from, [...from.parts, ...entry.path.split('/')], entry.stat);
             const path = entry.path.slice(inside);
             if (path === 'SKILL.md') parsed = parseBytes(bytes);
+            take?.(path, bytes);
             return fileLine(path, bytes);
           } catch (err) {
             failed = true;
@@ -432,12 +433,17 @@ async function readFileOf({ base, real }: ReadFrom, parts: string[], looked: Big
 
 /** What a SKILL.md says, from its bytes. */
 export function parseBytes(bytes: Buffer): ReturnType<typeof parseSkill> {
-  const notText = { problem: "SKILL.md isn't plain text (UTF-8)." };
-  if (bytes.includes(0)) return notText;
+  const text = plainText(bytes);
+  return text === null ? { problem: "SKILL.md isn't plain text (UTF-8)." } : parseSkill(text);
+}
+
+/** A file's bytes as text, or null when they aren't plain UTF-8. */
+export function plainText(bytes: Buffer): string | null {
+  if (bytes.includes(0)) return null;
   try {
-    return parseSkill(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
+    return new TextDecoder('utf-8', { fatal: true }).decode(bytes);
   } catch {
-    return notText;
+    return null;
   }
 }
 
@@ -447,10 +453,10 @@ function skillOf(folderName: string, read: Read): Exclude<NonNullable<Read['pars
   return { problem: `SKILL.md calls it "${read.parsed.name}", but its folder is ${JSON.stringify(cardLine(folderName, 100))}. They must be the same.` };
 }
 
-const sizeOf = (item: Seen): number => item.entries.reduce((n, entry) => n + (entry.kind === 'file' ? Number(entry.stat.size) : 0), 0);
+export const sizeOf = (item: Seen): number => item.entries.reduce((n, entry) => n + (entry.kind === 'file' ? Number(entry.stat.size) : 0), 0);
 
 /** Every entry with its size and times. `ids` adds which file it is, for the cache: some file systems number files afresh on each start. */
-function stampOf(entries: Entry[], ids: boolean): string {
+export function stampOf(entries: Entry[], ids: boolean): string {
   return JSON.stringify(
     entries.map((e) => (e.kind === 'folder' ? [e.path, e.kind] : [e.path, e.kind, e.target ?? '', `${e.stat.size} ${e.stat.mtimeNs} ${e.stat.ctimeNs}`, ids ? `${e.stat.dev} ${e.stat.ino}` : '']))
   );
@@ -459,6 +465,6 @@ function stampOf(entries: Entry[], ids: boolean): string {
 /** Whether every file was last changed long enough ago. Where there is no change time (FAT), the modified time stands in. */
 const settled = (entries: Entry[], now: number): boolean => entries.every((e) => e.kind !== 'file' || Number(e.stat.ctimeMs > 0n ? e.stat.ctimeMs : e.stat.mtimeMs) < now - SETTLE_MS);
 
-const sha256 = (data: string | Buffer): string => createHash('sha256').update(data).digest('hex');
+export const sha256 = (data: string | Buffer): string => createHash('sha256').update(data).digest('hex');
 /** By code unit, so the order never depends on the machine's language. */
 const order = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);

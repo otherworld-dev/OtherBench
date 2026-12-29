@@ -8,6 +8,7 @@ import type { AppEvent } from '@otherbench/core/types/events.js';
 import { createApp } from '../../src/app.js';
 import { handleBackground } from '../../src/background.js';
 import { createContainer, type Container } from '../../src/container.js';
+import { createProjectTrust } from '../../src/library/trust.js';
 import { PeerError } from '../../src/peer/service.js';
 import type { StreamTimings } from '../../src/stream/sse.js';
 import { freezableProxy } from './helpers.js';
@@ -582,6 +583,7 @@ describe('running a chat on the machine it runs on', () => {
 
   it('the commands GET is forwarded for a chat on another machine', async () => {
     const { pc, laptop, chatId, profileId, folder } = await setup();
+    pc.container.store.connections.update(pc.container.store.profiles.get(profileId)!.connectionId, { kind: 'claude_code' });
     const row = { name: 'code-review', description: 'Review the diff', argumentHint: '', aliases: ['review'] };
     const asked: { chatId: string; workspaceRoot: string | null }[] = [];
     pc.container.engine.listCommands = async (input) => {
@@ -595,6 +597,30 @@ describe('running a chat on the machine it runs on', () => {
     expect(await res.json()).toEqual({ commands: [...OWN_COMMANDS, row] });
     // The PC answered it, in its own folder.
     expect(asked).toEqual([{ chatId, workspaceRoot: folder }]);
+  });
+
+  it("a command sent from the laptop is the PC's own, read from the PC's folder, and refused until the PC allows it", async () => {
+    const { pc, laptop, chatId, profileId, folder } = await setup();
+    mkdirSync(join(folder, '.agents', 'commands'), { recursive: true });
+    writeFileSync(join(folder, '.agents', 'commands', 'pc-release.md'), '---\ndescription: About it.\n---\nRelease $ARGUMENTS now');
+    const send = () => laptop.api('POST', `/api/chats/${chatId}/turns`, { parentId: null, parts: [{ type: 'text', text: '/pc-release v1' }], profileIds: [profileId] });
+
+    const refused = await send();
+    expect(refused.status).toBe(409);
+    expect(await refused.json()).toMatchObject({ kind: 'command', error: "This project's /pc-release isn't allowed yet." });
+
+    const { notAllowed } = await pc.container.commands!.list(folder);
+    createProjectTrust(pc.container.store.settings).allow(notAllowed!.folder, notAllowed!.hash);
+    const { commands } = (await (await laptop.api('GET', `/api/chats/${chatId}/commands?profileId=${profileId}`)).json()) as { commands: { name: string }[] };
+    expect(commands.map((c) => c.name)).toContain('pc-release');
+    const res = await send();
+    expect(res.status).toBe(202);
+    const { userMessageId } = (await res.json()) as { userMessageId: string };
+    const parts = [{ type: 'text', text: '[Command /pc-release]\nRelease v1 now', command: { name: 'pc-release', args: 'v1' } }];
+    expect(pc.container.store.messages.get(userMessageId)!.parts).toEqual(parts);
+    // The laptop shows what was typed too.
+    await laptop.container.peers!.syncerOrNull()!.pullFrom(pc.id);
+    expect(laptop.container.store.messages.get(userMessageId)!.parts).toEqual(parts);
   });
 
   it('a /clear sent from the laptop is written on the PC, with no reply', async () => {
