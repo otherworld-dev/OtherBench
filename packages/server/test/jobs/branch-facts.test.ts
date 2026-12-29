@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { gitRuleRefusal, type GitFacts } from '@otherbench/core/domain/git-rules.js';
-import { JobGit } from '../../src/jobs/git.js';
+import { JobGit, type JobGitOptions } from '../../src/jobs/git.js';
 
 /** The git safety rules' questions, put to real repositories made here. No judged command is ever run. */
 let tmp: string;
@@ -80,5 +80,24 @@ describe('JobGit.branchFacts', () => {
     expect(await judge('cd wt && git switch -c y && cd .. && git commit -m x')).toContain("'main'");
     expect(await judge(`git --git-dir=${join(repo, '.git')} commit`, empty)).toContain("'main'");
     expect(await judge('cd missing && git commit')).toContain("couldn't check");
+  });
+
+  it("resolves the top of the repository to this machine's folder", async () => {
+    const top = 'cd "$(git rev-parse --show-toplevel)" && git commit -m x';
+    expect(await gitRuleRefusal(top, join(repo, 'sub'), facts)).toContain("'main'");
+    expect(await gitRuleRefusal(top, join(repo, 'wt'), facts)).toBeNull();
+    expect(await gitRuleRefusal(top, join(tmp, 'missing'), facts)).toContain("couldn't check");
+  });
+
+  it('passes the signal on to every git it starts', async () => {
+    const seen: (AbortSignal | undefined)[] = [];
+    const run: NonNullable<JobGitOptions['run']> = async (_command, _args, o) => (seen.push(o.signal), { code: 0, stdout: 'refs/heads/x', stderr: '', timedOut: false, truncated: false });
+    const asked = new JobGit({ root: join(tmp, 'own2'), branchPrefix: 'job', run }).branchFacts();
+    const { signal } = new AbortController();
+    await asked.hasHead(repo, signal);
+    await asked.branch(repo, signal);
+    await asked.root!(repo, signal);
+    await asked.hasBranch!(repo, 'x', signal);
+    expect(seen).toEqual([signal, signal, signal, signal]);
   });
 });

@@ -1464,7 +1464,7 @@ describe('git safety rules', () => {
     expect(cards).toEqual([]);
     expect(sandbox.requests).toEqual([]);
     expect(store.audit.list('chat-1').map((a) => a.grantedBy)).toEqual(['deny:policy', 'deny:policy', 'deny:policy', 'deny:policy']);
-    expect(facts.hasHead).toHaveBeenCalledWith(ws);
+    expect(facts.hasHead).toHaveBeenCalledWith(ws, expect.any(AbortSignal));
   });
 
   it('asks nothing about a command without git, which still gets its card', async () => {
@@ -1509,7 +1509,7 @@ describe('git safety rules', () => {
     const { provider, claude, facts, run } = setUp(true, { hasHead: vi.fn(async () => true), branch: vi.fn(async (dir: string) => (dir === ws ? 'main' : 'dev')) });
     const shellCwd = join(ws, 'sub');
     expect(await provider.requestApproval(claude('Bash'), { command: 'git commit -m x' }, policy(), ctx({ shellCwd }), { deferAsk: true })).toEqual({ deferred: true });
-    expect(facts.branch).toHaveBeenCalledWith(shellCwd);
+    expect(facts.branch).toHaveBeenCalledWith(shellCwd, expect.any(AbortSignal));
     expect(await run('git commit -m x', policy(), { shellCwd })).toMatchObject({ error: true });
     expect(await provider.requestApproval(claude('Bash'), { command: 'git commit -m x' }, policy(), ctx(), { deferAsk: true })).toMatchObject({ allowed: false });
   });
@@ -1523,6 +1523,15 @@ describe('git safety rules', () => {
     const { run: boxed, facts } = setUp();
     expect(await boxed('git commit', policy({ fs: 'off', shellRuns: 'sandbox' }))).toMatchObject({ message: expect.stringContaining("couldn't check which branch this is on") });
     expect(facts.hasHead).not.toHaveBeenCalled();
+  });
+
+  it('a stop ends the wait for git at once', async () => {
+    const stop = new AbortController();
+    let given: AbortSignal | undefined;
+    const { run, store } = setUp(true, { hasHead: (_dir, signal) => ((given = signal), setTimeout(() => stop.abort(), 10), new Promise(() => {})), branch: async () => 'main' });
+    expect(await run('git commit', policy(), { signal: stop.signal })).toMatchObject({ code: 'cancelled' });
+    expect(given?.aborted).toBe(true);
+    expect(store.audit.list('chat-1').map((a) => a.grantedBy)).toEqual(['deny:cancelled']);
   });
 
   it('a reply stopped while git was asked is a stop, not a refusal', async () => {

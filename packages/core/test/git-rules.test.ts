@@ -50,10 +50,17 @@ const wrapped = (c: string): string[] => [
   `cd x && ${c}`,
   `cmd /c "${c}"`,
   `cmd.exe /d /s /c "${c}"`,
+  `cmd //c "${c}"`,
+  `cmd.exe //d //s //c "${c}"`,
+  `cmd //c ${c}`,
   `powershell -Command "${c}"`,
   `powershell.exe -NoProfile -ExecutionPolicy Bypass -Command "${c}"`,
   `pwsh -c '${c}'`,
   `bash -lc '${c}'`,
+  `bash -euo pipefail -c '${c}'`,
+  `bash -eo pipefail -c '${c}'`,
+  `bash -ceuo pipefail '${c}'`,
+  `bash -c -o pipefail '${c}'`,
   `sh -c "${c}"`,
   c.replace(/\bgit /, 'git.exe '),
   c.replace(/\bgit /, '"C:\\Program Files\\Git\\cmd\\git.exe" '),
@@ -186,7 +193,7 @@ describe('which folder', () => {
     }
   );
 
-  it.each(['cd $X && git commit', 'cd "$(git rev-parse --show-toplevel)" && git commit', 'cd - && git commit', 'git -C $X commit', 'GIT_DIR=$X git commit', 'cd ~/x && git commit', 'cd /missing && git commit', 'cd wor* && git commit', 'popd; git commit'])(
+  it.each(['cd $X && git commit','cd - && git commit', 'git -C $X commit', 'GIT_DIR=$X git commit', 'cd ~/x && git commit', 'cd /missing && git commit', 'cd wor* && git commit', 'popd; git commit'])(
     "%s can't be worked out",
     async (c) => {
       expect(await refused(c, DEV)).toContain(GIT_BRANCH_UNCHECKED);
@@ -210,6 +217,13 @@ describe('which folder', () => {
     await allowed('sl ..\\other; git commit', win, { shell: 'powershell' }, cwd);
     // cmd's cd doesn't change the drive without /d.
     expect(await refused('cd D:\\x && git commit', win, { shell: 'cmd' }, cwd)).toContain("'main'");
+    const ps: GitRuleOptions = { shell: 'powershell' };
+    for (const more of ['-ErrorAction Stop', '-ea Stop', '-ErrorAction:Stop -Verbose', '-PassThru -OutVariable o']) {
+      await allowed(`Set-Location E:\\Git\\other ${more}; git commit`, win, ps, cwd);
+      await allowed(`Set-Location ${more} -Path E:\\Git\\other; git commit`, win, ps, cwd);
+      expect(await refused(`Set-Location E:\\Git\\app\\src ${more}; git commit`, win, ps, 'E:\\Git\\other')).toContain("'main'");
+    }
+    expect(await refused('Set-Location E:\\Git\\other -Nonsense x; git commit', win, ps, cwd)).toContain(GIT_BRANCH_UNCHECKED);
     // A share is never touched to find out.
     const spy = vi.fn(async () => true);
     expect(await refused('git -C //host/share commit', { hasHead: spy, branch: async () => 'dev' }, {}, cwd)).toContain(GIT_BRANCH_UNCHECKED);
@@ -274,6 +288,127 @@ describe('a branch changed on the same line', () => {
   });
 });
 
+describe('the top of the repository, asked for on the line', () => {
+  const TOP = 'git rev-parse --show-toplevel';
+  it.each([`cd "$(${TOP})" && git commit`, `cd $(${TOP}) && git commit`, `cd "$( git  rev-parse --show-toplevel )"; git commit`, `git -C "$(${TOP})" commit`, `pushd "$(${TOP})" && git commit`, `cd sub && cd "$(${TOP})" && git commit`])('%s', async (c) => {
+    await allowed(c, DEV);
+    expect(await refused(c, MAIN)).toContain("'main'");
+    // The question is about the folder the shell is in, not the one the line starts in.
+    await allowed(`cd /other && ${c}`, MAIN);
+    expect(await refused(`cd /other && ${c}`, DEV)).toContain("'main'");
+  });
+
+  it("is the shell's own folder's, whatever git or env is told", async () => {
+    expect(await refused(`git -C /other -C "$(${TOP})" commit`, MAIN)).toContain("'main'");
+    expect(await refused(`env -C /other git -C "$(${TOP})" commit`, MAIN)).toContain("'main'");
+  });
+
+  it('in PowerShell, with the path git prints on Windows', async () => {
+    const win = (branch: string): GitFacts => ({ ...facts({ 'E:\\Git\\app': branch }), root: async () => 'E:/Git/app' });
+    const cwd = 'E:\\Git\\app\\src';
+    for (const [shell, c] of [
+      ['powershell', `Set-Location (${TOP}); git commit`],
+      ['powershell', `Set-Location "$(${TOP})" -ErrorAction Stop; git commit`],
+      ['posix', `cd "$(${TOP})" && git commit`],
+    ] as const) {
+      await allowed(c, win('dev'), { shell }, cwd);
+      expect(await refused(c, win('main'), { shell }, cwd)).toContain("'main'");
+    }
+    await allowed(`cd "$(${TOP})" && git commit`, win('dev'), { sandbox: true }, cwd);
+  });
+
+  it.each([
+    `cd "$(${TOP})/sub" && git commit`,
+    `cd "$(${TOP} 2>/dev/null)" && git commit`,
+    `cd "$(git -C /x rev-parse --show-toplevel)" && git commit`,
+    `cd $X && cd "$(${TOP})" && git commit`,
+    `export GIT_DIR=/repo/.git; cd "$(${TOP})"; unset GIT_DIR; git commit`,
+    `export GIT_WORK_TREE=/repo; cd "$(${TOP})" && git commit`,
+    `git worktree add sub main && cd sub && cd "$(${TOP})" && git commit`,
+  ])("%s still can't be worked out", async (c) => {
+    expect(await refused(c, c.includes('GIT_DIR') ? facts({}) : DEV)).toContain(GIT_BRANCH_UNCHECKED);
+  });
+
+  it('is refused when git has no answer', async () => {
+    const { root: _none, ...noRoot } = DEV;
+    expect(await refused(`cd "$(${TOP})" && git commit`, noRoot)).toContain(GIT_BRANCH_UNCHECKED);
+    expect(await refused(`cd "$(${TOP})" && git commit`, { ...DEV, root: async () => Promise.reject(new Error('no')) })).toContain(GIT_BRANCH_UNCHECKED);
+  });
+});
+
+describe('a repository made in a new temporary folder', () => {
+  it.each([
+    'cd "$(mktemp -d)" && git init -q && git commit --allow-empty -m x',
+    'cd $(mktemp -d) && git init -b main && git add . && git commit -m x && git commit -m y',
+    'cd "$(mktemp -d /tmp/x.XXXXXX)"; git init --initial-branch=main; git commit -m x',
+    'cd "$(mktemp -d -p "${TMPDIR:-/tmp}")" || exit 1; git init; git commit -m x',
+    '(cd "$(mktemp -d)" && git init && git commit -m x)',
+  ])('%s is allowed', (c) => allowed(c));
+
+  it.each([
+    'cd "$(mktemp -d)" && git commit -m x',
+    'cd $X && git init && git commit -m x',
+    'cd "$(mktemp -d; echo /repo)" && git init && git commit -m x',
+    'cd "$(mktemp -d)" && git init && cd $X && git commit -m x',
+    'cd "$(mktemp -d)" && git init && git -C $X commit -m x',
+    'cd "$(mktemp -d)" && git -C $X init && git commit -m x',
+    'cd "$(mktemp -d)" && git init $X && git commit -m x',
+    'cd "$(mktemp -d)" && git init --separate-git-dir $X && git commit -m x',
+    'cd "$(mktemp -d)" && git init && GIT_DIR=$X git commit -m x',
+  ])("%s can't be worked out", async (c) => {
+    expect(await refused(c)).toContain(GIT_BRANCH_UNCHECKED);
+  });
+
+  it('is judged as ever once the line leaves it', async () => {
+    expect(await refused('cd "$(mktemp -d)" && git init && cd /repo && git commit -m x')).toContain("'main'");
+    expect(await refused('(cd "$(mktemp -d)" && git init); git commit -m x')).toContain("'main'");
+    // A folder in Git Bash's /tmp may be there already, and then `git init` changes nothing.
+    expect(await refused('cd /tmp/x && git init && git commit', facts({ 'E:\\r': 'dev' }), {}, 'E:\\r')).toContain(GIT_BRANCH_UNCHECKED);
+  });
+});
+
+describe('functions defined on the line', () => {
+  it.each([
+    'f() { git push --force; }; f',
+    'f(){ git push --force; }; f',
+    'f () { echo a; git push --force; }; f',
+    'function f { git push --force; }',
+    'function f() { git push --force; }; f',
+    'f() ( git push --force ); f',
+    'f()\n{\n  git push --force\n}\nf',
+    'if true; then f() { git push --force; }; fi',
+    'f() { :; }; git push --force',
+    'a() { b; }; b() { git push --force; }; a',
+    'git() { command git "$@"; }; git push --force',
+  ])('refuses %s', async (c) => void (await refused(c, DEV)));
+
+  it('judges a body where it is called', async () => {
+    await allowed('f() { git commit -m x; }; cd /other && f');
+    expect(await refused('f() { git commit -m x; }; cd /other && f', DEV)).toContain("'main'");
+    expect(await refused('f() { git commit -m x; }; f')).toContain("'main'");
+    await allowed('f() { cd /other; }; f; git commit');
+    // Only defined, it moves nothing.
+    expect(await refused('f() { cd /other; }; git commit')).toContain("'main'");
+    expect(await refused('f() {\n  cd /other\n}\ngit commit')).toContain("'main'");
+    await allowed('retry() { git fetch || retry; }; retry && git commit', DEV);
+    await allowed('a=(); f() { echo "git push --force"; }; f && git commit', DEV);
+  });
+
+  it('in PowerShell', async () => {
+    for (const c of ['function f { git push --force }; f', 'function f{ git push --force }; f']) await refused(c, DEV, { shell: 'powershell' });
+    await allowed('function f { git status }; f', DEV, { shell: 'powershell' });
+  });
+});
+
+describe('commands that only look', () => {
+  it.each(['git commit --dry-run', 'git commit -a --dry-run -m "$MSG"', 'git commit --help', 'git commit -h', 'git revert --help', 'git --help commit', 'git help commit', 'git push --help'])('allows %s on main', (c) => allowed(c));
+
+  it.each(['git commit -m --dry-run', 'git commit -am --dry-run', 'git commit --message --dry-run', 'git commit -m x -- --dry-run', 'git commit --dry-run --no-dry-run', 'git commit $X --dry-run', 'git commit -m -h', 'git commit -m --help', 'git commit --dry-run; git commit'])(
+    'refuses %s on main',
+    async (c) => void (await refused(c))
+  );
+});
+
 describe('text that is not a command', () => {
   const text = 'stop git push --force; git commit on main && git push -f';
   it.each([
@@ -288,12 +423,21 @@ describe('text that is not a command', () => {
     `gh pr create --title x --body "run git push --force"`,
     `git commit -am 'x' > out.txt 2>&1`,
     `git commit -m $'it\\'s; git push -f'`,
+    `git commit -m $'a\\ngit push --force'`,
+    `cat <<< "git push --force"`,
+    `git commit -F - <<< "${text}"`,
+    `git commit -m "$(cat <<'EOF'\n${text}\nEOF)" && git status`,
+    `echo coproc git push --force`,
   ])('%s', (c) => allowed(c, DEV));
 
   it('in PowerShell and cmd', async () => {
     const ps: GitRuleOptions = { shell: 'powershell' };
     await allowed(`git commit -m @'\n${text}\nit's\n'@\ngit status`, DEV, ps);
     await allowed(`git commit -m "a \`"b\`"; git push --force"`, DEV, ps);
+    await allowed(`git commit -m “${text}”`, DEV, ps);
+    await allowed(`git commit -m ‘a ‘‘b’’; git push --force’`, DEV, ps);
+    await allowed(`git commit -m "it’s; git push --force"`, DEV, ps);
+    await allowed(`git commit -m @‘\n${text}\n’@\ngit status`, DEV, ps);
     await allowed(`<# git push --force #> git status`, DEV, ps);
     await allowed(`git show 'HEAD@{1}'; git show stash@{0}`, DEV, ps);
     await allowed(`git commit -m "${text}"`, DEV, { shell: 'cmd' });
@@ -340,6 +484,22 @@ describe('ways of writing the same command', () => {
     'git push --force>log',
     'case x in x) git push --force;; esac',
     '/usr/bin/git push --force',
+    'stdbuf -oL git push --force',
+    'stdbuf -o L git push --force',
+    'coproc git push --force',
+    'coproc P { git push --force; }',
+    'bash <<< "git push --force"',
+    "bash -s <<< 'git push --force'",
+    'bash -s x <<EOF\ngit push --force\nEOF',
+    'bash -login -c "git push --force"',
+    'bash --norc -O extglob -c "git push --force"',
+    `bash -c "$(cat <<'EOF'\ngit push --force\nEOF\n)"`,
+    `eval "$(cat <<'EOF'\ngit push --force\nEOF\n)"`,
+    `git commit -m "$(cat <<'EOF'\ntext\nEOF)"; git push --force`,
+    `git commit -m "$(cat <<-EOF\n\ttext\n\tEOF)" && git push --force`,
+    "bash -c $'cd x\\ngit push --force'",
+    "bash -c $'git\\tpush --force'",
+    "$'\\x67it' push $'--\\146orce'",
     // The shift is not a heredoc, so the next line is still a command.
     'echo $((1<<2))\ngit push --force',
   ])('%s', async (c) => void (await refused(c, DEV)));
@@ -368,6 +528,13 @@ describe('ways of writing the same command', () => {
       'try { git push --force } catch { }',
       '1..2 | ForEach-Object { git push --force }',
       "iex 'git push --force'",
+      '. git push --force',
+      'git push “--force”',
+      'echo “a”; git push --force',
+      'echo ‘a’; git push --force',
+      "echo ‘a'; git push --force",
+      'iex “git push --force”',
+      'echo @‘\na\n’@; git push --force',
       'git push `\n --force',
     ])
       await refused(c, DEV, { shell: 'powershell' });
@@ -401,9 +568,90 @@ describe('cost and failure', () => {
     await allowed(`${deep} git status`, DEV);
   });
 
+  /** Every folder is a repository on dev, and every question is counted. */
+  const counted = (): { f: GitFacts; asked: () => number } => {
+    let n = 0;
+    const f: GitFacts = { hasHead: async () => (n++, true), branch: async () => (n++, 'dev'), root: async (dir) => (n++, dir), hasBranch: async () => (n++, true) };
+    return { f, asked: () => n };
+  };
+
+  it('asks each question once, however often the line needs it', async () => {
+    const { f, asked } = counted();
+    await allowed('git switch a && git commit; git switch b && git commit; '.repeat(50), f);
+    expect(asked()).toBeLessThanOrEqual(5);
+  });
+
+  it('stops asking after a number of questions, and refuses the commits it could not check', async () => {
+    const { f, asked } = counted();
+    expect(await refused(Array.from({ length: 100 }, (_, i) => `git -C /r${i} commit`).join('; '), f)).toContain(GIT_BRANCH_UNCHECKED);
+    expect(asked()).toBeLessThanOrEqual(40);
+    // A branch named on the line doesn't stand in for an answer that was never got.
+    expect(await refused(`${Array.from({ length: 45 }, (_, i) => `git switch b${i}`).join('; ')}; git switch -c x && git commit`, counted().f)).toContain(GIT_BRANCH_UNCHECKED);
+    // Ten repositories on one line is ordinary work.
+    await allowed(Array.from({ length: 10 }, (_, i) => `git -C /r${i} commit`).join('; '), counted().f);
+  });
+
+  it('gives git one time limit for the whole line', async () => {
+    vi.useFakeTimers();
+    try {
+      const signals: (AbortSignal | undefined)[] = [];
+      const slow: GitFacts = { hasHead: (_dir, signal) => (signals.push(signal), new Promise((done) => setTimeout(() => done(true), 4000))), branch: async () => 'dev' };
+      const answer = judge('git -C /a commit; git -C /b commit; git -C /c commit; git -C /d commit', slow);
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(await answer).toContain(GIT_BRANCH_UNCHECKED);
+      expect(signals).toHaveLength(3);
+      expect(signals[2]?.aborted).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('ends at once when the reply is stopped', async () => {
+    const stop = new AbortController();
+    let given: AbortSignal | undefined;
+    const answer = judge('git commit', { hasHead: (_dir, signal) => ((given = signal), new Promise(() => {})), branch: async () => 'dev' }, { signal: stop.signal });
+    await Promise.resolve();
+    stop.abort();
+    expect(await answer).toContain(GIT_BRANCH_UNCHECKED);
+    expect(given?.aborted).toBe(true);
+    const { f, asked } = counted();
+    expect(await refused('git commit', f, { signal: stop.signal })).toContain(GIT_BRANCH_UNCHECKED);
+    expect(asked()).toBe(0);
+  });
+
+  it.each(['cd a;', 'pushd a;', 'f() { cd a; }; f;', '(cd a);', 'A=1 ', '{ ', 'git switch -c x; git commit;', 'git worktree add w x; git commit;', "bash -c 'cd a';", 'git status `'])('is quick on a line of nothing but "%s"', async (part) => {
+    for (const times of [900, Math.floor(90_000 / part.length), 20_000]) {
+      const from = Date.now();
+      await judge(`${part.repeat(times)} git status`, DEV);
+      expect(Date.now() - from, `${times} times`).toBeLessThan(1500);
+    }
+  });
+
+  it('reads no script over and over', async () => {
+    const from = Date.now();
+    await judge(`f() { bash -c '${'echo a '.repeat(10_000)}'; }; ${'f;'.repeat(1900)} git status`, DEV);
+    expect(Date.now() - from).toBeLessThan(1500);
+  });
+
+  it('refuses a commit or push in a line too long to check, and nothing else', async () => {
+    await allowed(`${'cd a;'.repeat(20_000)} git status`, DEV);
+    for (const c of ['git commit', 'git push origin dev']) {
+      expect(await refused(`${'cd a;'.repeat(20_000)} ${c}`, DEV)).toContain('too long');
+      expect(await refused(`${'cd a;'.repeat(3000)} ${c}`, DEV)).toContain('too long');
+      expect(await refused(`echo ${'a'.repeat(100_001)}; ${c}`, DEV)).toContain('too long');
+      await allowed(`echo ${'a'.repeat(50_000)}; ${'echo a;'.repeat(500)} ${c}`, DEV);
+    }
+  });
+
+  it('a command run apart from the shell does not move it', async () => {
+    for (const c of ['stdbuf -oL cd /other; git commit', 'coproc cd /other; git commit', 'env cd /other; git commit']) expect(await refused(c), c).toContain("'main'");
+    await allowed('command cd /other && git commit');
+    await allowed('builtin cd /other && git commit');
+  });
+
   it('reads a long line quickly', async () => {
     const from = Date.now();
-    await allowed(`git log ${'a "b" $c '.repeat(20_000)}`, DEV);
+    await allowed(`git log ${'a "b" $c '.repeat(9_000)}`, DEV);
     expect(Date.now() - from).toBeLessThan(3000);
   });
 });

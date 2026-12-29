@@ -619,11 +619,11 @@ export class OtherBenchToolProvider implements ToolProvider {
     if (typeof command !== 'string' || !mayRunGit(command) || this.store.settings.get().gitRules !== true) return null;
     if (tool.source === 'sandbox') {
       // With file access off the command starts in the sandbox's own home, with none of the chat's folders.
-      return gitRuleRefusal(command, sandboxFileAccess(policy.fs) === 'off' ? null : ctx.workspaceRoot, this.gitFacts, { shell: 'posix', sandbox: true });
+      return gitRuleRefusal(command, sandboxFileAccess(policy.fs) === 'off' ? null : ctx.workspaceRoot, this.gitFacts, { shell: 'posix', sandbox: true, signal: ctx.signal });
     }
     // run_command is cmd.exe on Windows; Claude Code's Bash and Monitor are bash everywhere.
     const shell = own ? (tool.name === 'PowerShell' ? 'powershell' : 'posix') : process.platform === 'win32' ? 'cmd' : 'posix';
-    return gitRuleRefusal(command, (own ? ctx.shellCwd : undefined) ?? ctx.workspaceRoot, this.gitFacts, { shell, home: homedir() });
+    return gitRuleRefusal(command, (own ? ctx.shellCwd : undefined) ?? ctx.workspaceRoot, this.gitFacts, { shell, home: homedir(), signal: ctx.signal });
   }
 
   /** Said here for every file tool, so nothing an engine put in the context counts as that approval. */

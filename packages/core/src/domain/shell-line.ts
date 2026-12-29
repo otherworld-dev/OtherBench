@@ -31,14 +31,21 @@ export interface ShellCommand {
   group?: ShellCommand[];
   /** What its substitutions and parentheses run, before it does. */
   inner: ShellCommand[][];
-  /** Heredoc bodies it reads as its input. */
+  /** Heredoc bodies and here-strings it reads as its input. */
   heredocs: string[];
+  /** This is where the body of a function of that name starts (POSIX): it runs when the function is called, not here. */
+  defines?: string;
   before: Separator;
   after: Separator;
 }
 
 const MAX_DEPTH = 40;
 const NAME_START = /[A-Za-z_]/;
+/** What may stand before a function's name in a POSIX line. */
+const BEFORE_NAME = /^(function|if|then|elif|else|do|while|until|!|\{)$/;
+/** The quotes PowerShell takes for its own, typographic ones included. */
+const PS_SINGLE = "'\u2018\u2019\u201a\u201b";
+const PS_DOUBLE = '"\u201c\u201d\u201e';
 
 interface PendingHeredoc {
   command: ShellCommand;
@@ -61,6 +68,10 @@ class Reader {
   private substitutionEnd = 0;
   /** The next word is a redirection's target, not an argument. */
   private target = false;
+  /** That target is a here-string's text (`<<<`). */
+  private hereText = false;
+  /** This list ends at a `)`. */
+  private closes = false;
 
   constructor(
     private readonly s: string,
@@ -73,6 +84,7 @@ class Reader {
   /** Commands up to the end, or with `closes` up to the `)` that closes this list. */
   list(closes: boolean): ShellCommand[] {
     const { s, shell } = this;
+    this.closes = closes;
     const posix = shell === 'posix';
     const escape = posix ? '\\' : shell === 'cmd' ? '^' : '`';
     while (this.at < s.length) {
@@ -93,11 +105,11 @@ class Reader {
       } else if (c === ' ' || c === '\t' || c === '\r') {
         this.endWord();
         this.at++;
-      } else if (c === '"') {
+      } else if (this.isQuote(c, '"')) {
         this.open().quoted = true;
         this.at++;
         this.doubleQuoted(true);
-      } else if (c === "'" && shell !== 'cmd') {
+      } else if (shell !== 'cmd' && this.isQuote(c, "'")) {
         this.singleQuoted();
       } else if (c === '#' && shell !== 'cmd' && this.word === null) {
         const end = s.indexOf('\n', this.at);
@@ -105,7 +117,7 @@ class Reader {
       } else if (shell === 'powershell' && c === '<' && next === '#') {
         const end = s.indexOf('#>', this.at + 2);
         this.at = end === -1 ? s.length : end + 2;
-      } else if (shell === 'powershell' && c === '@' && (next === "'" || next === '"') && this.hereString(next)) {
+      } else if (shell === 'powershell' && c === '@' && this.hereString()) {
         // Read by hereString.
       } else if (c === '$' && shell !== 'cmd') {
         this.dollar(false);
@@ -120,7 +132,8 @@ class Reader {
         this.at++;
         if (closes) return this.commands;
       } else if (shell === 'powershell' && (c === '{' || c === '}')) {
-        if (c === '{' && this.word !== null) this.copyBraces();
+        // `function f{` starts its body there; any other brace inside a word is the word's own (`stash@{0}`).
+        if (c === '{' && this.word !== null && !/^(function|filter)$/i.test(this.command.words[0]?.text ?? '')) this.copyBraces();
         else {
           this.endCommand(';');
           this.at++;
@@ -151,16 +164,48 @@ class Reader {
     return this.word;
   }
 
+  /** `c` opens or closes a quote of this kind in this shell. */
+  private isQuote(c: string, kind: '"' | "'"): boolean {
+    return c === kind || (this.shell === 'powershell' && c !== '' && (kind === '"' ? PS_DOUBLE : PS_SINGLE).includes(c));
+  }
+
   private endWord(): void {
-    if (this.word?.substitution !== undefined && this.word.text.length !== this.substitutionEnd) delete this.word.substitution;
-    if (this.word !== null && !this.target) this.command.words.push(this.word);
-    if (this.word !== null) this.target = false;
+    const { word, command } = this;
+    if (word === null) return;
+    if (word.substitution !== undefined && word.text.length !== this.substitutionEnd) delete word.substitution;
+    if (!this.target) {
+      command.words.push(word);
+      // `function f {`
+      const name = command.words.length > 2 ? command.words[command.words.length - 2] : undefined;
+      if (name && this.shell === 'posix' && word.text === '{' && !word.quoted && command.words[command.words.length - 3]?.text === 'function') this.startFunction(name.text, [word]);
+    } else if (this.hereText) command.heredocs.push(word.text);
+    this.target = false;
+    this.hereText = false;
     this.word = null;
+  }
+
+  private startFunction(name: string, words: ShellWord[]): void {
+    this.command.defines = name;
+    this.command.words = words;
+  }
+
+  /** `name()`: what follows is the function's body. False when these parentheses are something else. */
+  private functionName(): boolean {
+    const { command, word } = this;
+    const empty = /\([ \t]*\)/y;
+    empty.lastIndex = this.at;
+    const name = word ?? command.words[command.words.length - 1];
+    if (this.shell !== 'posix' || name === undefined || command.words.length > 20 || name.quoted || name.text.includes('=') || !empty.test(this.s) || !command.words.every((w) => w === name || BEFORE_NAME.test(w.text))) return false;
+    this.word = null;
+    this.startFunction(name.text, []);
+    this.at = empty.lastIndex;
+    return true;
   }
 
   private endCommand(separator: Separator): void {
     this.endWord();
     this.target = false;
+    this.hereText = false;
     const { command } = this;
     if (command.words.length === 0 && command.group === undefined && command.inner.length === 0) {
       // An empty line after `&&` or `|` doesn't end the pair; a separator alone on a line joins what is around it.
@@ -193,6 +238,7 @@ class Reader {
       this.at++;
       return;
     }
+    if (!atStart && this.functionName()) return;
     const from = this.at++;
     const list = this.nested();
     if (atStart) {
@@ -246,6 +292,7 @@ class Reader {
     if (this.word !== null && !this.word.quoted && /^(\d+|\*)$/.test(this.word.text)) this.word = null;
     this.endWord();
     if (posix && c === '<' && next === '<' && this.s[this.at + 2] !== '<') return this.heredoc();
+    this.hereText = posix && this.s.startsWith('<<<', this.at);
     this.at++;
     while (/[<>&|]/.test(this.s[this.at] ?? '')) this.at++;
     this.target = true;
@@ -269,10 +316,17 @@ class Reader {
     for (const doc of this.pending.splice(0)) {
       const lines: string[] = [];
       while (this.at < this.s.length) {
-        const end = this.s.indexOf('\n', this.at);
-        const line = this.s.slice(this.at, end === -1 ? undefined : end).replace(/\r$/, '');
+        const from = this.at;
+        const end = this.s.indexOf('\n', from);
+        const line = this.s.slice(from, end === -1 ? undefined : end).replace(/\r$/, '');
+        const text = doc.stripTabs ? line.replace(/^\t+/, '') : line;
         this.at = end === -1 ? this.s.length : end + 1;
-        if ((doc.stripTabs ? line.replace(/^\t+/, '') : line) === doc.end) break;
+        if (text === doc.end) break;
+        // `EOF)`: inside `$(...)` bash ends the text there too, and reads on from the `)`.
+        if (this.closes && doc.end !== '' && text.startsWith(doc.end) && text.includes(')', doc.end.length)) {
+          this.at = from + line.length - text.length + doc.end.length;
+          break;
+        }
         lines.push(line);
       }
       const body = lines.join('\n');
@@ -289,17 +343,21 @@ class Reader {
   }
 
   /** PowerShell's `@'` or `@"` string: only when the quote ends its line. */
-  private hereString(quote: string): boolean {
-    const start = /@['"][ \t]*\r?\n/y;
+  private hereString(): boolean {
+    const start = new RegExp(`@([${PS_SINGLE}${PS_DOUBLE}])[ \\t]*\\r?\\n`, 'y');
     start.lastIndex = this.at;
-    if (!start.test(this.s)) return false;
+    const quote = start.exec(this.s)?.[1];
+    if (quote === undefined) return false;
+    const expands = PS_DOUBLE.includes(quote);
     const from = start.lastIndex;
-    const end = this.s.indexOf(`\n${quote}@`, from - 1);
+    const close = new RegExp(`\\n[${expands ? PS_DOUBLE : PS_SINGLE}]@`, 'g');
+    close.lastIndex = from - 1;
+    const end = close.exec(this.s)?.index ?? -1;
     const body = this.s.slice(from, end === -1 ? undefined : Math.max(from, end));
     const word = this.open();
     word.quoted = true;
     word.text += body;
-    if (quote === '"') {
+    if (expands) {
       if (body.includes('$')) word.literal = false;
       this.command.inner.push(...this.substitutionsIn(body));
     }
@@ -309,15 +367,18 @@ class Reader {
 
   private singleQuoted(): void {
     const word = this.open();
+    const close = this.shell === 'powershell' ? new RegExp(`[${PS_SINGLE}]`, 'g') : /'/g;
     word.quoted = true;
     this.at++;
     while (this.at < this.s.length) {
-      const end = this.s.indexOf("'", this.at);
+      close.lastIndex = this.at;
+      const end = close.exec(this.s)?.index ?? -1;
       word.text += this.s.slice(this.at, end === -1 ? undefined : end);
       this.at = end === -1 ? this.s.length : end + 1;
       // PowerShell writes a quote inside one as two.
-      if (this.shell !== 'powershell' || this.s[this.at] !== "'") return;
-      word.text += "'";
+      const next = this.s[this.at] ?? '';
+      if (this.shell !== 'powershell' || !this.isQuote(next, "'")) return;
+      word.text += next;
       this.at++;
     }
   }
@@ -329,10 +390,10 @@ class Reader {
     while (this.at < s.length) {
       const c = s[this.at] ?? '';
       const next = s[this.at + 1] ?? '';
-      if (c === '"' && shell === 'powershell' && next === '"') {
-        word.text += '"';
+      if (shell === 'powershell' && this.isQuote(c, '"') && this.isQuote(next, '"')) {
+        word.text += next;
         this.at += 2;
-      } else if (c === '"' && ends) {
+      } else if (ends && this.isQuote(c, '"')) {
         this.at++;
         return;
       } else if (shell === 'posix' && c === '\\' && /[$`"\\\n]/.test(next)) {
@@ -374,14 +435,11 @@ class Reader {
       word.text += s.slice(from, this.at);
       this.substitutionEnd = word.text.length;
     } else if (posix && !inQuotes && next === "'") {
-      this.at += 2;
+      const body = /(?:[^'\\]|\\[^])*/y;
+      body.lastIndex = this.at + 2;
       word.quoted = true;
-      while (this.at < s.length && s[this.at] !== "'") {
-        if (s[this.at] === '\\') this.at++;
-        word.text += s[this.at] ?? '';
-        this.at++;
-      }
-      this.at++;
+      word.text += unescapeAnsi(body.exec(s)?.[0] ?? '');
+      this.at = body.lastIndex + 1;
     } else if (posix && !inQuotes && next === '"') {
       this.at++;
     } else if (next === '{') {
@@ -434,4 +492,18 @@ class Reader {
 
 function emptyCommand(): ShellCommand {
   return { words: [], inner: [], heredocs: [], before: ';', after: ';' };
+}
+
+const ANSI_ESCAPES: Readonly<Record<string, string>> = { n: '\n', t: '\t', r: '\r', a: '\x07', b: '\b', e: '\x1b', E: '\x1b', f: '\f', v: '\v' };
+
+/** The text of bash's `$'...'`. An escape it doesn't have stays as written. */
+function unescapeAnsi(text: string): string {
+  return text.replace(/\\(?:x([\da-fA-F]{1,2})|u([\da-fA-F]{1,4})|U([\da-fA-F]{1,8})|([0-7]{1,3})|([^]))/g, (all: string, hex?: string, u?: string, U?: string, octal?: string, c = '') => {
+    const digits = hex ?? u ?? U;
+    if (digits !== undefined || octal !== undefined) {
+      const code = digits !== undefined ? parseInt(digits, 16) : parseInt(octal ?? '', 8) & 0xff;
+      return code <= 0x10ffff ? String.fromCodePoint(code) : all;
+    }
+    return ANSI_ESCAPES[c] ?? (/[\\'"?]/.test(c) ? c : all);
+  });
 }
