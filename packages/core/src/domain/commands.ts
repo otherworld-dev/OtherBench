@@ -101,6 +101,9 @@ function otherHeaderLines(text: string): string[] {
   return kept;
 }
 
+/** Whether a command's file has header lines OtherBench doesn't use, which a proposal saved in its place drops. */
+export const hasOtherHeaderLines = (text: string): boolean => otherHeaderLines(text).some((line) => line.trim() !== '');
+
 /** The line in front of a filled-in command. With it the text doesn't start with a `/`, so Claude Code never reads it as a command of its own. */
 const markerOf = (name: string): string => `[Command /${name}]\n`;
 

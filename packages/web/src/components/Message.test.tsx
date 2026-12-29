@@ -6,6 +6,7 @@ import type { CanonMessage, Part } from '@otherbench/core/types/messages.js';
 import type { Usage } from '@otherbench/core/types/usage.js';
 import { COMPUTER_SCREEN_ABOUT } from '@otherbench/core/domain/computer-apps.js';
 import { stoppedEarlyNotice } from '@otherbench/core/domain/turn.js';
+import { saveFailed } from '@otherbench/core/domain/propose-command.js';
 import { api } from '../state/api.js';
 import { configureTransport } from '../state/transport.js';
 import { Message } from './Message.js';
@@ -829,6 +830,21 @@ describe('Message thread cards', () => {
       { type: 'tool-result', id: 'p1', name: 'propose_plan', result: undefined, isError: false },
     ] })} />);
     expect(screen.getByTestId('plan-record')).toBeInTheDocument();
+  });
+
+  it('says so itself when a command was to be saved and was not, with the reason, and only then', () => {
+    const call = (result: unknown): Part[] => [
+      { type: 'tool-call', id: 'c1', name: 'propose_command', args: { name: 'release' } },
+      { type: 'tool-result', id: 'c1', name: 'propose_command', result, isError: false },
+    ];
+    render(<Message message={base({ parts: call(saveFailed('/release was changed on disk since it was shown.')) })} />);
+    expect(screen.getByTestId('command-not-saved')).toHaveTextContent('The command wasn\'t saved. /release was changed on disk since it was shown.');
+    expect(screen.getByTestId('command-not-saved').closest('details')).toBeNull();
+    for (const other of ['saved: x', "not saved: the user didn't want it.", { error: true }]) {
+      cleanup();
+      render(<Message message={base({ parts: call(other) })} />);
+      expect(screen.queryByTestId('command-not-saved')).toBeNull();
+    }
   });
 
   it('renders pending question and plan cards after any approval cards, wired to onAnswerAsk', async () => {

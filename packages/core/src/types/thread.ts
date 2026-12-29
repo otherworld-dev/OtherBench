@@ -58,9 +58,10 @@ export type AskInput =
   | { kind: 'browser'; toolName: string; site: string; reason: string; window: boolean }
   /**
    * A command the model proposes for this machine's library, whole and as it would be saved; the card makes what is
-   * hidden in it visible. `replaces` is the one of that name there now. `claudeToo`: Claude Code has one of that name.
+   * hidden in it visible. `replaces` is the one of that name there now, and
+   * `dropsLines` whether its header has other lines, which go. `claudeToo`: Claude Code has one of that name.
    */
-  | ({ kind: 'command'; toolName: string; name: string; replaces: CommandText | null; claudeToo: boolean } & CommandText);
+  | ({ kind: 'command'; toolName: string; name: string; replaces: (CommandText & { dropsLines: boolean }) | null; claudeToo: boolean } & CommandText);
 
 /** An ask waiting in the thread, tied to the reply that raised it. */
 export type UserAsk = AskInput & { id: string; chatId: string; messageId: string };

@@ -26,6 +26,8 @@ export function CommandsPanel({ onUnsaved }: { onUnsaved: (unsaved: boolean) => 
   /** The command the form is open for, as it was then; 'new' for another. */
   const [editing, setEditing] = useState<LibraryCommand | 'new' | null>(null);
   const [deleting, setDeleting] = useState<LibraryCommand | null>(null);
+  /** A delete that was refused because the file is another now, or gone: the reason, and where the command is still there its row is opened. */
+  const [refused, setRefused] = useState<{ name: string; why: string; there: boolean; at: number } | null>(null);
   const addButton = useRef<HTMLButtonElement>(null);
   const buttons = useRef(new Map<string, HTMLButtonElement>());
   /** Where the focus goes once the form or the question has closed: a row's button, or null for Add. */
@@ -62,6 +64,29 @@ export function CommandsPanel({ onUnsaved }: { onUnsaved: (unsaved: boolean) => 
     return onAppEvent((e) => e.type === 'project-skills-changed' && void read());
   }, [read]);
 
+  function edit(command: LibraryCommand | 'new'): void {
+    setRefused(null);
+    setEditing(command);
+  }
+  /** Deletes the command as it was shown. When it is another by now, that is shown, and only another click deletes it. */
+  async function remove(command: LibraryCommand): Promise<void> {
+    try {
+      const { to } = await api.library.deleteCommand(command.name, command.version);
+      setSaid(`Deleted /${command.name}. Its file is now ${to}`);
+      setRefused(null);
+      close(null);
+    } catch (err) {
+      const now = err instanceof ApiError ? await read() : null;
+      const there = now?.commands.find((one) => one.name === command.name);
+      if (now === null || there?.version === command.version) throw err;
+      setSaid(null);
+      setRefused({ name: command.name, why: errorText(err, ''), there: there !== undefined, at: looks.current });
+      close(there ? `delete ${command.name}` : null);
+      return;
+    }
+    await read();
+  }
+
   function close(button: string | null): void {
     focusNext.current = { button };
     setEditing(null);
@@ -87,6 +112,11 @@ export function CommandsPanel({ onUnsaved }: { onUnsaved: (unsaved: boolean) => 
           {error}
         </p>
       )}
+      {refused && !refused.there && (
+        <p role="alert" className="text-xs text-[var(--danger)] [overflow-wrap:anywhere]">
+          {refused.why}
+        </p>
+      )}
       <p role="status" data-testid="commands-said" className={`text-xs text-[var(--text-muted)] [overflow-wrap:anywhere] ${said ? '' : 'sr-only'}`}>
         {said}
       </p>
@@ -109,7 +139,7 @@ export function CommandsPanel({ onUnsaved }: { onUnsaved: (unsaved: boolean) => 
       {library && editing === null && (
         <>
           {library.canChange ? (
-            <button ref={addButton} type="button" onClick={() => setEditing('new')} className="btn btn-primary px-2.5 py-1">
+            <button ref={addButton} type="button" onClick={() => edit('new')} className="btn btn-primary px-2.5 py-1">
               Add a command
             </button>
           ) : (
@@ -129,7 +159,16 @@ export function CommandsPanel({ onUnsaved }: { onUnsaved: (unsaved: boolean) => 
           ) : (
             <ul data-testid="commands-list" className="space-y-2">
               {library.commands.map((command) => (
-                <CommandRow key={command.name} command={command} canChange={library.canChange} keep={keep} onEdit={() => setEditing(command)} onDelete={() => setDeleting(command)} />
+                <CommandRow
+                  // Another key for a refusal, so the row starts open.
+                  key={refused?.name === command.name ? `${command.name} ${refused.at}` : command.name}
+                  command={command}
+                  refused={refused?.name === command.name ? refused.why : null}
+                  canChange={library.canChange}
+                  keep={keep}
+                  onEdit={() => edit(command)}
+                  onDelete={() => setDeleting(command)}
+                />
               ))}
             </ul>
           )}
@@ -144,12 +183,7 @@ export function CommandsPanel({ onUnsaved }: { onUnsaved: (unsaved: boolean) => 
           message={`Its file goes to ${library.replacedFolder}, in case you want it back.`}
           confirmLabel="Delete"
           onCancel={() => close(`delete ${deleting.name}`)}
-          onConfirm={async () => {
-            const { to } = await api.library.deleteCommand(deleting.name, deleting.version);
-            setSaid(`Deleted /${deleting.name}. Its file is now ${to}`);
-            close(null);
-            await read();
-          }}
+          onConfirm={() => remove(deleting)}
         />
       )}
     </section>
@@ -158,14 +192,16 @@ export function CommandsPanel({ onUnsaved }: { onUnsaved: (unsaved: boolean) => 
 
 interface CommandRowProps {
   command: LibraryCommand;
+  /** Why it wasn't deleted: it is another now, so it is shown at once. */
+  refused: string | null;
   canChange: boolean;
   keep: (key: string) => (button: HTMLButtonElement | null) => void;
   onEdit: () => void;
   onDelete: () => void;
 }
 
-function CommandRow({ command, canChange, keep, onEdit, onDelete }: CommandRowProps): JSX.Element {
-  const [open, setOpen] = useState(false);
+function CommandRow({ command, refused, canChange, keep, onEdit, onDelete }: CommandRowProps): JSX.Element {
+  const [open, setOpen] = useState(refused !== null);
   const id = useId();
   const name = `/${command.name}`;
   return (
@@ -195,6 +231,11 @@ function CommandRow({ command, canChange, keep, onEdit, onDelete }: CommandRowPr
           </>
         )}
       </div>
+      {refused !== null && (
+        <p role="alert" className="text-xs text-[var(--danger)] [overflow-wrap:anywhere]">
+          {refused} This is what is there now.
+        </p>
+      )}
       {open && (
         <div id={id}>
           <SkillText skill={{ name, text: readableText(command.instructions), textCut: false, paths: [], licenceText: null }} />
@@ -219,8 +260,8 @@ function CommandForm({ command, library, onUnsaved, read, onClose, onSaved }: Co
   const [first] = useState(draft);
   /** The version a save may take the place of; null: there must be none. It moves only once the user has been shown what is there. */
   const [seen, setSeen] = useState(command?.version ?? null);
-  /** What was on disk when a save was refused: another text, or null when the file was gone. */
-  const [onDisk, setOnDisk] = useState<{ now: LibraryCommand | null } | null>(null);
+  /** What was on disk when a save was refused: another text, or null when the file was gone, or (`unusable`) is no command any more. */
+  const [onDisk, setOnDisk] = useState<{ now: LibraryCommand | null; unusable: boolean } | null>(null);
   const [tryWith, setTryWith] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -253,7 +294,8 @@ function CommandForm({ command, library, onUnsaved, read, onClose, onSaved }: Co
         const there = now?.commands.find((one) => one.name === name) ?? null;
         if (now && there?.version !== seen) {
           setSeen(there?.version ?? null);
-          setOnDisk({ now: there });
+          // The server never saves over a file that can't be used, so it has to be repaired or gone first.
+          setOnDisk({ now: there, unusable: there === null && now.problems.some((one) => one.name === name || one.name === null) });
         }
       }
       setSaving(false);
@@ -311,7 +353,7 @@ function CommandForm({ command, library, onUnsaved, read, onClose, onSaved }: Co
       {error && (
         <p role="alert" className="text-xs text-[var(--danger)] [overflow-wrap:anywhere]">
           {error}
-          {onDisk && ` Your text is still here. ${onDisk.now ? 'Save over what is there, or cancel.' : 'Save to put it back, or cancel.'}`}
+          {onDisk && ` Your text is still here. ${onDisk.now ? 'Save over what is there, or cancel.' : onDisk.unusable ? 'Repair or move that file first, then save.' : 'Save to put it back, or cancel.'}`}
         </p>
       )}
       {onDisk?.now && (

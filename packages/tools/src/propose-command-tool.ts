@@ -1,5 +1,5 @@
 import { checkCommandDraft, type CommandDraft } from '@otherbench/core/domain/commands.js';
-import { PROPOSE_COMMAND_DESCRIPTION, PROPOSE_COMMAND_PARAMETERS, PROPOSE_COMMAND_TOOL } from '@otherbench/core/domain/propose-command.js';
+import { PROPOSE_COMMAND_DESCRIPTION, PROPOSE_COMMAND_PARAMETERS, PROPOSE_COMMAND_TOOL, saveFailed } from '@otherbench/core/domain/propose-command.js';
 import { inputError, type AskFn } from '@otherbench/core/domain/thread-tools.js';
 import type { CommandShelf } from '@otherbench/core/ports/command-shelf.js';
 import type { ToolSpec } from '@otherbench/core/ports/tool-provider.js';
@@ -38,7 +38,7 @@ export function proposeCommandTool(shelf: CommandShelf, askUser: AskFn): ToolSpe
       const { name, ...text } = draft;
       const outcome = await askUser(ctx, {
         ...{ kind: 'command', toolName: PROPOSE_COMMAND_TOOL, name, ...text },
-        replaces: there && { description: there.draft.description, argumentHint: there.draft.argumentHint, instructions: there.draft.instructions },
+        replaces: there && { description: there.draft.description, argumentHint: there.draft.argumentHint, instructions: there.draft.instructions, dropsLines: there.otherLines },
         claudeToo: await shelf.claudeHas(name),
       });
       if ('unattended' in outcome) return 'not saved: nobody is here to look at it. Put its text in your reply.';
@@ -47,7 +47,7 @@ export function proposeCommandTool(shelf: CommandShelf, askUser: AskFn): ToolSpe
       try {
         await shelf.saveProposed(draft, there?.version ?? null);
       } catch (err) {
-        return `not saved: ${err instanceof Error ? err.message : "it couldn't be written."}`;
+        return saveFailed(err instanceof Error ? err.message : "It couldn't be written.");
       }
       return `saved: the user can type /${name} in any chat on this machine from their next message on.`;
     },

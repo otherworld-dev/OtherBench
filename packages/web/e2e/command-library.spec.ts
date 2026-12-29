@@ -1,5 +1,7 @@
 import { randomUUID } from 'node:crypto';
-import { expect, test, type Page } from '@playwright/test';
+import { rmSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { expect, test, type APIRequestContext, type Page } from '@playwright/test';
 import { BASE_URL } from '../playwright.config.js';
 
 /**
@@ -15,6 +17,9 @@ const shot = async (page: Page, name: string): Promise<void> => {
   const folder = process.env['OTHERBENCH_E2E_SHOTS'];
   if (folder) await page.screenshot({ path: `${folder}/${name}.png` });
 };
+
+const library = async (request: APIRequestContext): Promise<{ folder: string; commands: { name: string; instructions: string }[] }> => (await request.get(`${BASE_URL}/api/library/commands`)).json();
+const write = (file: string, text: string): void => writeFileSync(file, `---\ndescription: Write release notes\nallowed-tools: Bash(git log)\n---\n${text}\n`);
 
 // The library is the whole run's: what is left in it would be in every other spec's / menu.
 test.afterEach(async ({ request }) => {
@@ -72,6 +77,48 @@ for (const [size, viewport] of [['desktop', { width: 1280, height: 800 }], ['pho
       await expect(page.getByTestId('commands-said')).toContainText('Its file is now');
     });
 
+    test('a file that changes on disk is shown before it is saved over or deleted', async ({ page, request }) => {
+      const name = `disk-${randomUUID().slice(0, 8)}`;
+      const file = join((await library(request)).folder, `${name}.md`);
+      // Makes the folder too.
+      expect((await request.put(`${BASE_URL}/api/library/commands/${name}`, { headers: { Origin: BASE_URL }, data: { description: 'Write release notes', argumentHint: '', instructions: 'As it was.', version: null } })).ok()).toBe(true);
+      await asDesktop(page);
+      await page.goto('/');
+      if (size === 'phone') await page.getByRole('button', { name: 'Open the sidebar' }).click();
+      await page.getByRole('button', { name: 'Settings' }).click();
+      await page.getByRole('tab', { name: 'Commands' }).click();
+      const row = page.getByTestId(`command-${name}`);
+      await row.getByRole('button', { name: `Edit /${name}` }).click();
+      const form = page.getByTestId('command-form');
+      await form.getByRole('textbox', { name: 'Instructions' }).fill('What I typed.');
+      write(file, 'Changed in an editor meanwhile.\n\nWrite notes for $ARGUMENTS and leave out anything only a developer would notice.');
+      await form.getByRole('button', { name: 'Save' }).click();
+      await expect(form.getByRole('region', { name: 'What is on disk now' })).toContainText('Changed in an editor');
+      await expect(form.getByRole('textbox', { name: 'Instructions' })).toHaveValue('What I typed.');
+      await form.getByRole('button', { name: 'Save over it' }).scrollIntoViewIfNeeded();
+      expect(await noSideways(page)).toBe(true);
+      await shot(page, `changed-on-disk-${size}`);
+
+      writeFileSync(file, 'no header any more');
+      await form.getByRole('button', { name: 'Save over it' }).click();
+      await expect(form.getByRole('alert')).toContainText('Repair or move that file first, then save.');
+      await shot(page, `unusable-on-disk-${size}`);
+      rmSync(file);
+      await form.getByRole('button', { name: 'Save' }).click();
+      await expect(row).toBeVisible();
+
+      write(file, 'Changed again.');
+      await row.getByRole('button', { name: `Delete /${name}` }).click();
+      await page.getByRole('alertdialog').getByRole('button', { name: 'Delete' }).click();
+      await expect(row.getByRole('region')).toContainText('Changed again.');
+      await expect(row.getByRole('button', { name: `Delete /${name}` })).toBeFocused();
+      expect(await noSideways(page)).toBe(true);
+      await shot(page, `refused-delete-${size}`);
+      await row.getByRole('button', { name: `Delete /${name}` }).click();
+      await page.getByRole('alertdialog').getByRole('button', { name: 'Delete' }).click();
+      await expect(row).toHaveCount(0);
+    });
+
     test('a proposed command is saved by its card alone, and then works', async ({ page, request }) => {
       const suffix = randomUUID().slice(0, 8);
       const name = `ship-${suffix}`;
@@ -104,6 +151,21 @@ for (const [size, viewport] of [['desktop', { width: 1280, height: 800 }], ['pho
       expect(await names()).toContain(name);
       await box.fill(`/${name.slice(0, 7)}`);
       await expect(page.getByRole('listbox', { name: 'Commands' }).getByRole('option').filter({ hasText: name })).toBeVisible();
+
+      // One in place of another: what changes is shown, and a file changed since is not replaced.
+      const file = join((await library(request)).folder, `${name}.md`);
+      write(file, 'Write release notes for $ARGUMENTS.\n\n1. Read the commits since the last tag.\n2. Put the largest change first, and say in one sentence why somebody who uses it would care about it.');
+      await box.fill(`#propose-command ${name}`);
+      await box.press('Enter');
+      await expect(card).toContainText("The old file's header has other lines too.");
+      expect(await card.getByTestId('edit-diff').locator('[data-diff]').evaluateAll((rows) => rows.every((row) => row.scrollWidth <= row.clientWidth))).toBe(true);
+      expect(await noSideways(page)).toBe(true);
+      await shot(page, `command-replace-${size}`);
+      write(file, 'Mine, changed meanwhile.');
+      await card.getByRole('button', { name: 'Save' }).click();
+      await expect(page.getByTestId('command-not-saved')).toHaveText(`The command wasn't saved. /${name} was changed on disk since it was shown.`);
+      await shot(page, `command-not-saved-${size}`);
+      expect((await library(request)).commands.find((one) => one.name === name)?.instructions).toBe('Mine, changed meanwhile.');
     });
   });
 }

@@ -20,5 +20,11 @@ export const PROPOSE_COMMAND_PARAMETERS: Record<string, unknown> = {
   required: ['name', 'description', 'instructions'],
 };
 
+const SAVE_FAILED = 'not saved, though the user clicked Save: ';
+/** The tool's answer when Save was clicked and the command couldn't be saved. */
+export const saveFailed = (reason: string): string => SAVE_FAILED + reason;
+/** Why a command the user clicked Save for wasn't saved, from the tool's answer; null for any other answer. */
+export const failedSaveReason = (result: unknown): string | null => (typeof result === 'string' && result.startsWith(SAVE_FAILED) ? result.slice(SAVE_FAILED.length) : null);
+
 export const SUBAGENT_COMMAND_REFUSAL = "A sub-agent can't propose a command. Put what is worth keeping in your answer.";
 export const UNATTENDED_COMMAND_REFUSAL = "Nobody is here to look at it, so a command can't be proposed in this run. Put its text in your reply.";

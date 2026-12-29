@@ -304,6 +304,38 @@ describe('removing, and Claude’s own copy', () => {
     await waitFor(() => expect(screen.getByTestId('skills-said')).toHaveTextContent('It is now in /data/library/replaced/a-2026-12-29'));
   });
 
+  it('takes one that is gone out of the list when removing it is refused, and says why', async () => {
+    library.remove.mockRejectedValue(new ApiError(404, 'There is no skill called a in the library.'));
+    library.skills.mockResolvedValueOnce(view(skill('a'), skill('b'))).mockResolvedValue(view(skill('b')));
+    render(<SkillsPanel />);
+    await userEvent.click(await screen.findByRole('button', { name: 'Remove a' }));
+    await userEvent.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Remove' }));
+    await waitFor(() => expect(screen.queryByTestId('skill-a')).toBeNull());
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+    expect(screen.getByTestId('skills-error')).toHaveTextContent('There is no skill called a');
+    expect(screen.getByRole('button', { name: 'Import from a folder' })).toHaveFocus();
+  });
+
+  it('keeps the question, with the reason, when the skill to remove is still there', async () => {
+    library.remove.mockRejectedValue(new ApiError(409, 'Something has it open.'));
+    render(<SkillsPanel />);
+    await userEvent.click(await screen.findByRole('button', { name: 'Remove a' }));
+    await userEvent.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Remove' }));
+    expect(await within(screen.getByRole('alertdialog')).findByRole('alert')).toHaveTextContent('Something has it open.');
+  });
+
+  it("closes the question about Claude's own copy when there is none any more, and says why", async () => {
+    const own = skill('a', { claude: [{ folder: '/claude/skills', state: 'own-copy', why: null }] });
+    library.skills.mockResolvedValueOnce(view(own)).mockResolvedValue(view(skill('a')));
+    library.useLibraryCopy.mockRejectedValue(new ApiError(409, 'Claude Code has no copy of your own of "a".'));
+    render(<SkillsPanel />);
+    await userEvent.click(await screen.findByRole('button', { name: "Use the library's copy of a" }));
+    await userEvent.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: "Use the library's copy" }));
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+    expect(within(screen.getByTestId('skill-a')).getByRole('alert')).toHaveTextContent('no copy of your own');
+    expect(screen.queryByRole('button', { name: "Use the library's copy of a" })).toBeNull();
+  });
+
   it.each(['own-copy', 'edited'] as const)('puts the library’s copy in place of one that is %s, after asking', async (state) => {
     library.skills.mockResolvedValue(view(skill('a', { claude: [{ folder: '/claude/skills', state, why: null }] })));
     library.useLibraryCopy.mockResolvedValue(view(skill('a')));

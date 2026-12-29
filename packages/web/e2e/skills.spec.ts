@@ -10,6 +10,11 @@ import { BASE_URL } from '../playwright.config.js';
  * removed; and a project's own skills wait on a line above the message box until they are allowed there.
  */
 const SECRET = 'TOKEN=e2e-skill-secret';
+/** Pictures for a report, when asked for. */
+const shot = async (page: Page, name: string): Promise<void> => {
+  const folder = process.env['OTHERBENCH_E2E_SHOTS'];
+  if (folder) await page.screenshot({ path: `${folder}/${name}.png` });
+};
 let folder: string;
 
 function writeSkill(root: string, name: string, more = ''): void {
@@ -28,7 +33,7 @@ async function openSkills(page: Page, phone: boolean): Promise<void> {
   await page.goto('/');
   if (phone) await page.getByRole('button', { name: 'Open the sidebar' }).click();
   await page.getByRole('button', { name: 'Settings' }).click();
-  await page.getByRole('tab', { name: 'Skills' }).click();
+  await page.getByRole('tab', { name: 'Skills', exact: true }).click();
 }
 
 /**
@@ -131,6 +136,14 @@ for (const [size, viewport] of [['desktop', { width: 1280, height: 800 }], ['pho
       await view.getByRole('button', { name: 'Allow this skill' }).click();
       await expect(view).toHaveCount(0);
       await expect(line).toHaveCount(0);
+
+      await openSkills(page, size === 'phone');
+      const allowed = page.getByRole('button', { name: `Take back ${folder}` });
+      await allowed.scrollIntoViewIfNeeded();
+      expect(await noSideways(page)).toBe(true);
+      await shot(page, `allowed-projects-skills-${size}`);
+      await allowed.click();
+      await expect(allowed).toHaveCount(0);
     });
   });
 }

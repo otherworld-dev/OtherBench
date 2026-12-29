@@ -2,13 +2,18 @@ import { randomUUID } from 'node:crypto';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { expect, test } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 import { BASE_URL } from '../playwright.config.js';
 
 /**
  * A project's own command with a model that isn't Claude: refused until it is allowed, then picked from the / menu,
  * sent as its text and shown as it was typed.
  */
+/** Pictures for a report, when asked for. */
+const shot = async (page: Page, name: string): Promise<void> => {
+  const folder = process.env['OTHERBENCH_E2E_SHOTS'];
+  if (folder) await page.screenshot({ path: `${folder}/${name}.png` });
+};
 let folder: string;
 test.beforeEach(() => {
   folder = mkdtempSync(join(tmpdir(), 'otherbench-e2e-commands-'));
@@ -36,6 +41,7 @@ for (const [size, viewport] of [['desktop', { width: 1280, height: 800 }], ['pho
       const box = page.getByRole('textbox', { name: /message/i });
       const line = page.getByTestId('project-skills-line');
       await expect(line).toContainText('This project has a command that waits for you to allow it.');
+      await shot(page, `project-line-${size}`);
       await box.fill('/ship v1');
       await box.press('Enter');
       await expect(page.getByRole('alert').filter({ hasText: "This project's /ship isn't allowed yet." })).toBeVisible();
@@ -62,6 +68,25 @@ for (const [size, viewport] of [['desktop', { width: 1280, height: 800 }], ['pho
       await sent.getByText('What was sent').click();
       await expect(sent.getByText('Check v1, then ship it.')).toBeVisible();
       await expect(page.getByText('[Command')).toHaveCount(0);
+
+      // Its file goes: the edit box says that it would be sent as plain text.
+      rmSync(join(folder, '.agents', 'commands', 'ship.md'));
+      const mine = page.locator('[id^="msg-"]').filter({ hasText: '/ship v1' }).first();
+      await mine.hover();
+      await mine.getByRole('button', { name: 'Edit', exact: true }).click();
+      await expect(page.getByTestId('edit-profile-note')).toContainText('/ship is no longer a command here.');
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
+      await shot(page, `edit-note-${size}`);
+      await page.getByRole('button', { name: 'Cancel' }).click();
+
+      if (size === 'phone') await page.getByRole('button', { name: 'Open the sidebar' }).click();
+      await page.getByRole('button', { name: 'Settings' }).click();
+      await page.getByRole('tab', { name: 'Commands', exact: true }).click();
+      const allowed = page.getByRole('button', { name: `Take back ${folder}` });
+      await allowed.scrollIntoViewIfNeeded();
+      await shot(page, `allowed-projects-commands-${size}`);
+      await allowed.click();
+      await expect(allowed).toHaveCount(0);
     });
   });
 }

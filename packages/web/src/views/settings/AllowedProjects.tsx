@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type JSX } from 'react';
+import { useCallback, useEffect, useRef, useState, type JSX } from 'react';
 import type { AllowedProject } from '@otherbench/core/types/skill-library.js';
 import { ApiError, api } from '../../state/api.js';
 import { onAppEvent } from '../../state/appEventListeners.js';
@@ -20,23 +20,21 @@ export function AllowedProjects({ kind, canChange }: { kind: AllowedProject['kin
   /** Which row's button was used last: the focus goes to the one now there, else to the heading. */
   const used = useRef<number | null>(null);
 
-  useEffect(() => {
-    let gone = false;
-    let last = 0;
-    const read = (): void => {
-      const mine = ++last;
-      api.library.allowed().then(
-        (now) => !gone && mine === last && setProjects(now.projects),
-        (err: unknown) => console.error('[otherbench-web] failed to load the allowed projects:', err)
-      );
-    };
-    read();
-    const off = onAppEvent((e) => e.type === 'project-skills-changed' && read());
-    return () => {
-      gone = true;
-      off();
-    };
+  /** The last look: an earlier one that ends after it is dropped. */
+  const looks = useRef(0);
+  const read = useCallback((): Promise<void> => {
+    const mine = ++looks.current;
+    return api.library.allowed().then(
+      (now) => {
+        if (mine === looks.current) setProjects(now.projects);
+      },
+      (err: unknown) => console.error('[otherbench-web] failed to load the allowed projects:', err)
+    );
   }, []);
+  useEffect(() => {
+    void read();
+    return onAppEvent((e) => e.type === 'project-skills-changed' && void read());
+  }, [read]);
 
   const mine = projects.filter((one) => one.kind === kind);
 
@@ -56,6 +54,8 @@ export function AllowedProjects({ kind, canChange }: { kind: AllowedProject['kin
       setSaid(`Taken back. The ${kind} of ${one.project} aren't used from the next reply on.`);
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Couldn't take that back. Try again.");
+      // What is listed may be out of date.
+      await read();
     } finally {
       used.current = at;
       setBusy(false);
@@ -64,7 +64,7 @@ export function AllowedProjects({ kind, canChange }: { kind: AllowedProject['kin
 
   return (
     <div className="space-y-2">
-      {(mine.length > 0 || said !== null) && (
+      {(mine.length > 0 || said !== null || error !== null) && (
         <>
           <h3 ref={heading} tabIndex={-1} className="text-sm font-semibold outline-none">
             Projects you have allowed

@@ -37,12 +37,23 @@ describe('CommandCard', () => {
   });
 
   it('says what it would replace, every changed line of it', () => {
-    show({ replaces: { description: 'Mine', argumentHint: '[v]', instructions: Array.from({ length: 900 }, (_, i) => `Old ${i}`).join('\n') } });
+    show({ replaces: { dropsLines: false, description: 'Mine', argumentHint: '[v]', instructions: Array.from({ length: 900 }, (_, i) => `Old ${i}`).join('\n') } });
     expect(screen.getByTestId('ask-card-p1')).toHaveTextContent('replaces the /release you have');
     const diff = within(screen.getByTestId('edit-diff'));
     expect(diff.getByText('Old 0')).toBeInTheDocument();
     expect(diff.getByText('Old 899')).toBeInTheDocument();
     expect(diff.getByText('Description: Mine')).toBeInTheDocument();
+    // A long line is read whole, without scrolling sideways.
+    expect(diff.getByText('Old 0').parentElement).toHaveClass('whitespace-pre-wrap');
+  });
+
+  it('says when the old file has header lines that would go', () => {
+    const replaces = { description: 'Mine', argumentHint: '', instructions: 'Mine.' };
+    show({ replaces: { ...replaces, dropsLines: true } });
+    expect(screen.getByText("The old file's header has other lines too. The new one won't have them.")).toBeInTheDocument();
+    cleanup();
+    show({ replaces: { ...replaces, dropsLines: false } });
+    expect(screen.queryByText(/other lines/)).toBeNull();
   });
 
   it('says when Claude Code has one of that name', () => {

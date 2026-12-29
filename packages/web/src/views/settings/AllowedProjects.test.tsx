@@ -48,10 +48,12 @@ it('shows nothing when there is none, and no button where it may not be changed'
   expect(screen.queryByRole('button')).toBeNull();
 });
 
-it('says why when it could not be taken back', async () => {
-  library.allowed.mockResolvedValue({ projects: [one('/app')] });
+it('looks again, and says why, when it could not be taken back', async () => {
+  library.allowed.mockResolvedValueOnce({ projects: [one('/app')] }).mockResolvedValue({ projects: [] });
   library.takeBack.mockRejectedValue(new ApiError(403, 'Skills can be changed only in the OtherBench desktop app.'));
   render(<AllowedProjects kind="skills" canChange />);
   await userEvent.setup().click(await screen.findByRole('button', { name: 'Take back /app' }));
   expect(await screen.findByRole('alert')).toHaveTextContent('only in the OtherBench desktop app');
+  await waitFor(() => expect(screen.queryByText('/app')).toBeNull());
+  expect(screen.getByRole('heading', { name: 'Projects you have allowed' })).toHaveFocus();
 });

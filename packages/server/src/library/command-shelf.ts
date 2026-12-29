@@ -3,7 +3,7 @@ import { constants } from 'node:fs';
 import { copyFile, rename, unlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { cardLine } from '@otherbench/core/domain/card-text.js';
-import { checkCommandDraft, CLAUDE_COMMAND_NAMES, commandFileText, commandNameProblem, MAX_COMMAND_FILE_BYTES, parseCommandFile, type CommandDraft } from '@otherbench/core/domain/commands.js';
+import { checkCommandDraft, CLAUDE_COMMAND_NAMES, commandFileText, commandNameProblem, hasOtherHeaderLines, MAX_COMMAND_FILE_BYTES, parseCommandFile, type CommandDraft } from '@otherbench/core/domain/commands.js';
 import type { CommandShelf, ShelvedCommand } from '@otherbench/core/ports/command-shelf.js';
 import type { CommandLibraryView } from '@otherbench/core/types/skill-library.js';
 import { copyProblemText, dataFolder, freePlace, inTurn, move, Place, retried, statOf } from './claude-copies.js';
@@ -36,7 +36,7 @@ export function createCommandShelf(i: { dataDir: string; claudeDirs: () => strin
   const library = join(i.dataDir, 'library');
   const place = new Place(library);
 
-  type Shelved = ShelvedCommand & { file: string; text: string };
+  type Shelved = Omit<ShelvedCommand, 'otherLines'> & { file: string; text: string };
   /** The command of this name. Throws when something else has the name: that is the user's to look at. */
   const find = async (name: string): Promise<Shelved | null> => {
     const wrong = commandNameProblem(name);
@@ -118,7 +118,7 @@ export function createCommandShelf(i: { dataDir: string; claudeDirs: () => strin
         commands: commands
           .map(({ name, description, argumentHint, instructions }) => ({ name, description, argumentHint, instructions, version: files.find((file) => file.name === name)?.version ?? '', claudeToo: claude.has(name) }))
           .sort((a, b) => (a.name < b.name ? -1 : 1)),
-        problems: problems.map(({ path, problem }) => ({ path, problem })),
+        problems: problems.map(({ path, name, problem }) => ({ path, name, problem })),
         folder,
         replacedFolder: join(library, 'replaced'),
         claudeNames: [...claude].sort(),
@@ -127,7 +127,7 @@ export function createCommandShelf(i: { dataDir: string; claudeDirs: () => strin
     async look(name) {
       try {
         const found = await find(name);
-        return found && { draft: found.draft, version: found.version };
+        return found && { draft: found.draft, version: found.version, otherLines: hasOtherHeaderLines(found.text) };
       } catch (err) {
         return { problem: err instanceof SkillProblem ? err.message : copyProblemText(err) };
       }

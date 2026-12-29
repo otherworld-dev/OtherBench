@@ -106,6 +106,19 @@ export function SkillsPanel(): JSX.Element {
     }
   }
 
+  /** A change to a skill was refused: looks again, and gives the skill as it is now; null when it is gone, which is then said here. */
+  async function lookAgain(name: string, why: string): Promise<LibrarySkill | null> {
+    const now = await api.library.skills();
+    setLibrary(now);
+    const there = now.skills.find((skill) => skill.name === name) ?? null;
+    if (there === null) {
+      setSaid(null);
+      setError(why);
+      importButton.current?.focus();
+    }
+    return there;
+  }
+
   function closeImport(row: string | null): void {
     focusNext.current = { row };
     setImporting(null);
@@ -194,6 +207,7 @@ export function SkillsPanel(): JSX.Element {
                       setLibrary(next);
                       setSaid(message);
                     }}
+                    lookAgain={(why) => lookAgain(skill.name, why)}
                     onRemoved={(message) => {
                       void reload(message);
                       importButton.current?.focus();
@@ -224,18 +238,23 @@ interface SkillRowProps {
   profileId: string | null;
   replacedFolder: string;
   onLibrary: (library: SkillLibraryView, message: string) => void;
+  /** After a refusal: the skill as it is now, or null when it is gone. */
+  lookAgain: (why: string) => Promise<LibrarySkill | null>;
   onRemoved: (message: string) => void;
   onUpdate: () => void;
   updateButton: (button: HTMLButtonElement | null) => void;
 }
 
-function SkillRow({ skill, canChange, profileId, replacedFolder, onLibrary, onRemoved, onUpdate, updateButton }: SkillRowProps): JSX.Element {
+/** Claude has the user's own copy, which the library's may take the place of. */
+const isTheirs = ({ state }: LibrarySkill['claude'][number]): boolean => state === 'own-copy' || state === 'edited';
+
+function SkillRow({ skill, canChange, profileId, replacedFolder, onLibrary, lookAgain, onRemoved, onUpdate, updateButton }: SkillRowProps): JSX.Element {
   const [open, setOpen] = useState(false);
   const [view, setView] = useState<SkillView | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [asking, setAsking] = useState<'remove' | 'copy' | null>(null);
   const id = useId();
-  const theirs = skill.claude.filter((one) => one.state === 'own-copy' || one.state === 'edited');
+  const theirs = skill.claude.filter(isTheirs);
   const name = <span className="min-w-0 font-medium break-words">{skill.name}</span>;
 
   // Read when it is opened, and again when the skill changes under it.
@@ -258,6 +277,16 @@ function SkillRow({ skill, canChange, profileId, replacedFolder, onLibrary, onRe
       gone = true;
     };
   }, [open, skill.name, skill.hash]);
+
+  /** The list may be out of date. The question stays, with the reason, while what it asks about is still there. */
+  async function refused(err: unknown): Promise<never> {
+    const now = err instanceof ApiError ? await lookAgain(err.message).catch(() => null) : null;
+    if (now && asking === 'copy' && !now.claude.some(isTheirs)) {
+      setAsking(null);
+      setError(errorText(err, ''));
+    }
+    throw err;
+  }
 
   function toggle(): void {
     setOpen(!open);
@@ -327,7 +356,7 @@ function SkillRow({ skill, canChange, profileId, replacedFolder, onLibrary, onRe
           confirmLabel="Remove"
           onCancel={() => setAsking(null)}
           onConfirm={async () => {
-            const { to } = await api.library.remove(skill.name);
+            const { to } = await api.library.remove(skill.name).catch(refused);
             setAsking(null);
             onRemoved(`Removed ${skill.name}. It is now in ${to}`);
           }}
@@ -340,7 +369,7 @@ function SkillRow({ skill, canChange, profileId, replacedFolder, onLibrary, onRe
           confirmLabel="Use the library's copy"
           onCancel={() => setAsking(null)}
           onConfirm={async () => {
-            const next = await api.library.useLibraryCopy(skill.name);
+            const next = await api.library.useLibraryCopy(skill.name).catch(refused);
             setAsking(null);
             onLibrary(next, `Claude now uses the library's ${skill.name}. The old one is in ${replacedFolder}`);
           }}

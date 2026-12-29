@@ -57,7 +57,8 @@ export function CommandCard({ ask, profileName, onAnswer }: CommandCardProps): J
       {ask.replaces && (
         <div>
           <p className="text-xs text-[var(--warn)]">It replaces the /{ask.name} you have. This is what changes:</p>
-          <EditDiff info={changes(ask, ask.replaces)} status="pending" defaultOpen />
+          <EditDiff info={changes(ask, ask.replaces)} status="pending" defaultOpen wrap />
+          {ask.replaces.dropsLines && <p className="text-xs text-[var(--warn)]">{"The old file's header has other lines too. The new one won't have them."}</p>}
         </div>
       )}
       {ask.claudeToo && <p className="text-xs text-[var(--warn)]">{`Claude Code has a /${ask.name} too. Yours will be used instead of Claude Code's.`}</p>}

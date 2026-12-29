@@ -128,7 +128,8 @@ export interface CommandLibraryView {
   commands: LibraryCommand[];
   /** Whether this window may change them: only the desktop app's own may. */
   canChange: boolean;
-  problems: { path: string; problem: string }[];
+  /** `name`: the command that file would be; null for something else, such as the whole folder. */
+  problems: { path: string; name: string | null; problem: string }[];
   folder: string;
   /** Where a command that is deleted or replaced goes. */
   replacedFolder: string;

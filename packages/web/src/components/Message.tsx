@@ -34,6 +34,7 @@ import { ChatLinkBadge } from './ChatLinkBadge.js';
 import { ChatSendCard } from './ChatSendCard.js';
 import { MarkdownBody } from './MarkdownBody.js';
 import { TextWithNoteOffers } from './AppNoteCards.js';
+import { failedSaveReason, PROPOSE_COMMAND_TOOL } from '@otherbench/core/domain/propose-command.js';
 import { hasNoteOffer } from '@otherbench/core/domain/app-notes.js';
 import { PlanCard } from './PlanCard.js';
 import { QuestionCard } from './QuestionCard.js';
@@ -658,6 +659,15 @@ function renderParts(parts: Part[], ctx: RenderContext): JSX.Element[] {
         // The reason stays visible outside the fold; the full result stays inside it.
         const failure = generationFailure(p.result);
         if (failure) addCard(<GenerationFailure key={`failure-${p.id}`} failure={failure} />);
+      }
+      const unsaved = p.type === 'tool-result' && p.name === PROPOSE_COMMAND_TOOL ? failedSaveReason(p.result) : null;
+      if (unsaved !== null) {
+        // Save was clicked on its card, which is gone by now.
+        addCard(
+          <p key={`command-${p.id}`} data-testid="command-not-saved" role="status" className="my-1 text-xs text-[var(--danger)] [overflow-wrap:anywhere]">
+            {`The command wasn't saved. ${unsaved}`}
+          </p>
+        );
       }
       if (p.type === 'tool-result' && !p.isError && CHAT_SENDS_TOOL_NAME.test(p.name) && scope && !sendCardShown) {
         sendCardShown = true;

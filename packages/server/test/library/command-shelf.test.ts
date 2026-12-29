@@ -103,6 +103,20 @@ describe('saving', () => {
   });
 });
 
+describe('looking', () => {
+  it('says whether the header has lines a proposal would not keep', async () => {
+    put(join(folder, 'plain.md'), '---\ndescription: Mine\nargument-hint: x\n\n---\nMine.');
+    put(join(folder, 'more.md'), '---\ndescription: Mine\nallowed-tools: Bash\n---\nMine.');
+    expect(await shelf.look('plain')).toMatchObject({ otherLines: false });
+    expect(await shelf.look('more')).toMatchObject({ otherLines: true });
+  });
+
+  it("names the command a file that can't be used would be", async () => {
+    put(join(folder, 'broken.md'), 'no header');
+    expect((await shelf.view()).problems).toEqual([{ path: join(folder, 'broken.md'), name: 'broken', problem: expect.any(String) }]);
+  });
+});
+
 describe('deleting', () => {
   it('moves the file to library/replaced and says where', async () => {
     await shelf.save(draft(), null);
@@ -130,7 +144,7 @@ describe('what an AI proposed', () => {
     const was = '---\ndescription: Mine\nallowed-tools: Bash\n---\nMine.';
     put(join(folder, 'release.md'), was);
     const seen = await shelf.look('release');
-    expect(seen).toEqual({ draft: { name: 'release', description: 'Mine', argumentHint: '', instructions: 'Mine.' }, version: expect.any(String) });
+    expect(seen).toEqual({ draft: { name: 'release', description: 'Mine', argumentHint: '', instructions: 'Mine.' }, version: expect.any(String), otherLines: true });
     await shelf.saveProposed(draft(), (seen as { version: string }).version);
     // Only what the card had: not a line of the old header.
     expect(readFileSync(join(folder, 'release.md'), 'utf8')).toBe('---\ndescription: "Make a release"\nargument-hint: "[version]"\n---\nRelease it.\n');

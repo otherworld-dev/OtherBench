@@ -32,7 +32,7 @@ afterEach(cleanup);
 
 describe('the list', () => {
   it('shows each command, its text on asking, what is wrong, and a name Claude Code has too', async () => {
-    library.commands.mockResolvedValue({ ...view(command('init', { claudeToo: true, instructions: 'One\u202e' })), problems: [{ path: '/data/library/commands/clear.md', problem: "/clear already means something else, so it can't be a command here." }] });
+    library.commands.mockResolvedValue({ ...view(command('init', { claudeToo: true, instructions: 'One\u202e' })), problems: [{ path: '/data/library/commands/clear.md', name: 'clear', problem: "/clear already means something else, so it can't be a command here." }] });
     const user = await open();
     const row = await screen.findByTestId('command-init');
     expect(row).toHaveTextContent('/init');
@@ -150,6 +150,22 @@ describe('editing', () => {
     expect(library.saveCommand).toHaveBeenLastCalledWith(expect.objectContaining({ instructions: 'Text of a and mine' }), 'v2');
   });
 
+  it.each(['a', null])('says a file that became unusable must be repaired or moved first (problem of %s)', async (name) => {
+    const user = await open();
+    await user.click(await screen.findByRole('button', { name: 'Edit /a' }));
+    await user.type(field('Instructions'), ' and mine');
+    library.saveCommand.mockRejectedValueOnce(new ApiError(409, "a.md is there already, and can't be used as a command."));
+    library.commands.mockResolvedValue({ ...view(command('b')), problems: [{ path: '/data/library/commands/a.md', name, problem: 'It has no header between two "---" lines.' }] });
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('Your text is still here. Repair or move that file first, then save.'));
+    expect(screen.getByRole('alert')).not.toHaveTextContent('put it back');
+    expect(field('Instructions')).toHaveValue('Text of a and mine');
+    // Moved away: there is none now, so the same click makes a new file.
+    library.saveCommand.mockResolvedValue(view(command('a')));
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+    expect(library.saveCommand).toHaveBeenLastCalledWith(expect.anything(), null);
+  });
+
   it('is not saved over silently when another window changed it while the form was open', async () => {
     const user = await open();
     await user.click(await screen.findByRole('button', { name: 'Edit /a' }));
@@ -172,6 +188,45 @@ it('deletes after asking, says where the file went, and moves the focus to Add',
   await waitFor(() => expect(screen.queryByTestId('command-b')).toBeNull());
   expect(screen.getByTestId('commands-said')).toHaveTextContent('Deleted /b. Its file is now /data/library/replaced/b-2026-12-29.md');
   expect(screen.getByRole('button', { name: 'Add a command' })).toHaveFocus();
+});
+
+describe('a refused delete', () => {
+  const refuse = async (message: string, status = 409): Promise<ReturnType<typeof userEvent.setup>> => {
+    const user = await open();
+    await user.click(await screen.findByRole('button', { name: 'Delete /b' }));
+    library.deleteCommand.mockRejectedValueOnce(new ApiError(status, message));
+    await user.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Delete' }));
+    return user;
+  };
+
+  it('shows what is there now, and only then deletes that', async () => {
+    library.commands.mockResolvedValueOnce(view(command('a'), command('b'))).mockResolvedValue(view(command('a'), command('b', { instructions: 'Theirs', version: 'v2' })));
+    const user = await refuse('/b was changed on disk since it was shown.');
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+    expect(within(screen.getByTestId('command-b')).getByRole('alert')).toHaveTextContent('/b was changed on disk since it was shown. This is what is there now.');
+    expect(screen.getByRole('region', { name: 'The text of /b' })).toHaveTextContent('Theirs');
+    expect(screen.getByRole('button', { name: 'Delete /b' })).toHaveFocus();
+    library.deleteCommand.mockResolvedValue({ to: '/r/b.md' });
+    library.commands.mockResolvedValue(view(command('a')));
+    await user.click(screen.getByRole('button', { name: 'Delete /b' }));
+    await user.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Delete' }));
+    expect(library.deleteCommand).toHaveBeenLastCalledWith('b', 'v2');
+    await waitFor(() => expect(screen.queryByTestId('command-b')).toBeNull());
+  });
+
+  it('takes one that went out of the list, and says so', async () => {
+    library.commands.mockResolvedValueOnce(view(command('a'), command('b'))).mockResolvedValue(view(command('a')));
+    await refuse('There is no command called b here.', 404);
+    await waitFor(() => expect(screen.queryByTestId('command-b')).toBeNull());
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+    expect(screen.getByRole('alert')).toHaveTextContent('There is no command called b here.');
+    expect(screen.getByRole('button', { name: 'Add a command' })).toHaveFocus();
+  });
+
+  it('stays, with the reason, when the file is still the same', async () => {
+    await refuse('Commands can be changed only in the OtherBench desktop app.', 403);
+    expect(await within(screen.getByRole('alertdialog')).findByRole('alert')).toHaveTextContent('only in the OtherBench desktop app');
+  });
 });
 
 it('a cancelled delete gives the focus back to its button', async () => {

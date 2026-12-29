@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { CommandDraft } from '@otherbench/core/domain/commands.js';
 import { PermissionBroker } from '@otherbench/core/domain/permissions.js';
-import { PROPOSE_COMMAND_TOOL } from '@otherbench/core/domain/propose-command.js';
+import { failedSaveReason, PROPOSE_COMMAND_TOOL } from '@otherbench/core/domain/propose-command.js';
 import type { CommandShelf } from '@otherbench/core/ports/command-shelf.js';
 import type { ToolApprovalEvent, ToolContext, UserAsk } from '@otherbench/core/ports/tool-provider.js';
 import { InMemoryStore } from '@otherbench/core/testing/fakes.js';
@@ -17,7 +17,7 @@ const args = { name: 'release', description: 'Make a release', instructions: 'Re
 function setup(there: CommandDraft | null = null) {
   const saved: { draft: CommandDraft; seen: string | null }[] = [];
   const shelf: CommandShelf = {
-    look: async (name) => (name === 'broken' ? { problem: 'broken.md is there already.' } : there && { draft: there, version: 'v1' }),
+    look: async (name) => (name === 'broken' ? { problem: 'broken.md is there already.' } : there && { draft: there, version: 'v1', otherLines: true }),
     saveProposed: async (draft, seen) => void saved.push({ draft, seen }),
     claudeHas: async (name) => name === 'init',
   };
@@ -75,7 +75,12 @@ describe('propose_command', () => {
     const late = propose.execute(args, ctx());
     await vi.waitFor(() => expect(asks).toHaveLength(3));
     provider.answerAsk(asks[2]!.id, { approve: true });
-    expect(await late).toMatch(/^not saved.*changed on disk/);
+    const said = await late;
+    expect(said).toMatch(/^not saved.*changed on disk/);
+    // Only this one is told in the chat: the user clicked Save, and it didn't happen.
+    expect(failedSaveReason(said)).toBe('/release was changed on disk since it was shown.');
+    expect(failedSaveReason(await declined)).toBeNull();
+    expect(failedSaveReason(await stopped)).toBeNull();
   });
 
   it('shows the one it would replace, and keeps its hint', async () => {
@@ -83,7 +88,7 @@ describe('propose_command', () => {
     const { provider, asks, saved, tool } = setup(mine);
     const running = (await tool()).execute(args, ctx());
     await vi.waitFor(() => expect(asks).toHaveLength(1));
-    expect(asks[0]).toMatchObject({ argumentHint: '[version]', replaces: { description: 'Mine', argumentHint: '[version]', instructions: 'Mine.' } });
+    expect(asks[0]).toMatchObject({ argumentHint: '[version]', replaces: { description: 'Mine', argumentHint: '[version]', instructions: 'Mine.', dropsLines: true } });
     provider.answerAsk(asks[0]!.id, { approve: true });
     await running;
     expect(saved).toEqual([{ draft: { ...args, argumentHint: '[version]' }, seen: 'v1' }]);

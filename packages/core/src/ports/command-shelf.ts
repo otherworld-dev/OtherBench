@@ -4,6 +4,8 @@ import type { CommandDraft } from '../domain/commands.js';
 export interface ShelvedCommand {
   draft: CommandDraft;
   version: string;
+  /** Its header has lines OtherBench doesn't use, which `saveProposed` doesn't keep. */
+  otherLines: boolean;
 }
 
 /** This machine's own commands, as `propose_command` may use them. There is no way to a project's. */
