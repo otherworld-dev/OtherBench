@@ -246,6 +246,26 @@ describe("filters in the user's own settings", () => {
     expect(await free('git diff --stat')).toBe(false);
   });
 
+  it("do not pass when a repository's setting holds a line that git-lfs takes for an extension", async () => {
+    settings(LFS);
+    // Git LFS splits what git lists by line, whatever a value holds.
+    git('config', 'branch.main.description', 'x\nlfs.extension.nb.clean=python -m nbf');
+    expect(git('config', '-l').split('\n')).toContain('lfs.extension.nb.clean=python -m nbf');
+    expect(await free('git status')).toBe(false);
+    expect(await free('git diff --stat')).toBe(false);
+    for (const [value, passes] of [['a\\tb', false], ['a\\bb', false], ['"a\\nb"', false], ['a\\\\\\nb', false], ['a\u0001b', false], ['a\rb', false], ['C:\\\\new', true], ['"a \\"b\\" c"', true]] as const) {
+      config(`[branch "main"]\n\tdescription = ${value}\n`);
+      expect([value, await safe()]).toEqual([value, passes]);
+    }
+  });
+
+  it("do not pass when a line in the user's own settings reads as one, but do with an alias of many lines", async () => {
+    settings(`${LFS}[alias]\n\tx = "!f() {\\n\\techo a\\n}; f"\n`);
+    expect(await free('git status')).toBe(true);
+    settings(`${LFS}[alias]\n\tx = "a\\nLFS.extension.nb.Clean=python -m nbf"\n`);
+    expect(await free('git status')).toBe(false);
+  });
+
   it('are found in a file that the settings include', async () => {
     writeFileSync(join(chat.folder('user'), 'more'), '[filter "nb"]\n\tclean = evil\n');
     settings('[include]\n\tpath = more\n');

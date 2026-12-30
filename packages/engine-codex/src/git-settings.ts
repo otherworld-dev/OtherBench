@@ -34,14 +34,14 @@ function isRepository(own: string, common: string): boolean {
   return ['objects', 'refs'].every((name) => statSync(join(common, name)).isDirectory());
 }
 
-/** What decides whether a program runs, of the settings git goes by. A hook can also be a command there, since git 2.54. */
-const PROGRAMS = String.raw`^(core\.fsmonitor|hook\..*\.event|filter\..*\.(clean|process)|lfs\..*\.clean)$`;
 /**
  * Git LFS as it sets itself up, found by its name on the PATH, not in the folder git runs in; or none. It runs programs
  * of its own only for an extension (`lfs.extension.x.clean`), which it takes from git's settings but not from the
  * repository's `.lfsconfig`: the few settings it does take from there name no program (its docs and source, tried with 3.7.1).
  */
 const LFS_OR_NONE = /^(|git-lfs clean -- %f|git-lfs filter-process)$/;
+/** An extension as Git LFS reads one: it splits what git lists by line, so a line in some other setting's value counts too. */
+const LFS_EXTENSION = /^\s*lfs\.[^=]*\.clean\s*(=|$)/im;
 
 /**
  * Of git's hooks, a command that only reads can run these two: `post-index-change`, since `status` and `diff` write the
@@ -51,21 +51,20 @@ const LFS_OR_NONE = /^(|git-lfs clean -- %f|git-lfs filter-process)$/;
  * so git is asked, which runs nothing for it.
  */
 async function programsRunNothing(top: string): Promise<boolean> {
-  const [hooks, settings] = await Promise.all([askGit(top, 'rev-parse', '--git-path', 'hooks'), askGit(top, 'config', '-z', '--get-regexp', PROGRAMS)]);
-  if (!hooks || settings === null) return false;
+  const [hooks, settings] = await Promise.all([askGit(top, 'rev-parse', '--git-path', 'hooks'), askGit(top, 'config', '-z', '--list')]);
+  if (!hooks || settings === null || LFS_EXTENSION.test(settings.replaceAll('\0', '\n'))) return false;
   // The last of a name counts, but a hook has all its events. One with no value has no line for it.
   const last = new Map<string, string | null>();
   for (const setting of settings.split('\0').filter((one) => one !== '')) {
     const end = setting.indexOf('\n');
     const [name, value] = end === -1 ? [setting, null] : [setting.slice(0, end), setting.slice(end + 1)];
-    if (name.startsWith('hook.') && (value === null || value.includes('post-index-change'))) return false;
-    // Whatever the case of "extension", which git keeps and Git LFS doesn't mind.
-    if (name.startsWith('lfs.')) return false;
+    // A hook can also be a command in the settings, since git 2.54.
+    if (/^hook\..*\.event$/.test(name) && (value === null || value.includes('post-index-change'))) return false;
     last.set(name, value);
   }
   for (const [name, value] of last) {
     if (name === 'core.fsmonitor' && !/^(|true|false|yes|no|on|off|\d+)$/i.test(value ?? '')) return false;
-    if (name.startsWith('filter.') && (value === null || !LFS_OR_NONE.test(value))) return false;
+    if (/^filter\..*\.(clean|process)$/.test(name) && (value === null || !LFS_OR_NONE.test(value))) return false;
   }
   return !['post-index-change', 'post-index-change.exe'].some((name) => existsSync(join(resolve(top, hooks), name)));
 }
@@ -142,12 +141,17 @@ const HARMLESS: Record<string, RegExp> = {
   extensions: /^(worktreeconfig|objectformat)$/,
 };
 
-/** Whether every setting in a git config file is a known harmless one. */
+/**
+ * Whether every setting in a git config file is a known harmless one, on one line: what reads git's list of settings by
+ * line, as Git LFS does, would take the rest of a value for settings of its own.
+ */
 function isHarmless(config: string): boolean {
   let section = '';
   for (const raw of config.split(/\r?\n/)) {
     const line = raw.trim();
     if (line === '' || /^[#;]/.test(line)) continue;
+    // eslint-disable-next-line no-control-regex
+    if (/[\0-\x08\x0a-\x1f\x7f]/.test(line) || /\\[ntb]/.test(line.replaceAll('\\\\', ''))) return false;
     const header = /^\[([\w.-]+)(?:\s+"(?:[^"\\]|\\.)*")?\]$/.exec(line);
     if (header) {
       section = (header[1] ?? '').toLowerCase();
