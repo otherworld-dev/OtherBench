@@ -7,6 +7,7 @@ import { dirname, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
 import { expect, test, type Page } from '@playwright/test';
+import type { CodexInstallView, CodexSignInView } from '@otherbench/core/types/codex.js';
 import { fakeCodexStartsIn, installFakeCodex, readFakeCodex } from './fixtures/codex/install.mjs';
 
 /**
@@ -72,6 +73,14 @@ function fakeAnthropic(): Promise<Server> {
   return new Promise((resolve) => made.listen(0, '127.0.0.1', () => resolve(made)));
 }
 
+/** Where the server takes Codex to be installed; null: it never was. */
+function setCodexFolder(folder: string | null): void {
+  const settings = new DatabaseSync(db);
+  settings.prepare('DELETE FROM app_setting WHERE key = ?').run('codexFolder');
+  if (folder !== null) settings.prepare('INSERT INTO app_setting (key, value) VALUES (?, ?)').run('codexFolder', JSON.stringify(folder));
+  settings.close();
+}
+
 test.beforeAll(async () => {
   for (const folder of [work, dirname(db)]) mkdirSync(folder, { recursive: true });
   anthropic = await fakeAnthropic();
@@ -85,9 +94,7 @@ test.beforeAll(async () => {
   // The build's own pin, so that the stand-in passes for the Codex this OtherBench installs.
   const { CODEX } = (await import(new URL('../../server/dist/codex/install.js', import.meta.url).href)) as { CODEX: { version: string; integrity: string } };
   installFakeCodex(join(root, 'codex'), CODEX);
-  const settings = new DatabaseSync(db);
-  settings.prepare('INSERT INTO app_setting (key, value) VALUES (?, ?)').run('codexFolder', JSON.stringify(join(root, 'codex')));
-  settings.close();
+  setCodexFolder(join(root, 'codex'));
   for (const folder of [work, join(`${db}.codex`, 'scratch', 'utility')]) fakeCodexStartsIn(folder, log);
 });
 
@@ -113,6 +120,25 @@ async function openConnections(page: Page): Promise<void> {
   await page.getByRole('button', { name: 'Settings' }).click();
   await page.getByRole('tab', { name: 'Connections', exact: true }).click();
 }
+
+test('where Codex was never installed, the page opens and asks for a folder', async ({ page }) => {
+  setCodexFolder(null);
+  await asDesktop(page);
+  await openConnections(page);
+  await page.getByRole('button', { name: '+ New connection' }).click();
+  await page.getByLabel('Connection kind').selectOption({ label: 'ChatGPT (Codex)' });
+  const setup = page.getByTestId('codex-setup');
+  await expect(setup.getByText(/173 MB to download, 492 MB on disk\. Licence: Apache-2\.0/)).toBeVisible();
+  await expect(setup.getByText('Choose a folder with about 700 MB free, on any drive.')).toBeVisible();
+  await expect(setup.getByLabel('Folder')).toHaveValue('');
+  await expect(setup.getByRole('button', { name: 'Install Codex' })).toBeDisabled();
+  // One that can't be used, so that nothing is ever downloaded.
+  await setup.getByLabel('Folder').fill('codex');
+  await setup.getByRole('button', { name: 'Install Codex' }).click();
+  await expect(setup.getByRole('alert')).toContainText('Choose a folder on this computer by its full path');
+  await expect(setup.getByLabel('Folder')).toHaveValue('codex');
+  setCodexFolder(join(root, 'codex'));
+});
 
 test('is set up in Settings with an API key: the connection, its test, its models and a profile', async ({ page }) => {
   await asDesktop(page);
@@ -211,16 +237,24 @@ test('a command Codex wants to run asks first, and does not run when it is refus
 test('the Settings screen in each of its states fits a desktop and a phone', async ({ page }) => {
   test.setTimeout(90_000);
   const [connection] = (await api<{ id: string; kind: string }[]>('GET', '/connections')).filter((c) => c.kind === 'codex');
-  const missing = { version: '0.180.0', downloadMb: 173, unpackedMb: 492, licence: 'Apache-2.0', folder: 'C:\\Users\\you\\AppData\\Local\\OtherBench\\codex', install: { state: 'missing' }, lastFailure: null, canChange: true };
-  const ready = { ...missing, install: { state: 'ready', exe: 'x' } };
-  const signIn = { account: { via: 'none' }, waiting: false, problem: null, canChange: true };
-  const states: Record<string, [install: object, signIn: object, shown: string | RegExp]> = {
-    'not-installed': [missing, signIn, /173 MB to download, 492 MB on disk/],
-    installing: [{ ...missing, install: { state: 'installing', percent: 42 } }, signIn, /Downloading and unpacking/],
+  // The connection of the first test has a key. Each state is one the server can answer: with a key it is never "not signed in".
+  await api('PATCH', `/connections/${connection!.id}`, { apiKey: null });
+  const missing: CodexInstallView = { version: '0.180.0', downloadMb: 173, unpackedMb: 492, licence: 'Apache-2.0', folder: null, triedFolder: null, install: { state: 'missing' }, lastFailure: null, canChange: true };
+  const ready: CodexInstallView = { ...missing, folder: 'E:\\Codex', install: { state: 'ready', exe: 'E:\\Codex\\codex-0.180.0\\vendor\\x86_64-pc-windows-msvc\\bin\\codex.exe' } };
+  const failure = 'The download stopped arriving, so it was given up. Try again.';
+  const signIn: CodexSignInView = { account: { via: 'none' }, waiting: false, problem: null, canChange: true };
+  const states: Record<string, [install: CodexInstallView, signIn: CodexSignInView, shown: string | RegExp]> = {
+    'not-installed-no-folder': [missing, signIn, /Choose a folder with about 700 MB free/],
+    'not-installed': [{ ...missing, folder: 'E:\\Codex' }, signIn, /173 MB to download, 492 MB on disk/],
+    installing: [{ ...missing, triedFolder: 'E:\\Codex', install: { state: 'installing', percent: 42 } }, signIn, /Downloading and unpacking/],
     'signed-out': [ready, signIn, 'Not signed in.'],
     'signing-in': [ready, { ...signIn, waiting: true }, /Finish the sign-in/],
     'signed-in': [ready, { ...signIn, account: { via: 'plan', email: 'you@example.com' } }, /Signed in with ChatGPT as you@example\.com/],
-    problem: [{ ...missing, install: { state: 'failed', reason: "The download stopped arriving, so it was given up. Try again." } }, { ...signIn, problem: "OpenAI didn't allow the use of your ChatGPT plan. Your plan or your workspace may not include it. You can use an API key instead." }, /didn't allow the use/],
+    problem: [
+      { ...missing, triedFolder: 'E:\\Codex', install: { state: 'failed', reason: failure }, lastFailure: failure },
+      { ...signIn, problem: "OpenAI didn't allow the use of your ChatGPT plan. Your plan or your workspace may not include it. You can use an API key instead." },
+      /didn't allow the use/,
+    ],
   };
   let now = states['not-installed']!;
   await page.route('**/api/codex/**', (route) => route.fulfill({ json: route.request().url().includes('/install') ? now[0] : now[1] }));
@@ -243,13 +277,9 @@ test('the Settings screen in each of its states fits a desktop and a phone', asy
 });
 
 test('Codex can be set up by keyboard', async ({ page }) => {
-  await page.route('**/api/codex/**', (route) =>
-    route.fulfill({
-      json: route.request().url().includes('/install')
-        ? { version: '0.180.0', downloadMb: 173, unpackedMb: 492, licence: 'Apache-2.0', folder: 'C:\\Codex', install: { state: 'ready', exe: 'x' }, lastFailure: null, canChange: true }
-        : { account: { via: 'plan', email: 'you@example.com' }, waiting: false, problem: null, canChange: true },
-    })
-  );
+  const installed: CodexInstallView = { version: '0.180.0', downloadMb: 173, unpackedMb: 492, licence: 'Apache-2.0', folder: 'E:\\Codex', triedFolder: null, install: { state: 'ready', exe: 'E:\\Codex\\codex-0.180.0\\codex.exe' }, lastFailure: null, canChange: true };
+  const signedIn: CodexSignInView = { account: { via: 'plan', email: 'you@example.com' }, waiting: false, problem: null, canChange: true };
+  await page.route('**/api/codex/**', (route) => route.fulfill({ json: route.request().url().includes('/install') ? installed : signedIn }));
   await openConnections(page);
   await page.getByTestId(/^connection-row-/).filter({ hasText: 'ChatGPT' }).press('Enter');
   await page.getByRole('button', { name: 'Remove Codex' }).focus();
