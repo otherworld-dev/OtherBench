@@ -17,14 +17,15 @@ Codex's own folders are in `<database name>.codex` in OtherBench's data folder: 
 - **Processes** (`engine-codex/src/engine.ts`, `process-pool.ts`). One per chat and profile. It waits 30 minutes for the next message. Past 3 processes, the longest idle is closed. It is reused only when the folder, permissions, tools and account are unchanged.
 - **Threads** (`threads.ts`). The chat carries on its Codex thread when that is safe, else starts a new one with the history ([Switching a chat between AIs](switching-engines.md)). `/compact` and `/clear` work. A thread that doesn't say it runs with OtherBench's permission profile, approval policy and folder is refused.
 - **What Codex is told** (`user-input.ts`). The profile's prompt, the project's rules, notes and skills ([Shared rules and notes](shared-rules.md)). Codex's own reading of them is off. Only images are sent as attachments.
-- **OtherBench's tools** (`tools-server.ts`) reach it over an MCP server on 127.0.0.1, with a token. They are the same tools an API model gets, through the same broker, without `run_command` and `subagent`. With Codex's shell on, the file-reading tools are left out too.
+- **OtherBench's tools** (`tools-server.ts`) reach it over an MCP server on 127.0.0.1, with a token. They are the same tools an API model gets, through the same broker, without the host's `run_command` and `subagent`. With Codex's shell on, `list_dir` and `search_files` are left out too, and `read_file` unless the reply can load skills. `toolsForEngine` (`core/src/domain/engine-tools.ts`) decides this once, before the prompt is made, so the prompt names exactly the tools Codex has.
+- **Skills.** `load_skill` gives a skill's instructions. This machine's skills are in OtherBench's data folder, which Codex's commands can't open. So `read_file` reads a loaded skill's other files, and its scripts can't be run from there. A project's own skill is in the project, where commands can read it and run its scripts. For Codex the file tools open nothing else in the data folder, even in a chat whose folder it is in.
 - **Turned off in Codex** (`start-config.ts`): web search, plugins, apps, memories, sub-agents, its browser and computer use, image generation and more.
 - **Stop** interrupts the turn and ends its commands. A process that doesn't comply is closed.
 
 ## How a call reaches PermissionBroker
 
 1. **The hook.** Codex runs `hook-program.ts` before each call. It asks OtherBench over 127.0.0.1 (`hook-server.ts`), with a secret from a file in the Codex home. `hook-gate.ts` turns the call into a name and arguments and calls `requestApproval`, which decides, raises any card and audits. An unknown tool, a path outside the chat's folders, a secret file or a patch to git's own files is refused with no card.
-2. **It fails closed.** Codex lets a call through when its hook fails in any way but exit code 2 or a printed deny. So the program exits 2 for everything but a clear yes, and gives up before Codex's one-hour limit.
+2. **It fails closed.** Left to itself, Codex lets a call through when its hook fails in any way but exit code 2 or a printed deny. So the program exits 2 for everything but a clear yes, and gives up before Codex's one-hour limit. A program that crashes or isn't there exits 1 instead. What stops the call then is `onFailure: 'block'` in the hook's setting (`start-config.ts`).
 3. **Self-test.** Before any Codex starts, OtherBench runs the program with nowhere to ask. It must exit 2 within 10 seconds.
 4. **Trust.** Codex skips a hook it doesn't trust, and says nothing. Before every thread start and resume, OtherBench checks that its hook is the only one, is trusted and is on (`hook-trust.ts`).
 5. **Item matching** (`call-watch.ts`). Everything Codex reports it ran must have an allowed check. A patch must change exactly the files approved, and one check covers one patch. Otherwise the process is ended, the reply fails and the audit says `deny:unchecked`. This notices a call after it has run; the sandbox is what limits it.
@@ -101,6 +102,7 @@ Elsewhere:
 - A phone or a paired machine may delete the connection, change its kind or set its key, as with any connection. Deleting it, or changing its kind, ends the sign-in.
 - Deleting a chat leaves its Codex thread files until the connection is deleted.
 - A global "Always" for a command covers every project.
+- An "Always" for a command is saved under the name `PowerShell`, as Claude Code's are. If the profile later moves to Claude Code, it covers the same command there, where nothing runs in Codex's sandbox. Look through the profile's grants when you change its AI.
 - If a sign-in can't be removed from disk, it is back after a restart. The message says to sign out again.
 - Not tried live as of 2026-12-30: a whole reply from OpenAI in the app with the downloaded Codex.
 
@@ -111,7 +113,7 @@ Much of this rests on how 0.180.0 behaves. Check again:
 - **The pin:** `CODEX` in `server/src/codex/install.ts` (version, address, integrity, sizes).
 - **The protocol:** `node packages/engine-codex/scripts/generate-protocol.mjs --codex <codex.exe>`, and the notifications listed in `requests.ts`.
 - **Item fields and kinds:** `callIn` and `NOT_CALLS` in `call-watch.ts`, `events.ts`.
-- **Hook fields and behaviour:** `parseCall` in `hook-server.ts`, `hook-trust.ts`, and that exit code 2 still blocks.
+- **Hook fields and behaviour:** `parseCall` in `hook-server.ts`, `hook-trust.ts`, and that exit code 2 still blocks, and `onFailure: 'block'` any other failure.
 - **The sandbox:** `mxc`, the permission profile, every setting and feature name in `start-config.ts`.
 - **Tool names:** `Bash`, `apply_patch`, `view_image`, `MESSAGE_TOOLS` in `reply.ts`, and how MCP tool names are rewritten (`tools-server.ts`).
 
