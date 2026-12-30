@@ -6,6 +6,7 @@
     { "path": "packages/store-sqlite" },
     { "path": "packages/engine-aisdk" },
     { "path": "packages/engine-claude-code" },
+    { "path": "packages/engine-codex" },
     { "path": "packages/tools" },
     { "path": "packages/sandbox" },
     { "path": "packages/server" },

@@ -1,0 +1,22 @@
+{
+  "name": "@otherbench/engine-codex",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./*.js": {
+      "types": "./dist/*.d.ts",
+      "default": "./dist/*.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc -b"
+  },
+  "dependencies": {
+    "@otherbench/core": "*",
+    "@otherbench/tools": "*"
+  },
+  "devDependencies": {
+    "vitest": "^5.1.1"
+  }
+}
