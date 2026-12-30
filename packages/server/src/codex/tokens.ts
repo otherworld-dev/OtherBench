@@ -128,6 +128,11 @@ export class CodexTokens {
     return record ? `plan ${record.clientId ?? ''} ${record.email ?? ''}` : `key ${this.keyMarks.get(connectionId) ?? ''}`;
   }
 
+  /** Whether `current` would give the API key: there is no ChatGPT sign-in, not even one that has ended. */
+  usesKey(connectionId: string): boolean {
+    return this.usable(connectionId) === null;
+  }
+
   /** The record as it is kept, for signing in again. Never for a route. */
   async record(connectionId: string): Promise<PlanRecord | null> {
     if (!this.records.has(connectionId)) {

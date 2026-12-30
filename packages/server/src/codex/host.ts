@@ -32,6 +32,8 @@ export interface CodexHostDeps extends Pick<CodexEngineDeps, 'approvals' | 'audi
 interface Running {
   home: string;
   cwd: string;
+  /** Started on the connection's API key, not a ChatGPT sign-in. */
+  onKey: boolean;
   server: AppServer | null;
   calledOff: AbortController;
   gone: Promise<void>;
@@ -115,6 +117,12 @@ export class CodexHost {
     return this.end((one) => one.home === home);
   }
 
+  /** The same for those on the connection's API key, which was changed or taken away: Codex could go on with the old one for a few minutes. */
+  endOnKey(connectionId: string): Promise<void> {
+    const home = this.folder('homes', connectionId);
+    return this.end((one) => one.home === home && one.onKey);
+  }
+
   /** Ends every Codex that waits for a message, so that its program can be removed. Throws when one is answering. */
   async endForRemoval(): Promise<void> {
     const { processes, idle } = this.engine.counts();
@@ -161,7 +169,7 @@ export class CodexHost {
     if (this.closed) throw new Error('OtherBench is closing.');
     const calledOff = new AbortController();
     const starting = (this.deps.startServer ?? startAppServer)({ ...input, signal: input.signal ? AbortSignal.any([input.signal, calledOff.signal]) : calledOff.signal });
-    const one: Running = { home: input.home, cwd: input.cwd, server: null, calledOff, gone: Promise.resolve() };
+    const one: Running = { home: input.home, cwd: input.cwd, onKey: this.deps.tokens.usesKey(basename(input.home)), server: null, calledOff, gone: Promise.resolve() };
     one.gone = starting
       .then(
         (server) => {

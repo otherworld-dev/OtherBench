@@ -237,17 +237,56 @@ describe.runIf(windows)('Codex in the server', () => {
     await call('DELETE', `/connections/${id}`);
   });
 
-  it.each(['signing out', 'taking its key away', 'deleting the connection'])('%s ends the replies that run on it', async (how) => {
+  it.each(['signing out', 'taking its key away', 'changing its key', 'deleting the connection'])('%s ends the replies that run on it', async (how) => {
     const chatId = await chat();
     const replyId = await ask(chatId, '#wait');
     await waiting();
     expect(container.codexCounts!()).toEqual({ processes: 1, idle: 0 });
     if (how === 'signing out') expect(await call('POST', `/codex/sign-out/${connectionId}`)).toEqual({ revoked: true });
     else if (how === 'taking its key away') await call('PATCH', `/connections/${connectionId}`, { apiKey: null });
+    else if (how === 'changing its key') await call('PATCH', `/connections/${connectionId}`, { apiKey: 'sk-another' });
     else await call('DELETE', `/connections/${connectionId}`);
     await vi.waitFor(() => expect(pids().filter(isUp)).toEqual([]), 10_000);
     if (how === 'deleting the connection') await vi.waitFor(() => expect(readdirSync(join(codexRoot(), 'homes'))).toEqual([]), 10_000);
     else expect((await over(replyId)).status).toBe('error');
+  });
+
+  it('ends one that started while it was being signed out', async () => {
+    const chatId = await chat();
+    let replyId = '';
+    vi.spyOn(container.codexSignIn!, 'signOut').mockImplementation(async () => {
+      replyId = await ask(chatId, '#wait');
+      await waiting();
+      return { revoked: true };
+    });
+    await call('POST', `/codex/sign-out/${connectionId}`);
+    expect(pids()).toHaveLength(1);
+    expect(pids().filter(isUp)).toEqual([]);
+    expect((await over(replyId)).status).toBe('error');
+  });
+
+  /** A ChatGPT sign-in that OpenAI never has to be asked about. */
+  const signedInByPlan = (): Promise<boolean> =>
+    container.codexTokens!.keep(connectionId, { clientId: 'client', email: 'me@example.com', tokens: { access: 'not-a-real-token', refresh: 'nor-this', expiresAt: Date.now() + 24 * 3_600_000, earliestRefreshAt: null } });
+
+  it.each([null, 'sk-another'])('a key that is not in use can be changed (%j) without ending a reply on the ChatGPT plan', async (apiKey) => {
+    await signedInByPlan();
+    const replyId = await ask(await chat(), '#wait');
+    await waiting();
+    await call('PATCH', `/connections/${connectionId}`, { apiKey });
+    expect(pids().filter(isUp)).toHaveLength(1);
+    expect(message(replyId).status).toBe('streaming');
+    await call('POST', `/messages/${replyId}/cancel`);
+    await over(replyId);
+  });
+
+  it('a reply that began on the key ends with it, also once the connection is signed in by plan', async () => {
+    const replyId = await ask(await chat(), '#wait');
+    await waiting();
+    await signedInByPlan();
+    await call('PATCH', `/connections/${connectionId}`, { apiKey: null });
+    expect(pids().filter(isUp)).toEqual([]);
+    expect((await over(replyId)).status).toBe('error');
   });
 
   it("removes a chat's scratch folder with the chat, and no other's", async () => {

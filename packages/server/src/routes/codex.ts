@@ -128,7 +128,8 @@ export function codexRoutes(container: Container, desktopOrigins: readonly strin
     try {
       return c.json<CodexSignedOut>(await signing().signIn.signOut(id));
     } finally {
-      await ended;
+      // Again for one that had looked at its sign-in before, and started since.
+      await Promise.all([ended, container.codex?.endConnection(id)]);
     }
   });
 

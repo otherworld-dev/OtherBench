@@ -339,8 +339,8 @@ export function connectionsRoutes(container: Container): Hono {
       return saved;
     });
     if (existing.kind === 'codex' && updated.kind !== 'codex') await dropCodexSignIn(container, id);
-    // Taking its key away is signing out: Codex could go on with the key it was given for a few minutes.
-    else if (existing.kind === 'codex' && existing.secretRef !== null && updated.secretRef === null) await container.codex?.endConnection(id);
+    // Only what runs on the key: a reply on the ChatGPT plan has no part in it.
+    else if (existing.kind === 'codex' && existing.secretRef !== null && 'apiKey' in body) await container.codex?.endOnKey(id);
     return c.json(updated);
   });
 
