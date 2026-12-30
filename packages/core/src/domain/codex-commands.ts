@@ -24,32 +24,14 @@ export interface ReadCommand {
   /** Those of `paths` that ripgrep searches with everything in them, when they are folders. */
   searches: string[];
   /**
-   * Every word git may take for a path, a commit's name among them. Given one outside the repository, `git diff`
-   * compares any two files or folders, so each that is a path has to be in the repository.
-   */
-  gitPaths: string[];
-  /**
    * What cmd would hand a program as words of their own: it splits text at spaces whatever quotes are round it, and what
    * comes after can then be a path that wasn't one. Any of these that exists has to be as harmless as one searched.
    */
   loose: string[];
   /** It runs git, which also reads the repository. */
   git: boolean;
-  /** It searches the text of every file git keeps. */
-  gitGrep: boolean;
-  /** What each git command prints the contents of: a secret file that was removed since is still in the older commits. */
-  gitPrints: GitPrint[];
-}
-
-export interface GitPrint {
-  /** Commits, or files named without a `--`. */
-  words: string[];
-  /** After a `--`: only these are printed. */
-  paths: string[];
-  /** The path in each `commit:path`, which prints that one file. */
-  blobs: string[];
-  /** With no `words` it compares what git keeps now with what is there, and no commit. */
-  now: boolean;
+  /** It prints what changed in the files git keeps. */
+  gitDiff: boolean;
 }
 
 export type CommandShell = 'powershell' | 'posix';
@@ -68,8 +50,8 @@ export function readCommand(command: string, shell: CommandShell): ReadCommand |
   // folder above. So it has to be harmless without them too, and what either names is judged.
   const without = readLine(command.replaceAll('^', ''), shell);
   if (without === null) return null;
-  const both = (key: 'paths' | 'searches' | 'gitPaths' | 'loose'): string[] => [...new Set([...read[key], ...without[key]])];
-  return { ...read, gitPrints: [...read.gitPrints, ...without.gitPrints], paths: both('paths'), searches: both('searches'), gitPaths: both('gitPaths'), loose: both('loose') };
+  const both = (key: 'paths' | 'searches' | 'loose'): string[] => [...new Set([...read[key], ...without[key]])];
+  return { ...read, paths: both('paths'), searches: both('searches'), loose: both('loose') };
 }
 
 function readLine(command: string, shell: CommandShell): ReadCommand | null {
@@ -82,7 +64,7 @@ function readLine(command: string, shell: CommandShell): ReadCommand | null {
   } catch {
     return null;
   }
-  const read: ReadCommand = { programs: [], paths: [], searches: [], gitPaths: [], loose: [], git: false, gitGrep: false, gitPrints: [] };
+  const read: ReadCommand = { programs: [], paths: [], searches: [], loose: [], git: false, gitDiff: false };
   // To cmd a `;` is only text, and what follows it more arguments for the program before it.
   if (hasSemicolon(command) && !isSafeInCmd(command, commands)) return null;
   let output: Output = 'none';
@@ -100,7 +82,6 @@ function readLine(command: string, shell: CommandShell): ReadCommand | null {
       const loose = looseWords(words, name === 'cat' || name === 'ls');
       if (loose === null) return null;
       read.loose.push(...loose);
-      if (name === 'git') read.gitPaths.push(...words.slice(1).flatMap(({ text }) => (text.startsWith('-') ? [] : [text])));
     }
     const result: Result | null = (shell === 'powershell' ? CMDLETS.get(name)?.(words, input) : POSIX.get(name)?.(words)) ?? NATIVE.get(name)?.(words) ?? null;
     if (result === null) return null;
@@ -109,8 +90,7 @@ function readLine(command: string, shell: CommandShell): ReadCommand | null {
     read.paths.push(...result.paths);
     if (name === 'rg') read.searches.push(...result.paths);
     if (name === 'git') read.git = true;
-    if (result.prints) read.gitPrints.push(result.prints);
-    if (name === 'git' && words.some(({ text }) => text === 'grep')) read.gitGrep = true;
+    if (result.diff) read.gitDiff = true;
   }
   return read.programs.length > 0 ? { ...read, paths: [...new Set(read.paths)] } : null;
 }
@@ -131,7 +111,7 @@ function isSafeInCmd(line: string, commands: ShellCommand[]): boolean {
 
 /** What a command hands to the next in its pipe: text, or files that a later command could open. */
 type Output = 'none' | 'text' | 'files';
-type Result = { paths: string[]; output: Output; prints?: GitPrint };
+type Result = { paths: string[]; output: Output; diff?: boolean };
 
 /** No character in it that any of the shells could act on, but for spaces, plain quotes, new lines, `;` and `|`. */
 function isPlain(line: string): boolean {
@@ -174,8 +154,7 @@ function isOneArgument(word: ShellWord, native: boolean): boolean {
   if (!quoted && text.includes('\\')) return false;
   // Windows PowerShell takes a comma for a list's: it hands on `,--pre=x` without it, and to a script (`rg.ps1`) `a,b` as two.
   if (!quoted && (native ? text.includes(',') : /^,|,$/.test(text))) return false;
-  // Only where git's own list of formats decides what may follow (PRINTED).
-  if (text.includes('%') && !/^--(format|pretty)=/.test(text)) return false;
+  if (text.includes('%')) return false;
   // Windows PowerShell passes `-a.b` on as two arguments.
   if (!quoted && /^-[^-].*[.:]/.test(text)) return false;
   // Git's own cat and ls, started by cmd, make file names of patterns themselves, and arguments of the lines in `@file`.
@@ -365,24 +344,22 @@ interface Options {
   valued?: ReadonlySet<string>;
 }
 
-/** A program's options and the rest of its words, `dashes` being how many of those came before a `--`. Null when an option isn't known. */
-function sortWords(words: ShellWord[], { alone, valued }: Options): { options: string[]; globs: string[]; rest: string[]; dashes: number } | null {
+/** A program's options, the patterns for names among them, and the rest of its words. Null when an option isn't known. */
+function sortWords(words: ShellWord[], { alone, valued }: Options): { options: string[]; globs: string[]; rest: string[] } | null {
   const options: string[] = [];
   const globs: string[] = [];
   const rest: string[] = [];
-  let dashes = -1;
+  let ended = false;
   for (let i = 0; i < words.length; i++) {
     const { text, literal } = words[i] as ShellWord;
     // bash puts file names in place of a pattern, and a name can look like an option.
     if (!literal) return null;
-    if (dashes === -1 && text === '--') dashes = rest.length;
-    else if (dashes !== -1 || !text.startsWith('-') || text === '-') rest.push(text);
+    if (!ended && text === '--') ended = true;
+    else if (ended || !text.startsWith('-') || text === '-') rest.push(text);
     else if (valued?.has(text)) {
       const value = words[++i];
       // One that looks like an option is one, to a shell that splits the words before it otherwise.
       if (value?.literal !== true || value.text.startsWith('-')) return null;
-      // Git's: what isn't a number it might not take for the value.
-      if (text === '-n' && !/^\d+$/.test(value.text)) return null;
       options.push(text);
       if (/^(-g|--i?glob)$/.test(text)) globs.push(value.text);
     } else if (alone.test(text)) {
@@ -391,7 +368,7 @@ function sortWords(words: ShellWord[], { alone, valued }: Options): { options: s
       if (glob !== undefined) globs.push(glob);
     } else return null;
   }
-  return { options, globs, rest, dashes: dashes === -1 ? rest.length : dashes };
+  return { options, globs, rest };
 }
 
 const RG: Options = {
@@ -418,90 +395,35 @@ function readRipgrep(words: ShellWord[]): Result | null {
   return { paths: paths.length > 0 ? (paths as string[]) : ['.'], output: 'text' };
 }
 
-// Not among them: --output, --ext-diff, --textconv, --show-signature (they write or run something), --no-index (reads any file).
 /**
- * What `git log` may be told to print: a name git knows, or one placeholder. No text of the model's own, and no second
- * `%`: cmd puts a variable's value in place of what is between two, and that value can hold a space and so begin an
- * option (`%ProgramFiles:~10,1%--output=x` wrote a file). Not `%G`, in any form: it runs the program that checks signatures.
+ * All that git may be asked for unasked: these words, whole, and nothing else. What git reads and prints turns on its
+ * options, on what a word turns out to name and on what older commits hold, too much to judge. So no path and no commit,
+ * nothing that prints from history but messages, names and counts, and no format; those get a card, which a grant can answer.
  */
-const PRINTED = '(oneline|short|medium|full|fuller|reference|email|raw|(t?format:)?%(H|h|T|t|P|p|a[nNeEdDrtiIs]|c[nNeEdDrtiIs]|d|D|s|f|b|B))';
-const DIFF =
-  '-[pswbzMCiRr]|-U?\\d+|-n\\d+|--(oneline|stat|shortstat|numstat|name-only|name-status|summary|patch|no-patch|raw|graph|decorate|no-decorate|all|branches|tags|remotes|no-color|cached|staged|merge-base|no-ext-diff|no-textconv|no-renames|find-renames|first-parent|no-merges|merges|reverse|follow|abbrev-commit|ignore-all-space|ignore-space-change|ignore-blank-lines|exit-code|quiet|check|word-diff|topo-order|date-order|full-index|root)|--(color|decorate|max-count|skip|unified|abbrev|diff-filter|date|word-diff|find-renames)=[\\w:-]+|--(since|until|after|before|author|committer|grep)=.+|--(format|pretty)=' +
-  PRINTED;
-const DIFF_OPTIONS: Options = { alone: new RegExp(`^(${DIFF})$`), valued: new Set(['-n', '-S', '-G']) };
-
-const GIT: Record<string, Options & { takes: 'nothing' | 'revisions' | 'pattern' }> = {
-  status: { alone: /^(-[sbz]+|-u(no|normal|all)?|--(short|branch|long|porcelain|ignored|show-stash|untracked-files)|--(porcelain|untracked-files|ignored)=\w+)$/, takes: 'revisions' },
-  diff: { ...DIFF_OPTIONS, takes: 'revisions' },
-  log: { ...DIFF_OPTIONS, takes: 'revisions' },
-  show: { ...DIFF_OPTIONS, takes: 'revisions' },
-  branch: { alone: /^(-[arv]+|-vv|--(all|remotes|list|show-current|no-color))$/, takes: 'nothing' },
-  tag: { alone: /^(-l|--list)$/, takes: 'nothing' },
-  remote: { alone: /^(-v|--verbose)$/, takes: 'nothing' },
-  'rev-parse': { alone: /^--(show-toplevel|show-prefix|abbrev-ref|short|verify|git-dir|is-inside-work-tree)$/, takes: 'revisions' },
-  'ls-files': { alone: /^(-[cmodsz]+|--(cached|modified|others|deleted|stage|exclude-standard|full-name))$/, takes: 'revisions' },
-  blame: { alone: /^(-[wsel]+|-L\d+,\+?\d+)$/, takes: 'revisions' },
-  // Not -O, which opens a pager, nor --untracked, which reads what git doesn't keep.
-  grep: { alone: /^(-[niwlcvhHFEP]+|-[ABC]\d+|--(line-number|ignore-case|word-regexp|files-with-matches|count|fixed-strings))$/, valued: new Set(['-e']), takes: 'pattern' },
+const GIT_FORMS: Record<string, readonly string[]> = {
+  status: ['-s', '--short', '-b', '--branch', '--porcelain'],
+  // And `-5` or `-n 5`.
+  log: ['--oneline', '--stat', '--name-only'],
+  diff: ['--stat', '--name-only', '--staged', '--cached'],
+  branch: ['-a', '--all', '-r', '--remotes', '-v', '-vv', '--list', '--show-current'],
+  'rev-parse': ['HEAD', '--short', '--abbrev-ref', '--show-toplevel', '--git-dir', '--is-inside-work-tree'],
 };
 
-/** These make it print contents, whatever else is asked for: `-U3` with `--stat` does (tried with 2.55). */
-const PRINTS = /^(-p|-U\d*|--patch|--check|--unified=.*|--word-diff(=.*)?)$/;
-/** With one of these, and none of those, `show` and `diff` print names and counts alone. */
-const NAMES_ONLY = /^(-s|--(stat|shortstat|numstat|name-only|name-status|summary|raw|no-patch|quiet))$/;
-/** An object by its number: it can be a file's contents, which `show` prints even with `--stat`. */
-const OBJECT = /(^|\.\.)[\da-f]{4,64}($|\.\.)/i;
-
-/** What `show`, `diff` or `log` prints the contents of: undefined for nothing, null when that can't be judged. */
-function printed(name: string, options: string[], before: string[], paths: string[]): GitPrint | undefined | null {
-  const contents = options.some((option) => PRINTS.test(option)) || (name !== 'log' && !options.some((option) => NAMES_ONLY.test(option)));
-  if ((contents || name === 'show') && before.some((word) => OBJECT.test(word))) return null;
-  if (!contents) return name === 'show' && before.some((word) => word.includes(':')) ? blobsOf(before, paths) : undefined;
-  // It prints a file under the names it had before, `.env` perhaps.
-  if (options.includes('--follow')) return null;
-  if (name === 'log') return { words: before, paths, blobs: [], now: false };
-  const print = blobsOf(before, paths);
-  return print && { ...print, now: name === 'diff' && print.blobs.length === 0 && !options.some((option) => /^--(cached|staged|merge-base)$/.test(option)) };
-}
-
-function blobsOf(before: string[], paths: string[]): GitPrint | null {
-  const blobs = before.flatMap((word) => (word.includes(':') ? [word.slice(word.indexOf(':') + 1)] : []));
-  if (blobs.some((path) => path.split('/').includes('..'))) return null;
-  return { words: before.filter((word) => !word.includes(':')), paths, blobs, now: false };
-}
-
 function readGit(given: ShellWord[]): Result | null {
-  // cmd makes several words of one with spaces, and any of those could be a commit.
-  if (given.some(({ text }) => /\s/.test(text))) return null;
-  const words = given[0]?.text === '--no-pager' ? given.slice(1) : given;
-  const name = words[0]?.text ?? '';
-  const command = Object.hasOwn(GIT, name) ? GIT[name] : undefined;
-  const sorted = command && sortWords(words.slice(1), command);
-  if (!command || !sorted) return null;
-  let { rest, dashes } = sorted;
-  if (command.takes === 'nothing' && rest.length > 0) return null;
-  if (command.takes === 'pattern' && !sorted.options.includes('-e')) {
-    if (rest.length === 0) return null;
-    rest = rest.slice(1);
-    dashes = Math.max(0, dashes - 1);
+  if (given.some(({ quoted }) => quoted)) return null;
+  const texts = given.map(({ text }) => text);
+  const [name = '', ...options] = texts[0] === '--no-pager' ? texts.slice(1) : texts;
+  const allowed = Object.hasOwn(GIT_FORMS, name) ? GIT_FORMS[name] : undefined;
+  if (allowed === undefined) return null;
+  for (let i = 0; i < options.length; i++) {
+    const option = options[i] ?? '';
+    if (allowed.includes(option) || (name === 'log' && /^-\d{1,9}$/.test(option))) continue;
+    if (name !== 'log' || option !== '-n' || !/^\d{1,9}$/.test(options[++i] ?? '')) return null;
   }
-  // What stands there may be a commit, whose files aren't those of now.
-  if (command.takes === 'pattern' && dashes > 0) return null;
-  const paths: string[] = [];
-  for (const [i, text] of rest.entries()) {
-    // `.claude` holds the certificates folder, in an older commit too (`HEAD:.claude`).
-    if (/\.claude[. ]*[\\/]*$/i.test(text)) return null;
-    // Before a `--` it may be a commit (`HEAD~1`, `main..dev`, `HEAD:a.txt`) or a path. Given a path outside the
-    // repository, `git diff` compares files anywhere, so one that could lead out of it is judged as a path; so is
-    // `C:a`, a file in whatever folder that drive is at.
-    if (i < dashes && /^\w[\w./^~:+=,-]*$/.test(text) && !/^[A-Za-z]:/.test(text) && !text.split('/').includes('..')) continue;
-    const path = plainPath(text, 'powershell');
-    // Git takes a pattern in quotes too, and `.e*` is `.env`.
-    if (path === null || /[*?[\]]/.test(path)) return null;
-    paths.push(path);
-  }
-  const prints = /^(show|diff|log)$/.test(name) ? printed(name, sorted.options, rest.slice(0, dashes), rest.slice(dashes)) : undefined;
-  return prints === null ? null : { paths, output: 'text', ...(prints ? { prints } : {}) };
+  const diff = name === 'diff' && !options.includes('--stat') && !options.includes('--name-only');
+  // Against the last commit, which can hold a secret file that is to be removed.
+  if (diff && options.length > 0) return null;
+  return { paths: [], output: 'text', diff };
 }
 
 // --- Secrets ---

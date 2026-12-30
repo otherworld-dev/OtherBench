@@ -1,12 +1,12 @@
-import { existsSync, lstatSync, readdirSync, realpathSync } from 'node:fs';
+import { existsSync, readdirSync, realpathSync } from 'node:fs';
 import { posix, relative, resolve, sep, win32 } from 'node:path';
-import { classifyAgentTool, isSecretAgentPath, OUTSIDE_SANDBOX_TOOL, pathSegments, secretPathRefusal } from '@otherbench/core/domain/agent-tools.js';
-import { namesSecretFile, readCommand, type GitPrint, type ReadCommand } from '@otherbench/core/domain/codex-commands.js';
+import { classifyAgentTool, OUTSIDE_SANDBOX_TOOL, secretPathRefusal } from '@otherbench/core/domain/agent-tools.js';
+import { namesSecretFile, readCommand, type ReadCommand } from '@otherbench/core/domain/codex-commands.js';
 import { patchPaths } from '@otherbench/core/domain/codex-patch.js';
 import { containPath, containPathIn } from '@otherbench/core/domain/paths.js';
 import type { ToolContext, ToolProvider } from '@otherbench/core/ports/tool-provider.js';
 import type { ToolPolicy } from '@otherbench/core/types/config.js';
-import { gitKeepsSecret, gitRunsNothing, repositoryOf } from './git-settings.js';
+import { gitKeepsSecret, gitRunsNothing } from './git-settings.js';
 import { holdsNoSecret } from './secret-search.js';
 
 /**
@@ -291,8 +291,11 @@ async function judgeRead(read: ReadCommand, cwd: string, reply: RunningReply): P
   if (here === null || 'deny' in here) return here;
   // The model can have it run in cmd, which looks for a program in this folder before anywhere else.
   if (hasProgramNamed(read.programs, cwd)) return null;
+  // Git goes by where a folder really is: through a link it could be in another repository than its path says.
+  if (read.git && !isSamePath(realpathSync.native(cwd), cwd)) return null;
   // Git reads the whole repository, so it has to be the chat's own folder.
   if (read.git && !gitRunsNothing(cwd, chatFolders(reply))) return null;
+  if (read.gitDiff && gitKeepsSecret(cwd)) return null;
   const paths = read.git ? ['.', ...read.paths] : read.paths;
   const shown: string[] = [];
   for (const path of paths.length > 0 ? paths : ['.']) {
@@ -306,29 +309,6 @@ async function judgeRead(read: ReadCommand, cwd: string, reply: RunningReply): P
   };
   // Plain words for the most part, or a commit's name: only one that is a file or folder's name can be read.
   const isThere = (word: string): boolean => fullPath(word, cwd) !== null && existsSync(resolve(cwd, word));
-  if (read.git) {
-    const top = realpathSync.native(repositoryOf(cwd) ?? cwd);
-    const inside = [...read.paths, ...read.gitPaths.filter(isThere)].every((path) => {
-      const to = leadsTo(path);
-      return to !== null && isInside(top, to);
-    });
-    if (!inside) return null;
-    // An older commit can hold a secret that is gone from here, so its contents are printed only for files that are
-    // here and no secret, by name. Of a folder's, or a whole commit's, that can't be told.
-    const isFile = (path: string): boolean => isThere(path) && leadsTo(path) !== null && lstatSync(resolve(cwd, path)).isFile();
-    const mayPrint = ({ words, paths: only, blobs, now }: GitPrint): boolean => {
-      if (blobs.some((path) => isSecretAgentPath(resolve(top, path)) || isSecretAgentPath(resolve(cwd, path)))) return false;
-      if (only.length > 0 && only.every(isFile)) return true;
-      if (only.length === 0 && blobs.length > 0 && words.length === 0) return true;
-      // Git refuses a name that is a commit's as well as a file's, so one that is here is no commit.
-      if (words.length > 0 && (only.length > 0 || !words.every(isThere))) return false;
-      return (words.length > 0 && words.every(isFile)) || (now && !gitKeepsSecret(cwd));
-    };
-    if (!read.gitPrints.every(mayPrint)) return null;
-    // As with ripgrep, not one of a `.claude` folder, whatever it holds now.
-    const searched = ['.', ...read.paths].map((path) => pathSegments(leadsTo(path) ?? '').at(-1));
-    if (read.gitGrep && (searched.includes('.claude') || gitKeepsSecret(cwd))) return null;
-  }
   // One that can't be looked for could be on another machine.
   if (read.loose.some((word) => fullPath(word, cwd) === null)) return null;
   for (const path of [...read.searches, ...read.loose.filter(isThere)]) {

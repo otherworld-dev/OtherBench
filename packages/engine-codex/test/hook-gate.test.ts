@@ -108,7 +108,7 @@ describe('a command', () => {
       symlinkSync(chat.folder('out'), join(chat.work, 'link'), 'junction');
       symlinkSync(chat.folder('project', '.claude'), join(chat.work, 'inside'), 'junction');
     });
-    it.each(['rg foo src', 'rg "import x from" src', 'git grep foo -- src', 'git log --format=%h', 'git status; git diff', 'Get-Content src\\a.ts', 'Get-Content "src\\a.ts"', 'rg foo .claude/skills'])('still passes %s', async (command) => {
+    it.each(['rg foo src', 'rg "import x from" src', 'git log --oneline -5', 'git diff --stat --staged', 'git status; git diff', 'Get-Content src\\a.ts', 'Get-Content "src\\a.ts"', 'rg foo .claude/skills'])('still passes %s', async (command) => {
       expect(await decideHook(chat.shell(command), chat.reply())).toEqual(ALLOW);
       expect(chat.cards).toEqual([]);
     });
@@ -130,6 +130,13 @@ describe('a command', () => {
       'git grep SECRET -- .e\\nv',
       'git log -1 --format=format:evil%ProgramFiles:~10,1%--output=pwn2.txt',
       'git log --format=%+GG',
+      'git diff --all',
+      'git diff --branches',
+      'git diff --tags',
+      'git diff --remotes',
+      'git grep -- foo HEAD~1',
+      'git show v1.0-3-gabc1234',
+      'git blame src/a.ts',
       'git log "--format=% G?"',
       'cat a.txt; rg ../out/secret.txt src',
       'rg -T "a b" ../out src',
@@ -171,7 +178,7 @@ describe('a command', () => {
       for (const command of commands) await decideHook(chat.shell(command), reply());
       await decideHook(chat.shell('git diff --stat ../../extra ../src', { cwd: other }), reply());
       expect(chat.cards).toHaveLength(commands.length + 1);
-      for (const [command, cwd] of [['git diff src', chat.work], ['git diff ../src', other], [`Get-Content ${from}/a.txt`, chat.work]] as const) expect(await decideHook(chat.shell(command, { cwd }), reply())).toEqual(ALLOW);
+      for (const [command, cwd] of [[`Get-Content ${from}/a.txt`, chat.work]] as const) expect(await decideHook(chat.shell(command, { cwd }), reply())).toEqual(ALLOW);
       expect(chat.cards).toHaveLength(commands.length + 1);
     });
     it('asks about a search from inside .claude', async () => {
@@ -204,6 +211,9 @@ describe('a command', () => {
     chat.answer = { choice: 'chat' };
     for (const cwd of [sub, sub, chat.work, chat.work, chat.folder('project', 'other')]) await decideHook(chat.shell('npm test', { cwd }), chat.reply());
     expect(chat.cards.map(({ summary }) => summary)).toEqual([`${shellTool} in ${sub}: npm test`, `${shellTool}: npm test`, `${shellTool} in ${join(chat.work, 'other')}: npm test`]);
+  });
+  it.each(['git diff HEAD~1:a.txt..HEAD~1:.env', 'git blame .env', 'git show HEAD:.env'])('git of a secret file is refused: %s', async (command) => {
+    expect(denied(await decideHook(chat.shell(command), chat.reply()))).toContain('secret file');
   });
   it('is held to the git rules', async () => {
     chat.store.settings.update({ gitRules: true });

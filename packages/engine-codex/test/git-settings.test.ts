@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { gitKeepsSecret, gitRunsNothing } from '../src/git-settings.js';
@@ -147,16 +147,33 @@ describe('what is in the index', () => {
     expect(gitRunsNothing(tree, [tree])).toBe(true);
     expect(safe()).toBe(false);
   });
-  it('takes the pass from every git read, and from a search alone when it holds a secret', async () => {
+  it('is asked about where the folder really is, a link into another repository included', async () => {
+    const nested = chat.folder('project', 'nested');
+    run(nested, 'init', '-q');
+    chat.folder('project', 'nested', 'deep');
+    const mark = join(chat.base, 'ran');
+    const program = join(chat.base, 'mark.sh').replaceAll('\\', '/');
+    writeFileSync(program, `#!/bin/sh\necho x > "${mark.replaceAll('\\', '/')}"\n`, { mode: 0o755 });
+    run(nested, 'config', 'core.fsmonitor', program);
+    const link = join(chat.work, 'src', 'link');
+    symlinkSync(join(nested, 'deep'), link, 'junction');
+    run(link, 'status');
+    expect(existsSync(mark)).toBe(true);
+    const same = join(chat.work, 'again');
+    symlinkSync(join(chat.work, 'src'), same, 'junction');
+    for (const cwd of [link, same, join(chat.work, 'src')]) await decideHook(chat.shell('git status', { cwd }), chat.reply());
+    expect(chat.cards.map(({ args }) => (args as { workdir: string }).workdir)).toEqual([link, same]);
+  });
+  it('takes the pass from every git read, and from a diff alone when it holds a secret', async () => {
     writeFileSync(join(chat.work, '.env.example'), 'made up');
     git('add', '.');
-    for (const command of ['git status', 'git grep foo']) await decideHook(chat.shell(command), chat.reply());
-    expect(chat.cards).toMatchObject([{ args: { command: 'git grep foo' } }]);
+    for (const command of ['git status', 'git diff --stat', 'git diff']) await decideHook(chat.shell(command), chat.reply());
+    expect(chat.cards).toMatchObject([{ args: { command: 'git diff' } }]);
     nest();
     await decideHook(chat.shell('git status'), chat.reply());
     expect(chat.cards).toHaveLength(2);
   });
-  it('prints no contents of an older commit but for files that are here, a removed secret being in it still', async () => {
+  it('prints nothing of an older commit unasked, a removed secret being in it still', async () => {
     writeFileSync(join(chat.work, '.env.example'), 'SECRET made up');
     git('add', '.');
     git('commit', '-q', '-m', 'one');
@@ -170,15 +187,15 @@ describe('what is in the index', () => {
       await decideHook(chat.shell(command, { cwd }), chat.reply());
       return chat.cards.length > 0;
     };
-    const asked = ['git show', 'git show HEAD~1', 'git show HEAD~1 -- src', 'git show HEAD~1 --stat -p', 'git log -p', 'git log -U1 -- src', 'git log --check', 'git diff HEAD~1', 'git diff HEAD~1 HEAD', 'git diff HEAD~1 -- gone.txt', 'git diff --cached', 'git diff HEAD', 'git diff HEAD~1 a.txt', 'git grep SECRET HEAD~1', 'git grep SECRET HEAD~1 -- a.txt', 'git grep --cached SECRET'];
+    const asked = ['git show', 'git show HEAD~1', 'git show HEAD~1 -- src', 'git show HEAD~1 --stat -p', 'git log -p', 'git log -U1 -- src', 'git log --check', 'git diff HEAD~1', 'git diff HEAD~1 HEAD', 'git diff HEAD~1 -- gone.txt', 'git diff --cached', 'git diff HEAD', 'git diff HEAD~1 a.txt', 'git grep SECRET HEAD~1', 'git grep SECRET HEAD~1 -- a.txt', 'git grep --cached SECRET', 'git diff --staged', 'git diff HEAD~1 -- a.txt', 'git show HEAD~1:a.txt', 'git log -p -- a.txt', 'git show --stat HEAD~1', 'git grep x'];
     for (const command of asked) expect([command, await asks(command)]).toEqual([command, true]);
-    const passes = ['git diff', 'git diff -- src', 'git diff src', 'git diff a.txt', 'git diff HEAD~1 -- a.txt', 'git diff --cached -- a.txt', 'git show HEAD~1 -- a.txt src/b.ts', 'git show HEAD~1:a.txt', 'git show --stat HEAD~1', 'git log --stat', 'git log -p -- a.txt', 'git diff --name-only HEAD~1', 'git grep x', 'git grep x -- src'];
+    const passes = ['git diff', 'git log --stat', 'git log --name-only -3', 'git diff --stat --staged', 'git diff --name-only', 'git status'];
     for (const command of passes) expect([command, await asks(command)]).toEqual([command, false]);
     expect(await asks('git show HEAD~1:./certificates/k.pem', join(chat.work, '.claude'))).toBe(true);
     // One that is kept now is in a plain diff.
     writeFileSync(join(chat.work, '.env.example'), 'made up');
     git('add', '.env.example');
-    for (const command of ['git diff', 'git diff src', 'git diff -- src']) expect(await asks(command)).toBe(true);
-    expect(await asks('git diff a.txt')).toBe(false);
+    expect(await asks('git diff')).toBe(true);
+    expect(await asks('git diff --stat')).toBe(false);
   });
 });

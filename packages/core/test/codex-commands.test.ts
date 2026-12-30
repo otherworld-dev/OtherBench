@@ -25,22 +25,25 @@ describe('isReadOnlyCommand in PowerShell', () => {
     "Get-Content -LiteralPath 'app/[slug]/page.tsx'",
     'git status',
     'git --no-pager status --short',
-    'git diff HEAD~1',
-    'git diff --stat main..dev -- src/a.ts',
+    'git status -s -b --porcelain --branch',
+    'git diff',
+    'git diff --stat',
+    'git diff --name-only --staged',
+    'git diff --cached --stat',
+    'git log',
+    'git log -n 3 --name-only',
+    'git log --stat -20',
+    'git branch',
+    'git branch -a -vv',
+    'git rev-parse HEAD',
+    'git rev-parse --abbrev-ref HEAD',
+    'git rev-parse --show-toplevel',
     'git log --oneline -5',
-    'git log -n 3 --format=%h',
-    'git log --pretty=format:%s',
-    'git log --pretty=fuller --grep=fix',
-    'git show HEAD:src/a.ts',
-    'git log HEAD^ -- a.txt',
-    'git diff HEAD^2 HEAD^^',
     "rg '^import .* from' src",
     'rg "^foo" src',
-    'git grep -n foo',
     'git branch --show-current',
     'git status\nGet-Content a.txt',
     'git status; git diff',
-    'git status; git diff -- a.txt',
     'git status; git status; git log -3',
     'Get-Content a.txt; Get-Content b.txt',
   ])('is one: %s', (command) => expect(reads(command)).toBe(true));
@@ -335,7 +338,7 @@ describe('isReadOnlyCommand in a POSIX shell', () => {
 describe('readCommand', () => {
   const read = (command: string) => readCommand(command, 'powershell');
   it('names what is read', () => {
-    expect(read('Get-Content a.txt\ncat src/b.txt')).toEqual({ programs: ['get-content', 'cat'], paths: ['a.txt', 'src/b.txt'], searches: [], gitPaths: [], loose: ['src/b.txt'], git: false, gitGrep: false, gitPrints: [] });
+    expect(read('Get-Content a.txt\ncat src/b.txt')).toEqual({ programs: ['get-content', 'cat'], paths: ['a.txt', 'src/b.txt'], searches: [], loose: ['src/b.txt'], git: false, gitDiff: false });
     expect(read('rg foo src docs')).toMatchObject({ paths: ['src', 'docs'] });
     expect(read('rg -e foo src')).toMatchObject({ paths: ['src'] });
     expect(read('Get-Content a, b')).toMatchObject({ paths: ['a', 'b'] });
@@ -348,28 +351,83 @@ describe('readCommand', () => {
     expect(read('Get-ChildItem *.ts')).toMatchObject({ paths: ['.'] });
     expect(read('Get-ChildItem C:/ws/src/*.ts')).toMatchObject({ paths: ['C:/ws/src/'] });
   });
-  it("judges git's words as paths where they could lead out of the repository", () => {
-    expect(read('git diff HEAD~1 main..dev')).toEqual({ programs: ['git'], paths: [], searches: [], gitPaths: ['HEAD~1', 'main..dev'], loose: [], git: true, gitGrep: false, gitPrints: [{ words: ['HEAD~1', 'main..dev'], paths: [], blobs: [], now: true }] });
-    expect(read('git diff ../a C:/b')).toMatchObject({ paths: ['../a', 'C:/b'] });
-    expect(read('git diff C^:/a C^:/b')).toMatchObject({ paths: ['C:/a', 'C:/b'] });
-    expect(read('git diff a/.^./.^./b x')).toMatchObject({ paths: ['a/../../b'] });
-    expect(read('git diff "a\\..\\..\\b"')).toMatchObject({ paths: ['a\\..\\..\\b'] });
-    expect(read('git diff -- src/a.ts')).toMatchObject({ paths: ['src/a.ts'] });
-    expect(read('git grep foo -- src')).toMatchObject({ paths: ['src'], searches: [], gitGrep: true });
+  it('says when git prints what changed in files', () => {
+    expect(read('git diff')).toEqual({ programs: ['git'], paths: [], searches: [], loose: [], git: true, gitDiff: true });
+    expect(read('git status; git diff')).toMatchObject({ gitDiff: true });
+    for (const command of ['git diff --stat', 'git diff --name-only --staged', 'git log', 'git status']) expect(read(command)).toMatchObject({ git: true, gitDiff: false });
   });
-  it("names what git prints the contents of", () => {
-    const prints = (command: string) => read(command)?.gitPrints;
-    for (const command of ['git log', 'git log --stat', 'git show --stat HEAD', 'git diff --name-only HEAD~1', 'git status']) expect(prints(command)).toEqual([]);
-    expect(prints('git diff')).toEqual([{ words: [], paths: [], blobs: [], now: true }]);
-    for (const option of ['--cached', '--staged', '--merge-base']) expect(prints(`git diff ${option}`)).toMatchObject([{ now: false }]);
-    expect(prints('git show HEAD:src/a.ts HEAD~1 -- b.ts')).toEqual([{ words: ['HEAD~1'], paths: ['b.ts'], blobs: ['src/a.ts'], now: false }]);
-    expect(prints('git show --stat HEAD:a')).toMatchObject([{ blobs: ['a'] }]);
-    for (const option of ['-p', '-U3', '--patch', '--unified=1', '--check']) expect(prints(`git log --stat ${option}`)).toMatchObject([{ words: [], now: false }]);
-  });
-  it.each(['git grep foo HEAD~1', 'git grep foo src', 'git grep --cached foo', 'git grep -e foo HEAD', 'git grep "a HEAD b"', 'git show --stat abc123', 'git show abc123', 'git diff abc123..def456 -- a.txt', 'git log -p --follow -- a.txt', 'git show HEAD:.claude/x/../certificates/k', 'git log -n x', 'git diff -- "a b"'])(
-    'is null for a git command that could print an older secret: %s',
-    (command) => expect(read(command)).toBeNull()
-  );
+  it.each([
+    // Commits, paths and what else git takes, whatever it would have done with them.
+    'git diff HEAD~1',
+    'git diff HEAD',
+    'git diff --staged',
+    'git diff --cached',
+    'git diff src',
+    'git diff -- src/a.ts',
+    'git diff --stat main..dev',
+    'git diff --stat -- src',
+    'git diff ../a C:/b',
+    'git diff C^:/a C^:/b',
+    'git diff a/.^./.^./b x',
+    'git diff --all',
+    'git diff --branches',
+    'git diff --tags',
+    'git diff --remotes',
+    'git diff --stat --all',
+    'git diff --merge-base',
+    'git diff HEAD~1:a.txt..HEAD~1:b.txt',
+    'git diff abc123..def456 -- a.txt',
+    'git diff -p --stat',
+    'git diff -U3 --stat',
+    'git diff --stat=80',
+    'git log HEAD',
+    'git log main..dev',
+    'git log -- a.txt',
+    'git log -p',
+    'git log -U1',
+    'git log --patch',
+    'git log --check',
+    'git log --all',
+    'git log --follow',
+    'git log --format=%h',
+    'git log --pretty=oneline',
+    'git log --grep=x',
+    'git log -S x',
+    'git log -n x',
+    'git log -n',
+    'git log -n -5',
+    'git log -n5',
+    'git log -5x',
+    'git log --one^line',
+    'git log "--oneline"',
+    "git log '-5'",
+    'git log --oneline=x',
+    'git show',
+    'git show HEAD',
+    'git show --stat abc123',
+    'git show v1.0-3-gabc1234',
+    'git show HEAD:src/a.ts',
+    'git grep foo',
+    'git grep foo HEAD~1',
+    'git grep -- foo HEAD~1',
+    'git grep --cached foo',
+    'git grep foo -- src',
+    'git blame a.txt',
+    'git blame HEAD~1 -- a.txt',
+    'git status src',
+    'git status -u',
+    'git status -sb',
+    'git status --ignored',
+    'git branch --list x',
+    'git branch -d x',
+    'git rev-parse HEAD~1',
+    'git rev-parse HEAD:a',
+    'git remote -v',
+    'git tag',
+    'git ls-files',
+    'git --no-pager',
+    'git --no-pager --no-pager log',
+  ])('is null for all else of git: %s', (command) => expect(read(command)).toBeNull());
   it('names what is searched, and what cmd would take for words of their own', () => {
     expect(read('rg foo')).toMatchObject({ searches: ['.'], loose: [] });
     expect(read('rg "import x from" src; Get-Content "a b"')).toBeNull();
