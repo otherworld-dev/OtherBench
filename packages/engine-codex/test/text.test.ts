@@ -38,14 +38,26 @@ describe('stderr', () => {
     'token eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiIxMjM0In0.c2lnbmF0dXJl',
     '{"refresh_token":"rt_abcdefgh"}',
     'access_token=opaque123&x=1',
+    'Tokens { refresh_token: Some("opaque123.more-of-it"), n: 1 }',
+    String.raw`body: "{\"refresh_token\":\"opaque123\"}"`,
+    String.raw`twice: {\\\"id_token\\\": \\\"opaque123\\\"}`,
+    'used rt_opaque123456 again',
+    'used rt.1.opaque123456 again',
   ])('takes the token out of %s', (text) => {
     const clean = withoutTokens(text);
     expect(clean).toContain('[removed]');
     expect(clean).not.toMatch(/abc\.DEF|abcdefgh|eyJ|c2lnb|opaque123/);
   });
 
+  it('takes out the secrets it was told of, longest first', () => {
+    expect(withoutTokens('got plainvalue-long and plainvalue', ['plainvalue', 'plainvalue-long'])).toBe('got [removed] and [removed]');
+    const tail = new StderrTail(100, ['plainvalue']);
+    tail.push(Buffer.from('said plainvalue'));
+    expect(tail.text()).toBe('said [removed]');
+  });
+
   it('leaves ordinary text alone', () => {
-    const text = 'error: task-something-longer failed at desk-abcdefghij, token count 12';
+    const text = 'error: task-something-longer failed at desk-abcdefghij, token count 12, start_time: 3, part.1.of-the-thing';
     expect(withoutTokens(text)).toBe(text);
   });
 

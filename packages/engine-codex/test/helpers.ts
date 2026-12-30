@@ -13,6 +13,8 @@ export interface FakeOptions {
   exitAtStart?: number;
   stderr?: string;
   pidFile?: string;
+  /** Written in the same chunk as the answer to `initialize`. */
+  afterInitialize?: string;
 }
 
 /** A start folder in which `node app-server` is the fake, and everything to clear up after a test. */

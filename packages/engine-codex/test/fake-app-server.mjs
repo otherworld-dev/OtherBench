@@ -35,7 +35,7 @@ if (options.exitAtStart !== undefined) {
       asked.set(askId, resolve);
       send({ id: askId, method, params });
     }),
-    'test/fail': () => { throw new Error('refused with Bearer abcdefgh12345678'); },
+    'test/fail': () => { throw Object.assign(new Error(`refused with Bearer abcdefgh12345678 and ${process.env.OB_TOOLS_TOKEN}`), { data: { sent: 'Bearer abcdefgh12345678' } }); },
     'test/hang': () => new Promise(() => {}),
     'test/exit': ({ code, stderr }) => new Promise(() => process.stderr.write(stderr ?? '', () => process.exit(code))),
     // A child with a child of its own, both holding this process's stdout and stderr open. Detached on Windows, or Node
@@ -60,9 +60,11 @@ if (options.exitAtStart !== undefined) {
       try {
         const answer = answers[message.method];
         if (!answer) throw new Error(`no such method ${message.method}`);
-        send({ id: message.id, result: await answer(message.params ?? {}) });
+        const result = JSON.stringify({ id: message.id, result: await answer(message.params ?? {}) });
+        // In one write, so both arrive together.
+        process.stdout.write(`${result}\n${message.method === 'initialize' && options.afterInitialize ? options.afterInitialize : ''}`);
       } catch (err) {
-        send({ id: message.id, error: { code: -32600, message: err.message } });
+        send({ id: message.id, error: { code: -32600, message: err.message, data: err.data } });
       }
     })();
   });

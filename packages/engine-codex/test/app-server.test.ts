@@ -1,6 +1,7 @@
 import { join } from 'node:path';
+import { inspect } from 'node:util';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { startAppServer, type AppServer } from '../src/app-server.js';
+import { startAppServer, type AppServer, type CodexRequestError } from '../src/app-server.js';
 import type { ServerNotification } from '../src/protocol/ServerNotification.js';
 import { ask, FakeCodex, isRunning, type FakeOptions } from './helpers.js';
 
@@ -72,6 +73,12 @@ describe('starting', () => {
     await expect(startAppServer(fake.input({}, { exe: join(fake.dir, 'nothing.exe') }))).rejects.toThrow(/could not be started/);
   });
 
+  it('a missing folder is said to be the folder', async () => {
+    const cwd = join(fake.dir, 'gone');
+    await expect(startAppServer(fake.input({}, { cwd }))).rejects.toThrow(`folder ${cwd}`);
+    await expect(startAppServer(fake.input({}, { cwd: join(fake.dir, 'app-server') }))).rejects.toThrow(/folder/);
+  });
+
   it('a bare program name or a relative home is refused', async () => {
     await expect(startAppServer(fake.input({}, { exe: 'codex.exe' }))).rejects.toThrow(/full path/);
     await expect(startAppServer(fake.input({}, { home: 'homes' }))).rejects.toThrow(/full path/);
@@ -103,6 +110,14 @@ describe('messages', () => {
     off();
     await ask(server, 'test/write', { pieces: [b64(line(warning('two')))] });
     expect(got).toHaveLength(1);
+  });
+
+  it('what comes with the answer to initialize waits for the first listener', async () => {
+    const server = await start({ afterInitialize: line(warning('early')) + line(warning('second')) });
+    const got: ServerNotification[] = [];
+    server.onNotification((n) => got.push(n));
+    await ask(server, 'test/write', { pieces: [b64(line(warning('late')))] });
+    expect(got).toEqual([warning('early'), warning('second'), warning('late')]);
   });
 
   it('a line split across chunks is read whole', async () => {
@@ -156,8 +171,12 @@ describe('messages', () => {
   });
 
   it('a refused request rejects with its method and code, no token in it', async () => {
-    const server = await start();
-    await expect(ask(server, 'test/fail')).rejects.toMatchObject({ method: 'test/fail', code: -32600, message: expect.not.stringContaining('abcdefgh') });
+    const server = await start({}, { env: { FAKE_CODEX: '{}', OB_TOOLS_TOKEN: 'plain-secret-value' } });
+    const err = await ask(server, 'test/fail').then(() => null, (e: unknown) => e as CodexRequestError);
+    expect(err).toMatchObject({ method: 'test/fail', code: -32600 });
+    expect(err!.data).toEqual({ sent: 'Bearer abcdefgh12345678' });
+    // Logged or turned to JSON, it shows neither.
+    expect(inspect(err) + JSON.stringify(err)).not.toMatch(/abcdefgh|plain-secret/);
   });
 
   it('a listener that throws ends the process: something may have gone unchecked', async () => {

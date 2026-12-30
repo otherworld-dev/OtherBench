@@ -31,7 +31,7 @@ class StubServer implements AppServer {
 
 /** Takes with a stub that starts at once. */
 function take(pool: ProcessPool, chatId: string, key = 'k', connectionId = 'c1'): Promise<PooledProcess> {
-  return pool.take({ chatId, connectionId, key, start: async () => new StubServer(chatId) });
+  return pool.take({ chatId, lane: chatId, connectionId, key, start: async () => new StubServer(chatId) });
 }
 const stub = (p: PooledProcess): StubServer => p.server as StubServer;
 /** Lets everything already settled run on. */
@@ -67,7 +67,7 @@ describe('ProcessPool', () => {
     pool.release(first);
     let closedFirst = false;
     const second = await pool.take({
-      chatId: 'a', connectionId: 'c1', key: 'changed',
+      chatId: 'a', lane: 'a', connectionId: 'c1', key: 'changed',
       start: async () => {
         closedFirst = stub(first).closed > 0;
         return new StubServer();
@@ -75,6 +75,19 @@ describe('ProcessPool', () => {
     });
     expect(second.server).not.toBe(first.server);
     expect(closedFirst).toBe(true);
+  });
+
+  it('profiles compared in one chat each keep their own process', async () => {
+    const pool = new ProcessPool();
+    const lane = (profile: string, key: string) => pool.take({ chatId: 'a', lane: `a/${profile}`, connectionId: 'c1', key, start: async () => new StubServer() });
+    const [one, two] = await Promise.all([lane('p1', 'k'), lane('p2', 'k')]);
+    pool.release(one);
+    pool.release(two);
+    // Taken the other way round, and with the same start key: still each its own.
+    expect((await lane('p2', 'k')).server).toBe(two.server);
+    expect((await lane('p1', 'k')).server).toBe(one.server);
+    await pool.closeChats((id) => id === 'a');
+    expect([stub(one).closed > 0, stub(two).closed > 0]).toEqual([true, true]);
   });
 
   it('a process that ended is not handed out again', async () => {
@@ -140,7 +153,7 @@ describe('ProcessPool', () => {
     const finish = new Map<string, (ok: boolean) => void>();
     const slow = (chatId: string, connectionId: string) =>
       pool.take({
-        chatId, connectionId, key: 'k',
+        chatId, lane: chatId, connectionId, key: 'k',
         start: () => new Promise((resolve, reject) => {
           begun.push(chatId);
           finish.set(chatId, (ok) => (ok ? resolve(new StubServer()) : reject(new Error('no start'))));
@@ -164,10 +177,10 @@ describe('ProcessPool', () => {
   it('Stop while waiting for another start gives up at once, and never starts', async () => {
     const pool = new ProcessPool();
     let finish!: (s: AppServer) => void;
-    const first = pool.take({ chatId: 'a', connectionId: 'c1', key: 'k', start: () => new Promise((r) => (finish = r)) });
+    const first = pool.take({ chatId: 'a', lane: 'a', connectionId: 'c1', key: 'k', start: () => new Promise((r) => (finish = r)) });
     const stop = new AbortController();
     const start = vi.fn(async () => new StubServer());
-    const second = pool.take({ chatId: 'b', connectionId: 'c1', key: 'k', start, signal: stop.signal });
+    const second = pool.take({ chatId: 'b', lane: 'b', connectionId: 'c1', key: 'k', start, signal: stop.signal });
     const failed = expect(second).rejects.toThrow('stopped');
     await settle();
     stop.abort(new Error('stopped'));
@@ -184,16 +197,63 @@ describe('ProcessPool', () => {
     const kept = await take(pool, 'kept');
     const late = new StubServer();
     let finish!: () => void;
-    const starting = pool.take({ chatId: 'gone', connectionId: 'c1', key: 'k', start: () => new Promise((r) => (finish = () => r(late))) });
+    const starting = pool.take({ chatId: 'gone', lane: 'gone', connectionId: 'c1', key: 'k', start: () => new Promise((r) => (finish = () => r(late))) });
     const failed = expect(starting).rejects.toThrow(/closed/);
     await settle();
     const closing = pool.closeChats((id) => id === 'gone');
     await failed;
     finish();
     await closing;
-    await vi.waitFor(() => expect(late.closed).toBe(1));
+    expect(late.closed).toBeGreaterThan(0);
     expect(stub(busy).closed).toBeGreaterThan(0);
     expect(stub(kept).closed).toBe(0);
+  });
+
+  // However many steps after the start's answer the end comes, somebody has to own the process.
+  it.each([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10])('called off %i steps after it started, a process is closed before dispose, closeChats or the next start goes on', async (steps) => {
+    for (const how of ['dispose', 'closeChats', 'stop'] as const) {
+      const pool = new ProcessPool();
+      let finish!: (s: AppServer) => void;
+      let closed = false;
+      const server = new StubServer();
+      server.close = async () => {
+        await new Promise((r) => setTimeout(r, 5));
+        closed = true;
+        server.crash();
+      };
+      const stop = new AbortController();
+      const taking = pool.take({ chatId: 'a', lane: 'a', connectionId: 'c1', key: 'k', signal: stop.signal, start: () => new Promise((r) => (finish = r)) });
+      const outcome = taking.then(() => 'taken', () => 'refused');
+      await settle();
+      finish(server);
+      for (let i = 0; i < steps; i++) await Promise.resolve();
+      if (how === 'dispose') await pool.dispose();
+      else if (how === 'closeChats') await pool.closeChats(() => true);
+      else {
+        stop.abort(new Error('stopped'));
+        let closedBefore = false;
+        await pool.take({ chatId: 'b', lane: 'b', connectionId: 'c1', key: 'k', start: async () => ((closedBefore = closed), new StubServer()) });
+        // Too late to stop: the reply has it, and gives it back itself.
+        if ((await outcome) === 'taken') continue;
+        expect(closedBefore, `${how} ${steps}`).toBe(true);
+        continue;
+      }
+      expect(closed, `${how} ${steps}`).toBe(true);
+    }
+  });
+
+  it('closeChats waits for one already closing', async () => {
+    const pool = new ProcessPool();
+    const held = await take(pool, 'a');
+    let finish!: () => void;
+    held.server.close = () => new Promise((r) => (finish = r));
+    void pool.closeChats(() => true);
+    let done = false;
+    const second = pool.closeChats((id) => id === 'a').then(() => (done = true));
+    await settle();
+    expect(done).toBe(false);
+    finish();
+    await second;
   });
 
   it('dispose ends everything, one still starting too, and nothing starts after', async () => {
@@ -203,9 +263,9 @@ describe('ProcessPool', () => {
       const idle = await take(pool, 'a');
       pool.release(idle);
       const busy = await take(pool, 'b');
-      const starting = pool.take({ chatId: 'c', connectionId: 'c1', key: 'k', start: (signal) => startAppServer(fake.input({ silent: true, pidFile: fake.pidFile }, { signal })) });
+      const starting = pool.take({ chatId: 'c', lane: 'c', connectionId: 'c1', key: 'k', start: (signal) => startAppServer(fake.input({ silent: true, pidFile: fake.pidFile }, { signal })) });
       const queued = vi.fn(async () => new StubServer());
-      const waiting = pool.take({ chatId: 'd', connectionId: 'c1', key: 'k', start: queued });
+      const waiting = pool.take({ chatId: 'd', lane: 'd', connectionId: 'c1', key: 'k', start: queued });
       const failed = Promise.all([expect(starting).rejects.toThrow(), expect(waiting).rejects.toThrow()]);
       const pid = await vi.waitFor(() => {
         const found = fake.pid();

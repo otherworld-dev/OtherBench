@@ -2,13 +2,27 @@ import { StringDecoder } from 'node:string_decoder';
 
 const REMOVED = '[removed]';
 
-/** `text` with anything that looks like a sign-in token or an API key taken out: what Codex says can end up in a chat or a log. */
-export function withoutTokens(text: string): string {
-  return text
-    .replace(/\b(Bearer\s+)[^\s"',]+/gi, `$1${REMOVED}`)
-    .replace(/((?:access|refresh|id)_token["']?\s*[:=]\s*["']?)[^\s"'&,}]+/gi, `$1${REMOVED}`)
+/**
+ * `text` with anything that looks like a sign-in token or an API key taken out, and every one of `secrets` as it is:
+ * what Codex says can end up in a chat or a log. A named token is found however it was printed: as JSON, as JSON
+ * inside a JSON string (`\"refresh_token\":\"...\"`), or by Rust's debug format (`refresh_token: Some("...")`).
+ */
+export function withoutTokens(text: string, secrets: readonly string[] = []): string {
+  let clean = text;
+  // Longest first, or one that begins with another would leave its end behind.
+  for (const secret of [...secrets].sort((a, b) => b.length - a.length)) clean = clean.replaceAll(secret, REMOVED);
+  return clean
+    .replace(/\b(Bearer\s+)[^\s"',\\]+/gi, `$1${REMOVED}`)
+    .replace(/((?:access|refresh|id)_token\\*["']?\s*[:=]\s*(?:Some\(\s*)?\\*["']?)[^\s"'&,})\\]+/gi, `$1${REMOVED}`)
     .replace(/eyJ[\w-]{8,}(?:\.[\w-]+)*/g, REMOVED)
-    .replace(/(?<![A-Za-z0-9])sk-[\w-]{8,}/g, REMOVED);
+    .replace(/(?<![A-Za-z0-9])(?:sk-|rt[_.])[\w.-]{8,}/g, REMOVED);
+}
+
+/** The values in `env` whose names say they are secret. Very short ones are left: taking those out would garble ordinary text. */
+export function secretValues(env: Readonly<Record<string, string>>): string[] {
+  return Object.entries(env)
+    .filter(([name, value]) => value.length >= 8 && /TOKEN|SECRET|KEY|PASS|AUTH|CREDENTIAL/i.test(name))
+    .map(([, value]) => value);
 }
 
 /** The end of what a process wrote to stderr, at most `max` characters. */
@@ -17,7 +31,10 @@ export class StderrTail {
   private kept = '';
   private cut = false;
 
-  constructor(private readonly max: number) {}
+  constructor(
+    private readonly max: number,
+    private readonly secrets: readonly string[] = []
+  ) {}
 
   push(chunk: Buffer): void {
     const all = this.kept + this.decoder.write(chunk);
@@ -28,6 +45,6 @@ export class StderrTail {
   text(): string {
     // Cut anywhere, the first line may begin inside a token, which then no longer looks like one.
     const whole = this.cut ? this.kept.slice(this.kept.indexOf('\n') + 1 || this.kept.length) : this.kept;
-    return withoutTokens(whole).trim();
+    return withoutTokens(whole, this.secrets).trim();
   }
 }
