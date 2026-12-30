@@ -1,4 +1,4 @@
-import { useEffect, useState, type JSX } from 'react';
+import { useEffect, useState, type JSX, type Ref } from 'react';
 import { DEFAULT_SANDBOX_HOSTS, type FsMode, type MediaPolicy, type ModelParams, type Profile, type ShellRuns } from '@otherbench/core/types/config.js';
 import type { McpServerHealth } from '@otherbench/tools/mcp/manager.js';
 import { ApiError, api, type CreateProfileBody, type ToolPolicyBody } from '../../state/api.js';
@@ -9,6 +9,7 @@ import { useComputerUseAvailable } from '../../lib/computerUse.js';
 import { isGenerationKind } from '@otherbench/core/domain/media.js';
 import { EngineDefaultsSection } from './EngineDefaultsSection.js';
 import { GenerationSection, generationProblem, type GenerationState } from './GenerationSection.js';
+import { usePhoneForm, useBackToRow } from './phoneForm.js';
 import { ProfileSkills } from './SkillSwitch.js';
 import { schedulesDeletedLine, useProfileScheduleCount } from '../schedules/useScheduleCount.js';
 import { engineTraits } from '@otherbench/core/domain/engine-traits.js';
@@ -162,6 +163,12 @@ function ProfileForm({ profile, mcpServers, mcpServersFailed, onSaved, onDeleted
     setMcpServerIds((ids) => (ids.includes(id) ? ids.filter((x) => x !== id) : [...ids, id]));
   }
 
+  const fields = {
+    name, description, colour, connectionId, modelId, systemPrompt, paramsDraft, fs, shell, artifacts, recall, chatMessages, shellRuns, hostsText, subagents, browser, computer,
+    blockedSites, allowedSites, approvalMode, mcpServerIds: [...mcpServerIds].sort(), agentWeb, agentMcp, agentUserSettings, generation, isDefault, useGlobalMemory,
+  };
+  const { heading, question, leave, leaveLabel, markSaved } = usePhoneForm({ title: profile?.name ?? 'New profile', fields, onClose: onCancel });
+
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [deleting, setDeleting] = useState(false);
@@ -303,6 +310,7 @@ function ProfileForm({ profile, mcpServers, mcpServersFailed, onSaved, onDeleted
     setError(null);
     try {
       const saved = profile ? await api.profiles.patch(profile.id, body) : await api.profiles.create(body);
+      markSaved(fields);
       onSaved(saved);
     } catch (err) {
       console.error('[otherbench-web] failed to save profile:', err);
@@ -348,6 +356,7 @@ function ProfileForm({ profile, mcpServers, mcpServersFailed, onSaved, onDeleted
 
   return (
     <div data-testid="profile-form" className="max-w-xl space-y-4">
+      {heading}
       <div>
         <label className="mb-1 block text-xs font-medium text-[var(--text-muted)]" htmlFor="profile-name">
           Name
@@ -773,8 +782,8 @@ function ProfileForm({ profile, mcpServers, mcpServersFailed, onSaved, onDeleted
         >
           {saving ? 'Saving…' : 'Save'}
         </button>
-        <button type="button" onClick={onCancel} className="btn px-3 py-1.5">
-          Cancel
+        <button type="button" onClick={leave} className="btn px-3 py-1.5">
+          {leaveLabel}
         </button>
         {profile && (
           <button
@@ -787,6 +796,7 @@ function ProfileForm({ profile, mcpServers, mcpServersFailed, onSaved, onDeleted
           </button>
         )}
       </div>
+      {question}
     </div>
   );
 }
@@ -797,6 +807,7 @@ function ProfileRow({
   onlyOn,
   active,
   onSelect,
+  buttonRef,
 }: {
   profile: Profile;
   connectionName: string;
@@ -804,10 +815,12 @@ function ProfileRow({
   onlyOn: string | null;
   active: boolean;
   onSelect: () => void;
+  buttonRef: Ref<HTMLButtonElement>;
 }): JSX.Element {
   return (
     <li>
       <button
+        ref={buttonRef}
         type="button"
         data-testid={`profile-row-${profile.id}`}
         onClick={onSelect}
@@ -880,6 +893,8 @@ export function ProfilesPanel(): JSX.Element {
     };
   }, []);
 
+  const row = useBackToRow(editingId);
+
   const selected = editingId && editingId !== 'new' ? (profiles.find((p) => p.id === editingId) ?? null) : null;
   const showForm = editingId === 'new' || selected !== null;
   const connectionName = (id: string): string => connections.find((c) => c.id === id)?.name ?? 'Unknown connection';
@@ -903,9 +918,10 @@ export function ProfilesPanel(): JSX.Element {
 
   return (
     <div className="mx-auto flex max-w-5xl gap-6">
-      {/* On a phone the open form takes the list's place; Cancel brings it back. */}
+      {/* On a phone the open form takes the list's place, until it is left (phoneForm.tsx). */}
       <div className={`w-full shrink-0 sm:block sm:w-72 ${showForm ? 'hidden' : ''}`}>
         <button
+          ref={row('new')}
           type="button"
           onClick={() => setEditingId('new')}
           disabled={connections.length === 0}
@@ -926,6 +942,7 @@ export function ProfilesPanel(): JSX.Element {
                 onlyOn={onlyOn(p.connectionId)}
                 active={p.id === editingId}
                 onSelect={() => setEditingId(p.id)}
+                buttonRef={row(p.id)}
               />
             ))}
           </ul>

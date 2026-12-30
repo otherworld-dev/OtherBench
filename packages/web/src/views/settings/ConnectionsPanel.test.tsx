@@ -152,6 +152,7 @@ describe('ConnectionsPanel', () => {
     await user.click(screen.getByTestId('connection-row-conn-1'));
 
     expect(screen.getByTestId('api-key-status')).toHaveTextContent(/no key is currently set/i);
+    expect(screen.getByLabelText('Replace API key')).toHaveAttribute('placeholder', 'Optional');
     expect(screen.getByLabelText('Replace API key')).toHaveValue('');
   });
 

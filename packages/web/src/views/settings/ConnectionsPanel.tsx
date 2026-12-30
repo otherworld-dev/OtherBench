@@ -1,9 +1,10 @@
-import { useEffect, useState, type JSX } from 'react';
+import { useEffect, useState, type JSX, type Ref } from 'react';
 import type { Connection, ConnectionKind } from '@otherbench/core/types/config.js';
 import { ApiError, api, type CreateConnectionBody } from '../../state/api.js';
 import { useOtherBenchStore } from '../../state/store.js';
 import { isGenerationKind } from '@otherbench/core/domain/media.js';
 import { CodexCantYet, CodexSetup } from './CodexSetup.js';
+import { usePhoneForm, useBackToRow } from './phoneForm.js';
 import { WorkflowsSection } from './WorkflowsSection.js';
 import { engineTraits } from '@otherbench/core/domain/engine-traits.js';
 
@@ -123,6 +124,8 @@ function ConnectionForm({ connection, onSaved, onDeleted, onCancel }: Connection
   const chats = useOtherBenchStore((s) => s.chats);
 
   const isCodex = kind === 'codex';
+  const fields = { name, kind, baseUrl, apiKeyDraft, clearApiKey, headerRows, availability, keepKeyHere };
+  const { heading, question, leave, leaveLabel, markSaved } = usePhoneForm({ title: connection?.name ?? 'New connection', fields, onClose: onCancel });
 
   function validate(): string | null {
     if (name.trim().length === 0) return '"Name" is required.';
@@ -161,6 +164,7 @@ function ConnectionForm({ connection, onSaved, onDeleted, onCancel }: Connection
       const saved = connection ? await api.connections.patch(connection.id, body) : await api.connections.create(body);
       setApiKeyDraft('');
       setClearApiKey(false);
+      markSaved({ ...fields, apiKeyDraft: '', clearApiKey: false });
       onSaved(saved);
       // The server changes this connection's profiles with its kind ("Your own CLAUDE.md" goes off): an old copy here would send the setting back.
       if (connection && saved.kind !== connection.kind) await reloadProfiles();
@@ -269,6 +273,7 @@ function ConnectionForm({ connection, onSaved, onDeleted, onCancel }: Connection
 
   return (
     <div data-testid="connection-form" className="max-w-xl space-y-4">
+      {heading}
       <div>
         <label className="mb-1 block text-xs font-medium text-[var(--text-muted)]" htmlFor="connection-name">
           Name
@@ -357,7 +362,7 @@ function ConnectionForm({ connection, onSaved, onDeleted, onCancel }: Connection
           value={apiKeyDraft}
           disabled={clearApiKey}
           onChange={(e) => setApiKeyDraft(e.target.value)}
-          placeholder={connection ? 'Leave blank to keep the current key' : 'Optional'}
+          placeholder={connection?.secretRef ? 'Leave blank to keep the current key' : 'Optional'}
           autoComplete="new-password"
           className="w-full rounded border border-[var(--border)] bg-[var(--bg)] px-2 py-1.5 text-sm disabled:opacity-50"
         />
@@ -462,8 +467,8 @@ function ConnectionForm({ connection, onSaved, onDeleted, onCancel }: Connection
         >
           {saving ? 'Saving…' : 'Save'}
         </button>
-        <button type="button" onClick={onCancel} className="btn px-3 py-1.5">
-          Cancel
+        <button type="button" onClick={leave} className="btn px-3 py-1.5">
+          {leaveLabel}
         </button>
         {connection && (
           <>
@@ -508,14 +513,16 @@ function ConnectionForm({ connection, onSaved, onDeleted, onCancel }: Connection
           {discoverMessage.text}
         </p>
       )}
+      {question}
     </div>
   );
 }
 
-function ConnectionRow({ connection, active, onSelect }: { connection: Connection; active: boolean; onSelect: () => void }): JSX.Element {
+function ConnectionRow({ connection, active, onSelect, buttonRef }: { connection: Connection; active: boolean; onSelect: () => void; buttonRef: Ref<HTMLButtonElement> }): JSX.Element {
   return (
     <li>
       <button
+        ref={buttonRef}
         type="button"
         data-testid={`connection-row-${connection.id}`}
         onClick={onSelect}
@@ -545,6 +552,8 @@ export function ConnectionsPanel(): JSX.Element {
 
   const [editingId, setEditingId] = useState<string | 'new' | null>(null);
 
+  const row = useBackToRow(editingId);
+
   const selected = editingId && editingId !== 'new' ? (connections.find((c) => c.id === editingId) ?? null) : null;
   const showForm = editingId === 'new' || selected !== null;
 
@@ -560,9 +569,10 @@ export function ConnectionsPanel(): JSX.Element {
 
   return (
     <div className="mx-auto flex max-w-5xl gap-6">
-      {/* On a phone the open form takes the list's place; Cancel brings it back. */}
+      {/* On a phone the open form takes the list's place, until it is left (phoneForm.tsx). */}
       <div className={`w-full shrink-0 sm:block sm:w-64 ${showForm ? 'hidden' : ''}`}>
         <button
+          ref={row('new')}
           type="button"
           onClick={() => setEditingId('new')}
           className="btn btn-primary mb-3 w-full px-2 py-1.5"
@@ -574,7 +584,7 @@ export function ConnectionsPanel(): JSX.Element {
         ) : (
           <ul data-testid="connections-list" className="space-y-0.5">
             {connections.map((c) => (
-              <ConnectionRow key={c.id} connection={c} active={c.id === editingId} onSelect={() => setEditingId(c.id)} />
+              <ConnectionRow key={c.id} connection={c} active={c.id === editingId} onSelect={() => setEditingId(c.id)} buttonRef={row(c.id)} />
             ))}
           </ul>
         )}

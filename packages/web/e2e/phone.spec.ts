@@ -230,6 +230,39 @@ test('a phone: Code mode\'s panel takes the whole width, and Back closes it, the
   await expect(page.getByRole('button', { name: 'Panel', exact: true })).toBeVisible();
 });
 
+test('a phone: a connection opens as a page of its own in Settings, and Back returns to its row', async ({ page, request }) => {
+  const name = `Phone connection ${randomUUID().slice(0, 8)}`;
+  const made = await request.post(`${BASE_URL}/api/connections`, { data: { name, kind: 'mock' } });
+  expect(made.ok(), await made.text()).toBeTruthy();
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Open the sidebar' }).tap();
+  await page.getByTestId('sidebar-drawer').getByRole('button', { name: 'Settings' }).tap();
+  const settings = page.getByTestId('settings-view');
+  await settings.getByRole('tab', { name: 'Connections', exact: true }).tap();
+  const row = settings.getByRole('button', { name });
+  await row.tap();
+  await expect(settings.getByRole('heading', { name })).toBeFocused();
+  await expect(settings.getByRole('button', { name: 'Back to the list' })).toBeVisible();
+  await expect(row).toBeHidden();
+  await pressBack(page, 2);
+  await expect(row).toBeFocused();
+
+  // With something typed it asks, and Back is then a Cancel.
+  await row.tap();
+  await settings.getByLabel('Connection name').fill('typed');
+  await pressBack(page, 2);
+  const question = page.getByRole('alertdialog', { name: 'Discard changes?' });
+  await expect(question).toBeVisible();
+  await pressBack(page, 3);
+  await expect(question).toHaveCount(0);
+  await expect(settings.getByLabel('Connection name')).toHaveValue('typed');
+  await pressBack(page, 2);
+  await question.getByRole('button', { name: 'Discard' }).tap();
+  await expect(row).toBeFocused();
+  await pressBack(page, 1);
+  await expect(settings).toHaveCount(0);
+});
+
 test('a phone: the profile list opens above the message box and picks another profile, and so does the compare list', async ({ page, request }) => {
   const title = `Phone profiles ${randomUUID().slice(0, 8)}`;
   await seed(request, title);
