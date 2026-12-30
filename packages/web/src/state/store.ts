@@ -907,7 +907,10 @@ export const useOtherBenchStore = create<OtherBenchState>()((set, get) => ({
           // is only its last checkpoint. One this window is following stays as
           // it is; one it has only buffered events for (they start when the
           // turn did) is rebuilt from them.
-          if (state.messages[m.id]?.status === 'streaming') continue;
+          const known = state.messages[m.id];
+          if (known?.status === 'streaming') continue;
+          // Read before it ended, and answered after: it has no more events to come, so it would stay as streaming.
+          if (known && !(m.id in state.appRunningTurns)) continue;
           if (pending && pending.length > 0) {
             const replayed = replayEvents({ ...m, parts: [], error: null }, emptyExtras, pending);
             nextMessages[m.id] = replayed.message;
