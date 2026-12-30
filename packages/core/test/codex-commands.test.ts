@@ -267,7 +267,7 @@ describe('isReadOnlyCommand in PowerShell', () => {
     'git status; rg foo; git log',
     'git status -s; git log',
   ])('is not one where cmd would give a program the next command too: %s', (command) => expect(reads(command)).toBe(false));
-  it.each(["cat 'x @list y'", "cat '@list'", "cat '{.,b}'", 'rg -T "a b" //server/x src', 'rg -T "a b" C:x src'])('is not one that cmd or its cat reads as other files: %s', (command) => expect(reads(command)).toBe(false));
+  it.each(['rg "-n" ../out/secret.txt', "rg '-n' ../out/secret.txt src", 'rg -T md "--" x', 'cat "-n" a.txt', "cat 'x @list y'", "cat '@list'", "cat '{.,b}'", 'rg -T "a b" //server/x src', 'rg -T "a b" C:x src'])('is not one that cmd or its cat reads as other files: %s', (command) => expect(reads(command)).toBe(false));
 
   it.each(['rg -e --files src', 'rg -e -x src', "rg -e '-x' src", 'rg -T -x foo', 'git log -S --stat', 'git log -n -5', 'git grep -e --cached x'])('is not one with a value that looks like an option: %s', (command) => expect(reads(command)).toBe(false));
 

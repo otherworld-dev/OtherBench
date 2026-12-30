@@ -155,6 +155,8 @@ function isOneArgument(word: ShellWord, native: boolean): boolean {
   // Windows PowerShell takes a comma for a list's: it hands on `,--pre=x` without it, and to a script (`rg.ps1`) `a,b` as two.
   if (!quoted && (native ? text.includes(',') : /^,|,$/.test(text))) return false;
   if (text.includes('%')) return false;
+  // cmd leaves the quotes on: `"-n"` is then no option but the pattern, and what was the pattern a path.
+  if (quoted && text.startsWith('-')) return false;
   // Windows PowerShell passes `-a.b` on as two arguments.
   if (!quoted && /^-[^-].*[.:]/.test(text)) return false;
   // Git's own cat and ls, started by cmd, make file names of patterns themselves, and arguments of the lines in `@file`.

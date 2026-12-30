@@ -144,6 +144,7 @@ describe('a command', () => {
       'rg -T "a b" link src',
       'ls src ..',
       'ls src link',
+      'rg "-n" ../out/secret.txt',
       'rg . .claude',
       'rg . ./.claude/',
       'rg . inside',
