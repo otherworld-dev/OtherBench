@@ -26,9 +26,10 @@ describe('isReadOnlyCommand in PowerShell', () => {
     'git status',
     'git --no-pager status --short',
     'git status -s -b --porcelain --branch',
-    'git diff',
     'git diff --stat',
     'git diff --name-only --staged',
+    'git diff --name-status',
+    'git diff --cached --name-status --stat',
     'git diff --cached --stat',
     'git log',
     'git log -n 3 --name-only',
@@ -43,7 +44,7 @@ describe('isReadOnlyCommand in PowerShell', () => {
     'rg "^foo" src',
     'git branch --show-current',
     'git status\nGet-Content a.txt',
-    'git status; git diff',
+    'git status; git diff --stat',
     'git status; git status; git log -3',
     'Get-Content a.txt; Get-Content b.txt',
   ])('is one: %s', (command) => expect(reads(command)).toBe(true));
@@ -338,7 +339,7 @@ describe('isReadOnlyCommand in a POSIX shell', () => {
 describe('readCommand', () => {
   const read = (command: string) => readCommand(command, 'powershell');
   it('names what is read', () => {
-    expect(read('Get-Content a.txt\ncat src/b.txt')).toEqual({ programs: ['get-content', 'cat'], paths: ['a.txt', 'src/b.txt'], searches: [], loose: ['src/b.txt'], git: false, gitDiff: false });
+    expect(read('Get-Content a.txt\ncat src/b.txt')).toEqual({ programs: ['get-content', 'cat'], paths: ['a.txt', 'src/b.txt'], searches: [], loose: ['src/b.txt'], git: false });
     expect(read('rg foo src docs')).toMatchObject({ paths: ['src', 'docs'] });
     expect(read('rg -e foo src')).toMatchObject({ paths: ['src'] });
     expect(read('Get-Content a, b')).toMatchObject({ paths: ['a', 'b'] });
@@ -351,13 +352,11 @@ describe('readCommand', () => {
     expect(read('Get-ChildItem *.ts')).toMatchObject({ paths: ['.'] });
     expect(read('Get-ChildItem C:/ws/src/*.ts')).toMatchObject({ paths: ['C:/ws/src/'] });
   });
-  it('says when git prints what changed in files', () => {
-    expect(read('git diff')).toEqual({ programs: ['git'], paths: [], searches: [], loose: [], git: true, gitDiff: true });
-    expect(read('git status; git diff')).toMatchObject({ gitDiff: true });
-    for (const command of ['git diff --stat', 'git diff --name-only --staged', 'git log', 'git status']) expect(read(command)).toMatchObject({ git: true, gitDiff: false });
-  });
+  it('says when it runs git', () => expect(read('git diff --stat')).toEqual({ programs: ['git'], paths: [], searches: [], loose: [], git: true }));
   it.each([
     // Commits, paths and what else git takes, whatever it would have done with them.
+    'git diff',
+    'git --no-pager diff',
     'git diff HEAD~1',
     'git diff HEAD',
     'git diff --staged',

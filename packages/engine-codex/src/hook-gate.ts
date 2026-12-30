@@ -6,7 +6,7 @@ import { patchPaths } from '@otherbench/core/domain/codex-patch.js';
 import { containPath, containPathIn } from '@otherbench/core/domain/paths.js';
 import type { ToolContext, ToolProvider } from '@otherbench/core/ports/tool-provider.js';
 import type { ToolPolicy } from '@otherbench/core/types/config.js';
-import { gitKeepsSecret, gitRunsNothing } from './git-settings.js';
+import { gitRunsNothing } from './git-settings.js';
 import { holdsNoSecret } from './secret-search.js';
 
 /**
@@ -314,7 +314,6 @@ async function judgeRead(read: ReadCommand, cwd: string, reply: RunningReply): P
   if (read.git && !isSamePath(realpathSync.native(cwd), cwd)) return null;
   // Git reads the whole repository, so it has to be the chat's own folder.
   if (read.git && !gitRunsNothing(cwd, chatFolders(reply))) return null;
-  if (read.gitDiff && gitKeepsSecret(cwd)) return null;
   const paths = read.git ? ['.', ...read.paths] : read.paths;
   const shown: string[] = [];
   for (const path of paths.length > 0 ? paths : ['.']) {

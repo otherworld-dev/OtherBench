@@ -30,8 +30,6 @@ export interface ReadCommand {
   loose: string[];
   /** It runs git, which also reads the repository. */
   git: boolean;
-  /** It prints what changed in the files git keeps. */
-  gitDiff: boolean;
 }
 
 export type CommandShell = 'powershell' | 'posix';
@@ -64,7 +62,7 @@ function readLine(command: string, shell: CommandShell): ReadCommand | null {
   } catch {
     return null;
   }
-  const read: ReadCommand = { programs: [], paths: [], searches: [], loose: [], git: false, gitDiff: false };
+  const read: ReadCommand = { programs: [], paths: [], searches: [], loose: [], git: false };
   // To cmd a `;` is only text, and what follows it more arguments for the program before it.
   if (hasSemicolon(command) && !isSafeInCmd(command, commands)) return null;
   let output: Output = 'none';
@@ -90,7 +88,6 @@ function readLine(command: string, shell: CommandShell): ReadCommand | null {
     read.paths.push(...result.paths);
     if (name === 'rg') read.searches.push(...result.paths);
     if (name === 'git') read.git = true;
-    if (result.diff) read.gitDiff = true;
   }
   return read.programs.length > 0 ? { ...read, paths: [...new Set(read.paths)] } : null;
 }
@@ -111,7 +108,7 @@ function isSafeInCmd(line: string, commands: ShellCommand[]): boolean {
 
 /** What a command hands to the next in its pipe: text, or files that a later command could open. */
 type Output = 'none' | 'text' | 'files';
-type Result = { paths: string[]; output: Output; diff?: boolean };
+type Result = { paths: string[]; output: Output };
 
 /** No character in it that any of the shells could act on, but for spaces, plain quotes, new lines, `;` and `|`. */
 function isPlain(line: string): boolean {
@@ -401,12 +398,13 @@ function readRipgrep(words: ShellWord[]): Result | null {
  * All that git may be asked for unasked: these words, whole, and nothing else. What git reads and prints turns on its
  * options, on what a word turns out to name and on what older commits hold, too much to judge. So no path and no commit,
  * nothing that prints from history but messages, names and counts, and no format; those get a card, which a grant can answer.
+ * Nor what changed in files: git follows a junction put in place of a folder it keeps, and prints what is behind that.
  */
 const GIT_FORMS: Record<string, readonly string[]> = {
   status: ['-s', '--short', '-b', '--branch', '--porcelain'],
   // And `-5` or `-n 5`.
   log: ['--oneline', '--stat', '--name-only'],
-  diff: ['--stat', '--name-only', '--staged', '--cached'],
+  diff: ['--stat', '--name-only', '--name-status', '--staged', '--cached'],
   branch: ['-a', '--all', '-r', '--remotes', '-v', '-vv', '--list', '--show-current'],
   'rev-parse': ['HEAD', '--short', '--abbrev-ref', '--show-toplevel', '--git-dir', '--is-inside-work-tree'],
 };
@@ -422,10 +420,8 @@ function readGit(given: ShellWord[]): Result | null {
     if (allowed.includes(option) || (name === 'log' && /^-\d{1,9}$/.test(option))) continue;
     if (name !== 'log' || option !== '-n' || !/^\d{1,9}$/.test(options[++i] ?? '')) return null;
   }
-  const diff = name === 'diff' && !options.includes('--stat') && !options.includes('--name-only');
-  // Against the last commit, which can hold a secret file that is to be removed.
-  if (diff && options.length > 0) return null;
-  return { paths: [], output: 'text', diff };
+  if (name === 'diff' && !options.some((option) => ['--stat', '--name-only', '--name-status'].includes(option))) return null;
+  return { paths: [], output: 'text' };
 }
 
 // --- Secrets ---

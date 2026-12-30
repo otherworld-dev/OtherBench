@@ -108,7 +108,7 @@ describe('a command', () => {
       symlinkSync(chat.folder('out'), join(chat.work, 'link'), 'junction');
       symlinkSync(chat.folder('project', '.claude'), join(chat.work, 'inside'), 'junction');
     });
-    it.each(['rg foo src', 'rg "import x from" src', 'git log --oneline -5', 'git diff --stat --staged', 'git status; git diff', 'Get-Content src\\a.ts', 'Get-Content "src\\a.ts"', 'rg foo .claude/skills'])('still passes %s', async (command) => {
+    it.each(['rg foo src', 'rg "import x from" src', 'git log --oneline -5', 'git diff --stat --staged', 'git status; git diff --stat', 'Get-Content src\\a.ts', 'Get-Content "src\\a.ts"', 'rg foo .claude/skills'])('still passes %s', async (command) => {
       expect(await decideHook(chat.shell(command), chat.reply())).toEqual(ALLOW);
       expect(chat.cards).toEqual([]);
     });

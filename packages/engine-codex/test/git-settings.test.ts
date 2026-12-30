@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { gitKeepsSecret, gitRunsNothing } from '../src/git-settings.js';
+import { gitRunsNothing } from '../src/git-settings.js';
 import { decideHook } from '../src/hook-gate.js';
 import { HookChat } from './hook-helpers.js';
 
@@ -97,16 +97,9 @@ describe('what is in the index', () => {
     git('add', '-N', 'a.txt');
     git('update-index', '--index-version', version);
     expect(safe()).toBe(true);
-    expect(gitKeepsSecret(chat.work)).toBe(false);
     git('commit', '-q', '-m', 'x');
     git('status');
     expect(safe()).toBe(true);
-    writeFileSync(join(chat.work, '.env.example'), 'made up');
-    git('add', '.');
-    expect(safe()).toBe(true);
-    expect(gitKeepsSecret(chat.work)).toBe(true);
-    git('rm', '-q', '-f', '--cached', '.env.example');
-    expect(gitKeepsSecret(chat.work)).toBe(false);
     nest();
     expect(safe()).toBe(false);
   });
@@ -118,7 +111,6 @@ describe('what is in the index', () => {
     run(nested, 'config', 'core.fsmonitor', program);
     expect(existsSync(join(chat.work, '.gitmodules'))).toBe(false);
     expect(safe()).toBe(false);
-    expect(gitKeepsSecret(chat.work)).toBe(true);
     // Looking ran nothing; git does.
     expect(existsSync(mark)).toBe(false);
     git('status');
@@ -130,8 +122,7 @@ describe('what is in the index', () => {
     for (const bad of [whole.subarray(0, 40), whole.subarray(0, whole.length - 21), Buffer.from('nonsense that is long enough'), Buffer.alloc(0), Buffer.concat([whole, Buffer.alloc(8)])]) {
       writeFileSync(path, bad);
       expect(safe()).toBe(false);
-      expect(gitKeepsSecret(chat.work)).toBe(true);
-    }
+      }
     writeFileSync(path, whole);
     expect(safe()).toBe(true);
     git('update-index', '--split-index');
@@ -164,14 +155,26 @@ describe('what is in the index', () => {
     for (const cwd of [link, same, join(chat.work, 'src')]) await decideHook(chat.shell('git status', { cwd }), chat.reply());
     expect(chat.cards.map(({ args }) => (args as { workdir: string }).workdir)).toEqual([link, same]);
   });
-  it('takes the pass from every git read, and from a diff alone when it holds a secret', async () => {
-    writeFileSync(join(chat.work, '.env.example'), 'made up');
-    git('add', '.');
-    for (const command of ['git status', 'git diff --stat', 'git diff']) await decideHook(chat.shell(command), chat.reply());
-    expect(chat.cards).toMatchObject([{ args: { command: 'git diff' } }]);
+  it('takes the pass from every git read when another repository is in it', async () => {
     nest();
-    await decideHook(chat.shell('git status'), chat.reply());
+    for (const command of ['git status', 'git diff --stat']) await decideHook(chat.shell(command), chat.reply());
     expect(chat.cards).toHaveLength(2);
+  });
+  it('prints no file behind a junction put in place of a folder git keeps, unasked', async () => {
+    writeFileSync(join(chat.folder('project', 'keys'), 'k.pem'), 'one\n');
+    git('add', '.');
+    git('commit', '-q', '-m', 'x');
+    rmSync(join(chat.work, 'keys'), { recursive: true });
+    writeFileSync(join(chat.folder('project', '.claude', 'certificates'), 'k.pem'), 'SECRET made up\n');
+    symlinkSync(join(chat.work, '.claude', 'certificates'), join(chat.work, 'keys'), 'junction');
+    if (process.platform === 'win32') expect(git('diff')).toContain('SECRET made up');
+    for (const command of ['git diff', 'git --no-pager diff', 'git diff --staged']) await decideHook(chat.shell(command), chat.reply());
+    expect(chat.cards).toHaveLength(3);
+    for (const form of ['--stat', '--name-only', '--name-status', '--stat --name-only', '--name-status --stat', '--stat --cached']) {
+      expect(await decideHook(chat.shell(`git diff ${form}`), chat.reply())).toEqual({ allow: true });
+      expect(git('diff', ...form.split(' '))).not.toContain('SECRET');
+    }
+    expect(chat.cards).toHaveLength(3);
   });
   it('prints nothing of an older commit unasked, a removed secret being in it still', async () => {
     writeFileSync(join(chat.work, '.env.example'), 'SECRET made up');
@@ -187,15 +190,10 @@ describe('what is in the index', () => {
       await decideHook(chat.shell(command, { cwd }), chat.reply());
       return chat.cards.length > 0;
     };
-    const asked = ['git show', 'git show HEAD~1', 'git show HEAD~1 -- src', 'git show HEAD~1 --stat -p', 'git log -p', 'git log -U1 -- src', 'git log --check', 'git diff HEAD~1', 'git diff HEAD~1 HEAD', 'git diff HEAD~1 -- gone.txt', 'git diff --cached', 'git diff HEAD', 'git diff HEAD~1 a.txt', 'git grep SECRET HEAD~1', 'git grep SECRET HEAD~1 -- a.txt', 'git grep --cached SECRET', 'git diff --staged', 'git diff HEAD~1 -- a.txt', 'git show HEAD~1:a.txt', 'git log -p -- a.txt', 'git show --stat HEAD~1', 'git grep x'];
+    const asked = ['git diff', 'git show', 'git show HEAD~1', 'git show HEAD~1 -- src', 'git show HEAD~1 --stat -p', 'git log -p', 'git log -U1 -- src', 'git log --check', 'git diff HEAD~1', 'git diff HEAD~1 HEAD', 'git diff HEAD~1 -- gone.txt', 'git diff --cached', 'git diff HEAD', 'git diff HEAD~1 a.txt', 'git grep SECRET HEAD~1', 'git grep SECRET HEAD~1 -- a.txt', 'git grep --cached SECRET', 'git diff --staged', 'git diff HEAD~1 -- a.txt', 'git show HEAD~1:a.txt', 'git log -p -- a.txt', 'git show --stat HEAD~1', 'git grep x'];
     for (const command of asked) expect([command, await asks(command)]).toEqual([command, true]);
-    const passes = ['git diff', 'git log --stat', 'git log --name-only -3', 'git diff --stat --staged', 'git diff --name-only', 'git status'];
+    const passes = ['git log --stat', 'git log --name-only -3', 'git diff --stat --staged', 'git diff --name-only', 'git diff --name-status', 'git status'];
     for (const command of passes) expect([command, await asks(command)]).toEqual([command, false]);
     expect(await asks('git show HEAD~1:./certificates/k.pem', join(chat.work, '.claude'))).toBe(true);
-    // One that is kept now is in a plain diff.
-    writeFileSync(join(chat.work, '.env.example'), 'made up');
-    git('add', '.env.example');
-    expect(await asks('git diff')).toBe(true);
-    expect(await asks('git diff --stat')).toBe(false);
   });
 });

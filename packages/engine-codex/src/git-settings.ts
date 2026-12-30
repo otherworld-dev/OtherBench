@@ -1,6 +1,5 @@
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
-import { isSecretAgentPath } from '@otherbench/core/domain/agent-tools.js';
 
 /**
  * Whether git, run in `cwd` to read something, runs no program that a repository's settings name. Even `git status`
@@ -19,19 +18,9 @@ export function gitRunsNothing(cwd: string, folders: readonly string[]): boolean
     if (existsSync(join(top, '.gitmodules'))) return false;
     const { own, common } = gitFolders(join(top, '.git'));
     const files = [join(common, 'config'), join(own, 'config.worktree')];
-    return files.every((file) => !existsSync(file) || isHarmless(readFileSync(file, 'utf8'))) && indexedFiles(own) !== null;
+    return files.every((file) => !existsSync(file) || isHarmless(readFileSync(file, 'utf8'))) && keepsOnlyFiles(own);
   } catch {
     return false;
-  }
-}
-
-/** Whether the repository `cwd` is in keeps a file no AI may read, which a diff could show. True when that can't be told. */
-export function gitKeepsSecret(cwd: string): boolean {
-  try {
-    const top = repositoryOf(cwd);
-    return top === null || indexedFiles(gitFolders(join(top, '.git')).own)?.some(isSecretAgentPath) !== false;
-  } catch {
-    return true;
   }
 }
 
@@ -39,44 +28,31 @@ export function gitKeepsSecret(cwd: string): boolean {
 const FILE_MODES = new Set([0o100644, 0o100755, 0o120000]);
 
 /**
- * The files in git's index, or null when it holds anything but files, or isn't written as expected (one in two parts,
- * or with SHA-256 names). Read here, since git itself could run something for it.
+ * Whether git's index holds nothing but files. Not so for one that isn't written as expected (in two parts, or with
+ * SHA-256 names). Read here, since git itself could run something for it.
  */
-function indexedFiles(git: string): string[] | null {
+function keepsOnlyFiles(git: string): boolean {
   const path = join(git, 'index');
-  if (!existsSync(path)) return [];
+  if (!existsSync(path)) return true;
   const index = readFileSync(path);
   const version = index.readUInt32BE(4);
-  if (index.toString('latin1', 0, 4) !== 'DIRC' || version < 2 || version > 4) return null;
-  const names: string[] = [];
+  if (index.toString('latin1', 0, 4) !== 'DIRC' || version < 2 || version > 4) return false;
   let at = 12;
-  let name = Buffer.alloc(0);
   for (let left = index.readUInt32BE(8); left > 0; left--) {
-    if (!FILE_MODES.has(index.readUInt32BE(at + 24))) return null;
+    if (!FILE_MODES.has(index.readUInt32BE(at + 24))) return false;
     let from = at + 62 + ((index.readUInt16BE(at + 60) & 0x4000) !== 0 ? 2 : 0);
-    let kept = 0;
-    if (version === 4) {
-      // How much of the name before to drop; the rest of it is this one's start.
-      let byte = index.readUInt8(from++);
-      let drop = byte & 0x7f;
-      while ((byte & 0x80) !== 0) {
-        byte = index.readUInt8(from++);
-        drop = (drop + 1) * 128 + (byte & 0x7f);
-      }
-      kept = name.length - drop;
-    }
+    // First how much of the name before to drop, in as many bytes as that takes.
+    if (version === 4) while ((index.readUInt8(from++) & 0x80) !== 0);
     const end = index.indexOf(0, from);
-    if (end === -1 || kept < 0) return null;
-    name = Buffer.concat([name.subarray(0, kept), index.subarray(from, end)]);
-    names.push(name.toString('utf8'));
+    if (end === -1) return false;
     at = version === 4 ? end + 1 : at + ((end - at + 8) & ~7);
   }
   // What follows, up to the 20-byte sum at the end. A name in small letters changes what the list means.
   while (at < index.length - 20) {
-    if (!/^[A-Z]/.test(index.toString('latin1', at, at + 4))) return null;
+    if (!/^[A-Z]/.test(index.toString('latin1', at, at + 4))) return false;
     at += 8 + index.readUInt32BE(at + 4);
   }
-  return at === index.length - 20 ? names : null;
+  return at === index.length - 20;
 }
 
 /** The folder of the repository git would use, or null when there is none or it is a bare one. */
