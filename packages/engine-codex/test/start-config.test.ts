@@ -1,4 +1,5 @@
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -154,6 +155,79 @@ describe('what stays closed inside the chat folders', () => {
   });
 });
 
+describe('links and .claude folders', () => {
+  const link = (target: string, ...names: string[]): string => {
+    const path = join(work, ...names);
+    symlinkSync(target, path, 'junction');
+    return path;
+  };
+
+  it.each(['private', 'scratch', 'worktrees'])('a .claude/%s that is a link gets no write rule, nor does its target', (name) => {
+    folder('project', '.claude');
+    const outside = folder('outside');
+    const data = link(outside, '.claude', name);
+    const { files } = start();
+    expect(files[data]).toBeUndefined();
+    expect(files[outside]).toBeUndefined();
+    expect(files[join(work, '.claude')]).toBe('read');
+  });
+
+  it('nothing under a .claude that is a link gets a write rule, there or not', () => {
+    const outside = folder('outside');
+    folder('outside', 'private');
+    link(outside, '.claude');
+    expect(start().writable).toEqual([work, join(work, '.codex', 'worktrees')]);
+  });
+
+  it('a link that leads nowhere gets no write rule', () => {
+    folder('project', '.claude');
+    const gone = folder('gone');
+    const data = link(gone, '.claude', 'private');
+    rmSync(gone, { recursive: true });
+    expect(start().files[data]).toBeUndefined();
+  });
+
+  it('a data folder inside a secret or read-only folder gets no write rule', () => {
+    const inner = folder('project', '.claude', 'worktrees');
+    expect(start({ secretFolders: [data, join(work, '.claude')] }).writable).toEqual([work, join(work, '.codex', 'worktrees')]);
+    expect(start({ folders: [{ root: join(work, '.claude'), access: 'read' }] }).files[inner]).toBeUndefined();
+  });
+
+  it('a setup name that is a link makes its target read-only too, when that could be written', () => {
+    const inside = folder('project', 'dotfiles');
+    link(inside, '.agents');
+    expect(start().files[inside]).toBe('read');
+    const extra = folder('extra');
+    const target = folder('extra', 'claude');
+    link(target, '.claude');
+    expect(start({ folders: [{ root: extra, access: 'readwrite' }] }).files[target]).toBe('read');
+    // A read rule would open a folder that is denied.
+    const secret = folder('project', 'secret');
+    const hidden = folder('project', 'secret', 'x');
+    link(hidden, '.codex');
+    expect(start({ secretFolders: [data, secret] }).files[hidden]).toBeUndefined();
+  });
+
+  it('a chat folder that is a link inside a writable one is read-only: a command could have put it there', () => {
+    const outside = folder('outside');
+    const linked = { root: link(outside, 'mine'), access: 'readwrite' as const };
+    expect(start({ folders: [linked] }).files[outside]).toBe('read');
+    expect(start({ workspaceRoot: folder('elsewhere'), folders: [linked] }).files[outside]).toBe('write');
+  });
+
+  it('certificates are denied when the folder is a .claude, in any case', () => {
+    for (const [repo, name] of [['a', '.claude'], ['b', '.CLAUDE']] as const) {
+      const setup = folder(repo, name);
+      for (const access of ['read', 'readwrite'] as const) expect(start({ folders: [{ root: setup, access }] }).files[join(setup, 'certificates')]).toBe('deny');
+    }
+  });
+
+  it("a worktree chat can't read the certificates of the repository it is in", () => {
+    const tree = folder('project', '.claude', 'worktrees', 'one');
+    expect(start({ workspaceRoot: tree }).files[join(work, '.claude', 'certificates')]).toBe('deny');
+  });
+});
+
 describe('extra folders', () => {
   const only = (f: ResolvedFolder, over: Partial<StartConfigInput> = {}) => start({ folders: [f], ...over });
 
@@ -225,7 +299,7 @@ describe('folder names', () => {
     const { settings } = start({ token: { command: 'C:\\a "b"\\n.exe', args: ['tab\there', 'del\u007f', 'line\nend', 'é'] } });
     const provider = (settings['model_providers'] as Record<string, Record<string, Toml>>)['openai_chatgpt_plan'];
     expect(provider?.['auth']).toMatchObject({ command: 'C:\\a "b"\\n.exe', args: ['tab\there', 'del\u007f', 'line\nend', 'é'] });
-    expect(() => start({ token: { command: 'x', args: ['\ud800'] } })).toThrow();
+    expect(() => start({ token: { command: 'C:\\x', args: ['\ud800'] } })).toThrow();
   });
 
   it('refuses a folder Codex cannot limit itself to', () => {
@@ -235,10 +309,30 @@ describe('folder names', () => {
     expect(() => start({ workspaceRoot: join(base, 'gone') })).toThrow(/could not be opened/);
   });
 
-  it('refuses a writable folder that holds the program checking Codex', () => {
-    const hook = { command: 'C:\\node\\node.exe', args: [join(work, 'dist', 'helper.js'), 'hook'] };
-    expect(() => start({ hook })).toThrow(/runs from/);
-    expect(() => start({ hook, policy: policy({ fs: 'read' }) })).not.toThrow();
+  it('refuses a writable folder that is, holds or is inside the one the checking program is in', () => {
+    const program = folder('project', 'app');
+    const inner = folder('project', 'app', 'inner');
+    const hook = { command: 'C:\\node\\node.exe', args: [join(program, 'helper.js'), 'hook'] };
+    for (const workspaceRoot of [work, program, inner]) {
+      expect(() => start({ hook, workspaceRoot })).toThrow(/runs from/);
+      expect(() => start({ hook, workspaceRoot, policy: policy({ fs: 'read' }) })).not.toThrow();
+    }
+    expect(() => start({ hook, workspaceRoot: folder('project', 'beside') })).not.toThrow();
+    expect(() => start({ hook: { ...hook, command: join(work, 'node.exe') }, workspaceRoot: work })).toThrow(/runs from/);
+  });
+
+  it('refuses more folders than a command line can name', () => {
+    const many = Array.from({ length: 60 }, (_, i) => ({ root: folder(`${'long'.repeat(10)}${i}`), access: 'readwrite' as const }));
+    expect(() => start({ folders: many })).toThrow(/fewer or shorter folders/);
+    expect(() => start({ folders: many.slice(0, 5) })).not.toThrow();
+  });
+
+  it('refuses to start without the folders to keep secret, or with a program not given by its full path', () => {
+    expect(() => start({ secretFolders: [] })).toThrow(/secret/);
+    for (const command of ['node', '.\\node.exe', '\\node.exe']) {
+      expect(() => start({ hook: { command, args: [] } })).toThrow(/full path/);
+      expect(() => start({ token: { command, args: [] } })).toThrow(/full path/);
+    }
   });
 });
 
@@ -286,10 +380,26 @@ describe('the other settings', () => {
     });
   });
 
+  const hookLine = (hook: StartConfigInput['hook']): string => {
+    const groups = (start({ hook }).settings['hooks'] as { PreToolUse: { hooks: { command: string }[] }[] }).PreToolUse;
+    return groups[0]!.hooks[0]!.command;
+  };
+
   it('every call goes to the hook, which blocks when it fails', () => {
-    const { settings } = start({ hook: { command: 'C:\\Program Files\\node.exe', args: ['C:\\ob\\helper.js', 'hook'] } });
-    expect(settings['hooks']).toEqual({ PreToolUse: [{ matcher: '*', hooks: [{ type: 'command', command: '"C:/Program Files/node.exe" C:/ob/helper.js hook', timeout: 3600, onFailure: 'block' }] }] });
-    expect(() => start({ hook: { command: 'C:\\100%\\node.exe', args: [] } })).toThrow();
+    const hook = { command: 'C:\\Program Files\\node.exe', args: ["C:\\it's\\helper.js", 'hook'] };
+    const command = "$global:LASTEXITCODE = 2; & 'C:\\Program Files\\node.exe' 'C:\\it''s\\helper.js' 'hook'; exit $LASTEXITCODE";
+    expect(start({ hook }).settings['hooks']).toEqual({ PreToolUse: [{ matcher: '*', hooks: [{ type: 'command', command, timeout: 3600, onFailure: 'block' }] }] });
+    expect(hookLine({ command: 'C:\\n.exe', args: ['a\u2018b\u2019c\u201ad\u201be'] })).toContain("'a\u2018\u2018b\u2019\u2019c\u201a\u201ad\u201b\u201be'");
+    for (const arg of ['a\nb', 'a\u0000', 'a\u007f', 'a"b']) expect(() => hookLine({ command: 'C:\\n.exe', args: [arg] })).toThrow();
+  });
+
+  it.runIf(process.platform === 'win32')('PowerShell runs the hook as written, and a program that is missing blocks', { timeout: 60_000 }, () => {
+    const program = join(folder("a b's \u2019$x`%PATH%"), 'p.cjs');
+    writeFileSync(program, 'console.log(process.argv[2]); process.exit(Number(process.argv[3]));');
+    const run = (hook: StartConfigInput['hook']) => spawnSync('powershell', ['-NoProfile', '-Command', hookLine(hook)], { encoding: 'utf8' });
+    expect(run({ command: process.execPath, args: [program, 'hook; $y', '0'] })).toMatchObject({ status: 0, stdout: expect.stringContaining('hook; $y') as string });
+    expect(run({ command: process.execPath, args: [program, 'hook', '2'] }).status).toBe(2);
+    expect(run({ command: 'C:\\not here\\node.exe', args: [program, 'hook', '0'] }).status).toBe(2);
   });
 
   it("OtherBench's tools are reached by the name of a variable, never its value", () => {

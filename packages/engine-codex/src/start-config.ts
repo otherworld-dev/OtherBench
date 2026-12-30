@@ -1,4 +1,4 @@
-import { realpathSync, statSync } from 'node:fs';
+import { lstatSync, realpathSync, statSync } from 'node:fs';
 import { win32 } from 'node:path';
 import { isProtectedAgentPath, isSecretAgentPath, setupFolderTail } from '@otherbench/core/domain/agent-tools.js';
 import { relativeSegments } from '@otherbench/core/domain/workspace.js';
@@ -60,6 +60,8 @@ const PROFILE = 'otherbench';
 const SCAN_DEPTH = 64;
 const HOOK_TIMEOUT_S = 3600;
 const TOOL_TIMEOUT_S = 21_600;
+/** Windows takes 32,767 characters; the rest is for codex.exe's own path. */
+const MAX_COMMAND_LINE = 31_000;
 
 /** Read-only at the top of each chat folder. `.git` too: its settings and hooks name programs that git runs outside the sandbox. */
 const SETUP_NAMES = ['AGENTS.md', 'AGENTS.override.md', 'CLAUDE.md', 'CLAUDE.local.md', '.claude', '.codex', '.agents', '.mcp.json', '.git'];
@@ -81,6 +83,8 @@ const HIDDEN_FROM_COMMANDS = ['OTHERBENCH*', 'OPENAI*', 'CODEX*', 'ANTHROPIC*', 
 /** How Codex must be started to keep to a chat's limits. Throws, in words for the user, when it can't be kept to them. */
 export function startConfig(input: StartConfigInput): StartConfig {
   const { policy } = input;
+  if (input.secretFolders.length === 0) throw new Error('Codex was not told which folders to keep secret.');
+  for (const { command } of [input.token, input.hook]) if (!/^[A-Za-z]:[\\/]/.test(command)) throw new Error(`Codex needs the full path of "${command}".`);
   const root = policy.fs === 'off' ? null : input.workspaceRoot;
   const shell = root !== null && policy.shell && policy.shellRuns !== 'sandbox';
   const cwd = root ?? input.scratch;
@@ -113,10 +117,12 @@ export function startConfig(input: StartConfigInput): StartConfig {
       },
     ],
     ['features.hooks', true],
-    ['hooks.PreToolUse', [{ matcher: '*', hooks: [{ type: 'command', command: commandLine(input.hook), timeout: HOOK_TIMEOUT_S, onFailure: 'block' }] }]],
+    ['hooks.PreToolUse', [{ matcher: '*', hooks: [{ type: 'command', command: hookCommand(input.hook), timeout: HOOK_TIMEOUT_S, onFailure: 'block' }] }]],
     ['mcp_servers.otherbench', { url: input.toolsUrl, bearer_token_env_var: TOOLS_TOKEN_ENV, tool_timeout_sec: TOOL_TIMEOUT_S, default_tools_approval_mode: 'approve' }],
   ];
-  return { cwd, config: settings.map(([name, value]) => `${name}=${toml(value)}`), shell };
+  const config = settings.map(([name, value]) => `${name}=${toml(value)}`);
+  if (commandLineLength(config) > MAX_COMMAND_LINE) throw new Error("Codex can't be started with this many folders: use fewer or shorter folders.");
+  return { cwd, config, shell };
 }
 
 type Access = 'deny' | 'read' | 'write';
@@ -147,11 +153,13 @@ function permissionProfile(input: StartConfigInput, root: string | null, shell: 
 
   // One that is read-only wins over the same folder given as writable.
   const readOnly = folders.filter((folder) => !folder.writable).map((folder) => folder.path);
+  const written: string[] = [];
   for (const { path, writable } of folders) {
     if (secrets.some((secret) => samePath(secret, path))) throw new Error(`Codex can't work in "${path}": it is OtherBench's own folder.`);
     const write = shell && input.policy.fs === 'readwrite' && writable && !readOnly.some((other) => samePath(other, path)) && !secrets.some((secret) => isInside(secret, path));
-    if (write) refuseOwnProgram(path, [input.token, input.hook]);
+    if (write) refuseOwnProgram(path, input);
     rules.add(path, isSecretAgentPath(path) ? 'deny' : write ? 'write' : 'read');
+    for (const certificates of certificatesAbove(path)) rules.add(certificates, 'deny');
     if (statSync(path).isFile()) continue;
 
     const pattern = globLiteral(path);
@@ -159,10 +167,21 @@ function permissionProfile(input: StartConfigInput, root: string | null, shell: 
     // By name as well: a pattern only covers what is there when a command starts.
     rules.add(win32.join(path, '.claude', 'certificates'), 'deny');
     if (!write) continue;
+    written.push(path);
     for (const name of SETUP_NAMES) rules.add(win32.join(path, name), 'read');
     for (const name of DATA_FOLDERS) {
       const data = win32.join(path, name);
-      if (!readOnly.some((other) => isInside(other, data) && isInside(path, other))) rules.add(data, 'write');
+      const closed = [...readOnly.filter((other) => isInside(path, other)), ...secrets].some((other) => isInside(other, data));
+      // Codex follows a link in a rule, so a write rule for one would open wherever it leads.
+      if (!closed && !hasLink(data)) rules.add(data, 'write');
+    }
+  }
+  // A setup name that is a link: what it leads to is the setup, by whatever path it is written.
+  for (const path of written) {
+    for (const name of SETUP_NAMES) {
+      const setup = win32.join(path, name);
+      const target = realPath(setup);
+      if (!samePath(setup, target) && written.some((folder) => isInside(folder, target)) && !secrets.some((secret) => isInside(secret, target))) rules.add(target, 'read');
     }
   }
   return {
@@ -175,10 +194,14 @@ function permissionProfile(input: StartConfigInput, root: string | null, shell: 
 
 /** The workspace and the extra folders, with their links followed, and whether each may be written as far as the chat goes. */
 function chatFolders(root: string, extra: readonly ResolvedFolder[]): { path: string; writable: boolean }[] {
-  return [{ root, access: 'readwrite' as const }, ...extra].map((folder: ResolvedFolder) => {
+  const folders = [{ root, access: 'readwrite' as const }, ...extra].map((folder: ResolvedFolder) => {
     const path = usableFolder(folder.root);
-    return { path, writable: folder.access === 'readwrite' && !folder.notes && !folder.skill && !isSetup(path) };
+    return { given: win32.resolve(folder.root), path, writable: folder.access === 'readwrite' && !folder.notes && !folder.skill && !isSetup(path) };
   });
+  // A command can't make a link, but it can rename one that is there to a chat folder's name.
+  const planted = ({ given, path }: { given: string; path: string }): boolean =>
+    !samePath(given, path) && folders.some((other) => other.writable && [other.given, other.path].some((outer) => isInside(outer, given) && !samePath(outer, given)));
+  return folders.map((folder) => ({ path: folder.path, writable: folder.writable && !planted(folder) }));
 }
 
 /** Whether a chat's folder is itself something an AI reads as its setup (a `.claude/skills/x`, or a file `AGENTS.md`), or git's own. */
@@ -209,10 +232,33 @@ function usableFolder(given: string): string {
   return path;
 }
 
-/** Codex runs these outside its sandbox, so a command that could change them could do anything. */
-function refuseOwnProgram(folder: string, helpers: readonly HelperCommand[]): void {
-  const program = helpers.flatMap((helper) => [helper.command, ...helper.args]).find((part) => win32.isAbsolute(part) && isInside(folder, realPath(part)));
-  if (program !== undefined) throw new Error(`Codex can't change files in "${folder}": OtherBench runs from there (${program}). Use an OtherBench installed elsewhere, or a profile with files read-only.`);
+/**
+ * Codex runs these outside its sandbox, so a command that could change them could do anything. The hook program's
+ * whole folder counts, bar for a folder beside it. OtherBench's own source is refused only while OtherBench runs from
+ * that very checkout, whose files are then the running program; a worktree of it, or an installed OtherBench, is fine.
+ */
+function refuseOwnProgram(folder: string, { token, hook }: Pick<StartConfigInput, 'token' | 'hook'>): void {
+  const absolute = (parts: readonly string[]): string[] => parts.filter((part) => win32.isAbsolute(part)).map(realPath);
+  const programs = absolute([token, hook].flatMap(({ command, args }) => [command, ...args]));
+  const homes = absolute([...token.args, ...hook.args]).map((program) => win32.dirname(program));
+  if (![...programs, ...homes].some((path) => isInside(folder, path)) && !homes.some((home) => isInside(home, folder))) return;
+  throw new Error(`Codex can't change files in "${folder}": OtherBench runs from there. Use an OtherBench installed elsewhere, or a profile with files read-only.`);
+}
+
+/** The `certificates` of each `.claude` that `path` is or is in: a worktree's repository keeps its own there. */
+function certificatesAbove(path: string): string[] {
+  const names = path.split('\\');
+  return names.flatMap((name, i) => (name.toLowerCase() === '.claude' ? [win32.join(...names.slice(0, i + 1), 'certificates')] : []));
+}
+
+/** Whether `path`, or the nearest folder above it that is there, is reached through a link. A link that leads nowhere counts. */
+function hasLink(path: string): boolean {
+  if (lstatSync(path, { throwIfNoEntry: false }) === undefined) return hasLink(win32.dirname(path));
+  try {
+    return !samePath(realpathSync.native(path), path);
+  } catch {
+    return true;
+  }
 }
 
 /** The path with its links followed, or as given when it isn't there. */
@@ -238,14 +284,23 @@ function globLiteral(path: string): string {
   return path.replace(/[{}]/g, (brace) => `[${brace}]`);
 }
 
-/** The hook as one command line, with forward slashes, as the trial ran it. */
-function commandLine({ command, args }: HelperCommand): string {
-  return [command.replaceAll('\\', '/'), ...args.map((arg) => arg.replaceAll('\\', '/'))]
-    .map((part) => {
-      if (/["%\r\n]/.test(part)) throw new Error(`Codex can't be given the program "${part}": its path has a character a command line can't hold.`);
-      return /^[\w./:-]+$/.test(part) ? part : `"${part}"`;
-    })
-    .join(' ');
+/**
+ * The hook as Codex runs it: as PowerShell. The exit code is set first because PowerShell leaves it alone when the
+ * program can't be started, and an unset one would count as 0, which lets the call through.
+ */
+function hookCommand({ command, args }: HelperCommand): string {
+  const quoted = [command, ...args].map((part) => {
+    // A double quote doesn't survive PowerShell 5's call of a program.
+    if (/[\u0000-\u001f\u007f"]/.test(part)) throw new Error(`Codex can't be given the program "${part}": it has a character a command can't hold.`);
+    // PowerShell takes the curly single quotes for plain ones.
+    return `'${part.replace(/['\u2018-\u201b]/g, '$&$&')}'`;
+  });
+  return `$global:LASTEXITCODE = 2; & ${quoted.join(' ')}; exit $LASTEXITCODE`;
+}
+
+/** The length of the settings on a Windows command line, where each quote, and a backslash before one, takes two characters. */
+function commandLineLength(config: readonly string[]): number {
+  return config.reduce((total, entry) => total + ' -c ""'.length + 1 + entry.replace(/(\\*)"/g, '$1$1""').length, 0);
 }
 
 type TomlValue = string | number | boolean | readonly TomlValue[] | { readonly [key: string]: TomlValue };
