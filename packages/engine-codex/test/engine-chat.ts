@@ -83,13 +83,18 @@ export class EngineChat {
   }
 
   /** Sends a message and reads the reply to its end; it is then part of the chat. */
-  async send(text: string, over: Parameters<EngineChat['request']>[0] = {}, onEvent?: (event: EngineEvent) => void): Promise<Outcome> {
+  async send(text: string, over: Parameters<EngineChat['request']>[0] = {}, onEvent?: (event: EngineEvent) => unknown): Promise<Outcome> {
     this.messages = [...this.messages, this.message('user', text)];
+    return this.answer(over, onEvent);
+  }
+
+  /** Answers the last message, as a retry or a new version of its reply does. */
+  async answer(over: Parameters<EngineChat['request']>[0] = {}, onEvent?: (event: EngineEvent) => unknown): Promise<Outcome> {
     const req = this.request(over);
     const events: EngineEvent[] = [];
     for await (const event of this.engine.stream(req)) {
       events.push(event);
-      onEvent?.(event);
+      await onEvent?.(event);
     }
     const out = outcome(req.messageId, events);
     this.messages = [...this.messages, this.message('assistant', out.text, { id: req.messageId, status: out.error ? 'error' : 'complete', ...(out.meta ? { engineMeta: out.meta } : {}) })];

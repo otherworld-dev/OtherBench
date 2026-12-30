@@ -93,7 +93,9 @@ describe.runIf(windows)('a reply', () => {
     chat.messages = [...chat.messages, chat.message('user', 'again')];
     const answers = await both();
     expect(answers.map((one) => one.error)).toEqual([undefined, undefined]);
-    expect(new Set(answers.map((one) => one.meta?.sessionId)).size).toBe(2);
+    const threads = answers.map((one) => one.meta?.sessionId);
+    expect(new Set(threads).size).toBe(2);
+    if (picked === 'p1') expect(threads[0]).toBe(first!.meta?.sessionId);
     expect(chat.codex.asked('turn/start').filter(({ input }) => /again$/.test(input[0].text as string))).toHaveLength(2);
   });
 
@@ -377,6 +379,75 @@ describe.runIf(windows)('when it goes wrong', () => {
     expect(inputOf(1)).toMatch(/one[^]*two$/);
   });
 
+  describe('a message Codex may have taken before its reply named the thread', () => {
+    const LOST: [string, () => Promise<Outcome>][] = [
+      ['stopped before Codex answered', async () => {
+        const stop = new AbortController();
+        chat.codex.answers['turn/start'] = () => { setTimeout(() => stop.abort()); return new Promise(() => {}); };
+        return chat.send('OLD WORDING', { signal: stop.signal });
+      }],
+      ['stopped just as Codex answered', async () => {
+        const stop = new AbortController();
+        chat.messages = [...chat.messages, chat.message('user', '', { parts: [{ type: 'text', text: 'OLD WORDING' }, { type: 'file', attachmentId: 'b', filename: 'x.pdf', mime: 'application/pdf' }] as never })];
+        const sent = chat.codex.asked('turn/start').length;
+        // Its first event is a notice. While that is read, Codex answers and the thread's name waits behind it.
+        return chat.answer({ signal: stop.signal }, async (event) => {
+          expect(event.type).toBe('notice');
+          await vi.waitFor(() => expect(chat.codex.asked('turn/start')).toHaveLength(sent + 1));
+          await new Promise((resolve) => setTimeout(resolve, 20));
+          stop.abort();
+        });
+      }],
+      ['lost when Codex died', async () => {
+        chat.codex.answers['turn/start'] = (_p, server) => { server.crash(3); return new Promise(() => {}); };
+        const crashed = await chat.send('OLD WORDING');
+        expect(crashed.error?.kind).toBe('transient');
+        return crashed;
+      }],
+    ];
+    beforeEach(async () => {
+      chat.codex.scripts = [(turn) => { turn.text('First answer.'); turn.done(); }];
+      await chat.send('one');
+    });
+    /** The new reply is in a new thread with the history, and the next message carries that one on. */
+    const isFresh = async (): Promise<void> => {
+      const [first, , fresh] = chat.codex.asked('turn/start');
+      expect(fresh.threadId).not.toBe(first.threadId);
+      expect(inputOf(2)).toMatch(/one[^]*First answer\./);
+      await chat.send('and then?');
+      expect(chat.codex.asked('turn/start')[3].threadId).toBe(fresh.threadId);
+      expect(inputOf(3)).toBe('and then?');
+    };
+
+    it.each(LOST)('is not in the thread that its edit goes to (%s)', async (_name, lose) => {
+      const before = chat.messages;
+      expect((await lose()).meta).toBeUndefined();
+      usual();
+      chat.messages = before;
+      expect((await chat.send('new wording')).error).toBeUndefined();
+      expect(inputOf(2)).not.toContain('OLD WORDING');
+      await isFresh();
+    });
+
+    it.each(LOST)('is there once when it is answered again, in place or beside it (%s)', async (name, lose) => {
+      const { id, meta } = await lose();
+      expect(meta).toBeUndefined();
+      usual();
+      chat.messages = chat.messages.slice(0, -1);
+      expect((await chat.answer(name.startsWith('lost') ? { messageId: id } : {})).error).toBeUndefined();
+      expect(inputOf(2).match(/OLD WORDING/g)).toHaveLength(1);
+      await isFresh();
+    });
+
+    it.each(LOST)('is told with the history when the chat just goes on (%s)', async (_name, lose) => {
+      await lose();
+      usual();
+      expect((await chat.send('next')).error).toBeUndefined();
+      expect(inputOf(2)).toMatch(/OLD WORDING[^]*next$/);
+      await isFresh();
+    });
+  });
+
   it('a chat it can not be used in is refused in words, and starts nothing', async () => {
     for (const over of [{ job: true }, { guided: { tools: [], relay: [] } }, { handover: true }, { workspaceRoot: 'E:\\nowhere-at-all' }]) expect((await chat.send('x', over)).error?.kind).toBe('unknown');
     expect((await chat.send('/clear now')).error?.message).toContain('/clear');
@@ -398,6 +469,8 @@ describe.runIf(windows)('switching', () => {
     expect(back.meta?.sessionId).toBe(first.meta?.sessionId);
     expect(inputOf(1)).toMatch(/since your last reply[^]*Four\.[^]*and now\?$/);
     expect(inputOf(1)).not.toContain('one');
+    expect((await chat.send('go on')).meta?.sessionId).toBe(first.meta?.sessionId);
+    expect(inputOf(2)).toBe('go on');
   });
 
   it('instructions changed since the thread began go in through thread/inject_items, once', async () => {

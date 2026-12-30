@@ -1,7 +1,7 @@
 /**
  * Session rules for an engine that keeps the history in a session of its own:
  * which session a turn carries on, and which replies each one holds. The
- * engine says which it is; nothing here is about one of them.
+ * engine says which it is; only `pickSession` has a rule for one of them.
  */
 import type { EngineSessionStore } from '../ports/store.js';
 import type { CanonMessage } from '../types/messages.js';
@@ -97,7 +97,9 @@ export function returnTo(input: SessionInput): { sessionId: string; missed: Cano
  *    claimed by an in-flight turn -> continue in place, unless the session was
  *    sent a catch-up and its last recorded reply is another one: a reply
  *    stopped before its init names no session, but its message, and the other
- *    engine's work told with it, are in there;
+ *    engine's work told with it, are in there. For Codex that holds with no
+ *    catch-up too: its reply names the session only once Codex has said it
+ *    took the message, so one stopped or lost just before may be in there;
  *  - another engine replied since this engine's last reply -> continue that
  *    reply's session with a catch-up block, when it is safe to (`returnTo`),
  *    unclaimed, and the block fits;
@@ -124,7 +126,7 @@ export function pickSession(input: SessionInput & { claims: SessionClaims }): Se
   if (meta.backend !== input.backend || !samePath(meta.cwd, input.cwd)) return { mode: 'fresh' };
   const isTip = input.latestMessageForSession(meta.sessionId) === previous.id;
   const row = input.returning?.sessions.get(input.engine, meta.sessionId);
-  if (row?.caughtUp && row.messageIds.at(-1) !== previous.id) return { mode: 'fresh' };
+  if (row && (row.caughtUp || input.engine === 'codex') && row.messageIds.at(-1) !== previous.id) return { mode: 'fresh' };
   if (isTip && input.claims.tryClaim(meta.sessionId)) return { mode: 'continue', sessionId: meta.sessionId };
   return { mode: 'fresh' };
 }

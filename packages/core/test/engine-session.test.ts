@@ -75,6 +75,22 @@ describe('pickSession for Codex', () => {
     expect(pick('codex', ['claude_code', 'codex'])).toEqual({ mode: 'continue', sessionId: 'thread-1' });
   });
 
+  it("goes on in its own thread only while that ends with the reply above; Claude's session needs that only after a catch-up", () => {
+    const pick = (engine: 'codex' | 'claude_code', row: Partial<EngineSession> | null) => {
+      const turns = [msg('u1', 'user'), msg('r1', 'assistant', engine), msg('u2', 'user')];
+      const held = row && { chatId: 'c', engine, sessionId: 's', unsafe: false, caughtUp: false, messageIds: ['r1'], ...row };
+      return pickSession({
+        engine, history: turns, backend: 'b', cwd: 'E:/ws', claims: new SessionClaims(), latestMessageForSession: () => 'r1',
+        returning: { chatId: 'c', sessions: { get: () => held }, branchIds: () => new Set(turns.map((m) => m.id)) },
+      }).mode;
+    };
+    // r2 was stopped, or failed, before it could name the session.
+    const lost = { messageIds: ['r1', 'r2'] };
+    expect([pick('codex', {}), pick('codex', { caughtUp: true }), pick('codex', null)]).toEqual(['continue', 'continue', 'continue']);
+    expect([pick('codex', lost), pick('codex', { ...lost, caughtUp: true })]).toEqual(['fresh', 'fresh']);
+    expect([pick('claude_code', {}), pick('claude_code', null), pick('claude_code', lost), pick('claude_code', { ...lost, caughtUp: true })]).toEqual(['continue', 'continue', 'continue', 'fresh']);
+  });
+
   it('never picks a Codex session for Claude', () => {
     const codexLast = history.slice(0, 2).concat(msg('u2', 'user'));
     const chosen = pickSession({ engine: 'claude_code', history: codexLast, backend: 'b', cwd: 'E:/ws', claims: new SessionClaims(), latestMessageForSession: () => 'x1' });
