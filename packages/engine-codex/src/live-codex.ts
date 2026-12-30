@@ -34,7 +34,7 @@ const MODELS_MS = 10_000;
 export class LiveCodex {
   /** The threads it has loaded. A process that is used again doesn't have to have the one a reply needs. */
   readonly loaded = new Set<string>();
-  /** The calls that were held against their checks and passed: one may end after its reply. */
+  /** The calls that were held against their checks and passed, by tool and id: one may end after its reply. */
   readonly passed = new Set<string>();
   /** The reply it is working on. */
   reply: CodexReply | null = null;
@@ -107,6 +107,6 @@ export class LiveCodex {
     if (n.method !== 'item/started' && n.method !== 'item/completed') return null;
     const { item } = n.params;
     const call = callIn(item);
-    return call === null || this.passed.has(item.id) ? null : { kind: 'item', id: item.id, toolName: call.tool, args: call.args, why: `ran something outside the reply (${call.tool})` };
+    return call === null || this.passed.has(`${call.tool} ${item.id}`) ? null : { kind: 'item', id: item.id, toolName: call.tool, args: call.args, why: `ran something outside the reply (${call.tool})` };
   }
 }

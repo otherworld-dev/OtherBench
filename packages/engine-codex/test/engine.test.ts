@@ -200,6 +200,21 @@ describe.runIf(windows)('safety', () => {
     expect(reply.error).toBeUndefined();
   });
 
+  it('one approved patch does not stand for a second one inside a command', async () => {
+    chat.codex.scripts = [async (turn) => {
+      await turn.patch('p', 'a.txt');
+      await turn.check('cmd', 'Bash', { command: 'npm test' });
+      turn.running('cmd', 'npm test');
+      turn.item('started', turn.change('cmd', 'a.txt'));
+      turn.text('never shown');
+      turn.done();
+    }];
+    const reply = await chat.send('x');
+    expect(reply.error?.message).toMatch(/had not checked \(apply_patch\)/);
+    expect(reply.text).toBe('');
+    expect(unchecked()).toHaveLength(1);
+  });
+
   it('a request to leave the sandbox becomes a card with no Always', async () => {
     const decisions: string[] = [];
     chat.codex.scripts = [async (turn) => {
@@ -458,6 +473,46 @@ describe.runIf(windows)('the watch on files that set up AIs', () => {
     await chat.send('x');
     expect(log).toEqual(['before', 'after', 'ran']);
     expect(chat.hooks.audit().map((row) => row.tool)).toEqual(['CodexRead', 'PowerShell']);
+  });
+
+  it('a patch inside a command is a call of its own, and the command goes on', async () => {
+    const log: string[] = [];
+    await chat.clean();
+    chat = new EngineChat({ setupWatch: { beforeShell: async () => (log.push('before'), null), afterShell: () => void log.push('after') } });
+    chat.codex.scripts = [async (turn) => {
+      await turn.check('cmd', 'Bash', { command: 'npm test' });
+      const command = turn.running('cmd', 'npm test');
+      await turn.patch('p', 'a.txt', 'cmd');
+      log.push('patched');
+      turn.item('completed', { ...command, status: 'completed', aggregatedOutput: 'late output', exitCode: 0 });
+      turn.done();
+    }];
+    const reply = await chat.send('x');
+    expect(reply.error).toBeUndefined();
+    expect(log).toEqual(['before', 'patched', 'after']);
+    expect(reply.events.filter((e) => e.type === 'tool-call')).toEqual([expect.objectContaining({ id: 'cmd', name: 'PowerShell' }), expect.objectContaining({ id: 'p', name: 'apply_patch', args: expect.objectContaining({ changes: [expect.objectContaining({ diff: '+x' })] }) })]);
+    expect(results(reply)).toEqual([expect.objectContaining({ id: 'p', isError: false }), expect.objectContaining({ id: 'cmd', result: 'late output' })]);
+  });
+
+  it('Stop waits for a command after a patch in it has ended', async () => {
+    let running = 0;
+    await chat.clean();
+    chat = new EngineChat({ setupWatch: { beforeShell: async () => (running++, null), afterShell: () => void running-- } });
+    let end = (): void => {};
+    chat.codex.scripts = [async (turn) => {
+      await turn.check('cmd', 'Bash', { command: 'npm test' });
+      const command = turn.running('cmd', 'npm test');
+      await turn.patch('p', 'a.txt', 'cmd');
+      end = () => turn.item('completed', { ...command, status: 'failed', aggregatedOutput: '', exitCode: null });
+    }, (turn) => turn.done()];
+    chat.codex.answers['thread/backgroundTerminals/clean'] = () => (setTimeout(() => end(), 60), {});
+    const stop = new AbortController();
+    await chat.send('x', { signal: stop.signal }, (e) => e.type === 'tool-result' && stop.abort());
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(running).toBe(1);
+    await chat.send('y');
+    expect(running).toBe(0);
+    expect(chat.codex.servers).toHaveLength(1);
   });
 
   it('a command does not run when it can not look, and one that is stopped is told of as ended', async () => {

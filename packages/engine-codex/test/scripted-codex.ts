@@ -1,5 +1,6 @@
 import { readFileSync, realpathSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
+import { join } from 'node:path';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { CodexExitError, CodexRequestError, type AppServer, type AppServerExit, type StartAppServer } from '../src/app-server.js';
@@ -200,6 +201,20 @@ export class ScriptedTurn {
   async command(id: string, command: string, output = 'out\n'): Promise<void> {
     if (!(await this.check(id, 'Bash', { command })).allow) return;
     this.item('completed', { ...this.running(id, command), status: 'completed', aggregatedOutput: output, exitCode: 0 });
+  }
+
+  /** What a patch that adds this file is told of as. */
+  change(id: string, file: string): object {
+    return { type: 'fileChange', id, changes: [{ path: join(this.cwd, file), kind: { type: 'add' }, diff: '+x' }], status: 'inProgress' };
+  }
+
+  /** A whole patch, checked first. Inside a command its item has that command's id. */
+  async patch(id: string, file: string, parent?: string): Promise<void> {
+    const command = `*** Begin Patch\n*** Add File: ${file}\n+x\n*** End Patch`;
+    if (!(await this.check(id, 'apply_patch', { command }, parent === undefined ? {} : { parent_tool_use_id: parent })).allow) return;
+    const item = this.change(parent ?? id, file);
+    this.item('started', item);
+    this.item('completed', { ...item, status: 'completed' });
   }
 
   /** One of OtherBench's own tools. */

@@ -1,10 +1,13 @@
-import { describe, expect, it } from 'vitest';
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { CallWatch, Checks } from '../src/call-watch.js';
 import type { CheckedCall } from '../src/hook-gate.js';
 import type { ServerNotification } from '../src/protocol/ServerNotification.js';
 
-const allowed = (toolName: string): CheckedCall => ({ toolName, cwd: 'E:/ws', command: toolName === 'Bash' ? 'go' : null, refused: null });
-const refused = (toolName: string): CheckedCall => ({ ...allowed(toolName), refused: 'No.' });
+const allowed = (toolName: string): CheckedCall => ({ toolName, cwd: 'E:/ws', command: toolName === 'Bash' ? 'go' : null, refused: null, parentToolUseId: null, paths: toolName === 'apply_patch' ? [] : null });
+const refused = (toolName: string): CheckedCall => ({ ...allowed(toolName), refused: 'No.', paths: null });
 const ITEMS: Record<string, object> = {
   Bash: { type: 'commandExecution', command: 'go' },
   apply_patch: { type: 'fileChange', changes: [] },
@@ -42,17 +45,6 @@ describe('what Codex says it ran', () => {
     expect(watched().look(item('a', { type }))).toBeNull();
   });
 
-  it('a patch inside a command has the command\'s id, and needs a patch check of its own, used once', () => {
-    const watch = watched(['cmd', allowed('Bash')], ['p', allowed('apply_patch')], ['cmd', allowed('apply_patch')]);
-    expect(watch.look(item('cmd', ITEMS.Bash!))).toBeNull();
-    expect(watch.look(item('cmd', ITEMS.apply_patch!, 'item/started'))).toBeNull();
-    expect(watch.look(item('cmd', ITEMS.apply_patch!))).toBeNull();
-    expect(watched(['cmd', allowed('Bash')]).look(item('cmd', ITEMS.apply_patch!))).not.toBeNull();
-    const twice = watched(['one', allowed('Bash')], ['two', allowed('Bash')], ['p', allowed('apply_patch')]);
-    expect(twice.look(item('one', ITEMS.apply_patch!))).toBeNull();
-    expect(twice.look(item('two', ITEMS.apply_patch!))).not.toBeNull();
-  });
-
   it('a command whose patch was refused still ran by its own check, the patch did not', () => {
     const checks = new Checks();
     checks.set('cmd', allowed('Bash'));
@@ -64,6 +56,100 @@ describe('what Codex says it ran', () => {
     expect(watch.look(item('cmd', ITEMS.apply_patch!))).not.toBeNull();
     // Never allowed as a command: only its patch was asked about.
     expect(watched(['cmd', refused('apply_patch')]).look(item('cmd', ITEMS.Bash!))).not.toBeNull();
+  });
+});
+
+describe('a patch', () => {
+  let ws: string;
+  beforeEach(() => void (ws = realpathSync.native(mkdtempSync(join(tmpdir(), 'ob-codex-watch-')))));
+  afterEach(() => rmSync(ws, { recursive: true, force: true }));
+
+  /** An allowed check for these files, made inside `parent`, or not known to be inside anything. */
+  const patch = (names: string[], parent: string | null = null): CheckedCall => ({ ...allowed('apply_patch'), cwd: ws, parentToolUseId: parent, paths: names.map((name) => join(ws, name)) });
+  const changes = (names: string[]) => ({ type: 'fileChange', changes: names.map((name) => ({ path: join(ws, name), kind: { type: 'add' }, diff: '' })) });
+  const started = (id: string, ...names: string[]) => item(id, changes(names), 'item/started');
+  const completed = (id: string, ...names: string[]) => item(id, changes(names));
+  const HAD_NOT = { toolName: 'apply_patch', why: expect.stringContaining('had not checked') };
+
+  it('passes under its own id for the files it was allowed for, once', () => {
+    const watch = watched(['p', patch(['a', 'b'])]);
+    expect(watch.look(started('p', 'b', 'a'))).toBeNull();
+    expect(watch.look(started('p', 'b', 'a'))).toBeNull();
+    expect(watch.look(completed('p', 'b', 'a'))).toBeNull();
+    expect(watch.look(started('p', 'b', 'a'))).toMatchObject(HAD_NOT);
+  });
+
+  it.each([['another file', ['c']], ['one more', ['a', 'b', 'c']], ['one fewer', ['a']], ['none', []]])('does not when it changes %s', (_name, names) => {
+    expect(watched(['p', patch(['a', 'b'])]).look(started('p', ...names))).toMatchObject({ why: expect.stringContaining('other files than') });
+    const watch = watched(['p', patch(['a', 'b'])]);
+    expect(watch.look(started('p', 'a', 'b'))).toBeNull();
+    expect(watch.look(completed('p', ...names))).not.toBeNull();
+    expect(watched(['cmd', allowed('Bash')], ['p', patch(['a', 'b'], 'cmd')]).look(started('cmd', ...names))).toMatchObject({ why: expect.stringContaining('other files than') });
+  });
+
+  it('counts where a file is moved to, and reads a name as Windows does', () => {
+    const moved = (to: string) => item('p', { type: 'fileChange', changes: [{ path: join(ws, 'a'), kind: { type: 'update', move_path: join(ws, to) }, diff: '' }] });
+    expect(watched(['p', patch(['a', 'b'])]).look(moved('b'))).toBeNull();
+    expect(watched(['p', patch(['a', 'b'])]).look(moved('c'))).not.toBeNull();
+    expect(watched(['p', patch(['a'])]).look(item('p', { type: 'fileChange', changes: [{ path: 'a', kind: { type: 'add' }, diff: '' }] }))).toBeNull();
+    if (process.platform === 'win32') expect(watched(['p', patch(['Dir\\a'])]).look(started('p', 'dir/A'))).toBeNull();
+  });
+
+  it('is held to where a linked folder leads, also once what was there is gone', () => {
+    mkdirSync(join(ws, 'real'));
+    symlinkSync(join(ws, 'real'), join(ws, 'link'), 'junction');
+    writeFileSync(join(ws, 'real', 'a'), '');
+    const watch = watched(['p', patch(['real/a'])]);
+    expect(watch.look(started('p', 'link/a'))).toBeNull();
+    unlinkSync(join(ws, 'real', 'a'));
+    expect(watch.look(completed('p', 'link/a'))).toBeNull();
+    expect(watched(['p', patch(['link/a'])]).look(started('p', 'link/a'))).not.toBeNull();
+  });
+
+  it("inside a command has the command's id, and needs a check of its own made in that command", () => {
+    const watch = watched(['cmd', allowed('Bash')], ['p', patch(['a'], 'cmd')]);
+    expect(watch.look(item('cmd', ITEMS.Bash!, 'item/started'))).toBeNull();
+    const begun = started('cmd', 'a');
+    const ended = completed('cmd', 'a');
+    expect(watch.look(begun)).toBeNull();
+    expect(watch.look(ended)).toBeNull();
+    // Told of as the call it is: the command goes on.
+    for (const n of [begun, ended]) expect(watch.byCheck(n)).toMatchObject({ params: { item: { id: 'p', type: 'fileChange' } } });
+    expect(watch.look(started('cmd', 'a'))).toMatchObject(HAD_NOT);
+    expect(watched(['cmd', allowed('Bash')]).look(started('cmd', 'a'))).toMatchObject(HAD_NOT);
+    expect(watched(['cmd', allowed('Bash')], ['p', patch(['a'], 'other')]).look(started('cmd', 'a'))).toMatchObject(HAD_NOT);
+    expect(watched(['p', patch(['a'], 'cmd')]).look(started('cmd', 'a'))).not.toBeNull();
+    // The hook's record of it under the command's id is not a check of the command.
+    expect(watched(['p', patch(['a'], 'cmd')], ['cmd', patch(['a'], 'cmd')]).look(started('cmd', 'a'))).not.toBeNull();
+  });
+
+  it('that ran under its own id leaves no check for one inside a command', () => {
+    const watch = watched(['p', patch(['a'])], ['cmd', allowed('Bash')]);
+    expect(watch.look(started('p', 'a'))).toBeNull();
+    expect(watch.look(completed('p', 'a'))).toBeNull();
+    expect(watch.look(item('cmd', ITEMS.Bash!, 'item/started'))).toBeNull();
+    expect(watch.look(started('cmd', 'a'))).toMatchObject(HAD_NOT);
+  });
+
+  it('twice in one command needs two checks, and each is its own call', () => {
+    const watch = watched(['cmd', allowed('Bash')], ['p', patch(['a'], 'cmd')], ['q', patch(['b'], 'cmd')]);
+    const list = [started('cmd', 'b'), started('cmd', 'a'), completed('cmd', 'a'), completed('cmd', 'b')];
+    expect(list.map((n) => watch.look(n))).toEqual([null, null, null, null]);
+    expect(list.map((n) => (watch.byCheck(n).params as { item: { id: string } }).item.id)).toEqual(['q', 'p', 'p', 'q']);
+    const same = watched(['cmd', allowed('Bash')], ['p', patch(['a'], 'cmd')]);
+    expect(same.look(started('cmd', 'a'))).toBeNull();
+    expect(same.look(started('cmd', 'a'))).toMatchObject(HAD_NOT);
+  });
+
+  it('whose check names no command is tied to one by order and files, and in doubt is not', () => {
+    expect(watched(['cmd', allowed('Bash')], ['p', patch(['a'])]).look(started('cmd', 'a'))).toBeNull();
+    // Asked about before the command was: it isn't in it.
+    expect(watched(['p', patch(['a'])], ['cmd', allowed('Bash')]).look(started('cmd', 'a'))).not.toBeNull();
+    // Another one came first and hasn't run.
+    expect(watched(['cmd', allowed('Bash')], ['p', patch(['b'])], ['q', patch(['a'])]).look(started('cmd', 'a'))).not.toBeNull();
+    // Codex names the command for some, a refused one too, so it would have for this one.
+    expect(watched(['cmd', allowed('Bash')], ['p', { ...refused('apply_patch'), parentToolUseId: 'cmd' }], ['q', patch(['a'])]).look(started('cmd', 'a'))).not.toBeNull();
+    expect(watched(['cmd', allowed('Bash')], ['p', patch(['b'], 'cmd')], ['q', patch(['a'])]).look(started('cmd', 'a'))).not.toBeNull();
   });
 });
 

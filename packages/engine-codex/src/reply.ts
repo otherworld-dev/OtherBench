@@ -166,7 +166,7 @@ export class CodexReply {
   onNotification(n: ServerNotification): void {
     const violation = this.watch.look(n);
     if (violation) return this.refuse(violation);
-    this.events.push(...this.mapper.map(n));
+    this.events.push(...this.mapper.map(this.watch.byCheck(n)));
     if (this.mapper.compacted && !this.forgot) {
       // What was added to the thread later may be gone with the rest, so the next turn gives it again.
       this.forgot = true;
@@ -179,9 +179,12 @@ export class CodexReply {
       case 'item/started':
       case 'item/completed': {
         const { item } = n.params;
-        if (callIn(item)) this.input.live.passed.add(item.id);
-        if (n.method === 'item/completed') this.commandEnded(item.id);
-        else if (item.type === 'mcpToolCall') this.toolCalls.push({ id: item.id, name: `mcp__${item.server}__${item.tool}`, args: item.arguments ?? {}, taken: false });
+        const call = callIn(item);
+        if (call) this.input.live.passed.add(`${call.tool} ${item.id}`);
+        if (n.method === 'item/completed') {
+          // A patch inside a command has the command's id, and ends before it does.
+          if (item.type === 'commandExecution') this.commandEnded(item.id);
+        } else if (item.type === 'mcpToolCall') this.toolCalls.push({ id: item.id, name: `mcp__${item.server}__${item.tool}`, args: item.arguments ?? {}, taken: false });
         for (const wake of this.onCall) wake();
         return;
       }

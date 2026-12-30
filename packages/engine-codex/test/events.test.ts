@@ -103,7 +103,7 @@ describe('a recorded reply', () => {
 
   it('a refused call is shown with its reason, though Codex reports no item for it', () => {
     const [refused] = recorded('deny');
-    const checked: CheckedCall = { toolName: 'Bash', cwd: 'E:/ws', command: 'del x', refused: 'The user denied this tool call.' };
+    const checked: CheckedCall = { toolName: 'Bash', cwd: 'E:/ws', command: 'del x', refused: 'The user denied this tool call.', parentToolUseId: null, paths: null };
     const { events } = play(refused!, { checked: () => checked });
     expect(shown(events)).toEqual(['text', `tool-call ${SHELL}`, `tool-result ${SHELL} failed`, 'text']);
     expect(events).toContainEqual(expect.objectContaining({ type: 'tool-call', args: { command: 'del x' } }));
