@@ -2,7 +2,7 @@ import { mkdirSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, beforeEach, expect, it } from 'vitest';
 import { holdsNoSecret } from '../src/secret-search.js';
-import { HookChat } from './hook-helpers.js';
+import { HookChat, windows } from './hook-helpers.js';
 
 let chat: HookChat;
 beforeEach(() => (chat = new HookChat()));
@@ -23,6 +23,7 @@ it.each(['.env', '.ENV.local', 'x/y/.env', '.claude/certificates/k.pem'])('finds
 });
 it("is false for OtherBench's own folders, .claude itself, and what isn't there", async () => {
   expect(await holdsNoSecret(chat.base, [join(chat.base, 'data')])).toBe(false);
+  if (windows) expect(await holdsNoSecret(chat.base, [join(chat.base, 'DATA').replace(/^[A-Z]:/, (drive) => drive.toLowerCase())])).toBe(false);
   expect(await holdsNoSecret(chat.home, [join(chat.base, 'data')])).toBe(true);
   expect(await holdsNoSecret(chat.work, [join(chat.base, 'data')])).toBe(true);
   expect(await holdsNoSecret(chat.folder('project', '.claude'), [])).toBe(false);

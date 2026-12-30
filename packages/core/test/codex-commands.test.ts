@@ -10,6 +10,13 @@ describe('isReadOnlyCommand in PowerShell', () => {
     "rg -n 'foo$' -g 'index*.ts' packages/core",
     "rg foo -g '!*.test.ts' -T md",
     'rg --files -g "!dist"',
+    'rg foo -g "*.ts"',
+    'rg --glob "*.mp4" foo src',
+    'rg -t ts foo',
+    'rg --type rust foo src',
+    "rg -e 'foo' src",
+    'Get-Content 0x10',
+    'Get-Content a1,b2.txt',
     'Get-Content a.txt',
     'get-content -LiteralPath src/a.txt -TotalCount 40',
     'Get-Content -Path "My Docs/a.txt" -Raw',
@@ -180,6 +187,14 @@ describe('isReadOnlyCommand in PowerShell', () => {
     'git diff D:secret.txt x',
     'git log ^main',
     'Get-Content a,Env:X',
+    'Get-Content 0x10,a.txt',
+    'Get-Content a.txt, 0x10',
+    'Get-Content -LiteralPath a.txt,1e3',
+    'Get-Content 1kb,a.txt',
+    'Get-Content .5,a.txt',
+    'Get-Content +2,a.txt',
+    'Select-String foo 010,a.txt',
+    'cat a.txt,0x10',
     'Get-Content a, //server/x',
     'Get-Content src/*.ts',
     'Get-ChildItem */x',
@@ -283,6 +298,11 @@ describe('isReadOnlyCommand in PowerShell', () => {
   ])('is not one where cmd would give a program the next command too: %s', (command) => expect(reads(command)).toBe(false));
   it.each(['rg "-n" ../out/secret.txt', "rg '-n' ../out/secret.txt src", 'rg -T md "--" x', 'cat "-n" a.txt', "cat 'x @list y'", "cat '@list'", "cat '{.,b}'", 'rg -T "a b" //server/x src', 'rg -T "a b" C:x src'])('is not one that cmd or its cat reads as other files: %s', (command) => expect(reads(command)).toBe(false));
 
+  it.each(["rg SECRET 'link'", "rg --files 'link'", "rg -e x 'link'", "rg SECRET src 'link'", "cat 'a.txt'", "ls 'src'"])('is not one with a path in single quotes, which cmd leaves on: %s', (command) => expect(reads(command)).toBe(false));
+  it('names what single quotes make of the words in them', () => {
+    expect(readCommand("rg 'a b' src", 'powershell')).toMatchObject({ paths: ['src'], loose: ["'a", "b'", 'a b', 'a', 'b', 'src'] });
+    expect(readCommand("rg -T \"a b\" 'x' src", 'powershell')?.loose).toContain("'x'");
+  });
   it.each(['rg -e --files src', 'rg -e -x src', "rg -e '-x' src", 'rg -T -x foo', 'git log -S --stat', 'git log -n -5', 'git grep -e --cached x'])('is not one with a value that looks like an option: %s', (command) => expect(reads(command)).toBe(false));
 
   it.each([
@@ -297,8 +317,19 @@ describe('isReadOnlyCommand in PowerShell', () => {
     'rg SECRET -g ".en*"',
     'rg SECRET --glob=.en*',
     'rg SECRET -g "*"',
-    'rg SECRET -g "*.ts"',
-    'rg SECRET -g "*.local"',
+    "rg SECRET -g '*.ts'",
+    'rg SECRET -g *.ts',
+    'rg SECRET -g "*.t?"',
+    'rg SECRET -g "*.*"',
+    'rg SECRET -g "*.d.ts"',
+    'rg SECRET -g "*.{ts,env}"',
+    'rg SECRET -g "**.ts"',
+    'rg SECRET --glob=*.ts',
+    'rg SECRET -t "a b"',
+    'rg SECRET -t t^s',
+    'rg SECRET -t',
+    'rg -t --hidden SECRET',
+    "rg SECRET --type-add 'ts:*'",
     'rg SECRET -g "src/*"',
     'rg SECRET -g "src/**"',
     'rg SECRET -g "**/x"',
@@ -308,7 +339,6 @@ describe('isReadOnlyCommand in PowerShell', () => {
     'rg SECRET --iglob ".E*"',
     'rg SECRET -g "!!.env"',
     'rg SECRET -g "/.e*"',
-    'rg -t sh SECRET',
     'rg -tall SECRET',
     'rg --type=all SECRET',
     "git grep --untracked SECRET -- '.e*'",

@@ -68,7 +68,8 @@ function readLine(command: string, shell: CommandShell): ReadCommand | null {
   let output: Output = 'none';
   for (const [i, one] of commands.entries()) {
     if (one.group !== undefined || one.defines !== undefined || one.inner.length > 0 || one.heredocs.length > 0) return null;
-    const [first, ...words] = one.words;
+    // isPlain has seen to it that a word is quoted whole or not at all.
+    const [first, ...words] = one.words.map((word): Word => ({ ...word, single: shell === 'powershell' && word.quoted && command.includes(`'${word.text}'`) }));
     // PowerShell reads a quoted first word as text, not as a command.
     if (first === undefined || first.quoted || !first.literal) return null;
     const name = shell === 'powershell' ? first.text.toLowerCase() : first.text;
@@ -108,6 +109,10 @@ function isSafeInCmd(line: string, commands: ShellCommand[]): boolean {
 
 /** What a command hands to the next in its pipe: text, or files that a later command could open. */
 type Output = 'none' | 'text' | 'files';
+type Word = ShellWord & {
+  /** In single quotes, which cmd takes for part of the word: what is in them names one file there and another elsewhere. */
+  single: boolean;
+};
 type Result = { paths: string[]; output: Output };
 
 /** No character in it that any of the shells could act on, but for spaces, plain quotes, new lines, `;` and `|`. */
@@ -162,10 +167,12 @@ function isOneArgument(word: ShellWord, native: boolean): boolean {
 }
 
 /** `ReadCommand.loose` for one program: nothing when no argument has a space in it, unless it is to be `all` of them, or null when one can't be judged as a path. */
-function looseWords(words: ShellWord[], all: boolean): string[] | null {
+function looseWords(words: Word[], all: boolean): string[] | null {
   if (!all && !words.some(({ text }) => /\s/.test(text))) return [];
   const loose: string[] = [];
-  for (const { text } of words) {
+  for (const { text, single } of words) {
+    if (single && all) return null;
+    if (single) loose.push(...`'${text}'`.split(/\s+/));
     if (/\s/.test(text)) loose.push(text.trim(), ...text.split(/\s+/).filter((piece) => piece !== ''));
     else if (!text.startsWith('-')) {
       if (plainPath(text, 'powershell') === null) return null;
@@ -293,6 +300,8 @@ const VALUES: Record<Exclude<Kind, 'path' | 'literal'>, RegExp> = {
 function valueOf(kind: Kind, word: ShellWord, lists: boolean): string[] | null {
   if (kind !== 'path' && kind !== 'literal') return VALUES[kind].test(word.text) ? [] : null;
   const pieces = word.text.split(',');
+  // PowerShell counts a number in a list and names what that comes to: `0x10,a` is the files 16 and a. By itself it stays as written.
+  if (pieces.length > 1 && pieces.some((piece) => /^[+.]?\d/.test(piece))) return null;
   // In quotes the comma may be part of one name.
   if (pieces.length > 1 && word.quoted) pieces.push(word.text);
   const paths = pieces.map((piece) => {
@@ -334,7 +343,7 @@ function readFiles(words: ShellWord[], options: RegExp, here = false): Result | 
 
 // --- Programs ---
 
-const NATIVE = new Map<string, (words: ShellWord[]) => Result | null>([
+const NATIVE = new Map<string, (words: Word[]) => Result | null>([
   ['rg', readRipgrep],
   ['git', readGit],
 ]);
@@ -347,23 +356,26 @@ interface Options {
 }
 
 /** A program's options, the patterns for names among them, and the rest of its words. Null when an option isn't known. */
-function sortWords(words: ShellWord[], { alone, valued }: Options): { options: string[]; globs: string[]; rest: string[] } | null {
+function sortWords(words: Word[], { alone, valued }: Options): { options: string[]; globs: string[]; rest: Word[] } | null {
   const options: string[] = [];
   const globs: string[] = [];
-  const rest: string[] = [];
+  const rest: Word[] = [];
   let ended = false;
   for (let i = 0; i < words.length; i++) {
-    const { text, literal } = words[i] as ShellWord;
+    const word = words[i] as Word;
+    const { text, literal } = word;
     // bash puts file names in place of a pattern, and a name can look like an option.
     if (!literal) return null;
     if (!ended && text === '--') ended = true;
-    else if (ended || !text.startsWith('-') || text === '-') rest.push(text);
+    else if (ended || !text.startsWith('-') || text === '-') rest.push(word);
     else if (valued?.has(text)) {
       const value = words[++i];
       // One that looks like an option is one, to a shell that splits the words before it otherwise.
       if (value?.literal !== true || value.text.startsWith('-')) return null;
+      if (/^(-t|--type)$/.test(text) && !/^[A-Za-z\d]+$/.test(value.text)) return null;
       options.push(text);
-      if (/^(-g|--i?glob)$/.test(text)) globs.push(value.text);
+      // In single quotes `*.ts` is not that to cmd.
+      if (/^(-g|--i?glob)$/.test(text) && (value.single || !/^\*\.[A-Za-z\d]+$/.test(value.text))) globs.push(value.text);
     } else if (alone.test(text)) {
       options.push(text);
       const glob = /^--i?glob=([^]*)$/.exec(text)?.[1];
@@ -375,24 +387,25 @@ function sortWords(words: ShellWord[], { alone, valued }: Options): { options: s
 
 const RG: Options = {
   // Not among them: --pre and --hostname-bin (they run a program), -z (runs one per file), -L (leaves the folder by its links), -f;
-  // nor what makes it read the hidden and ignored files it passes over: --hidden, --no-ignore, -u, -., and -t (`-t sh` and `-t all` read `.env`).
+  // nor what makes it read the hidden and ignored files it passes over: --hidden, --no-ignore, -u, -..
+  // `-t sh` and `-t all` read an `.env` too, as does `-g "*.local"`: those two pass since the caller sees to it that none is there.
   alone:
     /^(-[nilcwvFoHNIUPSsxaq0]+|-[ABCm]\d+|--(files|no-config|line-number|no-line-number|ignore-case|smart-case|case-sensitive|fixed-strings|word-regexp|line-regexp|files-with-matches|files-without-match|count|count-matches|only-matching|heading|no-heading|with-filename|no-filename|column|multiline|multiline-dotall|pcre2|json|stats|trim|vimgrep|invert-match|no-messages|text|quiet|type-list)|--(glob|iglob|regexp)=.+|--(type-not|max-count|max-depth|after-context|before-context|context|color|max-columns|sort|sortr)=[\w-]+)$/,
-  valued: new Set(['-g', '-T', '-e', '-A', '-B', '-C', '-m', '--glob', '--iglob', '--regexp', '--type-not', '--max-count', '--max-depth', '--after-context', '--before-context', '--context', '--color', '--max-columns', '--sort', '--sortr']),
+  valued: new Set(['-g', '-t', '--type', '-T', '-e', '-A', '-B', '-C', '-m', '--glob', '--iglob', '--regexp', '--type-not', '--max-count', '--max-depth', '--after-context', '--before-context', '--context', '--color', '--max-columns', '--sort', '--sortr']),
 };
 
 /**
  * A pattern that can't stand for a name with a dot in front. ripgrep reads a hidden file that a pattern matches, so
- * `*.local` and `src/*` read an `.env`. One that leaves files out (`!dist`) brings none in.
+ * `*.local` and `src/*` read an `.env`. One that leaves files out (`!dist`) brings none in. `*.ts` is let by before this.
  */
 const TAME_GLOB = /^(![^!].*|(?!.*\*\*)\/?(\w[\w.*?-]*\/)*\w[\w.*?-]*)$/;
 
-function readRipgrep(words: ShellWord[]): Result | null {
+function readRipgrep(words: Word[]): Result | null {
   const sorted = sortWords(words, RG);
   if (sorted === null || !sorted.globs.every((glob) => TAME_GLOB.test(glob))) return null;
   const needsPattern = !sorted.options.some((option) => /^(-e|--regexp|--files|--type-list)(=|$)/.test(option));
   if (needsPattern && sorted.rest.length === 0) return null;
-  const paths = sorted.rest.slice(needsPattern ? 1 : 0).map((path) => plainPath(path, 'powershell'));
+  const paths = sorted.rest.slice(needsPattern ? 1 : 0).map(({ text, single }) => (single ? null : plainPath(text, 'powershell')));
   if (paths.includes(null)) return null;
   return { paths: paths.length > 0 ? (paths as string[]) : ['.'], output: 'text' };
 }
@@ -412,7 +425,7 @@ const GIT_FORMS: Record<string, readonly string[]> = {
   'rev-parse': ['HEAD', '--short', '--abbrev-ref', '--show-toplevel', '--git-dir', '--is-inside-work-tree'],
 };
 
-function readGit(given: ShellWord[]): Result | null {
+function readGit(given: Word[]): Result | null {
   if (given.some(({ quoted }) => quoted)) return null;
   const texts = given.map(({ text }) => text);
   const [name = '', ...options] = texts[0] === '--no-pager' ? texts.slice(1) : texts;

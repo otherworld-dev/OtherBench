@@ -1,5 +1,5 @@
 import { existsSync, readdirSync, realpathSync } from 'node:fs';
-import { posix, relative, resolve, sep, win32 } from 'node:path';
+import { posix, relative, resolve, sep } from 'node:path';
 import { classifyAgentTool, OUTSIDE_SANDBOX_TOOL, secretPathRefusal } from '@otherbench/core/domain/agent-tools.js';
 import { namesSecretFile, readCommand, type ReadCommand } from '@otherbench/core/domain/codex-commands.js';
 import { patchPaths } from '@otherbench/core/domain/codex-patch.js';
@@ -7,7 +7,7 @@ import { containPath, containPathIn } from '@otherbench/core/domain/paths.js';
 import type { ToolContext, ToolProvider } from '@otherbench/core/ports/tool-provider.js';
 import type { ToolPolicy } from '@otherbench/core/types/config.js';
 import { gitRunsNothing } from './git-settings.js';
-import { holdsNoSecret } from './secret-search.js';
+import { holdsNoSecret, isInside } from './secret-search.js';
 
 /**
  * Decides each call Codex makes, before it runs: the Codex side of what engine-claude-code/src/approval.ts does for
@@ -63,7 +63,7 @@ export interface RunningReply {
    * checked when it is called, and Codex's three for a message or a question on the side, which only make text.
    */
   ownTools: ReadonlySet<string>;
-  /** Folders no command may name: the Codex home and OtherBench's data folder. */
+  /** Folders no command may name: the Codex home and OtherBench's data folder. Through a link will do: where they really are is looked up here. */
   secretFolders: readonly string[];
   /** Every call answered so far, by its tool use id; a refusal is never replaced. Start each reply with an empty one. */
   checks: Map<string, CheckedCall>;
@@ -100,7 +100,7 @@ export async function decideHook(call: HookCall, reply: RunningReply, options: D
   let patched: string[] | null = null;
   try {
     const signal = AbortSignal.any([reply.ctx.signal, endOf(reply).signal, late.signal, ...(options.signal ? [options.signal] : [])]);
-    answer = await decide(call, reply, signal, options.turnIdWithinMs ?? TURN_ID_WITHIN_MS, (paths) => (patched = paths));
+    answer = await decide(call, withRealSecrets(reply), signal, options.turnIdWithinMs ?? TURN_ID_WITHIN_MS, (paths) => (patched = paths));
     // Whatever it was about to say: stopped is stopped.
     if (signal.aborted) answer = { deny: late.signal.aborted ? 'Nobody answered in time, so this call was refused.' : endOf(reply).signal.aborted ? ENDED : 'The turn was stopped.' };
   } catch (err) {
@@ -131,6 +131,19 @@ function record({ checks }: RunningReply, id: string, checked: CheckedCall): voi
 
 const inputOf = (call: HookCall): Record<string, unknown> => (typeof call.toolInput === 'object' && call.toolInput !== null ? call.toolInput : {}) as Record<string, unknown>;
 
+/** The reply with its secret folders by their real paths as well, which are what a path in a call is compared by. */
+function withRealSecrets(reply: RunningReply): RunningReply {
+  return { ...reply, secretFolders: [...new Set(reply.secretFolders.flatMap((folder) => [folder, realFolder(folder)]))] };
+}
+
+function realFolder(folder: string): string {
+  try {
+    return realpathSync.native(folder);
+  } catch {
+    return folder;
+  }
+}
+
 /** What Codex asks before it runs a command outside its sandbox: `item/commandExecution/requestApproval`. */
 export interface EscalationRequest {
   itemId: string;
@@ -160,7 +173,7 @@ export async function decideEscalation(request: EscalationRequest, reply: Runnin
     if (!(process.platform === 'win32' ? /^(powershell|pwsh)(\.exe)?$/i : /^(ba|z)?sh$/).test(run.shell)) return { deny: `This command would run in ${run.shell}. To run one outside the sandbox, leave the shell as it is.` };
     if (!policy.shell || policy.shellRuns === 'sandbox' || policy.fs === 'off' || ctx.job === true || ctx.guided !== undefined) return { deny: 'This chat may not run commands outside the sandbox.' };
     // Outside the sandbox nothing but the person holds it to these folders, so it at least starts in one.
-    const here = isLocalPath(checked.cwd) ? findPlace('.', checked.cwd, reply) : null;
+    const here = isLocalPath(checked.cwd) ? findPlace('.', checked.cwd, withRealSecrets(reply)) : null;
     if (here === null || 'deny' in here) return { deny: `${checked.cwd} is outside this chat's folders, so a command there may not run outside the sandbox.` };
     const spec = { name: OUTSIDE_SANDBOX_TOOL, description: 'Codex command outside its sandbox', parameters: {}, risk: 'execute' as const, source: 'agent' as const, execute: async () => undefined };
     const args = { command: checked.command, ...(request.reason ? { reason: request.reason } : {}), ...(isSamePath(checked.cwd, ctx.workspaceRoot) ? {} : { workdir: checked.cwd }) };
@@ -290,7 +303,7 @@ async function decideCommand(command: string, cwd: string, reply: RunningReply, 
   const windows = process.platform === 'win32';
   if (policy.fs === 'off') return { deny: 'This profile has file access off, so Codex may not run commands.' };
   if (namesSecretFile(command)) return { deny: 'This command names a secret file (.env or a certificates folder) that OtherBench keeps from every AI.' };
-  if (reply.secretFolders.some((folder) => namesFolder(command, folder) || isInside(folder, cwd))) return { deny: "This command names one of OtherBench's own folders, which it keeps from every AI." };
+  if (reply.secretFolders.some((folder) => namesFolder(command, folder) || isInside(folder, cwd) || isInside(folder, realFolder(cwd)))) return { deny: "This command names one of OtherBench's own folders, which it keeps from every AI." };
 
   // Said on the card, and what a grant is kept to: the same command in another folder is another command.
   const elsewhere = isSamePath(cwd, reply.ctx.workspaceRoot) ? {} : { workdir: cwd };
@@ -394,12 +407,6 @@ function hasProgramNamed(programs: readonly string[], folder: string): boolean {
   } catch {
     return true;
   }
-}
-
-/** Whether `path` is `folder` or in it, by their text. */
-function isInside(folder: string, path: string): boolean {
-  const rel = relative(folder, path);
-  return rel === '' || (!/^\.\.([\\/]|$)/.test(rel) && !win32.isAbsolute(rel) && !posix.isAbsolute(rel));
 }
 
 function isSamePath(a: string, b: string | null): boolean {

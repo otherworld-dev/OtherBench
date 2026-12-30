@@ -1,6 +1,7 @@
 import { rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { codexEnv } from '../src/child-env.js';
 import { ANSWER_WITHIN_MS, decideEscalation, decideHook, endReply, type HookAnswer } from '../src/hook-gate.js';
 import { HookChat, patch, policy, windows } from './hook-helpers.js';
 
@@ -54,6 +55,28 @@ describe('a command', () => {
     expect(denied(await decideHook(chat.shell('npm test', { cwd: chat.home }), chat.reply()))).toContain("OtherBench's own folders");
     expect(chat.cards).toEqual([]);
   });
+  it("does so when they are given in other letters or through a link, and a search of what is round them asks", async () => {
+    const link = join(chat.base, 'elsewhere');
+    symlinkSync(join(chat.base, 'data'), link, 'junction');
+    writeFileSync(join(chat.home, 'a.txt'), 'made up');
+    const inside = { workspaceRoot: chat.base };
+    for (const folder of [link, ...(windows ? [join(chat.base, 'DATA').replace(/^[A-Z]:/, (drive) => drive.toLowerCase())] : [])]) {
+      const reply = () => chat.reply({ secretFolders: [folder], ctx: inside });
+      const at = { cwd: chat.base };
+      for (const command of [`node x ${join(chat.base, 'data')}`, windows ? 'Get-Content data/codex-home/a.txt' : 'cat data/codex-home/a.txt']) expect(denied(await decideHook(chat.shell(command, at), reply()))).toContain("OtherBench's own folders");
+      expect(denied(await decideHook(chat.shell('npm test', { cwd: chat.home }), reply()))).toContain("OtherBench's own folders");
+      expect(denied(await decideHook(chat.call('view_image', { path: 'data/a.png' }, at), reply()))).toContain("OtherBench's own folders");
+      expect(chat.cards).toEqual([]);
+      await decideHook(chat.shell('rg SECRET', at), reply());
+      expect(chat.cards).toHaveLength(1);
+      chat.cards.length = 0;
+    }
+    // And run in one by a link that leads there.
+    expect(denied(await decideHook(chat.shell('npm test', { cwd: link }), chat.reply({ ctx: inside })))).toContain("OtherBench's own folders");
+  });
+  it('gives ripgrep no settings file, which could make it run a program or read hidden files', () => {
+    expect(codexEnv({ PATH: 'x', RIPGREP_CONFIG_PATH: 'E:/x', ripgrep_config_path: 'E:/x' }, {}, 'home')).toEqual({ PATH: 'x', CODEX_HOME: 'home' });
+  });
   it.each([
     [{ fs: 'off' }, 'file access off'],
     [{ shell: false }, 'disabled by policy'],
@@ -104,10 +127,10 @@ describe('a command', () => {
       writeFileSync(join(chat.folder('project', '.claude', 'certificates'), 'k.pem'), 'SECRET made up');
       chat.folder('project', '.claude', 'skills');
       writeFileSync(join(chat.folder('project', 'src'), 'a.ts'), 'x');
-      symlinkSync(chat.folder('out'), join(chat.work, 'link'), 'junction');
+      for (const name of ['link', "'link'", "y'"]) symlinkSync(chat.folder('out'), join(chat.work, name), 'junction');
       symlinkSync(chat.folder('project', '.claude'), join(chat.work, 'inside'), 'junction');
     });
-    it.each(['rg foo src', 'rg "import x from" src', 'git log --oneline -5', 'git diff --stat --staged', 'git status; git diff --stat', 'Get-Content src\\a.ts', 'Get-Content "src\\a.ts"', 'rg foo .claude/skills'])('still passes %s', async (command) => {
+    it.each(['rg foo src', 'rg "import x from" src', 'git log --oneline -5', 'git diff --stat --staged', 'git status; git diff --stat', 'Get-Content src\\a.ts', 'Get-Content "src\\a.ts"', 'rg foo .claude/skills', 'rg foo -g "*.ts" src', 'rg -t ts foo src', "rg 'x z' src"])('still passes %s', async (command) => {
       expect(await decideHook(chat.shell(command), chat.reply())).toEqual(ALLOW);
       expect(chat.cards).toEqual([]);
     });
@@ -151,6 +174,9 @@ describe('a command', () => {
       'rg --hidden foo',
       'rg --hidden --no-ignore SECRET -g ".en*"',
       'rg -uu SECRET',
+      "rg SECRET 'link'",
+      "rg 'x y' src",
+      'Get-Content 0x10,a.txt',
       'rg -g "*.ts" SECRET',
       'rg -t sh SECRET',
       "git grep --untracked SECRET -- '.e*'",
@@ -199,7 +225,7 @@ describe('a command', () => {
     for (const file of ['.ignore', '.rgignore', '.gitignore']) writeFileSync(join(chat.work, file), '!.env\n');
     expect(await asks('rg SECRET')).toBe(false);
     writeFileSync(join(src, '.env'), 'SECRET made up');
-    for (const command of ['rg SECRET', 'rg SECRET .', 'rg SECRET src', 'rg --files', 'rg SECRET src/a.ts src/deep']) expect(await asks(command)).toBe(true);
+    for (const command of ['rg SECRET', 'rg -g "*.ts" SECRET', 'rg -t sh SECRET', 'rg --type all SECRET src', 'rg SECRET .', 'rg SECRET src', 'rg --files', 'rg SECRET src/a.ts src/deep']) expect(await asks(command)).toBe(true);
     expect(await asks('rg SECRET src/a.ts')).toBe(false);
     rmSync(join(src, '.env'));
     expect(await asks('rg SECRET')).toBe(false);
