@@ -290,10 +290,10 @@ describe('a protected folder that a command could move by renaming one above it'
   it('is refused, naming both folders and what to do', () => {
     const ro = folder('project', 'a', 'ro');
     expect(() => start({ folders: [{ root: ro, access: 'read' }] })).toThrow(
-      `Codex can't keep "${ro}" read-only while "${work}" above it can be changed. Make "${ro}" writable, give Codex a smaller folder, or make "${work}" read-only.`
+      `Codex can't keep "${ro}" read-only while "${work}" above it can be changed. Make "${ro}" writable, give Codex a smaller folder, or use a profile with files read-only.`
     );
     const secret = folder('project', 's', 'secret');
-    expect(() => start({ secretFolders: [data, secret] })).toThrow(`Codex can't keep "${secret}" closed while "${work}" above it can be changed. Give Codex a smaller folder, or make "${work}" read-only.`);
+    expect(() => start({ secretFolders: [data, secret] })).toThrow(`Codex can't keep "${secret}" closed while "${work}" above it can be changed. Give Codex a smaller folder, or use a profile with files read-only.`);
     for (const over of [{ folders: [{ root: ro, access: 'read' as const }] }, { secretFolders: [secret] }]) expect(() => start({ ...over, policy: policy({ fs: 'read' }) })).not.toThrow();
   });
 
@@ -301,6 +301,19 @@ describe('a protected folder that a command could move by renaming one above it'
     const inner = folder('project', 'inner');
     const ro = folder('project', 'inner', 'ro');
     expect(() => start({ folders: [{ root: inner, access: 'readwrite' }, { root: ro, access: 'read' }] })).toThrow(/read-only while/);
+  });
+
+  it('names the folder to make read-only when that can be done: the workspace always may be written', () => {
+    const extra = folder('extra');
+    const ro = folder('extra', 'a', 'ro');
+    expect(() => start({ folders: [{ root: extra, access: 'readwrite' }, { root: ro, access: 'read' }] })).toThrow(`or make "${extra}" read-only.`);
+  });
+
+  it('is refused for certificates that are there, in a folder a command could rename', () => {
+    const inner = folder('project', 'a', 'inner');
+    expect(() => start({ folders: [{ root: inner, access: 'readwrite' }] })).not.toThrow();
+    folder('project', 'a', 'inner', '.claude', 'certificates');
+    expect(() => start({ folders: [{ root: inner, access: 'readwrite' }] })).toThrow(/certificates" closed while/);
   });
 
   it('is refused when it is where a link to certificates leads', () => {

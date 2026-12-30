@@ -189,6 +189,23 @@ describe('Inspector collapsed strip', () => {
   });
 });
 
+describe('Inspector Claude Code session', () => {
+  beforeEach(() => {
+    useOtherBenchStore.setState(useOtherBenchStore.getInitialState(), true);
+    mockedUsageGet.mockReset().mockResolvedValue(makeRollup());
+  });
+  afterEach(cleanup);
+
+  it('is there for a Claude Code reply, not for a Codex one', () => {
+    const reply = (engine: 'claude_code' | 'codex') => makeMessage('m', { engineMeta: { engine, sessionId: 's1', backend: 'b', cwd: 'E:/ws' } });
+    useOtherBenchStore.setState({ messages: { m: reply('codex') } });
+    render(<Inspector chat={makeChat()} profile={makeProfile()} collapsed={false} onToggleCollapsed={vi.fn()} />);
+    expect(screen.queryByRole('heading', { name: /^Claude Code session/ })).toBeNull();
+    act(() => useOtherBenchStore.setState({ messages: { m: reply('claude_code') } }));
+    expect(screen.getByRole('heading', { name: /^Claude Code session/ })).toBeInTheDocument();
+  });
+});
+
 describe('Inspector session spend', () => {
   beforeEach(() => {
     useOtherBenchStore.setState(useOtherBenchStore.getInitialState(), true);

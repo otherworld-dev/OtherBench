@@ -15,8 +15,9 @@ import type { AppServer } from './app-server.js';
  * own: either would replace the permission profile, and with it every rule below.
  *
  * What it can't do: a rule for a name in any folder can only deny reading, so a setup file (`AGENTS.md`, `.claude`)
- * is read-only at the top of each chat folder but not further down. And a chat with a shell can read whatever the
- * user can outside the chat's folders, bar `secretFolders`.
+ * is read-only at the top of each chat folder but not further down; OtherBench's setup watch looks at those. A
+ * `.claude/certificates` further down is closed by those two names together, so a command that renames that `.claude`
+ * can read it. And a chat with a shell can read whatever the user can outside the chat's folders, bar `secretFolders`.
  */
 
 /** A program Codex runs for OtherBench: Node, the program's file, and its mode. */
@@ -63,7 +64,8 @@ export const TOOLS_SERVER_NAME = `otherbench_${randomBytes(8).toString('hex')}`;
 /** The only address a sign-in or key is sent to. Never a connection's own: a paired machine can change that. */
 const OPENAI_URL = 'https://api.openai.com/v1';
 const PROVIDER = 'openai_chatgpt_plan';
-const PROFILE = 'otherbench';
+/** The permission profile every thread must say it runs with. */
+export const PERMISSION_PROFILE = 'otherbench';
 /** A `.env` deeper than this is readable. */
 const SCAN_DEPTH = 64;
 const HOOK_TIMEOUT_S = 3600;
@@ -99,8 +101,8 @@ export function startConfig(input: StartConfigInput): StartConfig {
   const cwd = root ?? input.scratch;
   const settings: [name: string, value: TomlValue][] = [
     ['windows.sandbox', 'mxc'],
-    ['default_permissions', PROFILE],
-    [`permissions.${PROFILE}`, permissionProfile(input, root, shell)],
+    ['default_permissions', PERMISSION_PROFILE],
+    [`permissions.${PERMISSION_PROFILE}`, permissionProfile(input, root, shell)],
     // In a trusted folder Codex would start whatever the folder's own `.codex` names. It looks a folder up in lower case first.
     ['projects', Object.fromEntries([cwd, realPath(cwd)].flatMap((path) => [path, path.toLowerCase()]).map((path) => [path, { trust_level: 'untrusted' }]))],
     ['project_root_markers', []],
@@ -181,6 +183,7 @@ function permissionProfile(input: StartConfigInput, root: string | null, shell: 
     for (const certificates of [...[path, ...steps].flatMap(certificatesAbove), win32.join(path, '.claude', 'certificates')]) {
       rules.add(certificates, 'deny');
       const end = linkEnd(certificates);
+      if (isThere(certificates)) closed.push(certificates);
       if (samePath(end, certificates)) continue;
       rules.add(end, 'deny');
       closed.push(end);
@@ -204,10 +207,11 @@ function permissionProfile(input: StartConfigInput, root: string | null, shell: 
       if (!shut && !hasLink(data)) rules.add(data, 'write');
     }
   }
+  const workspace = folders[0]?.path ?? null;
   for (const { path, wanted } of folders) {
-    if (wanted !== null && !written.includes(path)) refuseMovable(rules, written, path, 'read-only', wanted === 'read' ? `Make "${path}" writable, give` : 'Give');
+    if (wanted !== null && !written.includes(path)) refuseMovable(rules, written, workspace, path, 'read-only', wanted === 'read' ? `Make "${path}" writable, give` : 'Give');
   }
-  for (const path of closed) refuseMovable(rules, written, path, 'closed', 'Give');
+  for (const path of closed) refuseMovable(rules, written, workspace, path, 'closed', 'Give');
   return {
     // With no shell nothing needs the rest of the disk, so only the chat's folders and Windows' own files are readable.
     ...(shell ? { extends: ':read-only' } : {}),
@@ -220,11 +224,11 @@ function permissionProfile(input: StartConfigInput, root: string | null, shell: 
  * A rule names a path, so it is lost when a command renames a folder above it. That can happen when the folder and the
  * one it is in may both be written; what is directly in a chat's folder, or in one that is itself read-only, is safe.
  */
-function refuseMovable(rules: Rules, written: readonly string[], path: string, state: string, advice: string): void {
+function refuseMovable(rules: Rules, written: readonly string[], workspace: string | null, path: string, state: string, advice: string): void {
   for (let above = win32.dirname(path); win32.dirname(above) !== above; above = win32.dirname(above)) {
     if (rules.at(above) !== 'write' || rules.at(win32.dirname(above)) !== 'write') continue;
     const folder = written.filter((outer) => isInside(outer, win32.dirname(above))).sort((a, b) => b.length - a.length)[0] ?? above;
-    throw new Error(`Codex can't keep "${path}" ${state} while "${folder}" above it can be changed. ${advice} Codex a smaller folder, or make "${folder}" read-only.`);
+    throw new Error(`Codex can't keep "${path}" ${state} while "${folder}" above it can be changed. ${advice} Codex a smaller folder, or ${folder === workspace ? 'use a profile with files read-only' : `make "${folder}" read-only`}.`);
   }
 }
 

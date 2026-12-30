@@ -242,6 +242,37 @@ describe('ProcessPool', () => {
     }
   });
 
+  it("a start waits for its own connection's closings, and those that make room for it, but no other's", async () => {
+    const pool = new ProcessPool();
+    const slowly = async (chatId: string, connectionId: string) => {
+      const held = await take(pool, chatId, 'k', connectionId);
+      let finish!: () => void;
+      held.server.close = () => new Promise((r) => (finish = r));
+      return { held, finish: () => finish() };
+    };
+    const other = await slowly('a', 'c1');
+    void pool.closeChats((id) => id === 'a');
+    await take(pool, 'b', 'k', 'c2');
+    let begun = false;
+    const same = take(pool, 'c', 'k', 'c1').then(() => (begun = true));
+    await settle();
+    expect(begun).toBe(false);
+    other.finish();
+    await same;
+
+    const full = new ProcessPool(LIVE_IDLE_MS, 1);
+    const room = await take(full, 'a', 'k', 'c1');
+    let gone!: () => void;
+    room.server.close = () => new Promise((r) => (gone = r));
+    full.release(room);
+    let started = false;
+    const next = take(full, 'b', 'k', 'c2').then(() => (started = true));
+    await settle();
+    expect(started).toBe(false);
+    gone();
+    await next;
+  });
+
   it('closeChats waits for one already closing', async () => {
     const pool = new ProcessPool();
     const held = await take(pool, 'a');

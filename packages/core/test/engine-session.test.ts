@@ -47,6 +47,34 @@ describe('pickSession for Codex', () => {
     expect(chosen.mode === 'continue' && chosen.catchUp).not.toContain('text of x1');
   });
 
+  it('starts fresh when its session may hold more than the chat does', () => {
+    for (const row of [{ unsafe: true }, { chatId: 'other' }, { messageIds: ['x1', 'x9'] }, { messageIds: ['x9', 'x1'] }]) expect(plan('codex', row)).toEqual({ mode: 'fresh' });
+  });
+
+  it("Claude's own reply just above is carried on, whatever Codex holds", () => {
+    expect(plan('claude_code')).toEqual({ mode: 'continue', sessionId: 'session-1' });
+  });
+
+  it('Claude returns to its session after Codex, by its own row', () => {
+    const turns = [msg('u1', 'user'), msg('a1', 'assistant', 'claude_code'), msg('u2', 'user'), msg('x1', 'assistant', 'codex'), msg('u3', 'user')];
+    const pick = (engine: EngineId, rows: EngineId[]) =>
+      pickSession({
+        engine, history: turns, backend: 'b', cwd: 'E:/ws', claims: new SessionClaims(),
+        latestMessageForSession: (id) => (id === 'thread-1' ? 'x1' : 'a1'),
+        returning: {
+          chatId: 'c',
+          sessions: { get: (asked, id) => (rows.includes(asked) ? { chatId: 'c', engine: asked, sessionId: id, unsafe: false, caughtUp: false, messageIds: [asked === 'codex' ? 'x1' : 'a1'] } : null) },
+          branchIds: () => new Set(turns.map((m) => m.id)),
+          engineOf: (m) => (m.role === 'assistant' ? (m.engineMeta?.engine ?? null) : null),
+        },
+      });
+    const back = pick('claude_code', ['claude_code', 'codex']);
+    expect(back).toMatchObject({ mode: 'continue', sessionId: 'session-1' });
+    expect(back.mode === 'continue' && back.catchUp).toContain('text of x1');
+    expect(pick('claude_code', ['codex'])).toEqual({ mode: 'fresh' });
+    expect(pick('codex', ['claude_code', 'codex'])).toEqual({ mode: 'continue', sessionId: 'thread-1' });
+  });
+
   it('never picks a Codex session for Claude', () => {
     const codexLast = history.slice(0, 2).concat(msg('u2', 'user'));
     const chosen = pickSession({ engine: 'claude_code', history: codexLast, backend: 'b', cwd: 'E:/ws', claims: new SessionClaims(), latestMessageForSession: () => 'x1' });

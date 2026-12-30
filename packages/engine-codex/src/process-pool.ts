@@ -32,7 +32,10 @@ export interface TakeProcess {
   connectionId: string;
   /** `startKey(...)` of what this reply needs. */
   key: string;
-  /** Starts one. Called only when none can be reused; it must give up when `signal` aborts (startAppServer does). */
+  /**
+   * Starts one. Called only when none can be reused; it must give up when `signal` aborts (startAppServer does), and
+   * must not wait for `closeChats` or `dispose`, which wait for it.
+   */
   start(signal: AbortSignal): Promise<AppServer>;
   /** The reply's Stop: gives up on the start. It does nothing once the process has been handed over. */
   signal?: AbortSignal;
@@ -50,6 +53,7 @@ export interface PooledProcess {
 interface Entry {
   chatId: string;
   lane: string;
+  connectionId: string;
   key: string;
   /** Null until it has started, and for good if it was called off before that. */
   server: AppServer | null;
@@ -82,6 +86,7 @@ export class ProcessPool {
     if (this.disposed) throw shutDown();
     input.signal?.throwIfAborted();
 
+    const closingBefore = new Set(this.closings.keys());
     let match: Entry | null = null;
     for (const entry of [...this.entries]) {
       if (entry.lane !== input.lane || !entry.idle) continue;
@@ -95,11 +100,11 @@ export class ProcessPool {
     }
 
     // In the set from now on, so it counts towards the maximum and closeChats and dispose find it.
-    const entry: Entry = { chatId: input.chatId, lane: input.lane, key: input.key, server: null, starting: null, idle: null, calledOff: new AbortController() };
+    const entry: Entry = { chatId: input.chatId, lane: input.lane, connectionId: input.connectionId, key: input.key, server: null, starting: null, idle: null, calledOff: new AbortController() };
     this.entries.add(entry);
     this.makeRoom();
     try {
-      const server = await this.startInTurn(entry, input);
+      const server = await this.startInTurn(entry, input, (closing) => !closingBefore.has(closing));
       // Ended in the moment since it started: `end` had it, and closes it.
       entry.calledOff.signal.throwIfAborted();
       void server.exited.then(() => this.end(entry));
@@ -138,8 +143,8 @@ export class ProcessPool {
   }
 
   /** Resolves when the processes being ended now that `which` picks are gone. */
-  private async ended(which: (entry: Entry) => boolean): Promise<void> {
-    await Promise.all([...this.closings].filter(([, entry]) => which(entry)).map(([closing]) => closing));
+  private async ended(which: (entry: Entry, closing: Promise<void>) => boolean): Promise<void> {
+    await Promise.all([...this.closings].filter(([closing, entry]) => which(entry, closing)).map(([closing]) => closing));
   }
 
   private handOver(entry: Entry, server: AppServer, reused: boolean): PooledProcess {
@@ -150,12 +155,13 @@ export class ProcessPool {
 
   /**
    * Starts a process once the connection's earlier starts are over, however they went (the trial lost a sign-in when
-   * four processes started together on one home), and what is being closed now, such as the process this one replaces, is gone. Rejects as soon as
-   * the start is called off, but the connection's next start still waits for what this one started to be closed.
+   * four processes started together on one home), and those of the connection being closed now, or that `makesRoom`
+   * says are closed for this one, are gone. Rejects as soon as the start is called off, but the connection's next start
+   * still waits for what this one started to be closed.
    */
-  private startInTurn(entry: Entry, { connectionId, start, signal: stop }: TakeProcess): Promise<AppServer> {
+  private startInTurn(entry: Entry, { connectionId, start, signal: stop }: TakeProcess, makesRoom: (closing: Promise<void>) => boolean): Promise<AppServer> {
     const signal = stop ? AbortSignal.any([entry.calledOff.signal, stop]) : entry.calledOff.signal;
-    const started = Promise.all([this.starts.get(connectionId), this.ended(() => true)]).then(() => {
+    const started = Promise.all([this.starts.get(connectionId), this.ended((other, closing) => other.connectionId === connectionId || makesRoom(closing))]).then(() => {
       signal.throwIfAborted();
       const starting = start(signal);
       entry.starting = over;

@@ -60,7 +60,7 @@ function ProgressSection({ chatId }: { chatId: string }): JSX.Element | null {
 }
 
 function ClaudeCodeInspectorSection({ chatId }: { chatId: string }): JSX.Element | null {
-  const hasSession = useOtherBenchStore((s) => chatMessagesOf(s.messages, chatId).some((m) => !!m.engineMeta));
+  const hasSession = useOtherBenchStore((s) => chatMessagesOf(s.messages, chatId).some((m) => m.engineMeta?.engine === 'claude_code'));
   const login = useOtherBenchStore((s) => isClaudeLoginChat(s.chats.find((c) => c.id === chatId), s.profiles, s.connections));
   if (!hasSession && !login) return null;
   return (
