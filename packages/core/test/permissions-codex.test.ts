@@ -71,6 +71,48 @@ describe("Codex's file calls at the broker", () => {
     b.resolve(decision.request.id, { choice: 'chat' });
     expect(store.grants.list()).toHaveLength(1);
   });
+  describe('a shell grant and the folder the command runs in', () => {
+    const shell = spec('PowerShell');
+    const command = { command: 'npm test' };
+    const store = () => new InMemoryStore();
+    const asked = (b: PermissionBroker, args: unknown) => {
+      const decision = b.decide(shell, args, policy(), ctx());
+      if (decision.kind !== 'ask') throw new Error('expected a card');
+      return decision.request;
+    };
+    it.each([{ choice: 'chat' }, { choice: 'always', constraint: { commandExact: 'npm test' } }, { choice: 'always', constraint: { commandPrefix: 'npm test' } }] as const)('keeps to the folder it was given for: %j', (answer) => {
+      const s = store();
+      const b = new PermissionBroker(s);
+      b.resolve(asked(b, { ...command, workdir: 'E:/a' }).id, answer);
+      expect(s.grants.list()).toMatchObject([{ constraint: { workdir: 'E:/a' } }]);
+      expect(b.decide(shell, { ...command, workdir: 'E:/a' }, policy(), ctx()).kind).toBe('allow');
+      for (const other of [command, { ...command, workdir: 'E:/b' }, { ...command, workdir: 7 }]) expect(b.decide(shell, other, policy(), ctx()).kind).toBe('ask');
+    });
+    it("does not reach a command in another folder from the chat's own", () => {
+      const s = store();
+      const b = new PermissionBroker(s);
+      b.resolve(asked(b, command).id, { choice: 'chat' });
+      expect(s.grants.list()).toMatchObject([{ constraint: { commandExact: 'npm test' } }]);
+      expect(s.grants.list()[0]?.constraint).not.toHaveProperty('workdir');
+      expect(b.decide(shell, command, policy(), ctx()).kind).toBe('allow');
+      expect(b.decide(shell, { ...command, workdir: 'E:/a' }, policy(), ctx()).kind).toBe('ask');
+    });
+    it('takes the folder from the call, never from the answer', () => {
+      const s = store();
+      const b = new PermissionBroker(s);
+      const forged = { choice: 'always', constraint: { commandExact: 'npm test', workdir: 'E:/b' } } as const;
+      expect(() => b.resolve(asked(b, { ...command, workdir: 'E:/a' }).id, forged)).toThrow('exactly one');
+      expect(() => b.resolve(asked(b, { ...command, workdir: 7 }).id, { choice: 'chat' })).toThrow("can't be recorded");
+      expect(s.grants.list()).toEqual([]);
+    });
+    it('is on the card, before the command', () => {
+      const b = new PermissionBroker(store());
+      expect(asked(b, { ...command, workdir: 'E:/a\u202e' }).summary).toBe('PowerShell in E:/a<U+202E>: npm test');
+      expect(asked(b, command).summary).toBe('PowerShell: npm test');
+      expect(b.decide(spec(OUTSIDE_SANDBOX_TOOL), { ...command, workdir: 'E:/a' }, policy(), ctx())).toMatchObject({ request: { summary: "Outside Codex's sandbox, in E:/a: npm test" } });
+      expect(b.decide(spec('CodexRead'), { command: 'cat a', workdir: 'E:/a', ...files('a') }, policy({ approvalMode: 'always_ask' }), ctx())).toMatchObject({ request: { summary: 'CodexRead in E:/a: cat a' } });
+    });
+  });
   it("judges every file in a job's patch", () => {
     const b = new PermissionBroker(new InMemoryStore());
     const decide = (args: unknown) => b.decide(spec('apply_patch'), args, policy(), ctx({ job: true })).kind;

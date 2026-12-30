@@ -5,6 +5,7 @@ import { connect, type AddressInfo } from 'node:net';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { decideEscalation } from '../src/hook-gate.js';
 import { HELPER_FILE_ENV, HookServer, type HookProcess, type TokenSource } from '../src/hook-server.js';
 import { HookChat, windows } from './hook-helpers.js';
 
@@ -237,8 +238,16 @@ describe('the hook server', () => {
     const answer = post('/hook');
     await vi.waitFor(() => expect(chat.cards).toHaveLength(1));
     codex.reply = chat.reply();
-    chat.provider.resolveApproval(chat.cards[0]!.id, { choice: 'once' });
+    // Its card is taken away with it.
+    expect(chat.provider.resolveApproval(chat.cards[0]!.id, { choice: 'once' })).toBe(false);
     expect((await answer).body).toContain('has ended');
+  });
+  it('ends a reply for a command that waits to leave the sandbox as well', async () => {
+    const reply = codex.reply!;
+    codex.reply = reply;
+    reply.checks.set('call1', { toolName: 'Bash', cwd: chat.work, command: 'x', refused: null });
+    codex.reply = null;
+    expect(await decideEscalation({ itemId: 'call1', command: 'x', reason: null }, reply)).toEqual({ deny: 'The reply this call was for has ended.' });
   });
   it('takes a waiting card away when Codex stops waiting, and when the process ends', async () => {
     chat.answer = null;
@@ -304,13 +313,23 @@ describe('the hook server', () => {
     expect(rights[0]!.toLowerCase()).toContain(process.env.USERNAME!.toLowerCase());
   });
   it('clears up the files of one that ended badly, and no others', async () => {
-    const name = (pid: number): string => join(chat.home, `otherbench-helper-${pid}-1-a.json`);
-    writeFileSync(name(4_000_000_001), '{}');
-    writeFileSync(name(process.pid), '{}');
+    const name = (pid: number): string => join(chat.home, `otherbench-helper-${pid}-1-a`);
+    for (const pid of [4_000_000_001, process.pid]) {
+      mkdirSync(name(pid));
+      writeFileSync(join(name(pid), 'ask.json'), '{}');
+    }
     writeFileSync(join(chat.home, 'auth.txt'), '');
     await register();
-    expect(readdirSync(chat.home)).toEqual(expect.arrayContaining(['auth.txt', `otherbench-helper-${process.pid}-1-a.json`]));
+    expect(readdirSync(chat.home)).toEqual(expect.arrayContaining(['auth.txt', `otherbench-helper-${process.pid}-1-a`]));
     expect(existsSync(name(4_000_000_001))).toBe(false);
+  });
+  it("takes a process's file away when it is closed, and those of all the others when the server is", async () => {
+    const [second, third] = [await register(), await register()];
+    await second.close();
+    expect([codex, second, third].map((of) => existsSync(fileOf(of)))).toEqual([true, false, true]);
+    await server.close();
+    expect(readdirSync(chat.home)).toEqual([]);
+    await third.close();
   });
   it('does not start without its program, by full path', async () => {
     await expect(HookServer.start({ program: join(chat.base, 'none.js'), tokens })).rejects.toThrow('missing');

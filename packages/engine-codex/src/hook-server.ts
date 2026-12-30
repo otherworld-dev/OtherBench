@@ -2,8 +2,8 @@ import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypt
 import { mkdir, readdir, rm, stat } from 'node:fs/promises';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { isAbsolute, join } from 'node:path';
-import { decideHook, type HookAnswer, type HookCall, type RunningReply } from './hook-gate.js';
+import { dirname, isAbsolute, join } from 'node:path';
+import { decideHook, endReply, type HookAnswer, type HookCall, type RunningReply } from './hook-gate.js';
 import { writePrivateFile } from './private-file.js';
 import type { HelperCommand } from './start-config.js';
 
@@ -15,7 +15,8 @@ const PROGRAM_HOOK_MS = 3_550_000;
 /** Codex gives the token program 10 s. */
 const PROGRAM_TOKEN_MS = 9_000;
 const MAX_BODY_BYTES = 20 * 1024 * 1024;
-const FILE_NAME = /^otherbench-helper-(\d+)-[\w-]+\.json$/;
+/** A folder for each process, with its one file in it. */
+const FOLDER_NAME = /^otherbench-helper-(\d+)-[\w-]+$/;
 
 /** Where a connection's sign-in comes from. The server's CodexTokens is one. */
 export interface TokenSource {
@@ -45,6 +46,8 @@ export interface HookServerOptions {
 }
 
 interface Registered {
+  /** Holds its secret. */
+  file: string;
   digest: Buffer;
   connectionId: string;
   chatId: string;
@@ -97,11 +100,11 @@ export class HookServer {
     await mkdir(input.home, { recursive: true });
     await removeLeftovers(input.home);
     const secret = randomBytes(32).toString('hex');
-    const file = join(input.home, `otherbench-helper-${process.pid}-${randomUUID()}.json`);
+    const file = join(input.home, `otherbench-helper-${process.pid}-${randomUUID()}`, 'ask.json');
     const { hookMs = PROGRAM_HOOK_MS, tokenMs = PROGRAM_TOKEN_MS } = this.options.programWaits ?? {};
     await writePrivateFile(file, JSON.stringify({ port: Number(this.host.split(':')[1]), secret, hookMs, tokenMs }));
 
-    const entry: Registered = { digest: digest(secret), connectionId: input.connectionId, chatId: input.chatId, ended: new AbortController(), reply: null };
+    const entry: Registered = { file, digest: digest(secret), connectionId: input.connectionId, chatId: input.chatId, ended: new AbortController(), reply: null };
     this.processes.add(entry);
     const command = (mode: string): HelperCommand => ({ command: process.execPath, args: [this.options.program, mode] });
     return {
@@ -112,23 +115,25 @@ export class HookServer {
         return entry.reply;
       },
       set reply(next) {
-        entry.reply = next;
+        setReply(entry, next);
       },
       close: async () => {
         end(entry);
         this.processes.delete(entry);
-        await rm(file, { force: true, maxRetries: 5, retryDelay: 100 });
+        await removeFile(entry);
       },
     };
   }
 
-  /** Refuses whatever is still being asked, and stops listening. */
+  /** Refuses whatever is still being asked, stops listening, and takes away the secret of every process that wasn't closed. */
   async close(): Promise<void> {
-    for (const entry of this.processes) end(entry);
+    const left = [...this.processes];
+    left.forEach(end);
     this.processes.clear();
     const closed = new Promise<void>((resolve) => this.server.close(() => resolve()));
     this.server.closeAllConnections();
     await closed;
+    for (const entry of left) await removeFile(entry).catch((err: unknown) => console.error('[engine-codex] a file of a Codex process could not be removed:', err instanceof Error ? err.message : err));
   }
 
   private async handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
@@ -185,7 +190,18 @@ export class HookServer {
 /** Nothing is allowed for this process from here on, a call that waits for an answer included. */
 function end(entry: Registered): void {
   entry.ended.abort();
-  entry.reply = null;
+  setReply(entry, null);
+}
+
+async function removeFile({ file }: Registered): Promise<void> {
+  await rm(dirname(file), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+}
+
+/** The reply before it has ended, for whatever still holds it. */
+function setReply(entry: Registered, next: RunningReply | null): void {
+  const before = entry.reply;
+  entry.reply = next;
+  if (before !== null && before.checks !== next?.checks) endReply(before);
 }
 
 const digest = (secret: string): Buffer => createHash('sha256').update(secret).digest();
@@ -234,11 +250,11 @@ function parseCall(body: string): HookCall | null {
   };
 }
 
-/** Removes the files of an OtherBench that ended without doing so. Their secrets open nothing any more. */
+/** Removes the folders of an OtherBench that ended without doing so. Their secrets open nothing any more. */
 async function removeLeftovers(home: string): Promise<void> {
   for (const name of await readdir(home).catch(() => [])) {
-    const pid = Number(FILE_NAME.exec(name)?.[1] ?? process.pid);
-    if (pid !== process.pid && !isRunning(pid)) await rm(join(home, name), { force: true }).catch(() => {});
+    const pid = Number(FOLDER_NAME.exec(name)?.[1] ?? process.pid);
+    if (pid !== process.pid && !isRunning(pid)) await rm(join(home, name), { recursive: true, force: true }).catch(() => {});
   }
 }
 

@@ -63,8 +63,8 @@ export function findMatchingGrant(store: Store, tool: ToolSpec, args: unknown, c
   return null;
 }
 
-export type ConstraintKey = 'pathPrefix' | 'commandPrefix' | 'commandExact' | 'host' | 'app';
-const CONSTRAINT_KEYS: readonly ConstraintKey[] = ['pathPrefix', 'commandPrefix', 'commandExact', 'host', 'app'];
+export type ConstraintKey = 'pathPrefix' | 'commandPrefix' | 'commandExact' | 'workdir' | 'host' | 'app';
+const CONSTRAINT_KEYS: readonly ConstraintKey[] = ['pathPrefix', 'commandPrefix', 'commandExact', 'workdir', 'host', 'app'];
 
 /**
  * The keys a constraint actually sets. A key holding `undefined` is absent
@@ -120,6 +120,8 @@ function grantConstraintMatches(grant: Grant, tool: ToolSpec, args: unknown, ctx
   // makes it no grant at all, whatever the first key says.
   if ((hostKeyed || computer) && keys.length !== 1) return false;
   if (shell && !keys.includes('commandExact') && !keys.includes('commandPrefix')) return false;
+  // The same command somewhere else is another command: what `npm test` runs is in the folder.
+  if (shell && rawField(args, 'workdir') !== undefined && !keys.includes('workdir')) return false;
   return keys.every((key) => constraintKeyMatches(key, constraint[key], tool, args, ctx));
 }
 
@@ -140,6 +142,7 @@ function constraintKeyMatches(key: ConstraintKey, wanted: unknown, tool: ToolSpe
     return granted !== null && granted === hostOfCall(tool.source, stringField(args, 'host'));
   }
   if (typeof wanted !== 'string') return false;
+  if (key === 'workdir') return rawField(args, 'workdir') === wanted;
   if (key === 'pathPrefix') {
     const path = stringField(args, 'path');
     if (path === null) return false;

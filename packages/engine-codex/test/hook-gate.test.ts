@@ -1,7 +1,7 @@
 import { mkdirSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { ANSWER_WITHIN_MS, decideEscalation, decideHook, type HookAnswer } from '../src/hook-gate.js';
+import { ANSWER_WITHIN_MS, decideEscalation, decideHook, endReply, type HookAnswer } from '../src/hook-gate.js';
 import { HookChat, patch, policy, windows } from './hook-helpers.js';
 
 let chat: HookChat;
@@ -79,7 +79,7 @@ describe('a command', () => {
     expect(chat.cards).toEqual([]);
     await decideHook(chat.shell('npm test', { cwd: sub }), chat.reply());
     await decideHook(chat.shell(read, { cwd: chat.folder('elsewhere') }), chat.reply());
-    expect(chat.cards).toMatchObject([{ args: { workdir: sub } }, { toolName: shellTool }]);
+    expect(chat.cards).toMatchObject([{ args: { workdir: sub }, summary: `${shellTool} in ${sub}: npm test` }, { toolName: shellTool }]);
   });
   it.runIf(windows)('a program planted in the folder under the name of one that reads takes away the pass', async () => {
     writeFileSync(join(chat.work, 'RG.cmd'), '');
@@ -159,6 +159,12 @@ describe('a command', () => {
       for (const command of ['rg SECRET', 'git grep SECRET']) await decideHook(chat.shell(command, { cwd }), chat.reply());
       expect(chat.cards).toHaveLength(2);
     });
+  });
+  it('a yes for the chat in one folder is none for the same command in another', async () => {
+    const sub = chat.folder('project', 'sub');
+    chat.answer = { choice: 'chat' };
+    for (const cwd of [sub, sub, chat.work, chat.work, chat.folder('project', 'other')]) await decideHook(chat.shell('npm test', { cwd }), chat.reply());
+    expect(chat.cards.map(({ summary }) => summary)).toEqual([`${shellTool} in ${sub}: npm test`, `${shellTool}: npm test`, `${shellTool} in ${join(chat.work, 'other')}: npm test`]);
   });
   it('is held to the git rules', async () => {
     chat.store.settings.update({ gitRules: true });
@@ -348,6 +354,33 @@ describe('a command that wants to leave the sandbox', () => {
     expect(denied(await decideEscalation(asks(line, { itemId: 'refused' }), reply))).toContain('has not allowed');
     await decideHook(chat.call('mcp__otherbench__read_file', { command: commit }, { toolUseId: 'tool' }), reply);
     expect(denied(await decideEscalation(asks(line, { itemId: 'tool' }), reply))).toContain('has not allowed');
+  });
+  it('is refused once the reply has ended, before its card and after, a yes included', async () => {
+    const line = `${exe} '${commit}'`;
+    const reply = await allowed();
+    chat.answer = null;
+    const waiting = decideEscalation(asks(line), { ...reply });
+    await card();
+    endReply(reply);
+    expect(await waiting).toEqual({ deny: 'The reply this call was for has ended.' });
+    expect(await decideEscalation(asks(line), reply)).toEqual({ deny: 'The reply this call was for has ended.' });
+    expect(chat.cards).toHaveLength(1);
+    // The yes came first, and the reply ended before it was passed on.
+    const next = await allowed();
+    next.approvals = { requestApproval: async () => (endReply(next), { allowed: true, grantedBy: 'ask:once' }) };
+    expect(await decideEscalation(asks(line), next)).toEqual({ deny: 'The reply this call was for has ended.' });
+  });
+  it("says where it runs when that isn't the chat's folder, and is refused outside its folders", async () => {
+    const line = `${exe} '${commit}'`;
+    const sub = chat.folder('project', 'sub');
+    const reply = chat.reply();
+    await decideHook(chat.shell(commit, { cwd: sub }), reply);
+    await decideHook(chat.shell(commit, { cwd: chat.folder('elsewhere'), toolUseId: 'out' }), reply);
+    chat.cards.length = 0;
+    expect(await decideEscalation(asks(line), reply)).toEqual(ALLOW);
+    expect(chat.cards).toMatchObject([{ args: { workdir: sub }, summary: `Outside Codex's sandbox, in ${sub}: ${commit} (Codex's reason: git needs it)` }]);
+    expect(denied(await decideEscalation(asks(line, { itemId: 'out' }), reply))).toContain("outside this chat's folders");
+    expect(chat.cards).toHaveLength(1);
   });
   it('is refused where nobody can answer, and when the reply is stopped', async () => {
     const reply = await allowed();

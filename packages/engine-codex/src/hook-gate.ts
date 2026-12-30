@@ -6,7 +6,7 @@ import { patchPaths } from '@otherbench/core/domain/codex-patch.js';
 import { containPath, containPathIn } from '@otherbench/core/domain/paths.js';
 import type { ToolContext, ToolProvider } from '@otherbench/core/ports/tool-provider.js';
 import type { ToolPolicy } from '@otherbench/core/types/config.js';
-import { gitRunsNothing } from './git-settings.js';
+import { gitKeepsSecret, gitRunsNothing } from './git-settings.js';
 
 /**
  * Decides each call Codex makes, before it runs: the Codex side of what engine-claude-code/src/approval.ts does for
@@ -61,6 +61,22 @@ export interface RunningReply {
   checks: Map<string, CheckedCall>;
 }
 
+/** By a reply's own `checks`, so that a copy of the reply has ended too. */
+const ends = new WeakMap<RunningReply['checks'], AbortController>();
+
+function endOf(reply: RunningReply): AbortController {
+  let end = ends.get(reply.checks);
+  if (end === undefined) ends.set(reply.checks, (end = new AbortController()));
+  return end;
+}
+
+/** From here on nothing is allowed for this reply, a card that waits included. `HookProcess` calls it when its `reply` is replaced. */
+export function endReply(reply: RunningReply): void {
+  endOf(reply).abort();
+}
+
+const ENDED = 'The reply this call was for has ended.';
+
 export interface DecideOptions {
   /** Ends when nobody waits for the answer any more. */
   signal?: AbortSignal;
@@ -74,10 +90,10 @@ export async function decideHook(call: HookCall, reply: RunningReply, options: D
   const timer = setTimeout(() => late.abort(), options.answerWithinMs ?? ANSWER_WITHIN_MS);
   let answer: HookAnswer;
   try {
-    const signal = AbortSignal.any([reply.ctx.signal, late.signal, ...(options.signal ? [options.signal] : [])]);
+    const signal = AbortSignal.any([reply.ctx.signal, endOf(reply).signal, late.signal, ...(options.signal ? [options.signal] : [])]);
     answer = await decide(call, reply, signal, options.turnIdWithinMs ?? TURN_ID_WITHIN_MS);
     // Whatever it was about to say: stopped is stopped.
-    if (signal.aborted) answer = { deny: late.signal.aborted ? 'Nobody answered in time, so this call was refused.' : 'The turn was stopped.' };
+    if (signal.aborted) answer = { deny: late.signal.aborted ? 'Nobody answered in time, so this call was refused.' : endOf(reply).signal.aborted ? ENDED : 'The turn was stopped.' };
   } catch (err) {
     answer = { deny: `OtherBench could not check this call: ${err instanceof Error ? err.message : String(err)}` };
   } finally {
@@ -109,11 +125,16 @@ export interface EscalationRequest {
 
 /**
  * Whether a command may run outside Codex's sandbox. Its hook call has been allowed by then, but as a command inside
- * it, so this is a card of its own, each time: no grant answers it, and none is kept from it. Never throws.
+ * it, so this is a card of its own, each time: no grant answers it, and none is kept from it. Only for the reply that
+ * is running, before the card and after it. Never throws.
  */
 export async function decideEscalation(request: EscalationRequest, reply: RunningReply): Promise<HookAnswer> {
   try {
     const { ctx, policy } = reply;
+    const over = endOf(reply).signal;
+    const signal = AbortSignal.any([ctx.signal, over]);
+    const stopped = (): HookAnswer => ({ deny: over.aborted ? ENDED : 'The turn was stopped.' });
+    if (signal.aborted) return stopped();
     const checked = reply.checks.get(request.itemId);
     if (checked === undefined || checked.refused !== null || checked.command === null) return { deny: 'OtherBench has not allowed this command, so it may not run outside the sandbox.' };
     const run = shellRun(request.command ?? '');
@@ -121,10 +142,13 @@ export async function decideEscalation(request: EscalationRequest, reply: Runnin
     // The command was judged as one for this shell, by the git rules too.
     if (!(process.platform === 'win32' ? /^(powershell|pwsh)(\.exe)?$/i : /^(ba|z)?sh$/).test(run.shell)) return { deny: `This command would run in ${run.shell}. To run one outside the sandbox, leave the shell as it is.` };
     if (!policy.shell || policy.shellRuns === 'sandbox' || policy.fs === 'off' || ctx.job === true || ctx.guided !== undefined) return { deny: 'This chat may not run commands outside the sandbox.' };
+    // Outside the sandbox nothing but the person holds it to these folders, so it at least starts in one.
+    const here = isLocalPath(checked.cwd) ? findPlace('.', checked.cwd, reply) : null;
+    if (here === null || 'deny' in here) return { deny: `${checked.cwd} is outside this chat's folders, so a command there may not run outside the sandbox.` };
     const spec = { name: OUTSIDE_SANDBOX_TOOL, description: 'Codex command outside its sandbox', parameters: {}, risk: 'execute' as const, source: 'agent' as const, execute: async () => undefined };
     const args = { command: checked.command, ...(request.reason ? { reason: request.reason } : {}), ...(isSamePath(checked.cwd, ctx.workspaceRoot) ? {} : { workdir: checked.cwd }) };
-    const outcome = await reply.approvals.requestApproval(spec, args, policy, { ...ctx, toolCallId: request.itemId, shellCwd: checked.cwd }, { runBy: 'Codex, outside its sandbox' });
-    if (ctx.signal.aborted) return { deny: 'The turn was stopped.' };
+    const outcome = await reply.approvals.requestApproval(spec, args, policy, { ...ctx, signal, toolCallId: request.itemId, shellCwd: checked.cwd }, { runBy: 'Codex, outside its sandbox' });
+    if (signal.aborted) return stopped();
     if ('allowed' in outcome && outcome.allowed === true) return { allow: true };
     return { deny: 'allowed' in outcome ? outcome.reason : 'OtherBench could not check this command.' };
   } catch (err) {
@@ -248,14 +272,15 @@ function decideCommand(command: string, cwd: string, reply: RunningReply, ask: A
   if (namesSecretFile(command)) return { deny: 'This command names a secret file (.env or a certificates folder) that OtherBench keeps from every AI.' };
   if (reply.secretFolders.some((folder) => namesFolder(command, folder) || isInside(folder, cwd))) return { deny: "This command names one of OtherBench's own folders, which it keeps from every AI." };
 
+  // Said on the card, and what a grant is kept to: the same command in another folder is another command.
+  const elsewhere = isSamePath(cwd, reply.ctx.workspaceRoot) ? {} : { workdir: cwd };
   const read = policy.shell && policy.shellRuns !== 'sandbox' ? readCommand(command, windows ? 'powershell' : 'posix') : null;
   if (read !== null) {
     const paths = judgeRead(read, cwd, reply);
     if (paths !== null && 'deny' in paths) return paths;
-    if (paths !== null) return ask('CodexRead', { command, path: paths[0], paths });
+    if (paths !== null) return ask('CodexRead', { command, path: paths[0], paths, ...elsewhere });
   }
   // Codex calls every shell Bash. The git rules and the grants have to know which it is.
-  const elsewhere = isSamePath(cwd, reply.ctx.workspaceRoot) ? {} : { workdir: cwd };
   return ask(windows ? 'PowerShell' : 'Bash', { command, ...elsewhere });
 }
 
@@ -279,6 +304,7 @@ function judgeRead(read: ReadCommand, cwd: string, reply: RunningReply): string[
     const place = findPlace(path, cwd, reply);
     return place !== null && !('deny' in place) && pathSegments(place.path).at(-1) !== '.claude';
   };
+  if (read.gitGrep && gitKeepsSecret(cwd)) return null;
   if (![...read.searches, ...(read.gitGrep ? ['.'] : [])].every(isTame)) return null;
   // Plain words for the most part: only one that is a file or folder's name can be read. None is on another machine.
   if (!read.loose.every((word) => fullPath(word, cwd) !== null && (!existsSync(resolve(cwd, word)) || isTame(word)))) return null;
