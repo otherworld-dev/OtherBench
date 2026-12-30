@@ -721,6 +721,17 @@ describe('Inspector tool grants', () => {
     expect(within(grantsSection()).getByTestId('grant-g1')).toBeInTheDocument();
   });
 
+  it("shows the folder a command's grant is kept to", async () => {
+    mockedGrantsList.mockResolvedValue([
+      { id: 'g5', chatId: 'chat-1', profileId: null, toolName: 'PowerShell', source: 'agent', scope: 'chat', constraint: { commandExact: 'npm test', workdir: 'E:\\Work\\site' }, expiresAt: null },
+    ]);
+    render(<Inspector chat={makeChat()} profile={makeProfile()} collapsed={false} onToggleCollapsed={vi.fn()} />);
+    const grant = await within(grantsSection()).findByTestId('grant-g5');
+    expect(grant).toHaveTextContent('npm test · in E:\\Work\\site');
+    // Shown whole: two grants for the same command differ only in this.
+    expect(grant.querySelector('.truncate')).toBeNull();
+  });
+
   it('shows the site a browser grant is for', async () => {
     mockedGrantsList.mockResolvedValue([
       { id: 'g4', chatId: null, profileId: null, toolName: 'browser', source: 'browser', scope: 'always', constraint: { host: 'example.com' }, expiresAt: null },

@@ -40,6 +40,17 @@ function paramsToDraft(params: ModelParams): { temperature: string; topP: string
   };
 }
 
+/** How the settings below hold for Codex, which has limits of its own, and what of OtherBench it has no part in yet. */
+function CodexLimits(): JSX.Element {
+  return (
+    <div role="note" aria-label="What these limits mean for Codex" className="mb-3 space-y-1 rounded border border-[var(--border)] p-2 text-xs text-[var(--text-muted)]">
+      <p>All the limits below apply to Codex. With files off, Codex gets no folder and runs no commands.</p>
+      <p>Its commands can change only the chat&rsquo;s folders and can&rsquo;t use the internet. When one needs more than that, you are asked each time.</p>
+      <p>Auto mode, Plan mode, sub-agents, schedules, jobs and guided chats don&rsquo;t work with Codex yet. Use another profile for those.</p>
+    </div>
+  );
+}
+
 interface ProfileFormProps {
   /** `null` means "creating a new profile". */
   profile: Profile | null;
@@ -157,6 +168,7 @@ function ProfileForm({ profile, mcpServers, mcpServersFailed, onSaved, onDeleted
 
   const connection = connections.find((c) => c.id === connectionId);
   const isClaudeCode = !!connection && engineTraits(connection).engine === 'claude_code';
+  const isCodex = connection?.kind === 'codex';
   const modelsForConnection = models.filter((m) => m.connectionId === connectionId);
 
   function handleConnectionChange(newConnectionId: string): void {
@@ -446,58 +458,62 @@ function ProfileForm({ profile, mcpServers, mcpServersFailed, onSaved, onDeleted
         />
       </div>
 
-      <div>
-        <span className="mb-1 block text-xs font-medium text-[var(--text-muted)]">Params (blank = provider default)</span>
-        <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-          {!isClaudeCode && (
-            <>
-          <label className="flex flex-col gap-1 text-xs text-[var(--text-muted)]">
-            Temperature
-            <input
-              aria-label="Temperature"
-              value={paramsDraft.temperature}
-              onChange={(e) => setParamsDraft((d) => ({ ...d, temperature: e.target.value }))}
-              placeholder="—"
-              className="rounded border border-[var(--border)] bg-[var(--bg)] px-1.5 py-1 text-sm text-[var(--text)]"
-            />
-          </label>
-          <label className="flex flex-col gap-1 text-xs text-[var(--text-muted)]">
-            Top P
-            <input
-              aria-label="Top P"
-              value={paramsDraft.topP}
-              onChange={(e) => setParamsDraft((d) => ({ ...d, topP: e.target.value }))}
-              placeholder="—"
-              className="rounded border border-[var(--border)] bg-[var(--bg)] px-1.5 py-1 text-sm text-[var(--text)]"
-            />
-          </label>
-            </>
-          )}
-          <label className="flex flex-col gap-1 text-xs text-[var(--text-muted)]">
-            Max output tokens
-            <input
-              aria-label="Max output tokens"
-              value={paramsDraft.maxOutputTokens}
-              onChange={(e) => setParamsDraft((d) => ({ ...d, maxOutputTokens: e.target.value }))}
-              placeholder="—"
-              className="rounded border border-[var(--border)] bg-[var(--bg)] px-1.5 py-1 text-sm text-[var(--text)]"
-            />
-          </label>
-          <label className="flex flex-col gap-1 text-xs text-[var(--text-muted)]">
-            Thinking budget tokens
-            <input
-              aria-label="Thinking budget tokens"
-              value={paramsDraft.thinkingBudgetTokens}
-              onChange={(e) => setParamsDraft((d) => ({ ...d, thinkingBudgetTokens: e.target.value }))}
-              placeholder="—"
-              className="rounded border border-[var(--border)] bg-[var(--bg)] px-1.5 py-1 text-sm text-[var(--text)]"
-            />
-          </label>
+      {/* Codex takes none of them. */}
+      {!isCodex && (
+        <div>
+          <span className="mb-1 block text-xs font-medium text-[var(--text-muted)]">Params (blank = provider default)</span>
+          <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+            {!isClaudeCode && (
+              <>
+            <label className="flex flex-col gap-1 text-xs text-[var(--text-muted)]">
+              Temperature
+              <input
+                aria-label="Temperature"
+                value={paramsDraft.temperature}
+                onChange={(e) => setParamsDraft((d) => ({ ...d, temperature: e.target.value }))}
+                placeholder="—"
+                className="rounded border border-[var(--border)] bg-[var(--bg)] px-1.5 py-1 text-sm text-[var(--text)]"
+              />
+            </label>
+            <label className="flex flex-col gap-1 text-xs text-[var(--text-muted)]">
+              Top P
+              <input
+                aria-label="Top P"
+                value={paramsDraft.topP}
+                onChange={(e) => setParamsDraft((d) => ({ ...d, topP: e.target.value }))}
+                placeholder="—"
+                className="rounded border border-[var(--border)] bg-[var(--bg)] px-1.5 py-1 text-sm text-[var(--text)]"
+              />
+            </label>
+              </>
+            )}
+            <label className="flex flex-col gap-1 text-xs text-[var(--text-muted)]">
+              Max output tokens
+              <input
+                aria-label="Max output tokens"
+                value={paramsDraft.maxOutputTokens}
+                onChange={(e) => setParamsDraft((d) => ({ ...d, maxOutputTokens: e.target.value }))}
+                placeholder="—"
+                className="rounded border border-[var(--border)] bg-[var(--bg)] px-1.5 py-1 text-sm text-[var(--text)]"
+              />
+            </label>
+            <label className="flex flex-col gap-1 text-xs text-[var(--text-muted)]">
+              Thinking budget tokens
+              <input
+                aria-label="Thinking budget tokens"
+                value={paramsDraft.thinkingBudgetTokens}
+                onChange={(e) => setParamsDraft((d) => ({ ...d, thinkingBudgetTokens: e.target.value }))}
+                placeholder="—"
+                className="rounded border border-[var(--border)] bg-[var(--bg)] px-1.5 py-1 text-sm text-[var(--text)]"
+              />
+            </label>
+          </div>
         </div>
-      </div>
+      )}
 
       <div>
         <span className="mb-1 block text-xs font-medium text-[var(--text-muted)]">{isClaudeCode ? 'Claude Code tools' : 'Tool policy'}</span>
+        {isCodex && <CodexLimits />}
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
           <label className="flex flex-col gap-1 text-xs text-[var(--text-muted)]">
             {isClaudeCode ? 'Files' : 'Filesystem'}
@@ -542,7 +558,7 @@ function ProfileForm({ profile, mcpServers, mcpServersFailed, onSaved, onDeleted
             <input type="checkbox" aria-label="Message other chats" checked={chatMessages} onChange={(e) => setChatMessages(e.target.checked)} />
             Message other chats
           </label>
-          {!isClaudeCode && (
+          {!isClaudeCode && !isCodex && (
             <label className="flex items-center gap-1.5 text-xs text-[var(--text)]" title={SUBAGENTS_HELP}>
               <input type="checkbox" aria-label="Sub-agents" checked={subagents} onChange={(e) => setSubagents(e.target.checked)} />
               Sub-agents
@@ -600,7 +616,7 @@ function ProfileForm({ profile, mcpServers, mcpServersFailed, onSaved, onDeleted
             </label>
           </div>
         )}
-        {!isClaudeCode && <p className="mt-1 text-xs text-[var(--text-muted)]">{SUBAGENTS_HELP}</p>}
+        {!isClaudeCode && !isCodex && <p className="mt-1 text-xs text-[var(--text-muted)]">{SUBAGENTS_HELP}</p>}
         {!isClaudeCode && (
           <label className="mt-3 flex items-start gap-1.5 text-xs text-[var(--text)]">
             <input type="checkbox" className="mt-0.5" aria-label="Your own CLAUDE.md" checked={agentUserSettings} onChange={(e) => setAgentUserSettings(e.target.checked)} />
@@ -887,7 +903,8 @@ export function ProfilesPanel(): JSX.Element {
 
   return (
     <div className="mx-auto flex max-w-5xl gap-6">
-      <div className="w-72 shrink-0">
+      {/* On a phone the open form takes the list's place; Cancel brings it back. */}
+      <div className={`w-full shrink-0 sm:block sm:w-72 ${showForm ? 'hidden' : ''}`}>
         <button
           type="button"
           onClick={() => setEditingId('new')}
@@ -915,7 +932,7 @@ export function ProfilesPanel(): JSX.Element {
         )}
       </div>
 
-      <div className="flex-1">
+      <div className={`min-w-0 flex-1 sm:block ${showForm ? '' : 'hidden'}`}>
         {showForm ? (
           <ProfileForm
             key={editingId === 'new' ? 'new' : (selected?.id ?? 'new')}

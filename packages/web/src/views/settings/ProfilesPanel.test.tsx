@@ -266,6 +266,21 @@ describe('ProfilesPanel', () => {
     expect(screen.queryByRole('checkbox', { name: 'Sub-agents' })).not.toBeInTheDocument();
   });
 
+  it('the profile form shows which limits apply to Codex', async () => {
+    useOtherBenchStore.getState().setConnections([makeConnection({ id: 'cx', name: 'ChatGPT', kind: 'codex' })]);
+    useOtherBenchStore.getState().setModels([makeModel({ connectionId: 'cx', modelId: 'gpt-5' })]);
+    useOtherBenchStore.getState().setProfiles([makeProfile({ connectionId: 'cx', modelId: 'gpt-5' })]);
+    render(<ProfilesPanel />);
+    await userEvent.setup().click(screen.getByTestId('profile-row-profile-1'));
+    const note = screen.getByRole('note', { name: 'What these limits mean for Codex' });
+    expect(note).toHaveTextContent(/With files off, Codex gets no folder and runs no commands/);
+    expect(note).toHaveTextContent(/can change only the chat.s folders and can.t use the internet/);
+    for (const what of ['Auto mode', 'Plan mode', 'schedules', 'jobs', 'guided chats']) expect(note).toHaveTextContent(what);
+    // Codex takes none of these, so they would only mislead.
+    for (const gone of ['Temperature', 'Top P', 'Max output tokens', 'Thinking budget tokens', 'Sub-agents', 'Web tools']) expect(screen.queryByLabelText(gone)).toBeNull();
+    for (const there of ['Filesystem access', 'Approval mode', 'Shell access', 'Browser', 'Your own CLAUDE.md']) expect(screen.getByLabelText(there)).toBeInTheDocument();
+  });
+
   it('can turn sub-agents off again for a profile that had them on', async () => {
     const profile = makeProfile({ toolPolicy: { fs: 'off', shell: false, mcpServerIds: [], approvalMode: 'always_ask', subagents: true } });
     useOtherBenchStore.getState().setConnections([makeConnection()]);

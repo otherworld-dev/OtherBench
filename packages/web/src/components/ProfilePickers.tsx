@@ -1,12 +1,19 @@
 import { useEffect, useId, useRef } from 'react';
 import type { Dispatch, JSX, ReactNode, RefObject, SetStateAction } from 'react';
 import type { Connection, Profile } from '@otherbench/core/types/config.js';
-import { ENGINE_GROUP_NAMES, ENGINE_GROUPS, engineGroup, engineTraits, type EngineGroup } from '@otherbench/core/domain/engine-traits.js';
+import { chatEngineGroup, ENGINE_GROUP_NAMES, ENGINE_GROUPS, engineGroup, engineTraits, type EngineGroup } from '@otherbench/core/domain/engine-traits.js';
+import { isGenerationKind } from '@otherbench/core/domain/media.js';
 
 /** True when the profile runs through Claude Code (its own tools and slash commands, needs a workspace). */
 export function isClaudeCodeProfile(profile: Profile, connections: Connection[]): boolean {
   const connection = connections.find((c) => c.id === profile.connectionId);
   return !!connection && engineTraits(connection).engine === 'claude_code';
+}
+
+/** Why a profile can't be chosen, in words: a paired machine with a newer OtherBench has kinds of connection this one doesn't. Null when it can. */
+function whyNot(profile: Profile, connections: Connection[]): string | null {
+  const connection = connections.find((c) => c.id === profile.connectionId);
+  return connection && !isGenerationKind(connection.kind) && chatEngineGroup(connection) === null ? 'Needs a newer OtherBench' : null;
 }
 
 /** Whose tools the profile's replies use. */
@@ -93,12 +100,13 @@ export function ProfilePicker({ profiles, connections, primaryProfile, selectedP
                 <button
                   type="button"
                   role="option"
+                  disabled={whyNot(p, connections) !== null}
                   aria-selected={p.id === selectedProfileIds[0]}
                   onClick={() => void choosePrimaryProfile(p.id)}
-                  className="block w-full px-3 py-1.5 text-left text-sm hover:bg-[var(--bg-sunken)]"
+                  className="block w-full px-3 py-1.5 text-left text-sm enabled:hover:bg-[var(--bg-sunken)] disabled:cursor-not-allowed disabled:text-[var(--text-muted)]"
                 >
                   {p.name} <span className="text-[var(--text-muted)]">· {p.modelId}</span>
-                  <span className="label-caps ml-1 text-[0.6875rem] text-[var(--text-faint)]">{toolsLabel(p, connections)}</span>
+                  <span className="label-caps ml-1 text-[0.6875rem] text-[var(--text-faint)]">{whyNot(p, connections) ?? toolsLabel(p, connections)}</span>
                 </button>
               </li>
             )}
@@ -150,8 +158,15 @@ export function ComparePicker({ profiles, connections, comparedProfiles, selecte
               row={(p) => (
                 <li key={p.id}>
                   <label className="flex items-center gap-2 px-3 py-1.5 text-sm hover:bg-[var(--bg-sunken)]">
-                    <input type="checkbox" checked={selectedProfileIds.includes(p.id)} onChange={() => togglePickerProfile(p.id)} />
+                    <input
+                      type="checkbox"
+                      checked={selectedProfileIds.includes(p.id)}
+                      // One chosen before can still be taken off.
+                      disabled={whyNot(p, connections) !== null && !selectedProfileIds.includes(p.id)}
+                      onChange={() => togglePickerProfile(p.id)}
+                    />
                     {p.name}
+                    {whyNot(p, connections) !== null && <span className="text-xs text-[var(--text-muted)]">{whyNot(p, connections)}</span>}
                   </label>
                 </li>
               )}

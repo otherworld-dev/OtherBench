@@ -40,6 +40,37 @@ describe('a Codex profile', () => {
   });
 });
 
+describe('a profile of a kind this version does not know, from a paired machine', () => {
+  const connections = [conn('new', 'gemini_cli' as Connection['kind']), conn('mock', 'mock'), conn('gone-soon', 'claude_code')];
+  const profiles = [prof('misc', 'mock'), prof('later', 'new')];
+
+  it("can't be chosen, and says why", async () => {
+    const choose = vi.fn(async () => {});
+    render(<ProfilePicker profiles={profiles} connections={connections} primaryProfile={profiles[0]!} selectedProfileIds={['misc']} pickerOpen setPickerOpen={vi.fn()} choosePrimaryProfile={choose} />);
+    const option = screen.getByRole('option', { name: /Name later/ });
+    expect(option).toHaveTextContent('Needs a newer OtherBench');
+    expect(option).toBeDisabled();
+    await userEvent.click(option);
+    expect(choose).not.toHaveBeenCalled();
+    expect(screen.getByRole('option', { name: /Name misc/ })).toBeEnabled();
+  });
+
+  it("can't be compared with either", async () => {
+    const toggle = vi.fn();
+    render(<ComparePicker profiles={profiles} connections={connections} comparedProfiles={[]} selectedProfileIds={['misc']} comparePickerOpen setComparePickerOpen={vi.fn()} togglePickerProfile={toggle} />);
+    const box = screen.getByRole('checkbox', { name: /Name later/ });
+    expect(box).toBeDisabled();
+    expect(screen.getByText('Needs a newer OtherBench')).toBeInTheDocument();
+    await userEvent.click(box);
+    expect(toggle).not.toHaveBeenCalled();
+  });
+
+  it('that was chosen for comparing already can still be taken off', () => {
+    render(<ComparePicker profiles={profiles} connections={connections} comparedProfiles={[profiles[1]!]} selectedProfileIds={['misc', 'later']} comparePickerOpen setComparePickerOpen={vi.fn()} togglePickerProfile={vi.fn()} />);
+    expect(screen.getByRole('checkbox', { name: /Name later/ })).toBeEnabled();
+  });
+});
+
 describe('groupProfiles', () => {
   it('groups by who runs the model, in a set order, keeps the order inside a group and leaves empty groups out', () => {
     expect(groupProfiles(PROFILES, CONNECTIONS).map((g) => [g.group, g.profiles.map((p) => p.id)])).toEqual([

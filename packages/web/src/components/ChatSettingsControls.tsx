@@ -1,5 +1,6 @@
 import type { JSX } from 'react';
 import { CLAUDE_EFFORTS, isClaudeEffort, type ClaudeEffort } from '@otherbench/core/types/config.js';
+import { CODEX_NO_PLAN_MODE } from '@otherbench/core/domain/engine-traits.js';
 import { AccountSelect } from './AccountSelect.js';
 import type { ChatSettings } from './useChatSettings.js';
 
@@ -8,6 +9,8 @@ const EFFORT_LABELS: Record<ClaudeEffort, string> = { low: 'low', medium: 'mediu
 export interface ChatSettingsControlsProps {
   settings: ChatSettings;
   planMode: boolean;
+  /** A Codex profile is in the turn: it has no Plan mode, so the toggle is only there to turn off one that is on. */
+  noPlanMode: boolean;
   showAutoToggle: boolean;
   autoActive: boolean;
   /** Every Claude Code profile in the turn uses an endpoint backend: no Claude login, so no classifier, plan meter or account. */
@@ -17,21 +20,23 @@ export interface ChatSettingsControlsProps {
 }
 
 /** The composer toolbar's Plan and Auto toggles, effort and Claude account: the chat's settings for its next turns. */
-export function ChatSettingsControls({ settings, planMode, showAutoToggle, autoActive, endpointOnly, effort, claudeAccount }: ChatSettingsControlsProps): JSX.Element {
+export function ChatSettingsControls({ settings, planMode, noPlanMode, showAutoToggle, autoActive, endpointOnly, effort, claudeAccount }: ChatSettingsControlsProps): JSX.Element {
   const { planSaving, togglePlanMode, autoSaving, toggleAutoMode, effortSaving, changeEffort, accountSaving, changeAccount } = settings;
   return (
     <>
-      <button
-        type="button"
-        aria-label="Plan mode"
-        aria-pressed={planMode}
-        disabled={planSaving}
-        title="Plan first: the model sets out a plan and waits for your approval before it changes anything (from the next message)"
-        onClick={() => void togglePlanMode()}
-        className="chip shrink-0 px-2 py-0.5 font-mono text-[0.6875rem]"
-      >
-        Plan
-      </button>
+      {(planMode || !noPlanMode) && (
+        <button
+          type="button"
+          aria-label="Plan mode"
+          aria-pressed={planMode}
+          disabled={planSaving}
+          title={noPlanMode ? CODEX_NO_PLAN_MODE : 'Plan first: the model sets out a plan and waits for your approval before it changes anything (from the next message)'}
+          onClick={() => void togglePlanMode()}
+          className="chip shrink-0 px-2 py-0.5 font-mono text-[0.6875rem]"
+        >
+          Plan
+        </button>
+      )}
 
       {showAutoToggle && (
         <button

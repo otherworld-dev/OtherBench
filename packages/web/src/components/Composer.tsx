@@ -446,6 +446,7 @@ export function Composer({ chat, parentId, continuesFrom = null, onPrimaryProfil
             <ChatSettingsControls
               settings={settings}
               planMode={planMode}
+              noPlanMode={selectedProfiles.some((p) => connections.find((c) => c.id === p.connectionId)?.kind === 'codex')}
               showAutoToggle={showAutoToggle}
               autoActive={autoActive}
               endpointOnly={endpointOnly}
