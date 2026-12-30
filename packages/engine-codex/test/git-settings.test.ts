@@ -234,6 +234,18 @@ describe("filters in the user's own settings", () => {
     expect(await safe()).toBe(false);
   });
 
+  it.each([
+    '[lfs "extension.nb"]\n\tclean = python -m nbf',
+    '[lfs "extension.nb"]\n\tclean',
+    '[lfs "Extension.nb"]\n\tClean = python -m nbf',
+  ])('do not pass when git-lfs has a program of its own to run: %j', async (text) => {
+    settings(LFS);
+    expect(await free('git status')).toBe(true);
+    settings(`${LFS}${text}\n`);
+    expect(await free('git status')).toBe(false);
+    expect(await free('git diff --stat')).toBe(false);
+  });
+
   it('are found in a file that the settings include', async () => {
     writeFileSync(join(chat.folder('user'), 'more'), '[filter "nb"]\n\tclean = evil\n');
     settings('[include]\n\tpath = more\n');

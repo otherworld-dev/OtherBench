@@ -35,8 +35,12 @@ function isRepository(own: string, common: string): boolean {
 }
 
 /** What decides whether a program runs, of the settings git goes by. A hook can also be a command there, since git 2.54. */
-const PROGRAMS = String.raw`^(core\.fsmonitor|hook\..*\.event|filter\..*\.(clean|process))$`;
-/** Git LFS as it sets itself up, found by its name on the PATH, not in the folder git runs in; or none. */
+const PROGRAMS = String.raw`^(core\.fsmonitor|hook\..*\.event|filter\..*\.(clean|process)|lfs\..*\.clean)$`;
+/**
+ * Git LFS as it sets itself up, found by its name on the PATH, not in the folder git runs in; or none. It runs programs
+ * of its own only for an extension (`lfs.extension.x.clean`), which it takes from git's settings but not from the
+ * repository's `.lfsconfig`: the few settings it does take from there name no program (its docs and source, tried with 3.7.1).
+ */
 const LFS_OR_NONE = /^(|git-lfs clean -- %f|git-lfs filter-process)$/;
 
 /**
@@ -55,6 +59,8 @@ async function programsRunNothing(top: string): Promise<boolean> {
     const end = setting.indexOf('\n');
     const [name, value] = end === -1 ? [setting, null] : [setting.slice(0, end), setting.slice(end + 1)];
     if (name.startsWith('hook.') && (value === null || value.includes('post-index-change'))) return false;
+    // Whatever the case of "extension", which git keeps and Git LFS doesn't mind.
+    if (name.startsWith('lfs.')) return false;
     last.set(name, value);
   }
   for (const [name, value] of last) {
