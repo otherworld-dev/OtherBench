@@ -37,6 +37,8 @@ export interface ReplySkills {
   readonly off: ReadonlySet<string>;
   /** The reply's own tools, so a skill's text can be told which of them does what. */
   readonly tools: readonly Pick<ToolSpec, 'name' | 'source'>[];
+  /** Codex runs the reply, with its own shell: the commands are none of `tools`, and may not open OtherBench's folders, its library among them. */
+  readonly codexShell?: boolean;
   /**
    * Lets the file tools read a loaded skill's folder until the reply ends, and only that folder: 'added', or 'own'
    * when it is in one of the chat's folders already. 'closed' when it can't be, as in a chat with no folder.
@@ -144,6 +146,11 @@ export interface ToolContext {
    * such a file once they open it.
    */
   setupApproved?: boolean;
+  /**
+   * OtherBench's own folders, with their links resolved, that no file tool may open anything in, bar its library's
+   * files. For an engine whose own commands may not either: set only by the Codex engine.
+   */
+  closedFolders?: readonly string[];
   /** OtherBench's own library, which a file tool's write may be led into as an AI's setup files. Set only by `OtherBenchToolProvider`. */
   library?: string | null;
   /** Set with `setupApproved`, also only by `OtherBenchToolProvider`: the file tool says what it wrote, so the setup watch doesn't take it for a surprise. */

@@ -1,7 +1,7 @@
 import { join } from 'node:path';
 import { cardLine } from '@otherbench/core/domain/card-text.js';
 import { cutText } from '@otherbench/core/domain/project-rules.js';
-import { engineSkillNote, LOAD_SKILL, type SkillLibrary } from '@otherbench/core/domain/skills.js';
+import { engineSkillNote, LOAD_SKILL, type Skill, type SkillLibrary } from '@otherbench/core/domain/skills.js';
 import type { ReplySkills, ToolContext, ToolSpec } from '@otherbench/core/ports/tool-provider.js';
 import { toolError } from './shell-tool.js';
 
@@ -44,7 +44,7 @@ export function loadSkillTool(library: Pick<SkillLibrary, 'find'>): ToolSpec {
         name: skill.name,
         folder: skill.folder,
         instructions: kept === body ? body : `${kept}\n\n${cutLine(kept, body, join(skill.folder, 'SKILL.md'), canRead)}`,
-        note: noteFor(body, ctx, skills, place, canRead),
+        note: noteFor(found, ctx, skills, place, canRead),
       };
     },
   };
@@ -64,15 +64,17 @@ function cutLine(kept: string, body: string, file: string, canRead: boolean): st
   return `[Cut here: these are the first ${size(kept.length)} of ${size(body.length)} characters. ${canRead ? `Read on with read_file in ${file}, from line ${line}.` : `The rest is in ${file}, which can't be opened in this chat.`}]`;
 }
 
-function noteFor(body: string, ctx: ToolContext, skills: ReplySkills, place: ReturnType<ReplySkills['open']>, canRead: boolean): string {
+function noteFor({ skill, body }: { skill: Skill; body: string }, ctx: ToolContext, skills: ReplySkills, place: ReturnType<ReplySkills['open']>, canRead: boolean): string {
   // With no folder run_command is offered, but refuses every command.
   const tools = skills.tools.filter((tool) => tool.name !== 'run_command' || ctx.workspaceRoot !== null);
   const command = tools.find((tool) => tool.name === 'run_command');
   return [
-    engineSkillNote(new Set(tools.map((tool) => tool.name))),
+    engineSkillNote(new Set(tools.map((tool) => tool.name)), skills.codexShell),
     canRead ? `Open its other files with read_file, by their full path in its folder.${place === 'added' ? ' The folder can be read until this reply ends; load the skill again in a later one.' : ''}` : "Its other files can't be opened in this chat.",
     // The sandbox has the chat's own folders, and none of them with file access off.
     ...(command?.source === 'sandbox' && (place !== 'own' || !canRead) ? ["Its scripts can't run here: commands run in a sandbox that doesn't have its folder."] : []),
+    // Codex's commands may read the project, but nothing of OtherBench's own folders, where this machine's skills are.
+    ...(skills.codexShell ? [skill.level === 'project' && place === 'own' ? 'Your own commands can read its folder and run its scripts.' : `Your own commands can't open its folder, so its scripts can't be run from there${canRead ? ': read one with read_file, then do its steps with commands of your own' : ''}.`] : []),
     ...(body.includes('!`') ? ['A command written as !`...` in it has not been run.'] : []),
   ].join(' ');
 }

@@ -12,9 +12,9 @@ import { TOOLS_SERVER_NAME } from './start-config.js';
 /**
  * OtherBench's own tools for one Codex process, on an MCP server that only this machine reaches and only with its token.
  *
- * The tools are the reply's own (`EngineRequest.tools`), as an API model gets them: each one's `execute` clears the
- * broker, raises its card and is audited. So nothing here decides whether a call may run, and the hook lets these
- * through (`RunningReply.ownTools`).
+ * The tools are the reply's own (`EngineRequest.tools`), every one of them: which those are is decided in core
+ * (`toolsForEngine`). They are as an API model gets them: each one's `execute` clears the broker, raises its card and is
+ * audited. So nothing here decides whether a call may run, and the hook lets these through (`RunningReply.ownTools`).
  */
 export interface ToolsServer {
   /** For startConfig. */
@@ -56,14 +56,6 @@ const MAX_BODY_BYTES = 20 * 1024 * 1024;
 /** Codex doesn't always say when it is done with a connection. */
 const MAX_SESSIONS = 20;
 const STOPPED = { error: true, code: 'cancelled', message: 'This call was stopped before it finished.' };
-
-/**
- * The tools of a reply that Codex is given. Never the host shell, as Codex has its own in its sandbox, nor `subagent`.
- * With that shell on, not the reads it does itself; the writes stay, as they are its only way to change a setup file.
- */
-export function toolsForCodex(tools: readonly ToolSpec[], codexShell: boolean): ToolSpec[] {
-  return tools.filter((tool) => tool.source !== 'shell' && tool.source !== 'subagent' && !(codexShell && tool.source === 'fs' && tool.risk === 'read'));
-}
 
 /** Changes whenever a tool does. Codex reads the list only once, so a process started with another signature can't be used. */
 export function toolsSignature(tools: readonly ToolSpec[]): string {

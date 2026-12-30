@@ -109,7 +109,7 @@ export class CodexReply {
     // One object for the whole reply: its images are counted by it.
     const signal = AbortSignal.any([req.signal, this.end.signal]);
     // Read anew each time: loading a skill adds its folder.
-    const context = (): ToolContext => ({ ...toolContextFor(req, signal), chatId });
+    const context = (): ToolContext => ({ ...toolContextFor(req, signal), chatId, closedFolders: input.secretFolders });
     this.tools = {
       tools: req.tools,
       get ctx() {

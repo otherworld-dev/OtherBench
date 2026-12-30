@@ -105,12 +105,21 @@ export class ScriptedServer implements AppServer {
     return (await answer.json()) as { allow?: true; deny?: string };
   }
 
-  async tool(name: string, args: Record<string, unknown>): Promise<any> {
+  tool(name: string, args: Record<string, unknown>): Promise<any> {
+    return this.withTools((client) => client.callTool({ name, arguments: args }));
+  }
+
+  /** OtherBench's tools as Codex is told of them. */
+  async listedTools(): Promise<{ name: string; description?: string }[]> {
+    return (await this.withTools((client) => client.listTools())).tools;
+  }
+
+  private async withTools<T>(use: (client: Client) => Promise<T>): Promise<T> {
     const { url } = (readToml(this.input.config).mcp_servers as any)[TOOLS_SERVER_NAME] as { url: string };
     const client = new Client({ name: 'codex', version: '1' });
     await client.connect(new StreamableHTTPClientTransport(new URL(url), { requestInit: { headers: { authorization: `Bearer ${this.input.env[TOOLS_TOKEN_ENV]}` } } }));
     try {
-      return await client.callTool({ name, arguments: args });
+      return await use(client);
     } finally {
       await client.close().catch(() => {});
     }

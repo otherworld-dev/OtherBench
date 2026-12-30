@@ -36,6 +36,7 @@ import { cutAtContextLine } from './context-lines.js';
 import { openHistoryView, retryOnOverflow, sessionHistory } from './turn-history.js';
 import type { HistorySummaryPart } from './history-summary.js';
 import type { GuidedTurn, ProjectFiles, TurnEvent, TurnInput, TurnResult, TurnRunnerOptions } from './turn-types.js';
+import { toolsForEngine, usesCodexShell } from './engine-tools.js';
 import { CODEX_NO_PLAN_MODE, engineOfMessage, engineRefusal, engineTraits, usesClaudeLogin } from './engine-traits.js';
 import { foreignToolsAsNotes, withOthersWorkedHere } from './engine-switch.js';
 
@@ -774,10 +775,8 @@ export class TurnRunner {
         profile.model?.supportsTools === false
           ? listed.filter((t) => t.source !== 'artifact' && t.source !== 'recall' && t.source !== 'thread' && t.source !== 'subagent' && t.source !== 'chats' && t.source !== 'note' && t.source !== 'skill' && t.source !== 'addon')
           : listed;
-      // Claude Code runs its own sub-agents (Task/Agent) and Codex has none; OtherBench's tool is for API profiles only.
-      const ownAgents = engineTraits(profile.connection).runsOwnTools ? usable.filter((t) => t.source !== 'subagent') : usable;
       // And in case a tool provider lists them anyway (the profile above has both off).
-      const offered = incognito ? ownAgents.filter((t) => t.source !== 'recall' && t.source !== 'chats') : ownAgents;
+      const offered = incognito ? usable.filter((t) => t.source !== 'recall' && t.source !== 'chats') : usable;
       // propose_plan only while the chat's Plan mode is on (spec 2026-10-12-thread-cards-design §4).
       // set_chat_agenda (spec 2026-12-07-chat-agenda-design) only while Settings has it on, and never in a job, guided
       // or handover summary turn, or in a chat another chat's agent made (that chat's agenda is its sender's).
@@ -789,10 +788,12 @@ export class TurnRunner {
       // outlive the chat (incognito), nor in a job. A handover's summary keeps it: Claude Code's tools are part of what a
       // live process is known by, so without it a big chat would start another and lose its prompt cache; its gate
       // refuses every call there anyway.
-      const tools = offered.filter((t) => !(t.source === 'note' && notesRoot === undefined) && !(t.source === 'skill' && skillsBlock === '') && !(t.source === 'thread' && ((t.name === PLAN_TOOL && !planMode) || (t.name === AGENDA_TOOL && !agenda) || (t.name === PROPOSE_COMMAND_TOOL && (job || incognito)))));
+      // What the engine isn't given goes last, before anything is made from the list: the prompt, the skills and the request name the same tools.
+      const given = offered.filter((t) => !(t.source === 'note' && notesRoot === undefined) && !(t.source === 'skill' && skillsBlock === '') && !(t.source === 'thread' && ((t.name === PLAN_TOOL && !planMode) || (t.name === AGENDA_TOOL && !agenda) || (t.name === PROPOSE_COMMAND_TOOL && (job || incognito)))));
+      const tools = toolsForEngine(profile.connection, given, profile.toolPolicy, workspaceRoot);
       // One gate per reply: compare variants, retries and the next message each start closed.
       const plan = planMode && tools.some((t) => t.source === 'thread' && t.name === PLAN_TOOL) ? createPlanGate() : undefined;
-      const skills = offeredSkills && skillsBlock !== '' ? createReplySkills({ names: offeredSkills.names, projectNames: offeredSkills.projectNames, off: profile.skillsOff ?? [], tools, workspaceRoot, folders }) : undefined;
+      const skills = offeredSkills && skillsBlock !== '' ? createReplySkills({ names: offeredSkills.names, projectNames: offeredSkills.projectNames, off: profile.skillsOff ?? [], tools, workspaceRoot, folders, codexShell: usesCodexShell(profile.connection, profile.toolPolicy, workspaceRoot) }) : undefined;
       const canRecall = tools.some((t) => t.source === 'recall');
       const prompts = this.prompts;
       // A job chat can sit in an app (so the Code tab lists it there), but its prompt gets none of the app's notes or

@@ -4,6 +4,7 @@ import { dirname, isAbsolute, join, relative, resolve as resolvePath, sep } from
 import { secretPathRefusal } from '@otherbench/core/domain/agent-tools.js';
 import { containPath, containPathIn, PathEscapeError } from '@otherbench/core/domain/paths.js';
 import { isSetupPlace } from '@otherbench/core/domain/permissions.js';
+import { relativeSegments } from '@otherbench/core/domain/workspace.js';
 import type { ToolContext, ToolSpec } from '@otherbench/core/ports/tool-provider.js';
 
 // ---------------------------------------------------------------------------
@@ -311,7 +312,8 @@ interface Located {
  *
  * A secret file is refused here, links resolved. The broker has refused it
  * already; this holds for what the path leads to by now, and the tools hand
- * `refuseSecret` on to the open, which judges the very path it opens.
+ * `refuseSecret` on to the open, which judges the very path it opens. The same goes
+ * for OtherBench's own folders, where the context closes them.
  */
 function locate(ctx: ToolContext, candidate: string): Located {
   const { root, writable, path } = containPathIn(ctx.workspaceRoot, ctx.folders ?? [], candidate);
@@ -319,10 +321,22 @@ function locate(ctx: ToolContext, candidate: string): Located {
   const refuseSecret = (resolved: string, as = candidate): void => {
     const refusal = secretPathRefusal(as, { root: realRoot, path: resolved });
     if (refusal !== null) throw new SecretFileError(refusal);
+    if (isClosed(ctx, resolved)) throw new SecretFileError(`"${as}" is in one of OtherBench's own folders, which it keeps from every AI.`);
   };
   refuseSecret(path);
   if (root === ctx.workspaceRoot) return { root, writable, candidate, refuseSecret };
   return { root, writable, refuseSecret, candidate: isAbsolute(candidate) ? candidate : resolvePath(ctx.workspaceRoot!, candidate) };
+}
+
+/** Whether a path, links resolved, is in one of `ToolContext.closedFolders`. The library's files are only instructions, and a loaded skill's have to be readable. */
+function isClosed({ closedFolders = [], library }: ToolContext, resolved: string): boolean {
+  if (!closedFolders.some((folder) => relativeSegments(folder, resolved) !== null)) return false;
+  if (!library) return true;
+  try {
+    return relativeSegments(containPath(library, '.'), resolved) === null;
+  } catch {
+    return true;
+  }
 }
 
 /**

@@ -11,12 +11,11 @@ import { VIDEO_FOR_USER_NOTE } from '@otherbench/core/domain/tool-images.js';
 import type { ApprovalChoice, ApprovalRequest, ToolContext, ToolSpec } from '@otherbench/core/ports/tool-provider.js';
 import { FAKE_PNG } from '@otherbench/core/testing/fake-computer.js';
 import { InMemoryStore } from '@otherbench/core/testing/fakes.js';
-import type { ToolPolicy } from '@otherbench/core/types/config.js';
 import { BrowserManager } from '@otherbench/tools/browser/manager.js';
 import { OtherBenchToolProvider } from '@otherbench/tools/provider.js';
 import { FakeFactory, fakeProxy } from '../../tools/test/browser/fakes.js';
 import { TOOLS_SERVER_NAME } from '../src/start-config.js';
-import { startToolsServer, toolsForCodex, toolsSignature, type ToolsServer } from '../src/tools-server.js';
+import { startToolsServer, toolsSignature, type ToolsServer } from '../src/tools-server.js';
 
 const spec = (over: Partial<ToolSpec> = {}): ToolSpec => ({
   name: 'mcp__nextcloud__deck_add',
@@ -75,37 +74,6 @@ afterEach(async () => {
   stop.abort();
   await Promise.all(clients.splice(0).map((client) => client.close()));
   await server?.close();
-});
-
-describe('toolsForCodex', () => {
-  const provider = new OtherBenchToolProvider(new InMemoryStore(), new PermissionBroker(new InMemoryStore()), { listFor: () => [], refresh: async () => {}, shutdown: async () => {} });
-  const names = async (over: Partial<ToolPolicy>, codexShell: boolean) => {
-    const tools = await provider.listTools({ fs: 'readwrite', shell: true, mcpServerIds: [], approvalMode: 'ask_on_mutate', subagents: true, ...over });
-    return toolsForCodex(tools, codexShell).map((tool) => tool.name);
-  };
-  const reads = ['read_file', 'list_dir', 'search_files'];
-
-  it('the host shell is never listed, nor sub-agents', async () => {
-    for (const codexShell of [true, false]) {
-      expect(await names({}, codexShell)).not.toContain('run_command');
-      expect(await names({}, codexShell)).not.toContain('subagent');
-    }
-  });
-
-  it('with the shell off, read_file, list_dir and search_files are listed', async () => {
-    expect(await names({ shell: false }, false)).toEqual(expect.arrayContaining([...reads, 'write_file', 'edit_file', 'artifact', 'recall']));
-  });
-
-  it("with Codex's shell on, only the reads it does itself are left out", async () => {
-    const listed = await names({}, true);
-    expect(listed).toEqual(expect.arrayContaining(['write_file', 'edit_file', 'artifact', 'recall']));
-    for (const read of reads) expect(listed).not.toContain(read);
-    expect(toolsForCodex([spec({ name: 'mcp__files__read_file', risk: 'read' })], true)).toHaveLength(1);
-  });
-
-  it('the sandboxed shell is kept', async () => {
-    expect(await names({ shellRuns: 'sandbox' }, false)).toContain('run_command');
-  });
 });
 
 describe('who is answered', () => {
@@ -452,7 +420,7 @@ describe('through the real approval', () => {
       if (answer) provider.resolveApproval(event.request.id, answer);
     });
     const tools = await provider.listTools({ fs: 'readwrite', shell: true, mcpServerIds: [], approvalMode: 'ask_on_mutate' });
-    await serve(toolsForCodex(tools, true), { workspaceRoot: folder });
+    await serve(tools, { workspaceRoot: folder });
   });
   afterEach(() => rmSync(folder, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }));
 

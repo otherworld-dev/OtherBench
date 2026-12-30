@@ -1,9 +1,10 @@
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PermissionBroker } from '@otherbench/core/domain/permissions.js';
+import type { SkillLibrary } from '@otherbench/core/domain/skills.js';
 import type { ApprovalChoice, ApprovalRequest, ToolContext } from '@otherbench/core/ports/tool-provider.js';
-import { InMemoryStore } from '@otherbench/core/testing/fakes.js';
+import { FakeSandbox, InMemoryStore } from '@otherbench/core/testing/fakes.js';
 import type { ToolPolicy } from '@otherbench/core/types/config.js';
 import { OtherBenchToolProvider } from '@otherbench/tools/provider.js';
 import type { HookCall, RunningReply } from '../src/hook-gate.js';
@@ -17,7 +18,7 @@ export class HookChat {
   readonly work = this.folder('project');
   readonly home = this.folder('data', 'codex-home');
   readonly store = new InMemoryStore();
-  readonly provider = new OtherBenchToolProvider(this.store, new PermissionBroker(this.store), { listFor: () => [], refresh: async () => {}, shutdown: async () => {} });
+  readonly provider = new OtherBenchToolProvider(this.store, new PermissionBroker(this.store, { library: join(this.base, 'data', 'library') }), { listFor: () => [], refresh: async () => {}, shutdown: async () => {} }, { skills: { find: (root, name) => this.findSkill(root, name) }, sandbox: new FakeSandbox({ ready: true }) });
   readonly stop = new AbortController();
   readonly cards: ApprovalRequest[] = [];
   /** What the person answers at once; null leaves a card waiting. */
@@ -37,6 +38,22 @@ export class HookChat {
     mkdirSync(path, { recursive: true });
     return path;
   }
+
+  /** A skill in the library, or in the project, with a second file. */
+  skill(name: string, level: 'machine' | 'project' = 'machine'): string {
+    const folder = this.folder(...(level === 'machine' ? ['data', 'library'] : ['project', '.agents']), 'skills', name);
+    writeFileSync(join(folder, 'SKILL.md'), `Do ${name}.`);
+    writeFileSync(join(folder, 'more.md'), `More of ${name}.`);
+    return folder;
+  }
+
+  private findSkill: SkillLibrary['find'] = async (_root, name) => {
+    for (const [level, base] of [['project', join(this.work, '.agents')], ['machine', join(this.base, 'data', 'library')]] as const) {
+      const folder = join(base, 'skills', name);
+      if (existsSync(folder)) return { skill: { name, description: 'd', license: null, level, folder, hash: 'h' }, body: readFileSync(join(folder, 'SKILL.md'), 'utf8') };
+    }
+    return null;
+  };
 
   /** What git takes for a repository, with no commit in it. */
   repository(git = join(this.work, '.git')): string {

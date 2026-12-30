@@ -2,6 +2,7 @@ import { randomBytes } from 'node:crypto';
 import { lstatSync, readlinkSync, realpathSync, statSync } from 'node:fs';
 import { win32 } from 'node:path';
 import { isProtectedAgentPath, isSecretAgentPath, setupFolderTail } from '@otherbench/core/domain/agent-tools.js';
+import { codexHasShell } from '@otherbench/core/domain/engine-tools.js';
 import { relativeSegments } from '@otherbench/core/domain/workspace.js';
 import type { ToolPolicy } from '@otherbench/core/types/config.js';
 import type { ResolvedFolder } from '@otherbench/core/types/workspace.js';
@@ -97,7 +98,7 @@ export function startConfig(input: StartConfigInput): StartConfig {
   if (input.secretFolders.length === 0) throw new Error('Codex was not told which folders to keep secret.');
   for (const { command } of [input.token, input.hook]) if (!/^[A-Za-z]:[\\/]/.test(command)) throw new Error(`Codex needs the full path of "${command}".`);
   const root = policy.fs === 'off' ? null : input.workspaceRoot;
-  const shell = root !== null && policy.shell && policy.shellRuns !== 'sandbox';
+  const shell = codexHasShell(policy, input.workspaceRoot);
   const cwd = root ?? input.scratch;
   const settings: [name: string, value: TomlValue][] = [
     ['windows.sandbox', 'mxc'],

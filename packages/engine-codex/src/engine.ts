@@ -17,7 +17,7 @@ import type { UserInput } from './protocol/v2/UserInput.js';
 import { auditViolation, CodexReply } from './reply.js';
 import { startConfig } from './start-config.js';
 import { resumeThread, startThread } from './threads.js';
-import { toolsForCodex, toolsSignature } from './tools-server.js';
+import { toolsSignature } from './tools-server.js';
 import { instructionsFor, userInput } from './user-input.js';
 import { untilAborted } from './within.js';
 
@@ -243,8 +243,8 @@ export class CodexChatEngine implements ChatEngine {
     const { connectionId, chatId, lane, signal } = wanted;
     const { deps } = this;
     const [exe, hooks] = await untilAborted(Promise.all([deps.exe(), this.hookServer()]), signal);
-    const { cwd, config, shell } = this.settings(wanted);
-    const tools = toolsForCodex(wanted.tools, shell);
+    const { cwd, config } = this.settings(wanted);
+    const { tools } = wanted;
     const env = deps.env?.() ?? {};
     // Only a hash comes of it: a proxy's address can hold a password.
     const key = startKey({ folder: cwd, permissions: JSON.stringify([exe, config]), tools: [toolsSignature(tools)], connectionId: JSON.stringify([connectionId, deps.account(connectionId), Object.entries(env).sort()]) });
