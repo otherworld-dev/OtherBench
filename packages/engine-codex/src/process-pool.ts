@@ -129,6 +129,11 @@ export class ProcessPool {
     this.makeRoom();
   }
 
+  /** Whether no reply has it, from the moment `take` picks it for one until it is released. */
+  isIdle(server: AppServer): boolean {
+    return [...this.entries].some((entry) => entry.server === server && entry.idle !== null);
+  }
+
   /** Ends the processes of the chats `gone` picks, whatever they are doing. Resolves once they are gone. */
   async closeChats(gone: (chatId: string) => boolean): Promise<void> {
     for (const entry of [...this.entries]) if (gone(entry.chatId)) void this.end(entry);

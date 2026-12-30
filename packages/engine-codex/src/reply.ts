@@ -89,13 +89,21 @@ export class CodexReply {
   private state: 'running' | 'ending' | 'stopping' = 'running';
   private failure: SerializedError | null = null;
   private forgot = false;
+  /** Codex has the message, so the thread may be named as this reply's. */
+  private taken = false;
 
   constructor(private readonly input: ReplyInput) {
     const { req, live, meta, deps, chatId = req.chatId } = input;
     this.threadId = meta.sessionId;
     this.over = this.settled.promise;
     this.waits = { ...WAITS, ...deps.waits };
-    this.turnId.promise.catch(() => {});
+    this.turnId.promise.then(
+      () => {
+        this.taken = true;
+        this.nameThread();
+      },
+      () => {}
+    );
     // One object for the whole reply: its images are counted by it.
     const signal = AbortSignal.any([req.signal, this.end.signal]);
     // Read anew each time: loading a skill adds its folder.
@@ -162,8 +170,7 @@ export class CodexReply {
     if (this.mapper.compacted && !this.forgot) {
       // What was added to the thread later may be gone with the rest, so the next turn gives it again.
       this.forgot = true;
-      const { instructions: _, ...meta } = this.input.meta;
-      this.events.push({ type: 'engine-meta', meta });
+      this.nameThread();
     }
     switch (n.method) {
       case 'turn/started':
@@ -184,6 +191,16 @@ export class CodexReply {
       default:
         return;
     }
+  }
+
+  /**
+   * Says which thread the reply is in, for the next message to carry it on. Not before Codex has taken the message: the
+   * thread would lack it, and the history given with it. A reply that names none has the next one start with all of it.
+   */
+  private nameThread(): void {
+    if (!this.taken) return;
+    const { instructions, ...meta } = this.input.meta;
+    this.events.push({ type: 'engine-meta', meta: { ...meta, ...(instructions === undefined || this.forgot ? {} : { instructions }) } });
   }
 
   /** Answers what Codex asks. Undefined declines it. */

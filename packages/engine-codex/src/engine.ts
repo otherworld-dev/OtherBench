@@ -133,7 +133,7 @@ export class CodexChatEngine implements ChatEngine {
         else this.record.continued(threadId, { chatId, messageId, ...(plan.catchUp !== undefined ? told : {}) });
         const meta: EngineMeta = { engine: 'codex', sessionId: threadId, backend, cwd, instructions: instructions.hash };
         const reply = new CodexReply({ req, live, meta, deps: this.deps, secretFolders: this.secretFolders(wanted) });
-        reply.events.push({ type: 'engine-meta', meta }, ...notices.map((text): EngineEvent => ({ type: 'notice', text })));
+        reply.events.push(...notices.map((text): EngineEvent => ({ type: 'notice', text })));
         const input = userInput(req, plan, images);
         return { reply, begin: compacting ? () => this.compact(live, threadId) : () => this.send(live, threadId, model, effort, input) };
       }, signal);
@@ -207,12 +207,12 @@ export class CodexChatEngine implements ChatEngine {
   }
 
   /**
-   * Ends any other process that has the thread: two would write in one file. False when that one is answering, so the
-   * thread can't be had.
+   * Ends any other process that has the thread: two would write in one file. False when that one is a reply's, one that
+   * has yet to begin included, so the thread can't be had.
    */
   private async leaveOthers(live: LiveCodex, threadId: string): Promise<boolean> {
     const others = [...this.lives].filter((other) => other !== live && other.server.alive && other.loaded.has(threadId));
-    if (others.some((other) => other.reply !== null)) return false;
+    if (others.some((other) => !this.pool.isIdle(other.server))) return false;
     await Promise.all(others.map((other) => other.server.close()));
     return true;
   }

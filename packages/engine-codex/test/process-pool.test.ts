@@ -56,6 +56,17 @@ describe('ProcessPool', () => {
     expect((await take(pool, 'b')).server).not.toBe(first.server);
   });
 
+  it('a process is no longer idle from the moment it is picked', async () => {
+    const pool = new ProcessPool();
+    const first = await take(pool, 'a');
+    expect(pool.isIdle(first.server)).toBe(false);
+    pool.release(first);
+    expect(pool.isIdle(first.server)).toBe(true);
+    const next = take(pool, 'a');
+    expect(pool.isIdle(first.server)).toBe(false);
+    await next;
+  });
+
   it('a changed profile starts a new process', async () => {
     const base = { folder: 'E:\\work', permissions: 'write', tools: ['read_file', 'recall'], connectionId: 'c1' };
     const key = startKey(base);

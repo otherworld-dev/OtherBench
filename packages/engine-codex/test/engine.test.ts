@@ -2,7 +2,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { EngineEvent } from '@otherbench/core/ports/chat-engine.js';
 import { CARRY_ON_KINDS } from '@otherbench/core/domain/engine-traits.js';
 import type { ToolSpec } from '@otherbench/core/ports/tool-provider.js';
-import { EngineChat, type Outcome } from './engine-chat.js';
+import { CodexRequestError } from '../src/app-server.js';
+import { EngineChat, outcome, type Outcome } from './engine-chat.js';
 import { policy, windows } from './hook-helpers.js';
 
 let chat: EngineChat;
@@ -77,6 +78,23 @@ describe.runIf(windows)('a reply', () => {
     const [a, b] = await Promise.all([read('p1'), read('p2')]);
     expect([a, b].map((events) => events.at(-1)?.type)).toEqual(['finish', 'finish']);
     expect(chat.codex.servers).toHaveLength(2);
+  });
+
+  it.each([['p2'], ['p1']])('compared again after %s was picked, both profiles still answer', async (picked) => {
+    chat.codex.scripts = [(turn) => { turn.text(`From ${turn.threadId}`); turn.done(); }];
+    const both = async () => {
+      const requests = ['p1', 'p2'].map((profileId) => chat.request({ profileId }));
+      return Promise.all(requests.map(async (req) => { const events: EngineEvent[] = []; for await (const e of chat.engine.stream(req)) events.push(e); return outcome(req.messageId, events); }));
+    };
+    chat.messages = [chat.message('user', 'hi')];
+    const [first, second] = await both();
+    const kept = (picked === 'p1' ? first : second)!;
+    chat.messages = [...chat.messages, chat.message('assistant', kept.text, { id: kept.id, engineMeta: kept.meta! })];
+    chat.messages = [...chat.messages, chat.message('user', 'again')];
+    const answers = await both();
+    expect(answers.map((one) => one.error)).toEqual([undefined, undefined]);
+    expect(new Set(answers.map((one) => one.meta?.sessionId)).size).toBe(2);
+    expect(chat.codex.asked('turn/start').filter(({ input }) => /again$/.test(input[0].text as string))).toHaveLength(2);
   });
 
   it('an effort the model lacks becomes the nearest lower one', async () => {
@@ -305,6 +323,43 @@ describe.runIf(windows)('when it goes wrong', () => {
     await chat.clean();
     chat = new EngineChat({ tokens: { current: async () => { throw new Error("OpenAI couldn't be reached."); } } });
     expect((await chat.send('x')).error).toMatchObject({ kind: 'transient', retryable: true, message: expect.stringContaining("couldn't be reached") });
+  });
+
+  const refused = () => { throw new CodexRequestError('turn/start', -32600, 'Input is too long'); };
+  const usual = () => delete chat.codex.answers['turn/start'];
+
+  it('a message Codex refused is told with the whole history in the next one, in a new thread', async () => {
+    chat.claude('What is 2+2?', 'Four.');
+    chat.codex.answers['turn/start'] = refused;
+    const failed = await chat.send('And 3+3?');
+    expect(failed).toMatchObject({ meta: undefined, error: { message: expect.stringContaining('too long') } });
+    usual();
+    expect((await chat.send('what was it?')).error).toBeUndefined();
+    expect(inputOf(1)).toMatch(/Four\.[^]*And 3\+3\?[^]*what was it\?$/);
+    expect(chat.codex.asked('turn/start')[1].threadId).not.toBe(chat.codex.asked('turn/start')[0].threadId);
+  });
+
+  it('so is one refused in a thread that has answered before', async () => {
+    chat.codex.scripts = [(turn) => { turn.text('First answer.'); turn.done(); }];
+    await chat.send('one');
+    chat.codex.answers['turn/start'] = refused;
+    expect((await chat.send('two')).meta).toBeUndefined();
+    usual();
+    expect((await chat.send('three')).error).toBeUndefined();
+    expect(inputOf(2)).toMatch(/one[^]*First answer\.[^]*two[^]*three$/);
+  });
+
+  it.each(['never', 'late'])('so is one stopped before Codex had taken it (it answers %s)', async (when) => {
+    const stop = new AbortController();
+    let late = (): void => {};
+    chat.codex.answers['turn/start'] = () => { setTimeout(() => stop.abort()); return new Promise((resolve) => (late = () => resolve({ turn: { id: 'late' } }))); };
+    chat.codex.answers['turn/interrupt'] = (_p, server) => { server.say('turn/completed', { threadId: 'th-1', turn: { id: 'late', status: 'interrupted', error: null } }); return {}; };
+    const sent = chat.send('one', { signal: stop.signal });
+    if (when === 'late') stop.signal.addEventListener('abort', () => setTimeout(late, 20));
+    expect((await sent).meta).toBeUndefined();
+    usual();
+    expect((await chat.send('two')).error).toBeUndefined();
+    expect(inputOf(1)).toMatch(/one[^]*two$/);
   });
 
   it('a chat it can not be used in is refused in words, and starts nothing', async () => {
