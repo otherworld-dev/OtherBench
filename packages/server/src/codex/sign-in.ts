@@ -2,7 +2,7 @@ import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { OpenAiAuth, OpenAiRefused, OpenAiUnavailable, PLAN_SCOPE, RESOURCE } from './openai-auth.js';
-import type { CodexTokens, PlanRecord } from './tokens.js';
+import type { CodexTokens, LeftToRevoke } from './tokens.js';
 
 const WAIT_MS = 10 * 60_000;
 /** Machine-local: how this machine names itself to OpenAI, the same each time. */
@@ -20,7 +20,7 @@ const NOT_VALID = 'This sign-in is not valid any more. Go back to OtherBench.';
 export class CodexSignInProblem extends Error {
   constructor(
     message: string,
-    readonly status: 400 | 409 | 502 = 502
+    readonly status: 400 | 409 | 500 | 502 = 502
   ) {
     super(message);
   }
@@ -40,9 +40,8 @@ interface Attempt {
   nonce: string;
   verifier: string;
   redirectUri: string;
-  /** The sign-in this connection had when this one started. */
-  before: PlanRecord | null;
-  authorize: string;
+  /** The client id of the sign-in this connection had when this one started. */
+  clientId: string | null;
   server: Server | null;
   timer: ReturnType<typeof setTimeout> | null;
   answered: boolean;
@@ -65,21 +64,17 @@ export class CodexSignIn {
     this.auth = deps.auth ?? new OpenAiAuth();
   }
 
-  /**
-   * The address to open in the browser. Signing in again needs the old ID token in OpenAI's address, so then it is one
-   * on this computer that leads there: no token goes through OtherBench's API or a program's arguments.
-   */
+  /** OpenAI's address, to open in the browser. Nothing in it says who the user is. */
   async start(connectionId: string): Promise<{ url: string }> {
     if (this.disposed) throw new CodexSignInProblem('OtherBench is closing.', 409);
     if (!this.deps.tokens.isCodex(connectionId)) throw new CodexSignInProblem('Only a Codex connection signs in with ChatGPT.', 400);
     this.cancel(connectionId);
-    const attempt: Attempt = { connectionId, state: random(), nonce: random(), verifier: random(), redirectUri: '', before: null, authorize: '', server: null, timer: null, answered: false };
+    const attempt: Attempt = { connectionId, state: random(), nonce: random(), verifier: random(), redirectUri: '', clientId: null, server: null, timer: null, answered: false };
     // Taken before anything is awaited, so that the newest is always the one here.
     this.attempts.set(connectionId, attempt);
-    const way = `/auth/start/${random()}`;
     try {
-      attempt.before = await this.deps.tokens.record(connectionId);
-      const server = createServer((req, res) => this.answer(attempt, way, req, res));
+      attempt.clientId = (await this.deps.tokens.record(connectionId))?.clientId ?? null;
+      const server = createServer((req, res) => this.answer(attempt, req, res));
       await new Promise<void>((done, fail) => server.once('error', fail).listen(0, '127.0.0.1', done));
       attempt.server = server;
     } catch (err) {
@@ -90,14 +85,12 @@ export class CodexSignIn {
       this.stop(attempt);
       throw new CodexSignInProblem('That sign-in was cancelled, or a newer one was started.', 409);
     }
-    const origin = `http://127.0.0.1:${(attempt.server.address() as AddressInfo).port}`;
-    attempt.redirectUri = `${origin}/auth/callback`;
-    attempt.authorize = this.authorizeUrl(attempt);
+    attempt.redirectUri = `http://127.0.0.1:${(attempt.server.address() as AddressInfo).port}/auth/callback`;
     // Neither keeps OtherBench running.
     attempt.server.unref();
     attempt.timer = setTimeout(() => this.fail(attempt, "Nobody signed in within 10 minutes, so OtherBench stopped waiting. Start again when you're ready."), this.deps.waitMs ?? WAIT_MS);
     attempt.timer.unref();
-    return { url: attempt.before ? `${origin}${way}` : attempt.authorize };
+    return { url: this.authorizeUrl(attempt) };
   }
 
   /** Whether a sign-in is waiting for the browser, and why the last one didn't work. */
@@ -113,24 +106,37 @@ export class CodexSignIn {
     this.stop(attempt);
   }
 
-  /** Signs out here at once, then at OpenAI. `revoked` is false when OpenAI didn't confirm that the old sign-in is dead. */
+  /**
+   * Signs out here at once, then at OpenAI. `revoked` is false when OpenAI didn't confirm that the old sign-in is dead.
+   * Throws when it couldn't be removed from this computer, having tried OpenAI all the same; asking again does both again.
+   */
   async signOut(connectionId: string): Promise<{ revoked: boolean }> {
     this.cancel(connectionId);
-    const taken = await this.deps.tokens.take(connectionId);
-    return { revoked: await this.revoke(taken) };
+    const { left, failure } = await this.deps.tokens.take(connectionId);
+    const revoked = await this.revoke(left);
+    if (failure === null) return { revoked };
+    console.error('[otherbench-server] could not remove a Codex sign-in:', failure);
+    const problem = `The ChatGPT sign-in couldn't be removed from this computer${revoked ? ', but OpenAI has ended it' : ", and OpenAI didn't confirm that it has ended"}. Sign out again.`;
+    // Unless a new sign-in was started meanwhile.
+    if (!this.attempts.has(connectionId)) this.problems.set(connectionId, problem);
+    throw new CodexSignInProblem(problem, 500);
   }
 
   /** A connection was deleted or is another kind now: as signing out, without waiting for OpenAI. */
   async connectionGone(connectionId: string): Promise<void> {
     this.cancel(connectionId);
-    void this.revoke(await this.deps.tokens.take(connectionId));
+    const { left, failure } = await this.deps.tokens.take(connectionId);
+    void this.revoke(left);
+    if (failure !== null) throw failure;
   }
 
   /** The same for every connection that went some other way: deleted by a paired machine, or as OtherBench was stopped. */
   async forgetGone(): Promise<void> {
     if (this.disposed) return;
     for (const id of this.attempts.keys()) if (!this.deps.tokens.isCodex(id)) this.cancel(id);
-    for (const id of this.deps.tokens.orphans()) await this.connectionGone(id);
+    for (const id of this.deps.tokens.orphans()) {
+      await this.connectionGone(id).catch((err: unknown) => console.error(`[otherbench-server] couldn't remove the Codex sign-in of connection ${id}:`, err));
+    }
   }
 
   dispose(): void {
@@ -155,10 +161,10 @@ export class CodexSignIn {
     this.problems.set(attempt.connectionId, problem);
   }
 
-  private authorizeUrl({ before, redirectUri, state, nonce, verifier }: Attempt): string {
+  private authorizeUrl({ clientId, redirectUri, state, nonce, verifier }: Attempt): string {
     const url = new URL(this.auth.endpoints.authorize);
     const fields = {
-      ...(before ? { client_id: before.clientId, id_token_hint: before.idToken } : { client_id: NEW_CLIENT, agent_name_hint: 'OtherBench' }),
+      ...(clientId ? { client_id: clientId } : { client_id: NEW_CLIENT, agent_name_hint: 'OtherBench' }),
       ext_agent_host_id: this.hostId(),
       response_type: 'code',
       redirect_uri: redirectUri,
@@ -181,8 +187,8 @@ export class CodexSignIn {
     return id;
   }
 
-  private answer(attempt: Attempt, way: string, req: IncomingMessage, res: ServerResponse): void {
-    const say = (status: number, text: string, more: Record<string, string> = {}): void => {
+  private answer(attempt: Attempt, req: IncomingMessage, res: ServerResponse): void {
+    const say = (status: number, text: string): void => {
       res
         .writeHead(status, {
           'Content-Type': 'text/plain; charset=utf-8',
@@ -191,7 +197,6 @@ export class CodexSignIn {
           'X-Content-Type-Options': 'nosniff',
           'Content-Security-Policy': "default-src 'none'; frame-ancestors 'none'",
           Connection: 'close',
-          ...more,
         })
         .end(text);
     };
@@ -200,7 +205,6 @@ export class CodexSignIn {
     if (`http://${req.headers.host}` !== origin) return say(403, NOT_VALID);
     const [path, query = ''] = (req.url ?? '').split('?', 2) as [string, string?];
     if (req.method !== 'GET') return say(404, NOT_VALID);
-    if (path === way && attempt.before && !attempt.answered) return say(302, '', { Location: attempt.authorize });
     if (path !== '/auth/callback') return say(404, NOT_VALID);
     const got = new URLSearchParams(query);
     // A wrong state is somebody else's visit: the user may still be signing in.
@@ -220,14 +224,14 @@ export class CodexSignIn {
 
   /** False when it was overtaken. Throws why it didn't work. */
   private async finish(attempt: Attempt, got: URLSearchParams): Promise<boolean> {
-    const { connectionId, before } = attempt;
+    const { connectionId } = attempt;
     const error = got.get('error');
     if (error === 'access_denied') throw new CodexSignInProblem("Using ChatGPT with OtherBench wasn't allowed on OpenAI's page, so nothing was changed.");
     if (error !== null) throw new CodexSignInProblem("OpenAI didn't let the sign-in through. Try again.");
-    const clientId = got.get('client_id') || before?.clientId;
+    const clientId = got.get('client_id') || attempt.clientId;
     const code = got.get('code');
     if (!clientId || !code) throw new CodexSignInProblem("OpenAI's answer was incomplete, so nothing was changed. Try again.");
-    if (before && clientId !== before.clientId) throw new CodexSignInProblem('OpenAI answered for a different sign-in than the one this connection has. Sign out first, then sign in again.');
+    if (attempt.clientId && clientId !== attempt.clientId) throw new CodexSignInProblem('OpenAI answered for a different sign-in than the one this connection has. Sign out first, then sign in again.');
 
     const grant = await this.auth.exchange({ code, verifier: attempt.verifier, redirectUri: attempt.redirectUri, clientId });
     let kept = false;
@@ -239,21 +243,29 @@ export class CodexSignIn {
       // From here it counts as done: a cancel comes too late, and a sign-out removes it.
       this.cancel(connectionId);
       const tokens = { access: grant.accessToken, refresh: grant.refreshToken, expiresAt: grant.expiresAt, earliestRefreshAt: grant.earliestRefreshAt };
-      kept = await this.deps.tokens.keep(connectionId, { clientId, idToken: grant.idToken, email, tokens }).catch((err: unknown) => {
+      kept = await this.deps.tokens.keep(connectionId, { clientId, email, tokens }).catch((err: unknown) => {
         console.error('[otherbench-server] could not store a Codex sign-in:', err);
         if (!this.attempts.has(connectionId)) this.problems.set(connectionId, "The sign-in worked but couldn't be stored on this computer. Try again.");
         throw err;
       });
       return kept;
     } finally {
-      // Not left alive at OpenAI with nobody holding it. An older sign-in or a newer one could share the client, so then it is left to run out.
-      if (!kept && !before && (!this.attempts.has(connectionId) || this.isCurrent(attempt))) void this.revoke({ clientId, refreshToken: () => Promise.resolve(grant.refreshToken) });
+      if (!kept) void this.discard(attempt, { clientId, refreshToken: () => Promise.resolve(grant.refreshToken) }).catch((err: unknown) => console.error('[otherbench-server] could not revoke a Codex sign-in that was not kept:', err));
     }
   }
 
-  private async revoke(taken: { clientId: string; refreshToken: () => Promise<string | null> } | null): Promise<boolean> {
-    const token = (await taken?.refreshToken()) ?? null;
+  /** A grant nobody holds isn't left alive at OpenAI. A sign-in the connection still has, or a newer one, can share its client, so then it is left to run out. */
+  private async discard(attempt: Attempt, left: LeftToRevoke): Promise<void> {
+    const { connectionId } = attempt;
+    // The database may be closed by then, so it isn't asked.
+    const gone = !this.disposed && !this.deps.tokens.isCodex(connectionId);
+    const held = !gone && (await this.deps.tokens.record(connectionId)) !== null;
+    if (!held && (!this.attempts.has(connectionId) || this.isCurrent(attempt))) await this.revoke(left);
+  }
+
+  private async revoke(left: LeftToRevoke | null): Promise<boolean> {
+    const token = (await left?.refreshToken()) ?? null;
     // Nothing, or one OpenAI ended itself: there is nothing left to end.
-    return taken === null || token === null || this.auth.revoke(taken.clientId, token);
+    return left === null || token === null || this.auth.revoke(left.clientId, token);
   }
 }

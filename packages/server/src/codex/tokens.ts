@@ -4,8 +4,12 @@ import { OpenAiAuth, OpenAiRefused } from './openai-auth.js';
 
 /** Refresh when no more than this is left. */
 const REFRESH_WITHIN_MS = 5 * 60_000;
-/** OpenAI's words for a refresh token that will never work again. */
-const SIGN_IN_AGAIN: ReadonlySet<string> = new Set(['invalid_grant', 'refresh_token_expired', 'refresh_token_reused', 'refresh_token_invalidated']);
+/** How long a refresh that failed isn't tried again, while the old token still works. */
+const RETRY_AFTER_MS = 30_000;
+/** OpenAI's words for a client id it no longer takes: the next sign-in starts afresh, as a new client. */
+const CLIENT_GONE: ReadonlySet<string> = new Set(['invalid_client', 'unauthorized_client']);
+/** Those, and its words for a refresh token that will never work again. */
+const SIGN_IN_AGAIN: ReadonlySet<string> = new Set([...CLIENT_GONE, 'invalid_grant', 'refresh_token_expired', 'refresh_token_reused', 'refresh_token_invalidated']);
 /** Machine-local: the connections with a plan sign-in, as a SecretStore can't say what it holds. */
 const SIGNED_IN_KEY = 'codexPlanConnections';
 
@@ -23,13 +27,17 @@ export class CodexSignedOut extends Error {
 
 /** What is kept for a ChatGPT sign-in, whole, under one reference. A change is a new object: it is also how a stale answer is told. */
 export interface PlanRecord {
-  /** The client id OpenAI issued this sign-in. */
-  readonly clientId: string;
-  /** For signing in again. */
-  readonly idToken: string;
+  /** The client id OpenAI issued this sign-in, used to sign in again too. Null once OpenAI no longer takes it. */
+  readonly clientId: string | null;
   readonly email: string | null;
   /** Null once OpenAI ended the sign-in: only signing in again helps. */
   readonly tokens: { readonly access: string; readonly refresh: string; readonly expiresAt: number; readonly earliestRefreshAt: number | null } | null;
+}
+
+/** What is left to revoke at OpenAI. `refreshToken` waits for a refresh that was under way. */
+export interface LeftToRevoke {
+  clientId: string;
+  refreshToken: () => Promise<string | null>;
 }
 
 export interface CodexTokensDeps {
@@ -58,6 +66,9 @@ export class CodexTokens {
   private readonly storing = new Map<PlanRecord, Promise<void>>();
   /** Each ends with the newest refresh token, or null when OpenAI ended the sign-in. */
   private readonly refreshing = new Map<PlanRecord, Promise<string | null>>();
+  private readonly retryAt = new WeakMap<PlanRecord, number>();
+  /** Signed out, but still in the SecretStore as removing it failed: given to nothing but another `take`. */
+  private readonly unremoved = new Map<string, LeftToRevoke>();
 
   constructor(private readonly deps: CodexTokensDeps) {
     this.auth = deps.auth ?? new OpenAiAuth();
@@ -85,12 +96,14 @@ export class CodexTokens {
     if (this.records.get(connectionId) !== record) return this.current(connectionId);
     const { access, expiresAt, earliestRefreshAt } = record.tokens;
     const now = this.auth.now();
-    if (expiresAt - now < REFRESH_WITHIN_MS && (now >= (earliestRefreshAt ?? 0) || now >= expiresAt)) {
+    const allowedAt = Math.max(earliestRefreshAt ?? 0, this.retryAt.get(record) ?? 0);
+    if (expiresAt - now < REFRESH_WITHIN_MS && (now >= allowedAt || now >= expiresAt)) {
       try {
         await this.refresh(connectionId, record);
       } catch (err) {
         // It couldn't be refreshed just now, but this one still works for a little.
         if (this.records.get(connectionId) !== record || expiresAt <= this.auth.now()) throw err;
+        this.retryAt.set(record, this.auth.now() + RETRY_AFTER_MS);
       }
     }
     // Refreshed, signed out or signed in again meanwhile: what holds now counts.
@@ -126,21 +139,32 @@ export class CodexTokens {
       }
       throw err;
     }
+    // Written over what couldn't be removed.
+    this.unremoved.delete(connectionId);
     return this.records.get(connectionId) === record;
   }
 
-  /** Forgets a sign-in, and gives what is left to revoke at OpenAI: a refresh that was under way is waited for in `refreshToken`. */
-  async take(connectionId: string): Promise<{ clientId: string; refreshToken: () => Promise<string | null> } | null> {
+  /**
+   * Forgets a sign-in at once, and gives what is `left` to revoke at OpenAI. With a `failure` it is still in the
+   * SecretStore: what is left is revoked all the same, and taking it again gives it again.
+   */
+  async take(connectionId: string): Promise<{ left: LeftToRevoke | null; failure: unknown }> {
     // An unreadable record must not stop it being removed.
     await this.record(connectionId).catch(() => null);
     const record = this.records.get(connectionId) ?? null;
     const refreshing = record ? this.refreshing.get(record) : undefined;
     this.records.set(connectionId, null);
-    await this.deps.secrets.delete(codexPlanRef(connectionId));
-    this.list(connectionId, false);
-    if (!record) return null;
-    const last = record.tokens?.refresh ?? null;
-    return { clientId: record.clientId, refreshToken: () => refreshing?.catch(() => last) ?? Promise.resolve(last) };
+    const last = record?.tokens?.refresh ?? null;
+    if (record?.clientId) this.unremoved.set(connectionId, { clientId: record.clientId, refreshToken: () => refreshing?.catch(() => last) ?? Promise.resolve(last) });
+    const left = this.unremoved.get(connectionId) ?? null;
+    try {
+      await this.deps.secrets.delete(codexPlanRef(connectionId));
+      this.unremoved.delete(connectionId);
+      this.list(connectionId, false);
+      return { left, failure: null };
+    } catch (err) {
+      return { left, failure: err ?? new Error('unknown') };
+    }
   }
 
   /** The connections with a sign-in here that are gone, or are no longer Codex. */
@@ -176,14 +200,16 @@ export class CodexTokens {
   }
 
   private async refreshNow(connectionId: string, record: PlanRecord): Promise<string | null> {
-    const refresh = record.tokens?.refresh ?? '';
+    const { clientId, tokens } = record;
+    if (clientId === null || tokens === null) return null;
+    const { refresh } = tokens;
     let next: PlanRecord;
     try {
-      const grant = await this.auth.refresh(record.clientId, refresh);
+      const grant = await this.auth.refresh(clientId, refresh);
       next = { ...record, tokens: { access: grant.accessToken, refresh: grant.refreshToken ?? refresh, expiresAt: grant.expiresAt, earliestRefreshAt: grant.earliestRefreshAt } };
     } catch (err) {
       if (!(err instanceof OpenAiRefused) || !SIGN_IN_AGAIN.has(err.code ?? '')) throw err;
-      next = { ...record, tokens: null };
+      next = { ...record, clientId: CLIENT_GONE.has(err.code ?? '') ? null : clientId, tokens: null };
     }
     // Signed out, deleted or signed in again while OpenAI answered: nothing of this is written.
     if (this.records.get(connectionId) === record) {
@@ -231,8 +257,8 @@ function recordOf(text: string | null): PlanRecord | null {
   } catch {
     return null;
   }
-  if (!value || typeof value.clientId !== 'string' || typeof value.idToken !== 'string') return null;
+  if (!value || (typeof value.clientId !== 'string' && value.clientId !== null)) return null;
   const tokens = value.tokens as PlanRecord['tokens'] | undefined;
-  const whole = typeof tokens?.access === 'string' && typeof tokens.refresh === 'string' && typeof tokens.expiresAt === 'number';
-  return { clientId: value.clientId, idToken: value.idToken, email: typeof value.email === 'string' ? value.email : null, tokens: whole ? tokens : null };
+  const whole = value.clientId !== null && typeof tokens?.access === 'string' && typeof tokens.refresh === 'string' && typeof tokens.expiresAt === 'number';
+  return { clientId: value.clientId, email: typeof value.email === 'string' ? value.email : null, tokens: whole ? tokens : null };
 }

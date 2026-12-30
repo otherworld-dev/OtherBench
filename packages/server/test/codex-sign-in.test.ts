@@ -80,8 +80,7 @@ function visit(url: string, host?: string, method = 'GET'): Promise<{ status: nu
 /** Signs in all the way. */
 async function through(id = 'c1', over: Record<string, string | null> = {}): Promise<string> {
   const { url } = await signIn.start(id);
-  const authorize = url.startsWith(openai.endpoints.authorize) ? url : String((await visit(url)).headers['location']);
-  return (await visit(openai.agree(authorize, over))).body;
+  return (await visit(openai.agree(url, over))).body;
 }
 /** Holds OpenAI's answer to the exchange back until `go`. */
 function heldExchange(): { asked: Promise<void>; go: () => void } {
@@ -143,22 +142,26 @@ describe('signing in', () => {
     expect(await host('c1')).toBe(await host('c2'));
   });
 
-  it('signs in again as the same client, without the ID token in the address it gives', async () => {
+  it('signs in again as the same client, with nothing about the user in the address', async () => {
     await through();
     const first = (await kept())!;
     const { url } = await signIn.start('c1');
-    expect(new URL(url).hostname).toBe('127.0.0.1');
-    expect(url).not.toContain(first.idToken);
-    const hop = await visit(url);
-    expect(hop).toMatchObject({ status: 302, body: '', headers: { 'cache-control': 'no-store', 'referrer-policy': 'no-referrer' } });
-    const asked = new URL(String(hop.headers['location'])).searchParams;
+    expect(url.startsWith(`${openai.endpoints.authorize}?`)).toBe(true);
+    const asked = new URL(url).searchParams;
     expect(asked.get('client_id')).toBe(first.clientId);
-    expect(asked.get('id_token_hint')).toBe(first.idToken);
-    expect(asked.has('agent_name_hint')).toBe(false);
-    expect((await visit(openai.agree(String(hop.headers['location'])))).body).toMatch(/^Signed in/);
+    for (const name of ['agent_name_hint', 'login_hint', 'id_token_hint']) expect(asked.has(name)).toBe(false);
+    expect((await visit(openai.agree(url))).body).toMatch(/^Signed in/);
     const second = (await kept())!;
     expect(second.clientId).toBe(first.clientId);
     expect(second.tokens!.refresh).not.toBe(first.tokens!.refresh);
+    expect(Object.keys(second).sort()).toEqual(['clientId', 'email', 'tokens']);
+  });
+
+  it('starts afresh when OpenAI no longer takes the client id', async () => {
+    await tokens.keep('c1', { clientId: null, email: null, tokens: null });
+    const { url } = await signIn.start('c1');
+    expect(new URL(url).searchParams.get('client_id')).toBe('dynamic_agent_client');
+    expect((await visit(openai.agree(url))).body).toMatch(/^Signed in/);
   });
 
   it('a callback naming another client id is refused', async () => {
@@ -292,6 +295,27 @@ describe('a sign-in overtaken', () => {
     expect(await kept()).toBeNull();
   });
 
+  it.each<[string, () => unknown, number]>([
+    ['sign-out', () => signIn.signOut('c1'), 2],
+    ['the connection being deleted', () => (container.store.connections.delete('c1'), signIn.connectionGone('c1')), 2],
+    ['the connection being deleted elsewhere', () => container.store.connections.delete('c1'), 1],
+    ['cancel, which leaves the sign-in it had', () => signIn.cancel('c1'), 0],
+  ])('while signing in again, by %s', async (_what, act, revoked) => {
+    await through();
+    const had = await kept();
+    const wait = heldExchange();
+    const { url } = await signIn.start('c1');
+    const page = visit(openai.agree(url));
+    await wait.asked;
+    await act();
+    wait.go();
+    expect((await page).body).toMatch(/not valid any more/);
+    await vi.waitFor(() => expect(openai.revoked).toHaveLength(revoked));
+    await new Promise((done) => setTimeout(done, 30));
+    expect(openai.revoked).toHaveLength(revoked);
+    expect(await kept()).toEqual(revoked === 2 ? null : had);
+  });
+
   it('cancel stops listening and is no failure', async () => {
     const { url } = await signIn.start('c1');
     signIn.cancel('c1');
@@ -315,6 +339,38 @@ describe('signing out', () => {
     openai.revokeStatus = 503;
     expect(await signIn.signOut('c1')).toEqual({ revoked: false });
     expect(await kept()).toBeNull();
+  });
+
+  it('revokes even when the sign-in could not be removed here, says so, and a retry does both', async () => {
+    await through();
+    const { refresh } = (await kept())!.tokens!;
+    const remove = container.secrets.delete.bind(container.secrets);
+    container.secrets.delete = () => Promise.reject(new Error('disk full'));
+    await expect(signIn.signOut('c1')).rejects.toThrow(/couldn't be removed from this computer/);
+    expect(openai.revoked.map((r) => r['token'])).toEqual([refresh]);
+    expect(signIn.progress('c1').problem).toMatch(/couldn't be removed from this computer/);
+    expect(await tokens.state('c1')).toEqual({ via: 'none' });
+    openai.revokeStatus = 503;
+    container.secrets.delete = remove;
+    // Asked of OpenAI again, not taken for granted.
+    expect(await signIn.signOut('c1')).toEqual({ revoked: false });
+    expect(openai.revoked).toHaveLength(2);
+    expect(await kept()).toBeNull();
+    expect(signIn.progress('c1').problem).toBeNull();
+  });
+
+  it('one connection whose sign-in cannot be removed does not keep the others', async () => {
+    connection('c2');
+    await through('c1');
+    await through('c2');
+    const remove = container.secrets.delete.bind(container.secrets);
+    container.secrets.delete = (ref) => (ref === codexPlanRef('c1') ? Promise.reject(new Error('disk full')) : remove(ref));
+    for (const id of ['c1', 'c2']) container.store.connections.delete(id);
+    await signIn.forgetGone();
+    expect(await kept('c1')).not.toBeNull();
+    expect(await kept('c2')).toBeNull();
+    expect(tokens.orphans()).toEqual(['c1']);
+    expect(logged.join()).toContain('disk full');
   });
 
   it('sends the token nowhere but to OpenAI', async () => {
@@ -350,8 +406,7 @@ describe('the routes', () => {
     };
     const start = async () => {
       const url = String((await ask('POST', SIGN_IN)).json['url']);
-      const authorize = url.startsWith(openai.endpoints.authorize) ? url : String((await visit(url)).headers['location']);
-      said.push((await visit(openai.agree(authorize))).body);
+      said.push((await visit(openai.agree(url))).body);
     };
     await start();
     expect((await ask('GET', SIGN_IN)).json).toEqual({ account: { via: 'plan', email: 'someone@example.com' }, waiting: false, problem: null, canChange: true });

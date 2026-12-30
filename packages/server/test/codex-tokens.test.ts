@@ -38,7 +38,7 @@ async function signedIn(left: number, over: Partial<NonNullable<PlanRecord['toke
     res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ access_token: `access-new-${openai.refreshes.length}`, refresh_token: `refresh-new-${openai.refreshes.length}`, expires_in: 3600, scope: '' }));
     return true;
   };
-  const record: PlanRecord = { clientId: 'issued', idToken: 'the-id-token', email: 'someone@example.com', tokens: { access: 'access-old', refresh: 'refresh-old', expiresAt: clock + left, earliestRefreshAt: null, ...over } };
+  const record: PlanRecord = { clientId: 'issued', email: 'someone@example.com', tokens: { access: 'access-old', refresh: 'refresh-old', expiresAt: clock + left, earliestRefreshAt: null, ...over } };
   expect(await tokens.keep('c1', record)).toBe(true);
   return record;
 }
@@ -168,7 +168,7 @@ describe('refreshing', () => {
     await expect(tokens.current('c1')).rejects.toBeInstanceOf(CodexSignedOut);
     expect(openai.refreshes).toHaveLength(1);
     // What signing in again needs is kept, and the dead tokens aren't.
-    expect(await kept()).toEqual({ clientId: 'issued', idToken: 'the-id-token', email: 'someone@example.com', tokens: null });
+    expect(await kept()).toEqual({ clientId: 'issued', email: 'someone@example.com', tokens: null });
     tokens = open();
     expect(await tokens.state('c1')).toEqual({ via: 'expired' });
   });
@@ -184,10 +184,32 @@ describe('refreshing', () => {
     }
   });
 
-  it('a refresh that fails while the old token still works hands that out', async () => {
+  it('a refresh that fails while the old token still works hands that out, and is tried again after 30 seconds', async () => {
     await signedIn(MINUTE);
     answer(503, {});
-    expect(await tokens.current('c1')).toEqual({ token: 'access-old', expiresAt: clock + MINUTE });
+    const old = { token: 'access-old', expiresAt: clock + MINUTE };
+    expect(await tokens.current('c1')).toEqual(old);
+    clock += 29_000;
+    expect(await tokens.current('c1')).toEqual(old);
+    expect(openai.refreshes).toHaveLength(1);
+    clock += 1_000;
+    expect(await tokens.current('c1')).toEqual(old);
+    expect(openai.refreshes).toHaveLength(2);
+    // Run out: there is nothing else to give, so no waiting.
+    clock += 29_999;
+    await tokens.current('c1');
+    clock += 1;
+    await expect(tokens.current('c1')).rejects.toBeInstanceOf(OpenAiUnavailable);
+    expect(openai.refreshes).toHaveLength(3);
+  });
+
+  it.each(['invalid_client', 'unauthorized_client'])('%s becomes expired, and the client id OpenAI no longer takes is dropped', async (error) => {
+    await signedIn(MINUTE);
+    answer(401, { error });
+    await expect(tokens.current('c1')).rejects.toBeInstanceOf(CodexSignedOut);
+    expect(await kept()).toEqual({ clientId: null, email: 'someone@example.com', tokens: null });
+    tokens = open();
+    expect(await tokens.state('c1')).toEqual({ via: 'expired' });
   });
 
   it('never follows a redirect with the refresh token', async () => {
@@ -204,6 +226,25 @@ describe('refreshing', () => {
   });
 });
 
+describe('a removal that fails', () => {
+  it('gives the token to nobody but a retry, which can still revoke it', async () => {
+    await signedIn(HOUR);
+    const remove = secrets.delete.bind(secrets);
+    secrets.delete = () => Promise.reject(new Error('disk full'));
+    const first = await tokens.take('c1');
+    expect(first.failure).toEqual(new Error('disk full'));
+    expect(await first.left!.refreshToken()).toBe('refresh-old');
+    await expect(tokens.current('c1')).rejects.toBeInstanceOf(CodexSignedOut);
+    expect(await tokens.record('c1')).toBeNull();
+    secrets.delete = remove;
+    const second = await tokens.take('c1');
+    expect(second.failure).toBeNull();
+    expect(await second.left!.refreshToken()).toBe('refresh-old');
+    expect(await kept()).toBeNull();
+    expect(await tokens.take('c1')).toEqual({ left: null, failure: null });
+  });
+});
+
 describe('a refresh under way', () => {
   it('writes nothing back once signed out, and gives its new refresh token to be revoked', async () => {
     await signedIn(MINUTE);
@@ -215,7 +256,7 @@ describe('a refresh under way', () => {
     expect(await kept()).toBeNull();
     wait.go();
     await expect(using).rejects.toBeInstanceOf(CodexSignedOut);
-    expect(await taken!.refreshToken()).toBe('refresh-new-1');
+    expect(await taken.left!.refreshToken()).toBe('refresh-new-1');
     expect(await kept()).toBeNull();
     expect(await tokens.state('c1')).toEqual({ via: 'none' });
   });
@@ -239,7 +280,7 @@ describe('a refresh under way', () => {
     const taking = tokens.take('c1');
     await Promise.resolve();
     store();
-    expect(await (await taking)!.refreshToken()).toBe('refresh-new-1');
+    expect(await (await taking).left!.refreshToken()).toBe('refresh-new-1');
     await expect(using).rejects.toBeInstanceOf(CodexSignedOut);
     expect(await kept()).toBeNull();
   });
@@ -249,7 +290,7 @@ describe('a refresh under way', () => {
     const wait = held();
     const using = tokens.current('c1');
     await wait.asked;
-    await tokens.keep('c1', { clientId: 'issued', idToken: 'newer', email: null, tokens: { access: 'access-newer', refresh: 'refresh-newer', expiresAt: clock + HOUR, earliestRefreshAt: null } });
+    await tokens.keep('c1', { clientId: 'issued', email: null, tokens: { access: 'access-newer', refresh: 'refresh-newer', expiresAt: clock + HOUR, earliestRefreshAt: null } });
     wait.go();
     expect(await using).toMatchObject({ token: 'access-newer' });
     await tokens.settled();
