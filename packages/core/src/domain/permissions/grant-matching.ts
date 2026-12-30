@@ -8,7 +8,7 @@
  * half, what an answer may store, is `grant-minting.ts`.
  */
 import { sep } from 'node:path';
-import { classifyAgentTool } from '../agent-tools.js';
+import { classifyAgentTool, codexCallPaths } from '../agent-tools.js';
 import { normaliseHost } from '../browser-hosts.js';
 import { appKey } from '../computer-apps.js';
 import { canonicalHost } from '../network-hosts.js';
@@ -148,9 +148,13 @@ function constraintKeyMatches(key: ConstraintKey, wanted: unknown, tool: ToolSpe
     // A resolution failure (escapes the workspace, no workspace configured,
     // unreadable ancestor) means "cannot confirm this is inside the grant"
     // and therefore no match -- fail closed, ask the human.
-    const candidate = resolveForGrantMatch(ctx, path);
     const prefix = resolveForGrantMatch(ctx, wanted);
-    return candidate !== null && prefix !== null && pathPrefixMatches(prefix, candidate);
+    if (prefix === null) return false;
+    // One Codex call can name several files, and the grant has to cover them all.
+    return [path, ...(codexCallPaths(tool.name, args) ?? [])].every((named) => {
+      const candidate = typeof named === 'string' ? resolveForGrantMatch(ctx, named) : null;
+      return candidate !== null && pathPrefixMatches(prefix, candidate);
+    });
   }
   const command = stringField(args, 'command');
   if (command === null) return false;

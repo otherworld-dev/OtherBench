@@ -1,0 +1,300 @@
+import { mkdirSync, symlinkSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { ANSWER_WITHIN_MS, decideEscalation, decideHook, type HookAnswer } from '../src/hook-gate.js';
+import { HookChat, patch, policy, windows } from './hook-helpers.js';
+
+let chat: HookChat;
+beforeEach(() => (chat = new HookChat()));
+afterEach(() => chat.clean());
+
+const ALLOW = { allow: true };
+const denied = (answer: HookAnswer): string => ('deny' in answer ? answer.deny : '(allowed)');
+const read = windows ? 'Get-Content a.txt' : 'cat a.txt';
+const shellTool = windows ? 'PowerShell' : 'Bash';
+/** Resolves once a card waits. */
+const card = () => vi.waitFor(() => expect(chat.cards).toHaveLength(1));
+
+describe('a command', () => {
+  it('a read under ask_on_mutate needs no card', async () => {
+    expect(await decideHook(chat.shell(read), chat.reply())).toEqual(ALLOW);
+    expect(chat.cards).toEqual([]);
+    expect(chat.audit()).toEqual([{ tool: 'CodexRead', grantedBy: 'auto_read', summary: 'delegated to Codex' }]);
+  });
+  it('a read under always_ask raises a card that shows the command', async () => {
+    expect(await decideHook(chat.shell(read), chat.reply({ policy: policy({ approvalMode: 'always_ask' }) }))).toEqual(ALLOW);
+    expect(chat.cards).toMatchObject([{ toolName: 'CodexRead', summary: `CodexRead: ${read}` }]);
+  });
+  it('an ordinary command raises a card and waits', async () => {
+    chat.answer = null;
+    let done = false;
+    const answer = decideHook(chat.shell('npm test'), chat.reply()).finally(() => (done = true));
+    await card();
+    expect(chat.cards[0]).toMatchObject({ source: 'agent', toolName: shellTool, risk: 'execute', args: { command: 'npm test' } });
+    await new Promise((r) => setTimeout(r, 30));
+    expect(done).toBe(false);
+    chat.provider.resolveApproval(chat.cards[0]!.id, { choice: 'once' });
+    expect(await answer).toEqual(ALLOW);
+  });
+  it("the user's no reaches Codex as the reason", async () => {
+    chat.answer = { choice: 'deny' };
+    expect(await decideHook(chat.shell('npm test'), chat.reply())).toEqual({ deny: 'The user denied this tool call.' });
+  });
+  it('several lines, one of them no read, are one ordinary command', async () => {
+    await decideHook(chat.shell(`git status\nif ($LASTEXITCODE -eq 0) { git add a; git commit -m x }`), chat.reply());
+    expect(chat.cards).toMatchObject([{ toolName: shellTool }]);
+  });
+  it.each(['Get-Content .env', 'node x.js ./.env.local', 'cat .claude/certificates/key', 'Get-Content .e"nv"'])('a command naming .env or a certificates folder is refused: %s', async (command) => {
+    expect(denied(await decideHook(chat.shell(command), chat.reply()))).toContain('secret file');
+    expect(chat.cards).toEqual([]);
+  });
+  it("one naming OtherBench's own folders is refused, however it is spelled, or run in them", async () => {
+    const data = join(chat.base, 'data');
+    for (const command of [`node x ${data}`, `node x ${data.replaceAll('\\', '/')}/codex-home`, `node x "${data.toUpperCase()}"`]) expect(denied(await decideHook(chat.shell(command), chat.reply()))).toContain("OtherBench's own folders");
+    expect(denied(await decideHook(chat.shell('npm test', { cwd: chat.home }), chat.reply()))).toContain("OtherBench's own folders");
+    expect(chat.cards).toEqual([]);
+  });
+  it.each([
+    [{ fs: 'off' }, 'file access off'],
+    [{ shell: false }, 'disabled by policy'],
+    [{ shellRuns: 'sandbox' }, 'sandbox'],
+  ] as const)('is held to the profile: %j', async (over, why) => {
+    for (const command of [read, 'npm test']) expect(denied(await decideHook(chat.shell(command), chat.reply({ policy: policy(over) })))).toContain(why);
+    expect(chat.cards).toEqual([]);
+  });
+  it('a read of a file outside the folders is an ordinary command, and one with input it does not know is refused', async () => {
+    await decideHook(chat.shell(windows ? 'Get-Content ../other.txt' : 'cat ../other.txt'), chat.reply());
+    expect(chat.cards).toMatchObject([{ toolName: shellTool }]);
+    expect(denied(await decideHook(chat.call('Bash', { command: read, justification: 'x' }), chat.reply()))).toContain("couldn't read");
+    expect(denied(await decideHook(chat.call('Bash', { command: ['cat'] }), chat.reply()))).toContain("couldn't read");
+  });
+  it('a read through a link that leads out is an ordinary command', async () => {
+    symlinkSync(chat.folder('elsewhere'), join(chat.work, 'link'), 'junction');
+    await decideHook(chat.shell(windows ? 'Get-Content link/a.txt' : 'cat link/a.txt'), chat.reply());
+    expect(chat.cards).toMatchObject([{ toolName: shellTool }]);
+  });
+  it('one that runs in another folder says so on its card, and a read there is judged from there', async () => {
+    const sub = chat.folder('project', 'sub');
+    expect(await decideHook(chat.shell(read, { cwd: sub }), chat.reply())).toEqual(ALLOW);
+    expect(chat.cards).toEqual([]);
+    await decideHook(chat.shell('npm test', { cwd: sub }), chat.reply());
+    await decideHook(chat.shell(read, { cwd: chat.folder('elsewhere') }), chat.reply());
+    expect(chat.cards).toMatchObject([{ args: { workdir: sub } }, { toolName: shellTool }]);
+  });
+  it.runIf(windows)('a program planted in the folder under the name of one that reads takes away the pass', async () => {
+    writeFileSync(join(chat.work, 'RG.cmd'), '');
+    await decideHook(chat.shell('rg foo'), chat.reply());
+    expect(chat.cards).toMatchObject([{ toolName: shellTool }]);
+  });
+  it('git is a read only where the repository runs nothing', async () => {
+    await decideHook(chat.shell('git status'), chat.reply());
+    expect(chat.cards).toHaveLength(1);
+    mkdirSync(join(chat.work, '.git'));
+    writeFileSync(join(chat.work, '.git', 'config'), '[core]\n\tbare = false\n');
+    expect(await decideHook(chat.shell('git status'), chat.reply())).toEqual(ALLOW);
+    expect(chat.cards).toHaveLength(1);
+    writeFileSync(join(chat.work, '.git', 'config'), '[core]\n\tfsmonitor = evil.cmd\n');
+    await decideHook(chat.shell('git status'), chat.reply());
+    expect(chat.cards).toHaveLength(2);
+  });
+  it('is held to the git rules', async () => {
+    chat.store.settings.update({ gitRules: true });
+    expect(await decideHook(chat.shell('git push --force origin main'), chat.reply())).toHaveProperty('deny');
+    expect(chat.cards).toEqual([]);
+  });
+  it.runIf(windows)('one on another machine is refused without a look at it', async () => {
+    for (const cwd of ['\\\\server\\share', '//server/share', '\\\\?\\C:\\x']) expect(denied(await decideHook(chat.shell(read, { cwd }), chat.reply()))).toContain("isn't a folder on this machine");
+  });
+});
+
+describe('a patch', () => {
+  it('raises a card with every file', async () => {
+    expect(await decideHook(chat.call('apply_patch', patch('*** Add File: src/a.ts', '+x', '*** Delete File: b.ts')), chat.reply())).toEqual(ALLOW);
+    expect(chat.cards).toMatchObject([{ toolName: 'apply_patch', summary: 'apply_patch(src/a.ts, b.ts)' }]);
+  });
+  it.each([
+    ['outside the folders', '../x.txt', 'outside'],
+    ['a secret file', 'sub/.env', '.env'],
+    ["git's own", 'sub/.git/config', "git's own"],
+    ["git's own by another spelling", '.GIT./config', "git's own"],
+    ["one of OtherBench's own", '../data/x', 'outside'],
+  ])('is refused whole for one file %s', async (_what, path, why) => {
+    chat.folder('project', 'sub');
+    expect(denied(await decideHook(chat.call('apply_patch', patch('*** Add File: ok.txt', '+x', `*** Add File: ${path}`, '+y')), chat.reply()))).toContain(why);
+    expect(denied(await decideHook(chat.call('apply_patch', patch('*** Update File: ok.txt', `*** Move to: ${path}`, '+y')), chat.reply()))).toContain(why);
+    expect(chat.cards).toEqual([]);
+  });
+  it('is refused when it cannot be read', async () => {
+    expect(denied(await decideHook(chat.call('apply_patch', { command: 'rubbish' }), chat.reply()))).toContain("couldn't tell which files");
+  });
+  it('is refused in a read-only folder, and allowed in one that can be written', async () => {
+    const extra = chat.folder('extra');
+    const add = chat.call('apply_patch', patch(`*** Add File: ${join(extra, 'a.txt')}`, '+x'));
+    expect(denied(await decideHook(add, chat.reply({ ctx: { folders: [{ root: extra, access: 'read' }] } })))).toContain('read-only');
+    expect(await decideHook(add, chat.reply({ ctx: { folders: [{ root: extra, access: 'readwrite' }] } }))).toEqual(ALLOW);
+  });
+  it('is refused by a profile that only reads', async () => {
+    expect(await decideHook(chat.call('apply_patch', patch('*** Add File: a', '+x')), chat.reply({ policy: policy({ fs: 'read' }) }))).toHaveProperty('deny');
+  });
+  it('of a setup file asks whatever was granted', async () => {
+    chat.grant('apply_patch');
+    await decideHook(chat.call('apply_patch', patch('*** Add File: a', '+x')), chat.reply());
+    expect(chat.cards).toEqual([]);
+    await decideHook(chat.call('apply_patch', patch('*** Add File: a', '+x', '*** Add File: AGENTS.md', '+x')), chat.reply());
+    expect(chat.cards).toMatchObject([{ onceOnly: true }]);
+  });
+});
+
+describe('other calls', () => {
+  it('an image is a file read', async () => {
+    expect(await decideHook(chat.call('view_image', { path: 'a.png' }), chat.reply())).toEqual(ALLOW);
+    expect(denied(await decideHook(chat.call('view_image', { path: '../a.png' }), chat.reply()))).toContain('outside');
+    expect(denied(await decideHook(chat.call('view_image', {}), chat.reply()))).toContain("couldn't read");
+  });
+  it("our own tools server's calls pass by exact name, a lookalike name does not", async () => {
+    expect(await decideHook(chat.call('mcp__otherbench__read_file', {}), chat.reply())).toEqual(ALLOW);
+    for (const name of ['mcp__otherbench__write_file', 'mcp__otherbench__read_file2', 'mcp__OtherBench__read_file', 'mcp__otherbench_2__read_file', 'read_file']) expect(await decideHook(chat.call(name, {}), chat.reply())).toHaveProperty('deny');
+  });
+  it("another MCP server's call is refused", async () => {
+    chat.grant('mcp__github__create');
+    expect(denied(await decideHook(chat.call('mcp__github__create', {}), chat.reply()))).toContain("isn't one of OtherBench's tools");
+    expect(chat.cards).toEqual([]);
+  });
+  it("so is a tool OtherBench doesn't know", async () => {
+    for (const name of ['list_mcp_resources', 'clockcurr_time', 'CodexRead', 'CodexOutsideSandbox', 'PowerShell']) expect(denied(await decideHook(chat.call(name, { command: 'x', path: 'a' }), chat.reply()))).toContain("doesn't know");
+  });
+  it.each([{ job: true }, { guided: { addon: 'x' } }] as never[])('nothing runs in a chat Codex is not for: %j', async (ctx) => {
+    expect(await decideHook(chat.call('mcp__otherbench__read_file', {}), chat.reply({ ctx }))).toHaveProperty('deny');
+  });
+});
+
+describe('the reply', () => {
+  it("a turn that isn't running is refused", async () => {
+    expect(denied(await decideHook(chat.shell(read, { turnId: 't0' }), chat.reply()))).toContain('not for the reply');
+  });
+  it("waits a moment for the turn's id, then refuses", async () => {
+    let started: (id: string) => void = () => {};
+    const turnId = new Promise<string>((r) => (started = r));
+    const answer = decideHook(chat.shell(read), chat.reply({ turnId }));
+    started('t1');
+    expect(await answer).toEqual(ALLOW);
+    expect(denied(await decideHook(chat.shell(read), chat.reply({ turnId: new Promise(() => {}) }), { turnIdWithinMs: 20 }))).toContain('not for the reply');
+    expect(denied(await decideHook(chat.shell(read), chat.reply({ turnId: Promise.reject(new Error('no turn')) })))).toContain('not for the reply');
+  });
+  it('Stop denies a waiting card', async () => {
+    chat.answer = null;
+    const answer = decideHook(chat.shell('npm test'), chat.reply());
+    await card();
+    chat.stop.abort();
+    expect(await answer).toEqual({ deny: 'The turn was stopped.' });
+  });
+  it('refuses everything once stopped, a read too', async () => {
+    chat.stop.abort();
+    expect(await decideHook(chat.shell(read), chat.reply())).toEqual({ deny: 'The turn was stopped.' });
+    expect(await decideHook(chat.call('mcp__otherbench__read_file', {}), chat.reply())).toEqual({ deny: 'The turn was stopped.' });
+  });
+  it('refuses a card nobody answers, before Codex would stop waiting', async () => {
+    chat.answer = null;
+    expect(ANSWER_WITHIN_MS).toBe(3_500_000);
+    const answer = await decideHook(chat.shell('npm test'), chat.reply(), { answerWithinMs: 30 });
+    expect(answer).toEqual({ deny: 'Nobody answered in time, so this call was refused.' });
+    expect(chat.provider.resolveApproval(chat.cards[0]!.id, { choice: 'once' })).toBe(false);
+  });
+  it('refuses when the check itself fails', async () => {
+    const approvals = { requestApproval: () => Promise.reject(new Error('disk full')) };
+    expect(denied(await decideHook(chat.shell('npm test'), chat.reply({ approvals })))).toContain('disk full');
+    // Auto's hand-off to a classifier, which Codex has none of.
+    expect(await decideHook(chat.shell('npm test'), chat.reply({ approvals: { requestApproval: async () => ({ deferred: true }) } }))).toHaveProperty('deny');
+  });
+  it('keeps what was answered for each call, a no for the patch in a command being one for the command', async () => {
+    const reply = chat.reply();
+    await decideHook(chat.shell('npm test'), reply);
+    expect(reply.checks.get('call1')).toEqual({ toolName: 'Bash', cwd: chat.work, command: 'npm test', refused: null });
+    const inner = { toolUseId: 'patch1', parentToolUseId: 'call1' };
+    await decideHook(chat.call('apply_patch', patch('*** Add File: a', '+x'), inner), reply);
+    expect(reply.checks.get('call1')).toMatchObject({ toolName: 'Bash', refused: null });
+    await decideHook(chat.call('apply_patch', { command: 'rubbish' }, { ...inner, toolUseId: 'patch2' }), reply);
+    expect(reply.checks.get('call1')?.refused).toContain("couldn't tell");
+    expect(reply.checks.get('patch1')?.refused).toBeNull();
+    await decideHook(chat.shell('npm test'), reply);
+    expect(reply.checks.get('call1')?.refused).toContain("couldn't tell");
+  });
+});
+
+describe('a command that wants to leave the sandbox', () => {
+  const exe = windows ? '"C:\\\\WINDOWS\\\\System32\\\\WindowsPowerShell\\\\v1.0\\\\powershell.exe" -NoProfile -Command' : '/bin/bash -c';
+  const commit = 'git commit -m x';
+  const asks = (command: string | null, over = {}) => ({ itemId: 'call1', command, reason: 'git needs it', ...over });
+  async function allowed(command = commit) {
+    const reply = chat.reply();
+    chat.answer = { choice: 'once' };
+    expect(await decideHook(chat.shell(command), reply)).toEqual(ALLOW);
+    chat.cards.length = 0;
+    return reply;
+  }
+
+  it('raises a card of its own that says so, with the reason, and is once whatever is answered', async () => {
+    const reply = await allowed();
+    for (const answer of [{ choice: 'chat' }, { choice: 'always', constraint: { commandExact: commit } }] as const) {
+      chat.answer = answer;
+      expect(await decideEscalation(asks(`${exe} '${commit}'`), reply)).toEqual(ALLOW);
+    }
+    expect(chat.cards).toHaveLength(2);
+    expect(chat.cards[0]).toMatchObject({ toolName: 'CodexOutsideSandbox', risk: 'execute', onceOnly: true, summary: `Outside Codex's sandbox: ${commit} (Codex's reason: git needs it)` });
+    expect(chat.store.grants.list()).toEqual([]);
+    expect(chat.audit().filter((row) => row.tool === 'CodexOutsideSandbox')).toEqual(Array(2).fill({ tool: 'CodexOutsideSandbox', grantedBy: 'ask:once', summary: 'delegated to Codex, outside its sandbox' }));
+  });
+  it('is answered by no grant', async () => {
+    const reply = await allowed();
+    chat.grant('CodexOutsideSandbox');
+    chat.grant(shellTool, { commandExact: commit });
+    chat.answer = { choice: 'deny' };
+    expect(await decideEscalation(asks(`${exe} '${commit}'`), reply)).toEqual({ deny: 'The user denied this tool call.' });
+    expect(chat.cards).toHaveLength(1);
+  });
+  // The lines Codex 0.180.0 sent for these commands.
+  it.runIf(windows).each([
+    ['Write-Output "a b" C:\\x $y `n\nif ($LASTEXITCODE -eq 0) { git status; git diff }', `${exe} "Write-Output \\"a b\\" C:\\\\x "'$y \`n\nif ($LASTEXITCODE -eq 0) { git status; git diff }'`],
+    [`Write-Output 'it' "a" C:\\x\\ $y \`n !z`, `${exe} "Write-Output 'it' \\"a\\" C:\\\\x\\\\ "'$y \`n !z'`],
+    ["Set-Content o.txt 'a b'\nGet-Content o.txt", `${exe} "Set-Content o.txt 'a b'\nGet-Content o.txt"`],
+  ])('knows the command in the line Codex sends: %j', async (command, line) => {
+    expect(await decideEscalation(asks(line), await allowed(command))).toEqual(ALLOW);
+  });
+  it.each([
+    ['another command', `${exe} 'git push'`],
+    ['more than the command', `${exe} '${commit}; git push'`],
+    ['words after it', `${exe} '${commit}' x`],
+    ['words before it', `${exe} x '${commit}'`],
+    ['no shell', `'${commit}'`],
+    ['no command', null],
+    ['a quote left open', `${exe} '${commit}`],
+  ])('is refused for %s', async (_what, line) => {
+    expect(denied(await decideEscalation(asks(line), await allowed()))).toContain('not the command');
+    expect(chat.cards).toEqual([]);
+  });
+  it('is refused in another shell than it was judged for', async () => {
+    const line = windows ? `"C:\\\\WINDOWS\\\\system32\\\\cmd.exe" /c '${commit}'` : `/usr/bin/fish -c '${commit}'`;
+    expect(denied(await decideEscalation(asks(line), await allowed()))).toContain('would run in');
+  });
+  it('is refused without an allowed call of that id', async () => {
+    const reply = await allowed();
+    const line = `${exe} '${commit}'`;
+    expect(denied(await decideEscalation(asks(line, { itemId: 'other' }), reply))).toContain('has not allowed');
+    chat.answer = { choice: 'deny' };
+    await decideHook(chat.shell(commit, { toolUseId: 'refused' }), reply);
+    expect(denied(await decideEscalation(asks(line, { itemId: 'refused' }), reply))).toContain('has not allowed');
+    await decideHook(chat.call('mcp__otherbench__read_file', { command: commit }, { toolUseId: 'tool' }), reply);
+    expect(denied(await decideEscalation(asks(line, { itemId: 'tool' }), reply))).toContain('has not allowed');
+  });
+  it('is refused where nobody can answer, and when the reply is stopped', async () => {
+    const reply = await allowed();
+    const line = `${exe} '${commit}'`;
+    expect(denied(await decideEscalation(asks(line), { ...reply, ctx: { ...reply.ctx, unattended: true } }))).toContain("outside Codex's sandbox");
+    expect(await decideEscalation(asks(line), { ...reply, policy: policy({ shell: false }) })).toHaveProperty('deny');
+    chat.answer = null;
+    const answer = decideEscalation(asks(line), reply);
+    await card();
+    chat.stop.abort();
+    expect(await answer).toEqual({ deny: 'The turn was stopped.' });
+  });
+});

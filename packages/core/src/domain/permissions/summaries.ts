@@ -5,7 +5,8 @@
  * thing its grant would be pinned to (the command, the host, the app's key)
  * from validated values only, and never typed text.
  */
-import { cardLine } from '../card-text.js';
+import { codexCallPaths, OUTSIDE_SANDBOX_TOOL } from '../agent-tools.js';
+import { cardLine, revealHidden } from '../card-text.js';
 import { actionSummary, describeApp } from '../computer-apps.js';
 import { canonicalHost } from '../network-hosts.js';
 import type { ToolContext, ToolSpec } from '../../ports/tool-provider.js';
@@ -131,9 +132,17 @@ function browserSummary(args: unknown): string {
 }
 
 function summarize(tool: ToolSpec, args: unknown): string {
+  if (tool.source === 'agent' && tool.name === OUTSIDE_SANDBOX_TOOL) {
+    const reason = cardLine(stringField(args, 'reason') ?? '', 300);
+    return `Outside Codex's sandbox: ${revealHidden(stringField(args, 'command') ?? '')}${reason === '' ? '' : ` (Codex's reason: ${reason})`}`;
+  }
+  // A Codex read is a command, and its patch can change several files: the card shows all of it.
+  const named = tool.source === 'agent' ? codexCallPaths(tool.name, args) : null;
+  const command = stringField(args, 'command');
+  if (named !== null && command !== null) return `${tool.name}: ${command}`;
+  if (named !== null) return `${tool.name}(${named.map(String).join(', ')})`;
   const path = stringField(args, 'path');
   if (path !== null) return `${tool.name}(${path})`;
-  const command = stringField(args, 'command');
   if (command !== null) return `${tool.name}: ${command}`;
   return tool.name;
 }

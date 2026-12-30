@@ -1,6 +1,6 @@
 import { useState, type JSX } from 'react';
 import type { ApprovalChoice, ApprovalRequest } from '@otherbench/core/ports/tool-provider.js';
-import { classifyAgentTool } from '@otherbench/core/domain/agent-tools.js';
+import { classifyAgentTool, OUTSIDE_SANDBOX_TOOL } from '@otherbench/core/domain/agent-tools.js';
 import { normaliseHost } from '@otherbench/core/domain/browser-hosts.js';
 import { canonicalHost } from '@otherbench/core/domain/network-hosts.js';
 import { oneLine, revealHidden } from '../viewer/browser.js';
@@ -123,9 +123,10 @@ function StandardApprovalPrompt({ request, onResolve }: ApprovalPromptProps): JS
   const isShellCommand = isShellCommandRequest(request);
   // A Claude Code tool OtherBench doesn't know is never pre-authorised (PermissionBroker.resolve keeps no grant for
   // it), so only a one-off answer is offered rather than choices that would quietly act like "Allow once".
-  const unknownAgentTool = request.source === 'agent' && classifyAgentTool(request.toolName).category === 'other';
+  const outsideSandbox = request.source === 'agent' && request.toolName === OUTSIDE_SANDBOX_TOOL;
+  const unknownAgentTool = !outsideSandbox && request.source === 'agent' && classifyAgentTool(request.toolName).category === 'other';
   // Nor is a write to a file that sets up an AI, whichever AI asks (the broker marks its card).
-  const onceOnly = unknownAgentTool || request.onceOnly === true;
+  const onceOnly = outsideSandbox || unknownAgentTool || request.onceOnly === true;
   const network = networkTarget(request);
   // A browser card names the site (`args.host`, which the server takes from the page's committed address). Everything else
   // it shows from the page (`target`, the address in the summary) is untrusted text, so it is shown as plain, labelled lines.
@@ -276,7 +277,8 @@ function StandardApprovalPrompt({ request, onResolve }: ApprovalPromptProps): JS
         </p>
       )}
       {unknownAgentTool && <p className="text-xs text-[var(--text-muted)]">OtherBench doesn&rsquo;t know this Claude Code tool, so it asks each time.</p>}
-      {request.onceOnly === true && <p className="text-xs text-[var(--text-muted)]">This file can set up an AI, so OtherBench asks each time.</p>}
+      {outsideSandbox && <p className="text-xs text-[var(--text-muted)]">Codex&rsquo;s sandbox won&rsquo;t limit this command, so OtherBench asks each time.</p>}
+      {request.onceOnly === true && !outsideSandbox && <p className="text-xs text-[var(--text-muted)]">This file can set up an AI, so OtherBench asks each time.</p>}
       <DesktopOnlyNote />
       {error && <p className="text-xs text-[var(--danger)]">{error}</p>}
     </div>

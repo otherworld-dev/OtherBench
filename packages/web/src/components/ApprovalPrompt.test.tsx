@@ -67,6 +67,13 @@ describe('ApprovalPrompt', () => {
     expect(screen.getByText(/set up an AI, so OtherBench asks each time/)).toBeInTheDocument();
   });
 
+  it("offers only Allow once for a command that would leave Codex's sandbox, and says so", () => {
+    render(<ApprovalPrompt request={request({ source: 'agent', toolName: 'CodexOutsideSandbox', risk: 'execute', args: { command: 'git commit' }, summary: "Outside Codex's sandbox: git commit", onceOnly: true })} onResolve={vi.fn()} />);
+    expect(screen.getAllByRole('button').map((b) => b.textContent)).toEqual(['Deny', 'Allow once']);
+    expect(screen.getByText(/sandbox won.t limit this command, so OtherBench asks each time/)).toBeInTheDocument();
+    expect(screen.queryByText(/set up an AI|doesn.t know this/)).not.toBeInTheDocument();
+  });
+
   it('still offers every choice for a Claude Code tool it knows', () => {
     render(<ApprovalPrompt request={request({ source: 'agent', toolName: 'Edit', args: { file_path: 'a.ts' }, summary: 'Edit(a.ts)' })} onResolve={vi.fn()} />);
     expect(screen.getByTestId('approval-chat')).toBeInTheDocument();

@@ -232,7 +232,7 @@ export interface ApprovalRequest {
   /** Set when a sub-agent's tool call raised this card. */
   subagent?: SubagentTag;
   /**
-   * The write is to an AI's setup files, asked about every time: the card
+   * The write is to an AI's setup files, or the command would leave Codex's sandbox: asked about every time. The card
    * offers only "Allow once", and any other yes counts as that and stores no grant.
    */
   onceOnly?: true;
@@ -289,6 +289,8 @@ export const NO_APPROVAL_REASON = 'OtherBench has no approval for this call.';
 
 /** Options for `ToolProvider.requestApproval`. */
 export interface ApprovalOptions {
+  /** What runs the call once it is allowed, for the audit; Claude Code when not said. */
+  runBy?: string;
   /**
    * Claude Code auto mode: a call the broker would ask about raises no card.
    * A Claude Code tool is handed to its own classifier (`{ deferred: true }`,

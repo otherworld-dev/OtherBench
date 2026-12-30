@@ -453,7 +453,7 @@ export class OtherBenchToolProvider implements ToolProvider {
       // `about` goes with the reason: whoever hands it to a model puts it first (the Claude Code gate does).
       return { allowed: false, reason: denied.reason, ...(denied.about !== undefined ? { about: denied.about } : {}) };
     }
-    this.auditCall(ctx, tool, decided.args, null, this.now() - startedAt, decided.grantedBy, 'delegated to Claude Code', decided.decidedOnNode);
+    this.auditCall(ctx, tool, decided.args, null, this.now() - startedAt, decided.grantedBy, `delegated to ${opts.runBy ?? 'Claude Code'}`, decided.decidedOnNode);
     if (!tool.describeCall) return { allowed: true, grantedBy: decided.grantedBy };
     // What was approved is this one argument object, for this chat, reply and profile: `runRelayedCall` runs it and nothing else.
     if (typeof decided.args === 'object' && decided.args !== null) {

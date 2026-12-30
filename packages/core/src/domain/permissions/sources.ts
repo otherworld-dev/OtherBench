@@ -11,7 +11,7 @@
  */
 import { realpathSync } from 'node:fs';
 import { isAbsolute, join, relative, resolve } from 'node:path';
-import { AGENT_PATH_ARG_KEYS, classifyAgentTool, isProtectedAgentPath, isSecretAgentPath, secretPathRefusal, setupFolderTail } from '../agent-tools.js';
+import { AGENT_PATH_ARG_KEYS, classifyAgentTool, codexCallPaths, isProtectedAgentPath, isSecretAgentPath, secretPathRefusal, setupFolderTail } from '../agent-tools.js';
 import { confirmPromptsOf } from '../media.js';
 import { canonicalHost, isLocalOrPrivateHost } from '../network-hosts.js';
 import { containPath, containPathIn } from '../paths.js';
@@ -269,8 +269,10 @@ export function isProtectedAgentWrite(tool: ToolSpec, args: unknown, ctx: ToolCo
   if (path === null || isProtectedAgentPath(path)) return true;
   // The normalised `path` is the first path key present; a tool may carry
   // others (`file_path`, `notebook_path`). Any protected one protects the call.
-  for (const key of AGENT_PATH_ARG_KEYS) {
-    const raw = stringField(args, key);
+  // A Codex patch names every file it changes.
+  const patched = codexCallPaths(tool.name, args) ?? [];
+  if (patched.some((p) => typeof p !== 'string' || p.trim() === '')) return true;
+  for (const raw of [...AGENT_PATH_ARG_KEYS.map((key) => stringField(args, key)), ...(patched as string[])]) {
     if (raw === null) continue;
     if (isProtectedAgentPath(raw) || leadsToSetup(ctx, raw.trim(), library) === true) return true;
     // Also one of Claude Code's own folders, which the context doesn't name.

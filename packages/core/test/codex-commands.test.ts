@@ -1,0 +1,247 @@
+import { describe, expect, it } from 'vitest';
+import { isReadOnlyCommand, namesSecretFile, readCommand } from '../src/domain/codex-commands.js';
+
+const reads = (command: string): boolean => isReadOnlyCommand(command, 'powershell');
+
+describe('isReadOnlyCommand in PowerShell', () => {
+  it.each([
+    'rg foo src',
+    'rg -n -i --hidden "foo bar" src',
+    "rg -n 'foo$' -g '*.ts' packages/core",
+    'rg --files -g "!dist"',
+    'Get-Content a.txt',
+    'get-content -LiteralPath src/a.txt -TotalCount 40',
+    'Get-Content -Path "My Docs/a.txt" -Raw',
+    'Get-Content C:\\ws\\a.txt',
+    'cat .\\src\\a.txt',
+    'Get-ChildItem | Select-Object -First 5',
+    'Get-ChildItem -Recurse -Filter *.ts src | Select-Object Name, Length | Format-Table -AutoSize',
+    'Get-ChildItem src\\*.ts',
+    'Get-Content a.txt | Select-String -Pattern "x y" -Context 2,3',
+    'Get-Content a.txt | Measure-Object -Line',
+    "Get-Content -LiteralPath 'app/[slug]/page.tsx'",
+    'git status',
+    'git --no-pager status --short',
+    'git diff HEAD~1',
+    'git diff --stat main..dev -- src/a.ts',
+    'git log --oneline -5',
+    "git log -n 3 --format='%h %s'",
+    'git show HEAD:src/a.ts',
+    'git log HEAD^ -- a.txt',
+    'git diff HEAD^2 HEAD^^',
+    "rg '^import .* from' src",
+    'rg "^foo" src',
+    'git grep -n foo',
+    'git branch --show-current',
+    'git status\nGet-Content a.txt',
+    'git status; git diff',
+  ])('is one: %s', (command) => expect(reads(command)).toBe(true));
+
+  it.each([
+    // The plan's list.
+    'rg --pre x foo',
+    'rg --pre=x foo',
+    'git diff --output=x',
+    'git -c core.pager=x log',
+    'Get-Content a; Remove-Item b',
+    'Get-Content (Remove-Item b)',
+    'cat a > b',
+    '$x',
+    '& foo',
+    'Get-Content `a',
+    'Get-Content a\nRemove-Item b',
+    '',
+    '  \n ',
+    // Chained and hidden.
+    'git status && Remove-Item b',
+    'git status | Remove-Item b',
+    'git status || git diff',
+    'git status &',
+    'Get-Content a 2>$null',
+    'Get-Content a # note',
+    'Get-Content "$(Remove-Item b)"',
+    'Get-Content "$env:USERPROFILE/x"',
+    'Get-Content $HOME/x',
+    'Get-Content @(1)',
+    'Get-Content @x',
+    'Get-Content "a',
+    "Get-Content 'a",
+    // Script blocks, and parameters that set things.
+    'Get-ChildItem | Where-Object { Remove-Item b }',
+    'Get-ChildItem | ForEach-Object { $_ }',
+    'Get-ChildItem | % Delete',
+    'Get-ChildItem | ? Name',
+    'Get-ChildItem | Select-Object @{n="x";e={Remove-Item b}}',
+    'Get-ChildItem | Select-Object {Remove-Item b}',
+    'Get-ChildItem -OutVariable x',
+    'Get-ChildItem -OutVariable:x',
+    'Get-ChildItem -ov x',
+    'Get-ChildItem -PipelineVariable x',
+    'Get-ChildItem -Rec',
+    'Get-Content a -Stream x',
+    'Get-Content a -Wait',
+    'Get-Content -Path:a',
+    'Get-Content -Pa"th" a',
+    'Get-Content a b',
+    'Get-Content -Path',
+    // Files a pipe hands on could be any.
+    'Get-ChildItem -Recurse | Get-Content',
+    'Get-ChildItem -Recurse | Select-String foo',
+    'Write-Output C:/x | Get-Content',
+    'Write-Output C:/x | Get-Item',
+    'Get-Location | Get-ChildItem',
+    'Get-ChildItem | Select-Object -First 5 | Select-String foo',
+    // Other programs, or these by another name.
+    'echo hi',
+    'type a',
+    'sort a',
+    'sort /O b a',
+    'tee x',
+    'Set-Location ..',
+    './rg foo',
+    'C:/tools/rg.exe foo',
+    '"git" status',
+    'Microsoft.PowerShell.Management\\Get-Content a',
+    'Get-Contenṫ a',
+    // ripgrep.
+    'rg --hostname-bin x foo',
+    'rg -z foo',
+    'rg -L foo',
+    'rg --follow foo',
+    'rg -f list',
+    'rg',
+    'rg foo *',
+    'rg -nz foo',
+    'rg --% foo',
+    // git.
+    'git',
+    'git diff --ext-diff',
+    'git diff --textconv',
+    'git diff --no-index a b',
+    'git log --show-signature',
+    "git log --format='%G?'",
+    'git --exec-path=x status',
+    'git -C .. status',
+    'git --git-dir=x status',
+    'git --paginate log',
+    'git grep -O foo',
+    'git grep --open-files-in-pager=x foo',
+    'git branch new',
+    'git branch -D old',
+    'git tag v1',
+    'git remote add x y',
+    'git remote update',
+    'git fetch',
+    'git st',
+    'git constructor',
+    'git stash',
+    'git diff HEAD@{1}',
+    'git diff -o x',
+    // Places a path may not lead.
+    'Get-Content Env:X',
+    'Get-ChildItem Env:',
+    'Get-ChildItem HKCU:',
+    'Get-ChildItem HKCU:\\Software',
+    'Get-Content Registry::HKCU',
+    'Get-Content \\\\server\\share\\a',
+    'Get-Content //server/share/a',
+    "Get-Content '\\\\server\\share\\a'",
+    'Get-Content FileSystem::\\\\server\\a',
+    'Get-Content /etc/passwd',
+    'Get-Content ~/x',
+    'Get-Content a.txt:hidden',
+    'Get-Content C:a.txt',
+    'git diff C:a D:b',
+    'git diff D:secret.txt x',
+    'git log ^main',
+    'Get-Content a,Env:X',
+    'Get-Content a, //server/x',
+    'Get-Content src/*.ts',
+    'Get-ChildItem */x',
+    'rg foo //server/share',
+    'rg foo Env:x',
+    'git diff //server/a //server/b',
+    'git diff -- :/x',
+    'Get-ChildItem -Filter ../../*',
+  ])('is not one: %j', (command) => expect(reads(command)).toBe(false));
+
+  it.each([
+    // Codex can be told to use cmd or bash instead, and doesn't say so.
+    ['cmd runs what follows a | in quotes', 'rg "a|del x" src'],
+    ['cmd runs what follows a & in single quotes', "Get-Content 'a & del x'"],
+    ['cmd writes a file at > in quotes', 'rg "Promise<void>" src'],
+    ['cmd splits single quotes at spaces, into an option', "rg 'a --pre=evil.cmd b' src"],
+    ['cmd splits single quotes at spaces, into a path', "rg 'a C:/Users/me/.ssh/id b' src"],
+    ['cmd splits single quotes at spaces, into another machine', "rg 'a //server/x b' src"],
+    ['cmd splits single quotes at spaces, into a folder above', "rg 'a .. b' src"],
+    ['the same for a one-word name that may be a program', "cat 'a //server/x b'"],
+    ["cmd's quotes end early at one inside single quotes", "git log | Select-String '\"' | Select-String 'a --output=x b'"],
+    ['cmd puts in a variable', 'rg "%PATH%" src'],
+    ['cmd escapes the quote', 'git log ^"a b" | cat'],
+    ['cmd drops a caret, leaving an option', 'rg ^--pre=x foo'],
+    ['cmd drops a caret, leaving an option in double quotes', 'rg "^--pre=x" foo'],
+    ['cmd drops two carets, leaving an option', 'rg ^^--pre=x foo'],
+    ['cmd drops a caret, leaving an option in single quotes', "rg 'a ^--pre=x' src"],
+    ['cmd drops a caret, leaving a git option', 'git log ^--output=x'],
+    ['cmd drops a caret, leaving a path to another machine', "rg 'a /^/server/x' src"],
+    ['cmd drops a caret, leaving a drive', 'git diff C^:a D^:b'],
+    ['cmd drops a caret, leaving nothing', 'rg "^" src'],
+    ['bash runs $() between quotes that a backslash shifts', 'rg "a\\" \'$(rm x)\' "b\\"'],
+    ['bash drops a backslash, leaving an option', 'rg \\--pre=x foo'],
+    ['bash drops a backslash, leaving an option inside', 'rg -\\-pre=x foo'],
+  ])('is not one where %s', (_why, command) => expect(reads(command)).toBe(false));
+
+  it.each([
+    ['a quote inside single quotes', 'rg \'x" --pre=evil "y\' src'],
+    ['a backslash before the closing quote', "rg 'a b\\' --hidden 'c'"],
+    ['an empty argument, which is dropped', "rg '' src"],
+    ['an option with a dot, which is split', 'rg -g.x foo'],
+  ])('is not one where Windows PowerShell passes on %s wrongly', (_why, command) => expect(reads(command)).toBe(false));
+
+  it.each(['‘', '’', '“', '”', '–', '—', '\u00a0', '\u2028', '\u0000', '\u001b', '\u007f'])('refuses the odd character %j anywhere', (c) => {
+    expect(reads(`rg "a${c}b" src`)).toBe(false);
+    expect(reads(`rg a${c}b src`)).toBe(false);
+  });
+  it('takes letters of any alphabet', () => expect(reads('rg "größe" src')).toBe(true));
+  it('refuses one too long to be worth reading, and one nested too deeply', () => {
+    expect(reads(`rg ${'a'.repeat(5000)}`)).toBe(false);
+    expect(reads(`${'('.repeat(100)}rg a${')'.repeat(100)}`)).toBe(false);
+  });
+});
+
+describe('isReadOnlyCommand in a POSIX shell', () => {
+  it.each(['cat a.txt', 'ls -la src', 'head -n5 a', 'rg foo src | head -5', 'git status', 'pwd'])('is one: %s', (c) => expect(isReadOnlyCommand(c, 'posix')).toBe(true));
+  it.each(['cat a > b', 'cat *', 'cat ~/x', 'cat link/../x', 'cat a; rm b', 'sort -o x a', 'tail -f a', 'Get-Content a', 'cat <<EOF\nx\nEOF', 'f() { rm x; }', 'x=1 rg a'])('is not one: %j', (c) => expect(isReadOnlyCommand(c, 'posix')).toBe(false));
+});
+
+describe('readCommand', () => {
+  const read = (command: string) => readCommand(command, 'powershell');
+  it('names what is read', () => {
+    expect(read('Get-Content a.txt; cat src/b.txt')).toEqual({ programs: ['get-content', 'cat'], paths: ['a.txt', 'src/b.txt'], git: false });
+    expect(read('rg foo src docs')).toMatchObject({ paths: ['src', 'docs'] });
+    expect(read('rg -e foo src')).toMatchObject({ paths: ['src'] });
+    expect(read('Get-Content a, b')).toMatchObject({ paths: ['a', 'b'] });
+    expect(read("Get-Content 'a,b'")).toMatchObject({ paths: ['a', 'b', 'a,b'] });
+    expect(read('Get-Content ../../x')).toMatchObject({ paths: ['../../x'] });
+  });
+  it('gives the folder itself when no path is named, and the folder of a pattern', () => {
+    expect(read('rg foo')).toMatchObject({ paths: ['.'] });
+    expect(read('Get-ChildItem -Recurse')).toMatchObject({ paths: ['.'] });
+    expect(read('Get-ChildItem *.ts')).toMatchObject({ paths: ['.'] });
+    expect(read('Get-ChildItem C:/ws/src/*.ts')).toMatchObject({ paths: ['C:/ws/src/'] });
+  });
+  it("judges git's words as paths where they could lead out of the repository", () => {
+    expect(read('git diff HEAD~1 main..dev')).toEqual({ programs: ['git'], paths: [], git: true });
+    expect(read('git diff ../a C:/b')).toMatchObject({ paths: ['../a', 'C:/b'] });
+    expect(read('git diff C^:/a C^:/b')).toMatchObject({ paths: ['C:/a', 'C:/b'] });
+    expect(read('git diff a/.^./.^./b x')).toMatchObject({ paths: ['a/../../b'] });
+    expect(read('git diff a\\..\\..\\b')).toMatchObject({ paths: ['a\\..\\..\\b'] });
+    expect(read('git diff -- src/a.ts')).toMatchObject({ paths: ['src/a.ts'] });
+    expect(read('git grep foo -- src')).toMatchObject({ paths: ['src'] });
+  });
+});
+
+describe('namesSecretFile', () => {
+  it.each(['Get-Content .env', 'cat ./.env.local', 'cat src\\.env', 'cat ".env"', 'cat .e"nv"', 'cat .e`nv', 'git show HEAD:.env', 'cat *.env', 'cat .env*', 'cat .ENV', 'rg x --glob=.env', 'cat .env::$DATA', 'gci .claude/certificates', 'gci .Claude\\certificates\\x', 'node -e "read(\'.env\')"'])('sees it in %s', (c) => expect(namesSecretFile(c)).toBe(true));
+  it.each(['rg process.env src', 'rg "process\\.env\\.FOO"', 'node -e "import.meta.env.X"', 'cat .envrc', 'cat src/env.ts', 'cat foo.env', 'gci certificates', '$env:PATH', 'cat .env-notes'])('sees none in %s', (c) => expect(namesSecretFile(c)).toBe(false));
+});
