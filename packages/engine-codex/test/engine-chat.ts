@@ -1,5 +1,6 @@
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import type { EngineEvent, EngineRequest } from '@otherbench/core/ports/chat-engine.js';
 import type { ToolSpec } from '@otherbench/core/ports/tool-provider.js';
 import type { ToolPolicy } from '@otherbench/core/types/config.js';
@@ -8,6 +9,9 @@ import type { CodexEngineDeps } from '../src/deps.js';
 import { CodexChatEngine } from '../src/engine.js';
 import { HookChat, policy } from './hook-helpers.js';
 import { ScriptedCodex } from './scripted-codex.js';
+
+// Node runs the TypeScript as it is.
+const HOOK_PROGRAM = fileURLToPath(new URL('../src/hook-program.ts', import.meta.url));
 
 /** What came of one reply. */
 export interface Outcome {
@@ -33,9 +37,7 @@ export class EngineChat {
   constructor(deps: Partial<CodexEngineDeps> = {}) {
     const { hooks } = this;
     const data = join(hooks.base, 'data');
-    mkdirSync(join(data, 'program'), { recursive: true });
-    const hookProgram = join(data, 'program', 'hook-program.js');
-    writeFileSync(hookProgram, '');
+    mkdirSync(data, { recursive: true });
     hooks.store.chats.create({ id: 'c1', title: 't' } as never);
     this.engine = new CodexChatEngine({
       exe: async () => 'C:\\codex\\codex.exe',
@@ -47,7 +49,7 @@ export class EngineChat {
           return { token: 'tok-value-1234', expiresAt: null };
         },
       },
-      hookProgram,
+      hookProgram: HOOK_PROGRAM,
       approvals: hooks.provider,
       audit: hooks.store.audit,
       sessions: hooks.store.engineSessions,

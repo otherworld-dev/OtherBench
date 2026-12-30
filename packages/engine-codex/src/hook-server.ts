@@ -1,8 +1,10 @@
+import { spawn } from 'node:child_process';
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import { mkdir, readdir, rm, stat } from 'node:fs/promises';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { dirname, isAbsolute, join } from 'node:path';
+import { codexEnv } from './child-env.js';
 import { decideHook, endReply, type HookAnswer, type HookCall, type RunningReply } from './hook-gate.js';
 import { writePrivateFile } from './private-file.js';
 import type { HelperCommand } from './start-config.js';
@@ -14,6 +16,8 @@ export const HELPER_FILE_ENV = 'OTHERBENCH_HELPER_FILE';
 const PROGRAM_HOOK_MS = 3_550_000;
 /** Codex gives the token program 10 s. */
 const PROGRAM_TOKEN_MS = 9_000;
+/** How long the program may take to refuse when it is tried. */
+const PROGRAM_START_MS = 10_000;
 const MAX_BODY_BYTES = 20 * 1024 * 1024;
 /** A folder for each process, with its one file in it. */
 const FOLDER_NAME = /^otherbench-helper-(\d+)-[\w-]+$/;
@@ -42,7 +46,7 @@ export interface HookServerOptions {
   program: string;
   tokens: TokenSource;
   /** Tests only: shorter waits for the program. */
-  programWaits?: { hookMs?: number; tokenMs?: number };
+  programWaits?: { hookMs?: number; tokenMs?: number; startMs?: number };
 }
 
 interface Registered {
@@ -63,6 +67,8 @@ interface Registered {
  * hash of its command line. With a different line for each process, trusting one made every other's hook untrusted,
  * and Codex skips an untrusted hook without a word (seen with 0.180.0: a new thread's command ran unchecked). So what
  * differs is in the environment.
+ *
+ * One is only made once its program has been tried (`tryProgram`). A failure isn't kept: the next start tries again.
  */
 export class HookServer {
   private readonly processes = new Set<Registered>();
@@ -76,6 +82,7 @@ export class HookServer {
   static async start(options: HookServerOptions): Promise<HookServer> {
     // Without its program Codex would run every call unchecked.
     if (!isAbsolute(options.program) || !(await stat(options.program).catch(() => null))?.isFile()) throw new Error(`Codex can't be used: OtherBench's program that checks its calls is missing (${options.program}).`);
+    await tryProgram(options);
     const server = createServer({ maxHeaderSize: 8_192, requestTimeout: 30_000 });
     const hooks = new HookServer(server, options);
     server.on('request', (req, res) => {
@@ -185,6 +192,39 @@ export class HookServer {
     for (const entry of this.processes) if (timingSafeEqual(entry.digest, given)) found = entry;
     return found;
   }
+}
+
+/**
+ * Runs the program as Codex will, but without telling it where to ask: ours then blocks the call. Any other file that
+ * runs and exits 0 would let every call through. Not by way of the shell Codex puts around it, which blocks by itself
+ * when the program can't be run, and so would hide that. Throws, with what happened in the log only.
+ */
+async function tryProgram({ program, programWaits }: HookServerOptions): Promise<void> {
+  const { [HELPER_FILE_ENV]: _, ...env } = codexEnv(process.env, {}, '');
+  const what = await new Promise<string | null>((done) => {
+    const child = spawn(process.execPath, [program, 'hook'], { env, stdio: ['pipe', 'ignore', 'pipe'], windowsHide: true });
+    const ms = programWaits?.startMs ?? PROGRAM_START_MS;
+    const timer = setTimeout(() => {
+      child.kill('SIGKILL');
+      done(`it had not ended after ${ms} ms`);
+    }, ms);
+    let said = '';
+    child.stderr.on('data', (data: Buffer) => (said = `${said}${data.toString('utf8')}`.slice(0, 2_000)));
+    // It may end without reading.
+    child.stdin.on('error', () => {});
+    child.stdin.end('{}');
+    child.on('error', (err) => {
+      clearTimeout(timer);
+      done(err.message);
+    });
+    child.on('close', (code) => {
+      clearTimeout(timer);
+      done(code === 2 ? null : `it exited with ${code}, not 2. ${said}`.trim());
+    });
+  });
+  if (what === null) return;
+  console.error(`[engine-codex] the program that checks Codex's calls (${program}) does not work: ${what}`);
+  throw new Error("Codex can't be used: OtherBench's program that checks its calls doesn't work. Try again, and reinstall OtherBench if it goes on.");
 }
 
 /** Nothing is allowed for this process from here on, a call that waits for an answer included. */

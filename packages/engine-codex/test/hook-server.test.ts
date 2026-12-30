@@ -1,6 +1,7 @@
 import { execFileSync, spawn } from 'node:child_process';
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createServer, request, type Server } from 'node:http';
+import { stripTypeScriptTypes } from 'node:module';
 import { connect, type AddressInfo } from 'node:net';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -336,5 +337,49 @@ describe('the hook server', () => {
     await expect(HookServer.start({ program: 'package.json', tokens })).rejects.toThrow('missing');
     mkdirSync(join(chat.base, 'dir.js'));
     await expect(HookServer.start({ program: join(chat.base, 'dir.js'), tokens })).rejects.toThrow('missing');
+  });
+
+  describe('tries its program first', () => {
+    const program = (text: string): string => {
+      const file = join(chat.base, 'program.mjs');
+      writeFileSync(file, text);
+      return file;
+    };
+    const start = async (file: string, startMs?: number): Promise<HookServer> => {
+      const started = await HookServer.start({ program: file, tokens, ...(startMs === undefined ? {} : { programWaits: { startMs } }) });
+      servers.push(started);
+      return started;
+    };
+
+    it('and starts with the real one, as it is built', async () => {
+      const built = join(chat.base, 'built.mjs');
+      writeFileSync(built, stripTypeScriptTypes(readFileSync(PROGRAM, 'utf8')));
+      await start(built);
+    });
+    it.each([
+      ['lets every call through', 'process.exit(0)', undefined],
+      ['ends as a crash does', 'process.exit(1)', undefined],
+      ['is no program', 'not one', undefined],
+      ['hangs', 'setInterval(() => {}, 1000)', 500],
+    ])('and does not with one that %s', async (_name, text, startMs) => {
+      const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+      const file = program(text);
+      const error = await start(file, startMs).then(() => null, (err: Error) => err);
+      expect(error?.message).toMatch(/^Codex can't be used: .*doesn't work/);
+      expect(error?.message).not.toContain(file);
+      expect(log.mock.calls.flat().join(' ')).toContain(file);
+    });
+    it('without telling it where to ask, and again after it failed', async () => {
+      vi.spyOn(console, 'error').mockImplementation(() => {});
+      process.env[HELPER_FILE_ENV] = 'E:/somewhere';
+      try {
+        const file = program('process.exit(0)');
+        await expect(start(file)).rejects.toThrow("doesn't work");
+        program(`process.exit(process.argv[2] === 'hook' && !process.env.${HELPER_FILE_ENV} ? 2 : 0)`);
+        await start(file);
+      } finally {
+        delete process.env[HELPER_FILE_ENV];
+      }
+    });
   });
 });

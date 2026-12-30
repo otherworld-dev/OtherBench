@@ -1,3 +1,5 @@
+import { writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { EngineEvent } from '@otherbench/core/ports/chat-engine.js';
 import { CARRY_ON_KINDS } from '@otherbench/core/domain/engine-traits.js';
@@ -446,6 +448,19 @@ describe.runIf(windows)('when it goes wrong', () => {
       expect(inputOf(2)).toMatch(/OLD WORDING[^]*next$/);
       await isFresh();
     });
+  });
+
+  it('a program that would let every call through starts no Codex, and is tried again with the next message', async () => {
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const hookProgram = join(chat.hooks.base, 'program.mjs');
+    writeFileSync(hookProgram, '');
+    const codex = new EngineChat({ hookProgram });
+    expect((await codex.send('x')).error?.message).toContain("doesn't work");
+    expect(codex.codex.servers).toHaveLength(0);
+    writeFileSync(hookProgram, 'process.exit(2)');
+    expect((await codex.send('y')).error).toBeUndefined();
+    await codex.clean();
+    log.mockRestore();
   });
 
   it('a chat it can not be used in is refused in words, and starts nothing', async () => {
