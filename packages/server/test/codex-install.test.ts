@@ -6,9 +6,9 @@ import { tmpdir } from 'node:os';
 import { join, parse } from 'node:path';
 import { gzipSync } from 'node:zlib';
 import type { Hono } from 'hono';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createApp } from '../src/app.js';
-import { CODEX, CodexInstaller, type CodexInstallerDeps } from '../src/codex/install.js';
+import { CODEX, CodexInstaller, renameWhenFree, type CodexInstallerDeps } from '../src/codex/install.js';
 import { createContainer } from '../src/container.js';
 
 const EXE = 'package/vendor/x86_64-pc-windows-msvc/bin/codex.exe';
@@ -175,6 +175,9 @@ describe('installing', () => {
     ['a path not under package/', { name: 'other/outside.txt', data: 'x' }],
     ['a symbolic link', { name: 'package/link', type: '2', link: '../../outside.txt' }],
     ['a hard link', { name: 'package/link', type: '1', link: 'package/package.json' }],
+    // tar.exe lists this one as an ordinary file, yet makes the link.
+    ['a hard link that gives a size', { name: 'package/link', type: '1', link: 'package/package.json', data: 'five!' }],
+    ['a symbolic link that gives a size', { name: 'package/link', type: '2', link: '../../outside.txt', data: 'five!' }],
   ])('an archive entry outside the folder is refused: %s', async (_, bad) => {
     const one = serving([...GOOD, bad]);
     await expect(one.install(folder)).rejects.toThrow(/not allowed/);
@@ -219,6 +222,81 @@ describe('installing', () => {
     one.stop();
     await refused;
     expect(readdirSync(folder)).toEqual([]);
+  });
+
+  it('a failed install elsewhere leaves the one that is ready, and says what failed', async () => {
+    const one = installer();
+    await one.install(folder);
+    respond = (res) => res.writeHead(404).end();
+    await expect(one.install(join(tmp, 'other'))).rejects.toThrow(/404/);
+    expect(one.status().state).toBe('ready');
+    expect(one.folder()).toBe(folder);
+    expect(one.lastFailure()).toMatch(/404/);
+    // Asking again clears it.
+    await one.install(folder);
+    expect(one.lastFailure()).toBeNull();
+  });
+
+  /** An answer that starts and never finishes. */
+  const hang = (): void => {
+    respond = (res) => {
+      res.writeHead(200, { 'Content-Length': 100 });
+      res.write('some');
+    };
+  };
+  const left = (): string[] => (existsSync(folder) ? readdirSync(folder) : []);
+
+  it('is settled only once a stopped install has cleaned up', async () => {
+    hang();
+    const one = installer();
+    await one.settled();
+    const running = one.install(folder).catch(() => 'refused');
+    await expect.poll(() => left().length).toBe(1);
+    one.stop();
+    await one.settled();
+    expect(left()).toEqual([]);
+    expect(await running).toBe('refused');
+  });
+
+  it('closing OtherBench waits for that', async () => {
+    hang();
+    const container = await createContainer({ dbPath: join(data, 'otherbench.db'), secretsPath: join(data, 'secrets.json') });
+    container.codexInstaller = installer(tgz(GOOD), { settings: container.store.settings });
+    const running = container.codexInstaller.install(folder).catch(() => 'refused');
+    await expect.poll(() => left().length).toBe(1);
+    container.close();
+    await container.settled?.();
+    expect(left()).toEqual([]);
+    expect(await running).toBe('refused');
+  });
+
+  it('sweeps what an install that was killed left, and nothing else', async () => {
+    const id = '0f8fad5b-d9cb-469f-a165-70867728950e';
+    mkdirSync(join(folder, `.codex-unpack-${id}`, 'package'), { recursive: true });
+    writeFileSync(join(folder, `.codex-download-${id}.tgz`), 'half');
+    const keep = ['.codex-download-mine.tgz', '.codex-unpack-notes', `codex-download-${id}.tgz`, `.codex-download-${id}.tgz.bak`];
+    for (const name of keep) writeFileSync(join(folder, name), 'keep');
+    const outside = join(tmp, 'outside');
+    mkdirSync(outside);
+    writeFileSync(join(outside, 'keep.txt'), 'keep');
+    const link = '.codex-unpack-7c9e6679-7425-40de-944b-e07fc1f90ae7';
+    symlinkSync(outside, join(folder, link), 'junction');
+    await installer().install(folder);
+    expect(readdirSync(folder).sort()).toEqual([...keep, link, `codex-${CODEX.version}`].sort());
+    expect(readdirSync(outside)).toEqual(['keep.txt']);
+  });
+
+  it('a rename that is being waited for can be given up', async () => {
+    // Windows refuses to rename onto a folder with something in it, as it does while a scanner holds the files.
+    const from = join(tmp, 'from');
+    const to = join(tmp, 'to');
+    for (const dir of [from, to]) mkdirSync(dir);
+    writeFileSync(join(to, 'here'), '');
+    const abort = new AbortController();
+    setTimeout(() => abort.abort(new Error('given up')), 100);
+    const started = Date.now();
+    await expect(renameWhenFree(from, to, abort.signal)).rejects.toThrow('given up');
+    expect(Date.now() - started).toBeLessThan(2000);
   });
 
   it('does not write over a folder it did not make', async () => {
@@ -304,6 +382,17 @@ describe('removing', () => {
     expect(existsSync(join(installed(), 'package.json'))).toBe(true);
   });
 
+  it('says it is busy while it removes, and takes no install then', async () => {
+    const one = installer();
+    await one.install(folder);
+    expect(one.busy()).toBeNull();
+    const removing = one.remove();
+    expect(one.busy()).toBe('removing');
+    await expect(one.install(folder)).rejects.toThrow(/already/);
+    await removing;
+    expect(one.busy()).toBeNull();
+  });
+
   it('does not follow a link standing where its folder was', async () => {
     const one = installer();
     await one.install(folder);
@@ -346,6 +435,19 @@ describe('the routes', () => {
       await expect.poll(() => one.status().state).toBe('ready');
       expect(await call(app, 'GET')).toMatchObject({ json: { folder, install: { state: 'ready' } } });
       expect(await call(app, 'DELETE')).toMatchObject({ status: 200, json: { install: { state: 'missing' } } });
+    });
+  });
+
+  it('takes no install while busy, and tells what failed last', async () => {
+    await withApp(async (app, one) => {
+      const busy = vi.spyOn(one, 'busy').mockReturnValue('removing');
+      expect(await call(app, 'POST', { folder })).toMatchObject({ status: 409, json: { error: expect.stringMatching(/removed/) } });
+      busy.mockRestore();
+      expect(one.status()).toEqual({ state: 'missing' });
+      respond = (res) => res.writeHead(404).end();
+      await call(app, 'POST', { folder });
+      await one.settled();
+      expect(await call(app, 'GET')).toMatchObject({ json: { lastFailure: expect.stringMatching(/404/), install: { state: 'failed' } } });
     });
   });
 

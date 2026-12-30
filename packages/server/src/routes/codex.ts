@@ -46,6 +46,7 @@ export function codexRoutes(container: Container, desktopOrigins: readonly strin
     licence: CODEX.licence,
     folder: installer().folder(),
     install: installer().status(),
+    lastFailure: installer().lastFailure(),
     canChange,
   });
   const said = async <T>(act: () => Promise<T>): Promise<T> => {
@@ -67,7 +68,9 @@ export function codexRoutes(container: Container, desktopOrigins: readonly strin
     const folder = requireNonEmptyString((await readJsonBody(c))['folder'], 'folder');
     // A refusal is answered now; how the download goes is in the state.
     await said(() => installer().check(folder));
-    if (installer().status().state === 'installing') return c.json({ error: 'Codex is already being installed.' }, 409);
+    // Nothing is awaited between this and the install, so the answer can't be 202 for one that is refused.
+    const busy = installer().busy();
+    if (busy) return c.json({ error: busy === 'installing' ? 'Codex is already being installed.' : 'Codex is being removed. Wait for that to finish.' }, 409);
     void installer()
       .install(folder)
       .catch((err: unknown) => console.error('[otherbench-server] installing Codex failed:', err));

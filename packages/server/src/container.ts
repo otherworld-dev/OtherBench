@@ -977,7 +977,7 @@ async function openContainer(options: ContainerOptions, onStoreClosed: () => voi
       // First: aborts in-flight summariser and import calls and stops new ones before the store goes away.
       step(() => claudeImport.dispose());
       // Before the store closes: a finished install writes its folder there.
-      step(() => codexInstaller.stop());
+      step(() => container.codexInstaller?.stop());
       step(() => container.codexSignIn?.dispose());
       step(() => memory.dispose());
       step(() => appNotes.dispose());
@@ -1031,7 +1031,7 @@ async function openContainer(options: ContainerOptions, onStoreClosed: () => voi
       }
       if (failures.length > 0) throw failures[0];
     },
-    settled: () => Promise.all([sandboxClosed, terminalsClosed, container.claudeCopies?.settled(), container.codexTokens?.settled()]).then(() => undefined),
+    settled: () => Promise.all([sandboxClosed, terminalsClosed, container.claudeCopies?.settled(), container.codexTokens?.settled(), container.codexInstaller?.settled()]).then(() => undefined),
   };
   // A Codex sign-in whose connection was deleted by a paired machine, or as OtherBench was stopped, goes too.
   const forgetGoneSignIns = (): void => void container.codexSignIn?.forgetGone().catch((err: unknown) => console.error("[otherbench-server] couldn't remove a Codex sign-in left behind:", err));
