@@ -1,4 +1,4 @@
-import { mkdirSync, symlinkSync, writeFileSync } from 'node:fs';
+import { mkdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ANSWER_WITHIN_MS, decideEscalation, decideHook, endReply, type HookAnswer } from '../src/hook-gate.js';
@@ -103,6 +103,7 @@ describe('a command', () => {
       writeFileSync(join(chat.work, '.git', 'config'), '');
       writeFileSync(join(chat.folder('out'), 'secret.txt'), 'SECRET made up');
       writeFileSync(join(chat.folder('project', '.claude', 'certificates'), 'k.pem'), 'SECRET made up');
+      chat.folder('project', '.claude', 'skills');
       writeFileSync(join(chat.folder('project', 'src'), 'a.ts'), 'x');
       symlinkSync(chat.folder('out'), join(chat.work, 'link'), 'junction');
       symlinkSync(chat.folder('project', '.claude'), join(chat.work, 'inside'), 'junction');
@@ -154,11 +155,49 @@ describe('a command', () => {
       expect(await decideHook(chat.shell(command), chat.reply())).toEqual({ deny: 'The user denied this tool call.' });
       expect(chat.cards).toMatchObject([{ toolName: 'PowerShell' }]);
     });
+    it.each(['rg -e --stats; rg ../out src', 'git log -- --stat; git diff', 'rg foo src; Get-Content a.txt', 'git status --short; git diff', 'git log -S --stat'])('asks about %s, one command to cmd', async (command) => {
+      await decideHook(chat.shell(command), chat.reply());
+      expect(chat.cards).toHaveLength(1);
+    });
+    it('asks about a git path outside the repository, in an extra folder too', async () => {
+      const extra = chat.folder('extra');
+      const other = chat.folder('project', 'deep');
+      writeFileSync(join(extra, '.env'), 'SECRET made up');
+      writeFileSync(join(extra, 'a.txt'), 'x');
+      symlinkSync(extra, join(chat.work, 'more'), 'junction');
+      const reply = () => chat.reply({ ctx: { folders: [{ root: extra, access: 'readwrite' }] } });
+      const from = extra.replaceAll('\\', '/');
+      const commands = [`git diff ${from} src`, `git diff -- "${extra}" src`, 'git diff ../extra src', 'git diff more src', 'git diff more/a.txt src/a.ts', `git diff C^:x ${from}/a.txt`, 'git diff "x more y" src', `git log -- ${from}`, `git grep x -- ${from}`];
+      for (const command of commands) await decideHook(chat.shell(command), reply());
+      await decideHook(chat.shell('git diff ../../extra ../src', { cwd: other }), reply());
+      expect(chat.cards).toHaveLength(commands.length + 1);
+      for (const [command, cwd] of [['git diff src', chat.work], ['git diff ../src', other], [`Get-Content ${from}/a.txt`, chat.work]] as const) expect(await decideHook(chat.shell(command, { cwd }), reply())).toEqual(ALLOW);
+      expect(chat.cards).toHaveLength(commands.length + 1);
+    });
     it('asks about a search from inside .claude', async () => {
       const cwd = join(chat.work, '.claude');
       for (const command of ['rg SECRET', 'git grep SECRET']) await decideHook(chat.shell(command, { cwd }), chat.reply());
       expect(chat.cards).toHaveLength(2);
     });
+  });
+  it('a search of a folder passes only when no secret is in it, whatever an ignore file says', async () => {
+    const src = chat.folder('project', 'src', 'deep');
+    const asks = async (command: string): Promise<boolean> => {
+      chat.cards.length = 0;
+      await decideHook(chat.shell(command), chat.reply());
+      return chat.cards.length > 0;
+    };
+    writeFileSync(join(chat.work, 'src', 'a.ts'), 'x');
+    expect(await asks('rg SECRET')).toBe(false);
+    for (const file of ['.ignore', '.rgignore', '.gitignore']) writeFileSync(join(chat.work, file), '!.env\n');
+    expect(await asks('rg SECRET')).toBe(false);
+    writeFileSync(join(src, '.env'), 'SECRET made up');
+    for (const command of ['rg SECRET', 'rg SECRET .', 'rg SECRET src', 'rg --files', 'rg SECRET src/a.ts src/deep']) expect(await asks(command)).toBe(true);
+    expect(await asks('rg SECRET src/a.ts')).toBe(false);
+    rmSync(join(src, '.env'));
+    expect(await asks('rg SECRET')).toBe(false);
+    chat.folder('project', 'src', '.claude', 'Certificates');
+    expect(await asks('rg SECRET src')).toBe(true);
   });
   it('a yes for the chat in one folder is none for the same command in another', async () => {
     const sub = chat.folder('project', 'sub');

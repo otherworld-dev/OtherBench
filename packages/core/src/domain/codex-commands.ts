@@ -21,8 +21,13 @@ export interface ReadCommand {
   programs: string[];
   /** What it reads or lists, as written; `.` for the folder it runs in. A pattern gives the folder it is in. */
   paths: string[];
-  /** Those of `paths` that are searched with everything in them, when they are folders. */
+  /** Those of `paths` that ripgrep searches with everything in them, when they are folders. */
   searches: string[];
+  /**
+   * Every word git may take for a path, a commit's name among them. Given one outside the repository, `git diff`
+   * compares any two files or folders, so each that is a path has to be in the repository.
+   */
+  gitPaths: string[];
   /**
    * What cmd would hand a program as words of their own: it splits text at spaces whatever quotes are round it, and what
    * comes after can then be a path that wasn't one. Any of these that exists has to be as harmless as one searched.
@@ -50,8 +55,8 @@ export function readCommand(command: string, shell: CommandShell): ReadCommand |
   // folder above. So it has to be harmless without them too, and what either names is judged.
   const without = readLine(command.replaceAll('^', ''), shell);
   if (without === null) return null;
-  const both = (key: 'paths' | 'searches' | 'loose'): string[] => [...new Set([...read[key], ...without[key]])];
-  return { ...read, paths: both('paths'), searches: both('searches'), loose: both('loose') };
+  const both = (key: 'paths' | 'searches' | 'gitPaths' | 'loose'): string[] => [...new Set([...read[key], ...without[key]])];
+  return { ...read, paths: both('paths'), searches: both('searches'), gitPaths: both('gitPaths'), loose: both('loose') };
 }
 
 function readLine(command: string, shell: CommandShell): ReadCommand | null {
@@ -64,7 +69,9 @@ function readLine(command: string, shell: CommandShell): ReadCommand | null {
   } catch {
     return null;
   }
-  const read: ReadCommand = { programs: [], paths: [], searches: [], loose: [], git: false, gitGrep: false };
+  const read: ReadCommand = { programs: [], paths: [], searches: [], gitPaths: [], loose: [], git: false, gitGrep: false };
+  // To cmd a `;` is only text, and what follows it more arguments for the program before it.
+  if (hasSemicolon(command) && !isSafeInCmd(command, commands)) return null;
   let output: Output = 'none';
   for (const [i, one] of commands.entries()) {
     if (one.group !== undefined || one.defines !== undefined || one.inner.length > 0 || one.heredocs.length > 0) return null;
@@ -76,25 +83,36 @@ function readLine(command: string, shell: CommandShell): ReadCommand | null {
     // cmd and bash may have a program of a one-word name; `Get-Content` they don't.
     if (!name.includes('-')) {
       if (!words.every((word) => isOneArgument(word, NATIVE.has(name)))) return null;
-      // To cmd a `;` is only text, and what follows it more arguments. So it may stand only where it spoils this command:
-      // `git status;` and `--stat;` are unknown to git and ripgrep, which then do nothing.
-      const last = words.at(-1);
-      if (one.after === ';' && i < commands.length - 1 && command.includes(';') && !(NATIVE.has(name) && last?.quoted === false && (/^--[a-z-]+$/.test(last.text) || (name === 'git' && words.length === 1)))) return null;
       // To bash's `ls`, a second word is no pattern but another folder.
       const loose = looseWords(words, name === 'cat' || name === 'ls');
       if (loose === null) return null;
       read.loose.push(...loose);
+      if (name === 'git') read.gitPaths.push(...loose, ...words.slice(1).flatMap(({ text }) => (text.startsWith('-') ? [] : [text])));
     }
     const result: Result | null = (shell === 'powershell' ? CMDLETS.get(name)?.(words, input) : POSIX.get(name)?.(words)) ?? NATIVE.get(name)?.(words) ?? null;
     if (result === null) return null;
     output = result.output;
     read.programs.push(name);
     read.paths.push(...result.paths);
-    if (NATIVE.has(name)) read.searches.push(...result.paths);
+    if (name === 'rg') read.searches.push(...result.paths);
     if (name === 'git') read.git = true;
     if (name === 'git' && words.some(({ text }) => text === 'grep')) read.gitGrep = true;
   }
   return read.programs.length > 0 ? { ...read, paths: [...new Set(read.paths)] } : null;
+}
+
+/** Outside quotes; none of those has another in it (isPlain). */
+function hasSemicolon(line: string): boolean {
+  return /;/.test(line.replace(/"[^"]*"|'[^']*'/g, ''));
+}
+
+/**
+ * With PowerShell's own commands alone, which cmd doesn't have. Of the programs only `git status`, as it stands, may have
+ * a `;` after it: cmd makes that `status;`, which git doesn't know, so it does nothing with the rest.
+ */
+function isSafeInCmd(line: string, commands: ShellCommand[]): boolean {
+  if (commands.every(({ words }) => words[0]?.text.includes('-'))) return true;
+  return !/;\s*$/.test(line) && commands.slice(0, -1).every(({ words }) => words.length === 2 && words[0]?.text === 'git' && words[1]?.text === 'status');
 }
 
 /** What a command hands to the next in its pipe: text, or files that a later command could open. */
@@ -126,7 +144,7 @@ function isPlain(line: string): boolean {
       quote = c;
     } else if ('$(){}@#'.includes(c)) return false;
     else if (c === '|' && /^\s*\|/.test(line.slice(i + 1))) return false;
-    // See readLine: it has to be part of the word before it.
+    // See isSafeInCmd: it has to be part of the word before it.
     else if (next === ';' && /[ \t]/.test(c)) return false;
     // In PowerShell's own commands alone, which no other shell has (see isOneArgument), and only as part of a path.
     else if (c === '\\' && !(/[\p{L}\p{N}_.:]/u.test(line[i - 1] ?? '') && /[\p{L}\p{N}_.\s*[]|^$/u.test(next))) return false;
@@ -347,7 +365,8 @@ function sortWords(words: ShellWord[], { alone, valued }: Options): { options: s
     else if (dashes !== -1 || !text.startsWith('-') || text === '-') rest.push(text);
     else if (valued?.has(text)) {
       const value = words[++i];
-      if (value?.literal !== true) return null;
+      // One that looks like an option is one, to a shell that splits the words before it otherwise.
+      if (value?.literal !== true || value.text.startsWith('-')) return null;
       options.push(text);
       if (/^(-g|--i?glob)$/.test(text)) globs.push(value.text);
     } else if (alone.test(text)) {

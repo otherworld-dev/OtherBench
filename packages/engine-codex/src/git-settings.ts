@@ -80,7 +80,7 @@ function indexedFiles(git: string): string[] | null {
 }
 
 /** The folder of the repository git would use, or null when there is none or it is a bare one. */
-function repositoryOf(cwd: string): string | null {
+export function repositoryOf(cwd: string): string | null {
   for (let folder = resolve(cwd); ; folder = dirname(folder)) {
     if (existsSync(join(folder, '.git'))) return folder;
     // Git takes a folder with these for a repository without its usual `.git`.

@@ -1,4 +1,4 @@
-import { existsSync, readdirSync } from 'node:fs';
+import { existsSync, readdirSync, realpathSync } from 'node:fs';
 import { posix, relative, resolve, sep, win32 } from 'node:path';
 import { classifyAgentTool, OUTSIDE_SANDBOX_TOOL, pathSegments, secretPathRefusal } from '@otherbench/core/domain/agent-tools.js';
 import { namesSecretFile, readCommand, type ReadCommand } from '@otherbench/core/domain/codex-commands.js';
@@ -6,7 +6,8 @@ import { patchPaths } from '@otherbench/core/domain/codex-patch.js';
 import { containPath, containPathIn } from '@otherbench/core/domain/paths.js';
 import type { ToolContext, ToolProvider } from '@otherbench/core/ports/tool-provider.js';
 import type { ToolPolicy } from '@otherbench/core/types/config.js';
-import { gitKeepsSecret, gitRunsNothing } from './git-settings.js';
+import { gitKeepsSecret, gitRunsNothing, repositoryOf } from './git-settings.js';
+import { holdsNoSecret } from './secret-search.js';
 
 /**
  * Decides each call Codex makes, before it runs: the Codex side of what engine-claude-code/src/approval.ts does for
@@ -265,7 +266,7 @@ async function firstOf(id: Promise<string>, signal: AbortSignal, ms: number): Pr
 
 type Ask = (name: string, args: Record<string, unknown>) => Promise<HookAnswer>;
 
-function decideCommand(command: string, cwd: string, reply: RunningReply, ask: Ask): Promise<HookAnswer> | HookAnswer {
+async function decideCommand(command: string, cwd: string, reply: RunningReply, ask: Ask): Promise<HookAnswer> {
   const { policy } = reply;
   const windows = process.platform === 'win32';
   if (policy.fs === 'off') return { deny: 'This profile has file access off, so Codex may not run commands.' };
@@ -276,7 +277,7 @@ function decideCommand(command: string, cwd: string, reply: RunningReply, ask: A
   const elsewhere = isSamePath(cwd, reply.ctx.workspaceRoot) ? {} : { workdir: cwd };
   const read = policy.shell && policy.shellRuns !== 'sandbox' ? readCommand(command, windows ? 'powershell' : 'posix') : null;
   if (read !== null) {
-    const paths = judgeRead(read, cwd, reply);
+    const paths = await judgeRead(read, cwd, reply);
     if (paths !== null && 'deny' in paths) return paths;
     if (paths !== null) return ask('CodexRead', { command, path: paths[0], paths, ...elsewhere });
   }
@@ -285,7 +286,7 @@ function decideCommand(command: string, cwd: string, reply: RunningReply, ask: A
 }
 
 /** What a read-only command reads, as a file read's paths; a refusal; or null when it is to be treated as any other command. */
-function judgeRead(read: ReadCommand, cwd: string, reply: RunningReply): string[] | { deny: string } | null {
+async function judgeRead(read: ReadCommand, cwd: string, reply: RunningReply): Promise<string[] | { deny: string } | null> {
   const here = findPlace('.', cwd, reply);
   if (here === null || 'deny' in here) return here;
   // The model can have it run in cmd, which looks for a program in this folder before anywhere else.
@@ -299,15 +300,29 @@ function judgeRead(read: ReadCommand, cwd: string, reply: RunningReply): string[
     if (place === null || 'deny' in place) return place;
     shown.push(place.shown);
   }
-  // The certificates are in a `.claude` folder, so one isn't searched unasked, by whatever name or link it is reached.
-  const isTame = (path: string): boolean => {
+  const leadsTo = (path: string): string | null => {
     const place = findPlace(path, cwd, reply);
-    return place !== null && !('deny' in place) && pathSegments(place.path).at(-1) !== '.claude';
+    return place === null || 'deny' in place ? null : place.path;
   };
-  if (read.gitGrep && gitKeepsSecret(cwd)) return null;
-  if (![...read.searches, ...(read.gitGrep ? ['.'] : [])].every(isTame)) return null;
-  // Plain words for the most part: only one that is a file or folder's name can be read. None is on another machine.
-  if (!read.loose.every((word) => fullPath(word, cwd) !== null && (!existsSync(resolve(cwd, word)) || isTame(word)))) return null;
+  // Plain words for the most part, or a commit's name: only one that is a file or folder's name can be read.
+  const isThere = (word: string): boolean => fullPath(word, cwd) !== null && existsSync(resolve(cwd, word));
+  if (read.git) {
+    const top = realpathSync.native(repositoryOf(cwd) ?? cwd);
+    const inside = [...read.paths, ...read.gitPaths.filter(isThere)].every((path) => {
+      const to = leadsTo(path);
+      return to !== null && isInside(top, to);
+    });
+    if (!inside) return null;
+    // As with ripgrep, not one of a `.claude` folder, whatever it holds now.
+    const searched = ['.', ...read.paths].map((path) => pathSegments(leadsTo(path) ?? '').at(-1));
+    if (read.gitGrep && (searched.includes('.claude') || gitKeepsSecret(cwd))) return null;
+  }
+  // One that can't be looked for could be on another machine.
+  if (read.loose.some((word) => fullPath(word, cwd) === null)) return null;
+  for (const path of [...read.searches, ...read.loose.filter(isThere)]) {
+    const to = leadsTo(path);
+    if (to === null || !(await holdsNoSecret(to, reply.secretFolders))) return null;
+  }
   return [...new Set(shown)];
 }
 
