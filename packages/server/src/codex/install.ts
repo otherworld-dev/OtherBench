@@ -8,6 +8,7 @@ import { promisify } from 'node:util';
 import { systemProgram } from '@otherbench/tools/system-program.js';
 import { followLinks } from '../library/local-path.js';
 import { isWithin } from '../shared/notes-home.js';
+import { tarProblem } from './tar-entries.js';
 
 /** The one Codex OtherBench runs: what is downloaded, and the hash the whole download must have. */
 export const CODEX = {
@@ -150,9 +151,9 @@ export class CodexInstaller {
   }
 
   private async run(folder: string, job: { percent: number; abort: AbortController }): Promise<void> {
-    const real = await this.check(folder);
     this.failure = null;
     try {
+      const real = await this.check(folder);
       await this.fetchInto(real, job);
       // Nothing is awaited between this and the write: once stopped, the store may be closed.
       job.abort.signal.throwIfAborted();
@@ -160,7 +161,7 @@ export class CodexInstaller {
     } catch (err) {
       const said = job.abort.signal.aborted ? (job.abort.signal.reason as unknown) : err;
       this.failure = said instanceof CodexInstallProblem ? said.message : `Codex couldn't be installed: ${said instanceof Error ? said.message : String(said)}`;
-      throw new CodexInstallProblem(this.failure, 502);
+      throw new CodexInstallProblem(this.failure, said instanceof CodexInstallProblem ? said.status : 502);
     }
   }
 
@@ -271,31 +272,21 @@ export class CodexInstaller {
 }
 
 /**
- * Looks at every entry before any is written. Everything is named relative to `folder`: tar.exe can't
+ * Looks at every entry before any is written. tar.exe gets everything named relative to `folder`: it can't
  * take every character of a path in its arguments.
  */
 async function unpack(folder: string, archive: string, into: string, signal: AbortSignal): Promise<void> {
-  const tar = async (...args: string[]): Promise<string[]> => {
-    const running = run(systemProgram('tar.exe'), args, { cwd: folder, signal, windowsHide: true, maxBuffer: 16 * 1024 * 1024 });
-    // A stopped one is reported before it has gone, and what it still holds can't be deleted.
-    const gone = new Promise((done) => running.child.once('close', done));
-    try {
-      return (await running).stdout.split(/\r?\n/).filter(Boolean);
-    } finally {
-      await gone;
-    }
-  };
-  const refused = (what: string): CodexInstallProblem => new CodexInstallProblem(`The download holds an entry that is not allowed, so nothing was installed: ${what}`);
-  for (const name of await tar('-tf', archive)) {
-    const parts = name.replace(/\/$/, '').split(/[\\/]/);
-    // Windows drops a trailing dot or space, which would turn ".. " into "..".
-    if (parts[0] !== 'package' || parts.some((part) => part.includes(':') || /[. ]$/.test(part))) throw refused(name);
-  }
-  // Files and folders only. tar.exe says " link to " or " -> " after every link it would make; the first letter
-  // alone misses a hard link whose header gives a size, which it lists as a file.
-  for (const line of await tar('-tvf', archive)) if (!/^[-d]/.test(line) || / link to | -> /.test(line)) throw refused(line);
+  const problem = await tarProblem(join(folder, archive), signal);
+  if (problem !== null) throw new CodexInstallProblem(`The download holds something that is not allowed, so nothing was installed: ${problem}`);
   await mkdir(join(folder, into));
-  await tar('-xf', archive, '-C', into);
+  const running = run(systemProgram('tar.exe'), ['-xf', archive, '-C', into], { cwd: folder, signal, windowsHide: true, maxBuffer: 16 * 1024 * 1024 });
+  // A stopped one is reported before it has gone, and what it still holds can't be deleted.
+  const gone = new Promise((done) => running.child.once('close', done));
+  try {
+    await running;
+  } finally {
+    await gone;
+  }
 }
 
 const statOf = (path: string): Stats | null => {

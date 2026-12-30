@@ -16,32 +16,48 @@ const EXE = 'package/vendor/x86_64-pc-windows-msvc/bin/codex.exe';
 interface Entry {
   name: string;
   data?: string;
-  /** ustar type: '0' a file, '1' a hard link, '2' a symbolic link. */
-  type?: '0' | '1' | '2';
+  /** ustar type: '0' a file, '1' a hard link, '2' a symbolic link, '5' a folder, 'x' and 'g' pax records, 'L' and 'K' GNU long names. */
+  type?: string;
   link?: string;
+  /** What the size field says, in place of the data's length in octal. */
+  size?: string;
+  badSum?: boolean;
+}
+
+/** Pax extended records: each begins with its own length in bytes, itself included. */
+function pax(records: Record<string, string>): string {
+  return Object.entries(records)
+    .map(([key, value]) => {
+      const rest = Buffer.byteLength(` ${key}=${value}\n`);
+      let length = rest;
+      while (length !== rest + String(length).length) length = rest + String(length).length;
+      return `${length} ${key}=${value}\n`;
+    })
+    .join('');
 }
 
 /** A .tgz written header by header, so that it can hold what no honest packer would write. */
-function tgz(entries: Entry[]): Buffer {
-  const blocks = entries.flatMap(({ name, data = '', type = '0', link = '' }) => {
+function tar(entries: Entry[]): Buffer {
+  const blocks = entries.flatMap(({ name, data = '', type = '0', link = '', size, badSum }) => {
     const body = Buffer.from(data);
     const header = Buffer.alloc(512);
     header.write(name, 0, 100);
     header.write('0000644\0', 100);
     header.write('0000000\0', 108);
     header.write('0000000\0', 116);
-    header.write(`${body.length.toString(8).padStart(11, '0')}\0`, 124);
+    header.write(size ?? `${body.length.toString(8).padStart(11, '0')}\0`, 124, 'latin1');
     header.write('00000000000\0', 136);
     header.write('        ', 148);
     header.write(type, 156);
     header.write(link, 157, 100);
     header.write('ustar\x0000', 257);
     const sum = header.reduce((total, byte) => total + byte, 0);
-    header.write(`${sum.toString(8).padStart(6, '0')}\0 `, 148);
+    header.write(`${(sum + (badSum ? 1 : 0)).toString(8).padStart(6, '0')}\0 `, 148);
     return [header, body, Buffer.alloc((512 - (body.length % 512)) % 512)];
   });
-  return gzipSync(Buffer.concat([...blocks, Buffer.alloc(1024)]));
+  return Buffer.concat([...blocks, Buffer.alloc(1024)]);
 }
+const tgz = (entries: Entry[]): Buffer => gzipSync(tar(entries));
 
 const GOOD: Entry[] = [
   { name: 'package/package.json', data: '{}' },
@@ -183,6 +199,76 @@ describe('installing', () => {
     await expect(one.install(folder)).rejects.toThrow(/not allowed/);
     expect(readdirSync(folder)).toEqual([]);
     expect(existsSync(join(tmp, 'outside.txt'))).toBe(false);
+  });
+
+  it.each<[string, Entry[]]>([
+    ['a hard link named by a pax record', [{ name: 'x', type: 'x', data: pax({ linkpath: 'C:/nowhere' }) }, { name: 'package/h', type: '1', link: 'short', data: 'five!' }]],
+    ['a pax linkpath on a file', [{ name: 'x', type: 'x', data: pax({ linkpath: 'package/package.json' }) }, { name: 'package/h' }]],
+    ['a GNU long link name', [{ name: 'x', type: 'K', data: 'package/package.json' }, { name: 'package/h' }]],
+    ['a pax size for another header', [{ name: 'x', type: 'x', data: pax({ size: '1' }) }, { name: 'x', type: 'L', data: 'package/h' }, { name: 'package/h', data: 'x' }]],
+    ['a pax size that is not the header’s', [{ name: 'x', type: 'x', data: pax({ size: '0' }) }, { name: 'package/h', data: 'x' }]],
+    ['a pax record of a sparse file', [{ name: 'x', type: 'x', data: pax({ 'GNU.sparse.name': '../h' }) }, { name: 'package/h' }]],
+    ['a path for every entry that follows', [{ name: 'x', type: 'g', data: pax({ path: 'package/h' }) }, { name: 'package/h' }]],
+    ['a pax record with a false length', [{ name: 'x', type: 'x', data: '99 path=package/h\n' }, { name: 'package/h' }]],
+    ['a pax path going up', [{ name: 'x', type: 'x', data: pax({ path: 'package/../../outside.txt' }) }, { name: 'package/h' }]],
+    ['a long name going up', [{ name: 'x', type: 'L', data: 'package/../../outside.txt\0' }, { name: 'package/h' }]],
+    ['a header name going up behind a pax path', [{ name: 'x', type: 'x', data: pax({ path: 'package/h' }) }, { name: '../outside.txt' }]],
+    ['a name that is not plain ASCII', [{ name: 'x', type: 'x', data: pax({ path: 'package/\u4e2d.txt' }) }, { name: 'package/h' }]],
+    ['a folder that gives a size', [{ name: 'package/d', type: '5', data: 'x' }]],
+    ['a file named as a folder that gives a size', [{ name: 'package/d/', data: 'x' }]],
+    ['a device', [{ name: 'package/d', type: '3' }]],
+    ['a size that is not octal', [{ name: 'package/h', size: '\x80\0\0\0\0\0\0\0\0\0\0\x01' }]],
+    ['a header whose checksum is wrong', [{ name: 'package/h', badSum: true }]],
+    ['a long name with no entry after it', [{ name: 'x', type: 'L', data: 'package/h' }]],
+  ])('an archive that is not plain files and folders is refused: %s', async (_, bad) => {
+    const one = serving([...GOOD, ...bad]);
+    await expect(one.install(folder)).rejects.toThrow(/not allowed/);
+    expect(readdirSync(folder)).toEqual([]);
+  });
+
+  it('a hard link that tar’s listing can’t show is refused, and nothing outside is written', async () => {
+    const victim = join(tmp, '\u4e2d.txt');
+    writeFileSync(victim, 'keep');
+    const one = serving([...GOOD, { name: 'x', type: 'x', data: pax({ linkpath: victim.replaceAll('\\', '/') }) }, { name: 'package/h', type: '1', link: 'short', data: 'five!' }]);
+    await expect(one.install(folder)).rejects.toThrow(/not allowed/);
+    expect(readFileSync(victim, 'utf8')).toBe('keep');
+    expect(readdirSync(folder)).toEqual([]);
+  });
+
+  it.each<[string, () => Buffer]>([
+    ['stops inside an entry', () => gzipSync(tar(GOOD).subarray(0, 700))],
+    ['has no end', () => gzipSync(tar(GOOD).subarray(0, -1024))],
+    ['goes on after its end', () => gzipSync(Buffer.concat([tar(GOOD), tar([{ name: 'package/more' }])]))],
+    ['is not gzip', () => tar(GOOD)],
+  ])('an archive that %s is refused', async (_, make) => {
+    const bytes = make();
+    serve(bytes);
+    await expect(installer(bytes).install(folder)).rejects.toThrow(/not allowed/);
+    expect(readdirSync(folder)).toEqual([]);
+  });
+
+  // npm writes a `size` beside a long `path`, saying what the header says.
+  it('takes folders and long names', async () => {
+    const long = `package/${'d'.repeat(60)}/${'e'.repeat(60)}`;
+    const one = serving([
+      { name: 'package/', type: '5' },
+      ...GOOD,
+      { name: 'x', type: 'g', data: pax({ comment: 'made by a test' }) },
+      { name: 'x', type: 'x', data: pax({ path: `${long}/pax.txt`, size: '3', mtime: '1.5' }) },
+      { name: 'package/short-pax', data: 'pax' },
+      { name: 'x', type: 'L', data: `${long}/gnu.txt\0` },
+      { name: 'package/short-gnu', data: 'gnu' },
+    ]);
+    await one.install(folder);
+    const inside = join(installed(), 'd'.repeat(60), 'e'.repeat(60));
+    expect(readFileSync(join(inside, 'pax.txt'), 'utf8')).toBe('pax');
+    expect(readFileSync(join(inside, 'gnu.txt'), 'utf8')).toBe('gnu');
+  });
+
+  it('a refusal found once it is under way is told', async () => {
+    const one = installer();
+    await expect(one.install('relative')).rejects.toThrow(/full path/);
+    expect(one.status()).toEqual({ state: 'failed', reason: expect.stringMatching(/full path/) });
   });
 
   it('an archive without the program is refused', async () => {
