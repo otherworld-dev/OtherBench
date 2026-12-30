@@ -1,4 +1,4 @@
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -257,6 +257,35 @@ describe("filters in the user's own settings", () => {
       config(`[branch "main"]\n\tdescription = ${value}\n`);
       expect([value, await safe()]).toEqual([value, passes]);
     }
+  });
+
+  it('pass with what git-lfs writes in the repository, but not with a program for it there', async () => {
+    settings(LFS);
+    config('[lfs]\n\trepositoryformatversion = 0\n[lfs "https://example.com/a.git/info/lfs"]\n\taccess = basic\n\tlocksverify = true\n');
+    expect(await safe()).toBe(true);
+    for (const text of [
+      '[lfs "extension.nb"]\n\tclean = evil',
+      '[lfs "extension.nb"]\n\tpriority = 1',
+      '[lfs "customtransfer.x"]\n\tpath = evil',
+      '[lfs]\n\tstandalonetransferagent = x',
+      // Read by line, up to the first `=`, this is an extension's program.
+      '[lfs "extension.nb.clean=evil"]\n\taccess = basic',
+    ]) {
+      config(text);
+      expect([text, await safe()]).toEqual([text, false]);
+    }
+  });
+
+  it.skipIf(spawnSync('git', ['lfs', 'version']).status !== 0)('pass with a file that git-lfs really tracks', async () => {
+    settings(LFS);
+    writeFileSync(join(chat.work, '.gitattributes'), '*.bin filter=lfs diff=lfs merge=lfs -text\n');
+    writeFileSync(join(chat.work, 'a.bin'), 'one');
+    git('add', '.');
+    git('commit', '-q', '-m', 'x');
+    expect(git('show', 'HEAD:a.bin')).toMatch(/^version https:\/\/git-lfs/);
+    // Written there by git-lfs itself.
+    expect(git('config', '--local', 'lfs.repositoryformatversion').trim()).toBe('0');
+    for (const command of ['git status', 'git diff --stat']) expect([command, await free(command)]).toEqual([command, true]);
   });
 
   it("do not pass when a line in the user's own settings reads as one, but do with an alias of many lines", async () => {

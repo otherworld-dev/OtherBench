@@ -139,6 +139,9 @@ const HARMLESS: Record<string, RegExp> = {
   pull: /^(rebase|ff)$/,
   push: /^(default|autosetupremote|followtags)$/,
   extensions: /^(worktreeconfig|objectformat)$/,
+  // What Git LFS writes here by itself: a version, how a server wants signing in to (basic, negotiate), and whether a push looks at locks.
+  // None names a program (its docs and source, 3.7.1). Those that do, `extension` and `customtransfer`, end in other names.
+  lfs: /^(repositoryformatversion|access|locksverify)$/,
 };
 
 /**
