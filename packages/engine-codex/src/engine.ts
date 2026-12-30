@@ -88,8 +88,8 @@ export class CodexChatEngine implements ChatEngine {
     if (req.job === true || req.guided !== undefined) throw new Refused("Codex can't be used in this chat.");
     if (req.handover === true) throw new Refused('Codex keeps no summary to hand over. Send /compact, or start a new chat.');
     if (req.workspaceRoot && !existsSync(req.workspaceRoot)) throw new Refused(`Workspace folder ${req.workspaceRoot} doesn't exist.`);
-    // First of all, so that being signed out says so and starts nothing.
-    await this.signedIn(profile.connection.id, signal);
+    // First of all, so that a missing install or sign-in says so and starts nothing.
+    await this.usable(profile.connection.id, signal);
     // What a stopped reply left running could still write in the chat's folder.
     await untilAborted(Promise.all([...(this.clearing.get(chatId) ?? [])]), signal);
 
@@ -145,7 +145,7 @@ export class CodexChatEngine implements ChatEngine {
   /** A title or a summary: no tools, no folder, and Codex keeps nothing of it. */
   private async *sideCall(req: EngineRequest): AsyncGenerator<EngineEvent> {
     const { signal, profile } = req;
-    await this.signedIn(profile.connection.id, signal);
+    await this.usable(profile.connection.id, signal);
     const taken = await this.take(this.utility(profile.connection.id, signal));
     const { live, cwd } = taken;
     const events = this.using(taken, UTILITY, async () => {
@@ -215,6 +215,12 @@ export class CodexChatEngine implements ChatEngine {
     if (others.some((other) => !this.pool.isIdle(other.server))) return false;
     await Promise.all(others.map((other) => other.server.close()));
     return true;
+  }
+
+  /** Throws unless Codex is installed and signed in to. The install first: without it a sign-in is no use. */
+  private async usable(connectionId: string, signal: AbortSignal): Promise<void> {
+    await untilAborted(this.deps.exe(), signal);
+    await this.signedIn(connectionId, signal);
   }
 
   private async signedIn(connectionId: string, signal: AbortSignal): Promise<void> {
@@ -313,7 +319,7 @@ export class CodexChatEngine implements ChatEngine {
 
   async listModels(conn: Connection, _apiKey: string | null): Promise<DiscoveredModel[]> {
     const signal = AbortSignal.timeout(PROBE_MS);
-    await this.signedIn(conn.id, signal);
+    await this.usable(conn.id, signal);
     const { process, live } = await this.take(this.utility(conn.id, signal));
     try {
       return (await untilAborted(modelsOf(live.server), signal)).map(discovered);

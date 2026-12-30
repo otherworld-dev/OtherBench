@@ -338,6 +338,16 @@ describe.runIf(windows)('when it goes wrong', () => {
     expect(chat.codex.asked('turn/start')).toHaveLength(1);
   });
 
+  it('with Codex neither installed nor signed in to, says first that it has to be installed', async () => {
+    await chat.clean();
+    chat = new EngineChat({ exe: async () => { throw new Error("Codex isn't installed on this computer."); } });
+    chat.signedOut = true;
+    const wanted = "Codex isn't installed on this computer.";
+    expect((await chat.send('x')).error?.message).toBe(wanted);
+    expect((await chat.send('x', { purpose: 'utility' })).error?.message).toBe(wanted);
+    expect(await chat.engine.testConnection(chat.request().profile.connection, null)).toMatchObject({ ok: false, message: wanted });
+  });
+
   it('a sign-in that can not be renewed just now is transient', async () => {
     await chat.clean();
     chat = new EngineChat({ tokens: { current: async () => { throw new Error("OpenAI couldn't be reached."); } } });
