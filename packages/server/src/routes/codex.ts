@@ -79,7 +79,10 @@ export function codexRoutes(container: Container, desktopOrigins: readonly strin
 
   app.delete('/install', async (c) => {
     if (!mayChange(c)) return c.json({ error: DESKTOP_ONLY, kind: 'desktop_app_only' }, 403);
-    await said(() => installer().remove());
+    await said(async () => {
+      await container.codex?.endForRemoval();
+      await installer().remove();
+    });
     return c.json(view(true));
   });
 
@@ -118,7 +121,13 @@ export function codexRoutes(container: Container, desktopOrigins: readonly strin
 
   app.post('/sign-out/:connectionId', async (c) => {
     if (!mayChange(c)) return c.json({ error: SIGN_IN_DESKTOP_ONLY, kind: 'desktop_app_only' }, 403);
-    return c.json(await signing().signIn.signOut(connectionOf(c)));
+    const id = connectionOf(c);
+    const ended = container.codex?.endConnection(id);
+    try {
+      return c.json(await signing().signIn.signOut(id));
+    } finally {
+      await ended;
+    }
   });
 
   return app;

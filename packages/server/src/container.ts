@@ -46,7 +46,6 @@ import { ClaudeAccountService } from './claude-accounts/service.js';
 import { HandoverService } from './handover/service.js';
 import { attachAccountSwitcher } from './claude-accounts/switcher.js';
 import type { BrowserPort } from './routes/browser.js';
-import { codexUnavailable } from './codex-unavailable.js';
 import { endpointModelLister, RoutingChatEngine } from './engine-router.js';
 import { ClaudeImportService } from './import/claude-import.js';
 import { defaultCoworkRoot } from './import/cowork-reader.js';
@@ -67,6 +66,7 @@ import { Syncer } from './peer/syncer.js';
 import { appDefaultProfileId, resolveProfile } from './profile-resolution.js';
 import { createMediaHost } from './media.js';
 import { createSandbox } from './sandbox.js';
+import { CodexHost } from './codex/host.js';
 import { CodexInstaller } from './codex/install.js';
 import { CodexSignIn } from './codex/sign-in.js';
 import { CodexTokens } from './codex/tokens.js';
@@ -209,6 +209,8 @@ export interface Container {
   /** Each Codex connection's ChatGPT sign-in, and the token it gives out. Always set by `createContainer`. */
   codexSignIn?: CodexSignIn;
   codexTokens?: CodexTokens;
+  /** The Codex engine's processes and folders. Always set by `createContainer`. */
+  codex?: CodexHost;
   /**
    * App-wide events behind `GET /api/events` (v2 plan, Task 34). Always set by
    * `createContainer`, whose store announces chat changes on it; optional
@@ -295,6 +297,7 @@ export interface Container {
   terminals?: TerminalManager;
   /** The Claude Code processes up now, for the memory log (memory-log.ts). Always set by `createContainer`. */
   claudeCounts?(): { processes: number; idle: number; tasks: number };
+  codexCounts?(): { processes: number; idle: number };
   /**
    * The Overview (spec 2026-10-26-overview-design): checks GitHub and Deck
    * every 15 minutes and builds the Overview on request. Always set by
@@ -737,8 +740,22 @@ async function openContainer(options: ContainerOptions, onStoreClosed: () => voi
       return chat && profile ? { autoMode: chat.autoMode, planMode: chat.planMode === true, policy: profile.toolPolicy } : null;
     },
   });
+  const codex = new CodexHost({
+    dbPath: options.dbPath === ':memory:' ? null : options.dbPath,
+    dataDir,
+    secretsDir: dirname(options.secretsPath),
+    installer: codexInstaller,
+    tokens: codexTokens,
+    chatExists: (chatId) => store.chats.get(chatId) !== null,
+    approvals: toolProvider,
+    audit: store.audit,
+    sessions: store.engineSessions,
+    // The same one the turn runner settles, so what a Codex command changed is told of when its reply is over.
+    setupWatch: setupReplies,
+    version: options.appVersion ?? appVersion(),
+  });
   const engine = new RoutingChatEngine(
-    { api: aisdkEngine, claude_code: claudeEngine, codex: codexUnavailable },
+    { api: aisdkEngine, claude_code: claudeEngine, codex: codex.engine },
     // A title or memory call names no account: it runs on main, or one with room while main is limited.
     () => claudeAccounts?.defaultRef() ?? MAIN_ACCOUNT,
     (folder) => setupWatch.heldIn(folder)
@@ -953,8 +970,10 @@ async function openContainer(options: ContainerOptions, onStoreClosed: () => voi
     codexInstaller,
     codexSignIn,
     codexTokens,
+    codex,
     terminals,
     claudeCounts: () => claudeEngine.counts(),
+    codexCounts: () => codex.engine.counts(),
     close: () => {
       // Every step runs, whatever an earlier one threw: one that throws must not leave a later one's timer running
       // against the database that closes all the same (a scheduler that wouldn't stop left the chat-to-chat retry
@@ -996,8 +1015,9 @@ async function openContainer(options: ContainerOptions, onStoreClosed: () => voi
       step(() => container.claudeCopies?.stop());
       // Any Claude sign-in, status read or logout still running.
       step(() => claudeLogin.dispose());
-      // Claude Code processes kept alive between replies.
+      // Claude Code and Codex processes kept alive between replies. settled() waits for Codex's.
       step(() => engine.dispose());
+      step(() => codex.close());
       // The sandbox's agents and mounts. Not awaited, like the tool provider below (settled() waits for it). Before the store closes: it may still write its state.
       step(() => {
         sandboxClosed = sandbox.close().catch((err: unknown) => console.error('[otherbench-server] error closing the sandbox:', err));
@@ -1031,14 +1051,16 @@ async function openContainer(options: ContainerOptions, onStoreClosed: () => voi
       }
       if (failures.length > 0) throw failures[0];
     },
-    settled: () => Promise.all([sandboxClosed, terminalsClosed, container.claudeCopies?.settled(), container.codexTokens?.settled(), container.codexInstaller?.settled()]).then(() => undefined),
+    settled: () => Promise.all([sandboxClosed, terminalsClosed, container.claudeCopies?.settled(), container.codexTokens?.settled(), container.codexInstaller?.settled(), codex.settled()]).then(() => undefined),
   };
   // A Codex sign-in whose connection was deleted by a paired machine, or as OtherBench was stopped, goes too.
   const forgetGoneSignIns = (): void => void container.codexSignIn?.forgetGone().catch((err: unknown) => console.error("[otherbench-server] couldn't remove a Codex sign-in left behind:", err));
   events.subscribe((e) => {
     if (e.type === 'sync-applied') forgetGoneSignIns();
+    if (e.type === 'sync-applied' || e.type === 'chat-deleted') void codex.tidy();
   });
   forgetGoneSignIns();
+  void codex.tidy();
   // Exactly once per container -- see subscribeAutoTitle's doc comment for
   // why calling it more than once would be a bug (duplicate title-gen races).
   subscribeAutoTitle(container);

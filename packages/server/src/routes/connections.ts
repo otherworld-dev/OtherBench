@@ -216,8 +216,12 @@ async function comfyConnectionOf(container: Container, conn: Connection, what: s
   }
 }
 
-/** Its ChatGPT sign-in goes with a connection, and is revoked. One that couldn't be removed is tried again when OtherBench next starts. */
+/**
+ * Its ChatGPT sign-in goes with a connection, and is revoked; what runs on it ends, and its folder goes. One that couldn't
+ * be removed is tried again when OtherBench next starts.
+ */
 async function dropCodexSignIn(container: Container, connectionId: string): Promise<void> {
+  void container.codex?.tidy();
   await container.codexSignIn?.connectionGone(connectionId).catch((err: unknown) => console.error(`[otherbench-server] couldn't remove the Codex sign-in of connection ${connectionId}:`, err));
 }
 
@@ -255,7 +259,8 @@ export function connectionsRoutes(container: Container): Hono {
       checkedAt: null,
       // A loopback address is only reachable on this machine (v2 spec §5), unless the caller says otherwise.
       availability: body.availability !== undefined ? parseAvailability(container, body.availability) : defaultAvailability(kind, baseUrl ?? null, container.store.nodes.self().id),
-      syncSecret: body.syncSecret !== undefined ? parseSyncSecret(body.syncSecret) : true,
+      // What signs in to Codex stays on this machine unless the user says otherwise.
+      syncSecret: body.syncSecret !== undefined ? parseSyncSecret(body.syncSecret) : kind !== 'codex',
     });
     return c.json(created, 201);
   });
@@ -328,6 +333,8 @@ export function connectionsRoutes(container: Container): Hono {
       return saved;
     });
     if (existing.kind === 'codex' && updated.kind !== 'codex') await dropCodexSignIn(container, id);
+    // Taking its key away is signing out: Codex could go on with the key it was given for a few minutes.
+    else if (existing.kind === 'codex' && existing.secretRef !== null && updated.secretRef === null) await container.codex?.endConnection(id);
     return c.json(updated);
   });
 
@@ -350,6 +357,7 @@ export function connectionsRoutes(container: Container): Hono {
     // Nor do their Claude Code processes and background helpers keep running.
     const goneChats = new Set(chatIds);
     container.engine.closeChats?.((chatId) => goneChats.has(chatId));
+    void container.codex?.tidy();
     // Deleting a connection cascades away its models/profiles/chats and, in
     // turn, THEIR attachment rows (ON DELETE CASCADE) -- sweep for any blob
     // orphaned as a result. Filesystem-level failures are swallowed (see

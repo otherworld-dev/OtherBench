@@ -336,6 +336,7 @@ export function profilesRoutes(container: Container): Hono {
     // Nor do their Claude Code processes and background helpers keep running.
     const goneChats = new Set(chatIds);
     container.engine.closeChats?.((chatId) => goneChats.has(chatId));
+    void container.codex?.tidy();
     // Deleting a profile cascades its chats away (ON DELETE CASCADE), which
     // in turn cascades THEIR attachment rows away -- sweep for any blob
     // orphaned as a result. Filesystem-level failures are swallowed (see

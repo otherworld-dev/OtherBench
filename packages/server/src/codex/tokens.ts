@@ -1,3 +1,4 @@
+import { createHmac, randomBytes } from 'node:crypto';
 import type { SecretStore } from '@otherbench/core/ports/secret-store.js';
 import type { Connection } from '@otherbench/core/types/config.js';
 import { OpenAiAuth, OpenAiRefused } from './openai-auth.js';
@@ -74,6 +75,9 @@ export class CodexTokens {
   private readonly unremoved = new Map<string, LeftToRevoke>();
   /** Signed out, but neither read nor removed: only another `take`, or a newer sign-in, reads it again. */
   private readonly unread = new Set<string>();
+  /** The API key each connection last gave out, as a mark that says nothing of it outside this run. */
+  private readonly keyMarks = new Map<string, string>();
+  private readonly salt = randomBytes(32);
 
   constructor(private readonly deps: CodexTokensDeps) {
     this.auth = deps.auth ?? new OpenAiAuth();
@@ -93,6 +97,7 @@ export class CodexTokens {
     if (!record) {
       const key = await this.apiKey(connectionId);
       if (key === null) throw new CodexSignedOut();
+      this.keyMarks.set(connectionId, createHmac('sha256', this.salt).update(key).digest('hex'));
       return { token: key, expiresAt: null };
     }
     if (!record.tokens) throw new CodexSignedOut('The ChatGPT sign-in has ended. Sign in again in Settings.');
@@ -114,6 +119,12 @@ export class CodexTokens {
     // Refreshed, signed out or signed in again meanwhile: what holds now counts.
     if (this.records.get(connectionId) !== record) return this.current(connectionId);
     return { token: access, expiresAt };
+  }
+
+  /** Who the last token `current` gave for this connection was for: the same as long as that is, and no token itself. */
+  account(connectionId: string): string {
+    const record = this.usable(connectionId);
+    return record ? `plan ${record.clientId ?? ''} ${record.email ?? ''}` : `key ${this.keyMarks.get(connectionId) ?? ''}`;
   }
 
   /** The record as it is kept, for signing in again. Never for a route. */

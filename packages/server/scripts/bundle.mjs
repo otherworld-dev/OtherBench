@@ -2,7 +2,8 @@
 // `dist-bundle/server/cli.js`, from the compiled `dist/cli.js` and every
 // workspace package and dependency it imports, the Office file worker
 // `render-worker.js` and the claude.ai export reader `claude-reader-worker.js`
-// built the same way beside it, plus a `node_modules` beside it for the few
+// built the same way beside it, `hook-program.js`, which Codex runs before each
+// call, plus a `node_modules` beside it for the few
 // packages that read their own files at run time and so
 // can't be bundled. The installer carries this folder and a Node runtime
 // (desktop/scripts/stage.mjs); the app starts `node server/cli.js serve`.
@@ -60,6 +61,9 @@ await build({ ...shared, entryPoints: [join(serverDir, 'dist', 'cli.js')], outfi
 await build({ ...shared, entryPoints: [join(serverDir, 'dist', 'office', 'render-worker.js')], outfile: join(out, 'render-worker.js') });
 // A claude.ai export is read in a worker thread too (src/import/claude-reader.ts), from `./claude-reader-worker.js` beside cli.js.
 await build({ ...shared, entryPoints: [join(serverDir, 'dist', 'import', 'claude-reader-worker.js')], outfile: join(out, 'claude-reader-worker.js') });
+// Codex runs this one itself, with OtherBench's Node, before each call it makes (src/codex/hook-program.ts looks for it
+// beside cli.js). It stands alone and uses only Node's own modules, so none of the settings above are needed.
+await build({ bundle: true, platform: 'node', format: 'esm', target: 'node24', logLevel: 'warning', entryPoints: [join(repoRoot, 'packages', 'engine-codex', 'dist', 'hook-program.js')], outfile: join(out, 'hook-program.js') });
 await writeFile(join(out, 'package.json'), JSON.stringify({ name: 'otherbench-server', private: true, type: 'module' }, null, 2) + '\n');
 
 const copies = [...EXTERNAL, NATIVE_CLAUDE, NATIVE_PTY];

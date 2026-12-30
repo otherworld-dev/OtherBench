@@ -3,7 +3,6 @@ import { FakeChatEngine } from '@otherbench/core/testing/fakes.js';
 import type { ChatEngine, EngineBackgroundEvent, EngineEvent, EngineRequest, SelfStart } from '@otherbench/core/ports/chat-engine.js';
 import type { Connection } from '@otherbench/core/types/config.js';
 import { MAIN_ACCOUNT, type ClaudeAccountRef } from '@otherbench/core/types/claude-accounts.js';
-import { codexUnavailable } from '../src/codex-unavailable.js';
 import { endpointModelLister, RoutingChatEngine } from '../src/engine-router.js';
 
 const conn = (kind: Connection['kind'], baseUrl: string | null = null): Connection => ({ id: 'c', name: 'n', kind, baseUrl, secretRef: null, extraHeaders: {}, status: 'unknown', statusMessage: null, checkedAt: null });
@@ -15,12 +14,13 @@ describe('RoutingChatEngine', () => {
   it('routes codex to the Codex engine and never to another', async () => {
     const aisdk = new FakeChatEngine([{ type: 'text-delta', text: 'aisdk' }]);
     const cc = new FakeChatEngine([{ type: 'text-delta', text: 'cc' }]);
-    const router = new RoutingChatEngine(engines(aisdk, cc, codexUnavailable), () => MAIN_ACCOUNT);
+    const codex = new FakeChatEngine([{ type: 'text-delta', text: 'codex' }]);
+    codex.models = [{ modelId: 'gpt', displayName: 'GPT', contextWindow: null, supportsVision: null, supportsTools: null }];
+    const router = new RoutingChatEngine(engines(aisdk, cc, codex), () => MAIN_ACCOUNT);
     const events: EngineEvent[] = [];
     for await (const e of router.stream({ profile: { connection: conn('codex') }, messages: [], tools: [], signal: new AbortController().signal, chatId: 'c', messageId: 'm', workspaceRoot: null } as unknown as EngineRequest)) events.push(e);
-    expect(events).toEqual([{ type: 'error', error: { kind: 'unknown', message: 'Codex is not set up on this machine.', retryable: false } }]);
-    expect(await router.listModels(conn('codex'), null)).toEqual([]);
-    expect(await router.testConnection(conn('codex'), null)).toMatchObject({ ok: false, message: 'Codex is not set up on this machine.' });
+    expect(events).toEqual([{ type: 'text-delta', text: 'codex' }]);
+    expect((await router.listModels(conn('codex'), null))[0]!.modelId).toBe('gpt');
     expect(await router.listCommands({ chatId: 'c', profile: { connection: conn('codex') } as never, workspaceRoot: null })).toEqual([]);
     expect(await router.planUsage(conn('codex'))).toBeNull();
     expect([...aisdk.requests, ...cc.requests]).toEqual([]);
