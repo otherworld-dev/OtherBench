@@ -179,6 +179,23 @@ describe('messages', () => {
     expect(inspect(err) + JSON.stringify(err)).not.toMatch(/abcdefgh|plain-secret/);
   });
 
+  it('what goes to the log has none of the secrets the process was given', async () => {
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const server = await start({}, { env: { FAKE_CODEX: '{}', HTTPS_PROXY: 'http://ann:hun%40ter2@proxy.corp' } });
+    const broken = (): never => {
+      throw new Error('SAID ann hun@ter2 end');
+    };
+    server.onRequest(async () => broken());
+    await ask(server, 'test/ask', { method: 'item/tool/call', params: {} });
+    server.onNotification(broken);
+    const closed = expect(ask(server, 'test/hang')).rejects.toThrow('SAID [removed] [removed] end');
+    void ask(server, 'test/write', { pieces: [b64(line(warning('x')))] }).catch(() => {});
+    await closed;
+    const logged = log.mock.calls.flat().join('\n');
+    expect(logged.match(/SAID \[removed\] \[removed\] end/g)).toHaveLength(2);
+    expect(logged).not.toMatch(/ter2/);
+  });
+
   it('a listener that throws ends the process: something may have gone unchecked', async () => {
     vi.spyOn(console, 'error').mockImplementation(() => {});
     const server = await start();

@@ -1,7 +1,7 @@
 import type { ErrorKind, SerializedError } from '@otherbench/core/types/messages.js';
 import { CodexExitError, CodexRequestError, CodexStartTimeout } from './app-server.js';
 import type { TurnError } from './protocol/v2/TurnError.js';
-import { withoutTokens } from './stderr-tail.js';
+import type { Redact } from './stderr-tail.js';
 
 /** Where a person sees how much of their plan is left. Codex gives no time for when it is back that can be trusted. */
 export const USAGE_URL = 'https://chatgpt.com/settings/usage';
@@ -16,11 +16,11 @@ const MAX_WORDS = 600;
 const clipped = (text: string): string => (text.length > MAX_WORDS ? `${text.slice(0, MAX_WORDS)}...` : text);
 
 /** Why a turn failed, for the user, by the code Codex gives; its words are only read for a used-up plan. */
-export function classifyTurnError({ message, codexErrorInfo: info, additionalDetails }: TurnError, modelId: string): SerializedError {
+export function classifyTurnError({ message, codexErrorInfo: info, additionalDetails }: TurnError, modelId: string, redact: Redact): SerializedError {
   const [code, value] = typeof info === 'string' ? [info, null] : (Object.entries(info ?? {})[0] ?? ['', null]);
   const status = typeof value === 'object' && value !== null && 'httpStatusCode' in value && typeof value.httpStatusCode === 'number' ? value.httpStatusCode : null;
   const overHttp = typeof info === 'object' && info !== null && /^(http|response)/.test(code);
-  const words = clipped(withoutTokens(message).trim());
+  const words = clipped(redact(message).trim());
   const error = (kind: ErrorKind, retryable: boolean, text: string, detail?: object): SerializedError => ({ kind, retryable, message: text, ...(detail ? { detail } : {}) });
   const andWhy = (text: string): string => (words ? `${text} Codex said: ${words}` : text);
 
@@ -41,11 +41,11 @@ export function classifyTurnError({ message, codexErrorInfo: info, additionalDet
 export class SignInUnavailable extends Error {}
 
 /** What was thrown before or around a turn. Never CodexRequestError's `data`: it isn't checked for tokens. */
-export function classifyThrown(err: unknown): SerializedError {
+export function classifyThrown(err: unknown, redact: Redact): SerializedError {
   const exited = err instanceof CodexExitError;
   // Of what a process wrote before it ended, the last lines say why.
   const words = exited && err.exit.stderr ? `${err.message.split(':')[0]}: ${err.exit.stderr.split('\n').slice(-3).join('\n')}` : err instanceof Error ? err.message : String(err);
-  const message = clipped(withoutTokens(words)) || 'Codex failed without an error message.';
+  const message = clipped(redact(words)) || 'Codex failed without an error message.';
   // By name: the class is the server's.
   if (err instanceof Error && err.name === 'CodexSignedOut') return { kind: 'auth', retryable: false, message };
   if (exited || err instanceof CodexStartTimeout || err instanceof SignInUnavailable) return { kind: 'transient', retryable: true, message };

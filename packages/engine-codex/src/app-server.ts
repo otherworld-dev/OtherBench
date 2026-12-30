@@ -7,7 +7,7 @@ import { LineReader } from './line-reader.js';
 import type { ServerNotification } from './protocol/ServerNotification.js';
 import type { ServerRequest } from './protocol/ServerRequest.js';
 import { declinedAnswer, isKnownNotification, isKnownRequest, type Requests } from './requests.js';
-import { secretValues, StderrTail, withoutTokens } from './stderr-tail.js';
+import { redactor, secretValues, StderrTail, withoutTokens, type Redact } from './stderr-tail.js';
 
 /** How long a new Codex has to answer `initialize`; the trial's took about a second. */
 export const START_TIMEOUT_MS = 30_000;
@@ -164,7 +164,7 @@ interface Incoming {
 class AppServerProcess implements AppServer {
   readonly exited: Promise<AppServerExit>;
   private readonly child: ChildProcessWithoutNullStreams;
-  private readonly secrets: string[];
+  private readonly redact: Redact;
   private readonly stderr: StderrTail;
   private readonly waiting = new Map<number, Waiting>();
   private readonly listeners = new Set<(n: ServerNotification) => void>();
@@ -183,8 +183,8 @@ class AppServerProcess implements AppServer {
 
   constructor(input: StartAppServer) {
     this.exited = new Promise((resolve) => (this.settleExited = resolve));
-    this.secrets = secretValues(input.env);
-    this.stderr = new StderrTail(STDERR_KEPT, this.secrets);
+    this.redact = redactor(secretValues(input.env));
+    this.stderr = new StderrTail(STDERR_KEPT, this.redact);
     this.child = spawn(input.exe, ['app-server', ...input.config.flatMap((entry) => ['-c', entry])], {
       cwd: input.cwd,
       env: codexEnv(process.env, input.env, input.home),
@@ -290,7 +290,7 @@ class AppServerProcess implements AppServer {
 
   /** Ends it because it can no longer be followed safely. */
   private fail(reason: string): void {
-    this.reason ??= withoutTokens(reason, this.secrets);
+    this.reason ??= this.redact(reason);
     console.error(`[engine-codex] ${this.reason}; closing it.`);
     void this.close();
   }
@@ -331,7 +331,7 @@ class AppServerProcess implements AppServer {
     if (!waiting) return;
     this.waiting.delete(message.id as number);
     const { error } = message;
-    if (error) waiting.reject(new CodexRequestError(waiting.method, typeof error.code === 'number' ? error.code : null, withoutTokens(String(error.message ?? 'Codex refused the request.'), this.secrets), error.data));
+    if (error) waiting.reject(new CodexRequestError(waiting.method, typeof error.code === 'number' ? error.code : null, this.redact(String(error.message ?? 'Codex refused the request.')), error.data));
     else waiting.resolve(message.result);
   }
 
@@ -357,7 +357,7 @@ class AppServerProcess implements AppServer {
       try {
         result = await this.handler({ id, method, params } as ServerRequest);
       } catch (err) {
-        console.error(`[engine-codex] answering Codex's ${method} failed:`, withoutTokens(err instanceof Error ? err.message : String(err), this.secrets));
+        console.error(`[engine-codex] answering Codex's ${method} failed:`, this.redact(err instanceof Error ? err.message : String(err)));
       }
     }
     if (this.closing) return;

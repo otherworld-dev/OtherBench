@@ -6,6 +6,7 @@ import { modelsOf } from './models.js';
 import type { ServerNotification } from './protocol/ServerNotification.js';
 import type { Model } from './protocol/v2/Model.js';
 import type { CodexReply } from './reply.js';
+import { redactor, secretValues, type Redact } from './stderr-tail.js';
 import { checkSandbox, startConfig, TOOLS_TOKEN_ENV, type StartConfigInput } from './start-config.js';
 import { startToolsServer, type ToolsServer } from './tools-server.js';
 import { untilAborted } from './within.js';
@@ -46,6 +47,8 @@ export class LiveCodex {
     readonly server: AppServer,
     readonly hook: HookProcess,
     readonly tools: ToolsServer,
+    /** For everything Codex says that a person or the log gets to see. */
+    readonly redact: Redact,
     private readonly onStray: (violation: Violation) => void
   ) {
     // Before anything is asked of Codex: a request nobody answers is declined, but one it makes must find this.
@@ -63,8 +66,9 @@ export class LiveCodex {
       tools = await startToolsServer(input.tools, () => live?.reply?.tools ?? null);
       const { cwd, config } = startConfig({ ...limits, hook: hook.hook, token: hook.token, toolsUrl: tools.url });
       const env = { ...input.env, ...hook.env, [TOOLS_TOKEN_ENV]: tools.token };
+      const redact = redactor([...secretValues(env), hook.secret]);
       server = await (input.startServer ?? startAppServer)({ exe: input.exe, home, cwd, config, env, version: input.version, signal: input.signal });
-      live = new LiveCodex(server, hook, tools, input.onStray);
+      live = new LiveCodex(server, hook, tools, redact, input.onStray);
       await checkSandbox(server);
       const { close } = tools;
       const started = live;
@@ -74,7 +78,7 @@ export class LiveCodex {
           started.reply?.onExit(exit);
           return Promise.all([hook.close(), close()]);
         })
-        .catch((err: unknown) => console.error('[engine-codex] could not clear up after Codex:', err instanceof Error ? err.message : err));
+        .catch((err: unknown) => console.error('[engine-codex] could not clear up after Codex:', redact(err instanceof Error ? err.message : String(err))));
       return live;
     } catch (err) {
       await Promise.all([server?.close(), tools?.close(), hook.close()]);

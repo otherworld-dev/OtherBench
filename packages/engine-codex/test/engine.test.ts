@@ -1,10 +1,12 @@
-import { writeFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { EngineEvent } from '@otherbench/core/ports/chat-engine.js';
 import { CARRY_ON_KINDS } from '@otherbench/core/domain/engine-traits.js';
 import type { ToolSpec } from '@otherbench/core/ports/tool-provider.js';
 import { CodexRequestError } from '../src/app-server.js';
+import { HELPER_FILE_ENV } from '../src/hook-server.js';
+import { TOOLS_SERVER_NAME, TOOLS_TOKEN_ENV } from '../src/start-config.js';
 import { EngineChat, outcome, type Outcome } from './engine-chat.js';
 import { policy, windows } from './hook-helpers.js';
 
@@ -346,6 +348,59 @@ describe.runIf(windows)('when it goes wrong', () => {
     expect((await chat.send('x')).error?.message).toBe(wanted);
     expect((await chat.send('x', { purpose: 'utility' })).error?.message).toBe(wanted);
     expect(await chat.engine.testConnection(chat.request().profile.connection, null)).toMatchObject({ ok: false, message: wanted });
+  });
+
+  // Each place where Codex's own words reach the reply. The log and Codex's end are app-server.test.ts's.
+  const PLACES: [string, (words: string) => void][] = [
+    ['a warning', (words) => (chat.codex.scripts = [(turn) => { turn.say('warning', { message: words }); turn.done(); }])],
+    ['a model it changed to', (words) => (chat.codex.scripts = [(turn) => { turn.say('model/rerouted', { fromModel: 'a', toModel: words }); turn.done(); }])],
+    ['a tool call that failed', (words) => {
+      chat.tools = [cardTool(async () => 'x')];
+      chat.codex.scripts = [async (turn) => {
+        const item = { type: 'mcpToolCall', id: 'e1', server: TOOLS_SERVER_NAME, tool: 'deck__add', arguments: {}, status: 'failed', result: null, error: { message: words } };
+        await turn.check('e1', `mcp__${TOOLS_SERVER_NAME}__deck__add`, {});
+        turn.item('completed', item);
+        turn.done();
+      }];
+    }],
+    ['a turn that failed', (words) => (chat.codex.scripts = [(turn) => turn.complete('failed', { message: words, codexErrorInfo: null, additionalDetails: null })])],
+    ['a turn it refused', (words) => (chat.codex.answers['turn/start'] = () => { throw new CodexRequestError('turn/start', -32600, words); })],
+    ['a thread it refused', (words) => (chat.codex.answers['thread/start'] = () => { throw new CodexRequestError('thread/start', -32600, words); })],
+    ['hooks it could not read', (words) => (chat.codex.answers['hooks/list'] = () => ({ data: [{ errors: [{ message: words }], hooks: [] }] }))],
+    ['its sandbox', (words) => (chat.codex.answers['windowsSandbox/readiness'] = () => { throw new CodexRequestError('windowsSandbox/readiness', -1, words); })],
+    ['a crash', (words) => (chat.codex.scripts = [(turn) => turn.server.crash(1, words)])],
+  ];
+  it.each(PLACES)("shows none of its process's secrets in %s", async (_name, arrange) => {
+    await chat.clean();
+    chat = new EngineChat({ env: () => ({ HTTPS_PROXY: 'http://ann:hun%40ter2@proxy.corp:1' }) });
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+    arrange('SAID ann hun@ter2 hun%40ter2 end');
+    const reply = await chat.send('x');
+    const shown = JSON.stringify([reply.events, log.mock.calls]);
+    log.mockRestore();
+    expect(shown).toMatch(/SAID.*end/);
+    expect(shown).not.toMatch(/\bann\b|ter2/);
+  });
+
+  it("nor OtherBench's own tokens", async () => {
+    let given: string[] = [];
+    chat.codex.scripts = [(turn) => {
+      const { env } = turn.server.input;
+      given = [env[TOOLS_TOKEN_ENV]!, (JSON.parse(readFileSync(env[HELPER_FILE_ENV]!, 'utf8')) as { secret: string }).secret];
+      turn.complete('failed', { message: `SAID ${given.join(' ')} end`, codexErrorInfo: null, additionalDetails: null });
+    }];
+    const { error } = await chat.send('x');
+    expect(given.every((token) => token.length > 20)).toBe(true);
+    expect(error?.message).toBe('SAID [removed] [removed] end');
+  });
+
+  it('nor does a list of models that failed', async () => {
+    await chat.clean();
+    chat = new EngineChat({ env: () => ({ HTTPS_PROXY: 'http://ann:hun%40ter2@proxy.corp:1' }) });
+    chat.codex.answers['model/list'] = () => { throw new CodexRequestError('model/list', -1, 'SAID hun@ter2 end'); };
+    const conn = chat.request().profile.connection;
+    await expect(chat.engine.listModels(conn, null)).rejects.toThrow('SAID [removed] end');
+    expect((await chat.engine.testConnection(conn, null)).message).toContain('SAID [removed] end');
   });
 
   it('a sign-in that can not be renewed just now is transient', async () => {

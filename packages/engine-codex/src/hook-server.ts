@@ -35,6 +35,8 @@ export interface HookProcess {
   readonly token: HelperCommand;
   /** To add to the process's environment. */
   readonly env: Record<string, string>;
+  /** What the program proves itself with. Only here so that it can be taken out of what Codex says. */
+  readonly secret: string;
   /** The reply the process is working on; every call is refused while it is null. Set it before `turn/start`. */
   reply: RunningReply | null;
   /** Refuses what it is still asking, and takes its secret away. Call it when the process has ended. */
@@ -118,6 +120,7 @@ export class HookServer {
       hook: command('hook'),
       token: command('token'),
       env: { [HELPER_FILE_ENV]: file },
+      secret,
       get reply() {
         return entry.reply;
       },

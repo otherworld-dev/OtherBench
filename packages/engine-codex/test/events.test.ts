@@ -4,6 +4,7 @@ import type { EngineEvent } from '@otherbench/core/ports/chat-engine.js';
 import { estimateCost } from '@otherbench/core/types/usage.js';
 import { CodexEventMapper, hookCallId, type EventSources } from '../src/events.js';
 import type { CheckedCall } from '../src/hook-gate.js';
+import { withoutTokens } from '../src/stderr-tail.js';
 import type { ServerNotification } from '../src/protocol/ServerNotification.js';
 
 const SHELL = process.platform === 'win32' ? 'PowerShell' : 'Bash';
@@ -19,7 +20,7 @@ function recorded(name: 'allow' | 'deny'): { threadId: string; notifications: Se
   return [...threads].map(([threadId, notifications]) => ({ threadId, notifications }));
 }
 
-const none: EventSources = { toolName: () => undefined, asked: () => undefined, checked: () => undefined, result: () => undefined, refusal: () => undefined };
+const none: EventSources = { redact: withoutTokens, toolName: () => undefined, asked: () => undefined, checked: () => undefined, result: () => undefined, refusal: () => undefined };
 
 function play(turn: { threadId: string; notifications: ServerNotification[] }, over: Partial<EventSources> = {}) {
   const mapper = new CodexEventMapper(turn.threadId, { ...none, ...over }, () => 5);

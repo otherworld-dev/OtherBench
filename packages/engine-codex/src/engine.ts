@@ -16,6 +16,7 @@ import { ProcessPool, startKey, type PooledProcess } from './process-pool.js';
 import type { UserInput } from './protocol/v2/UserInput.js';
 import { auditViolation, CodexReply } from './reply.js';
 import { startConfig } from './start-config.js';
+import { redactor, secretValues, type Redact } from './stderr-tail.js';
 import { resumeThread, startThread } from './threads.js';
 import { toolsSignature } from './tools-server.js';
 import { instructionsFor, userInput } from './user-input.js';
@@ -48,6 +49,11 @@ interface Taken {
   cwd: string;
 }
 
+/** Cleans what a request's errors say. Before a process is taken for it, only what every process is given is known. */
+interface Words {
+  redact: Redact;
+}
+
 /** A refusal in words of its own. */
 class Refused extends Error {}
 
@@ -72,16 +78,17 @@ export class CodexChatEngine implements ChatEngine {
   }
 
   async *stream(req: EngineRequest): AsyncIterable<EngineEvent> {
+    const words = this.words();
     try {
-      yield* req.purpose === 'utility' ? this.sideCall(req) : this.turn(req);
+      yield* req.purpose === 'utility' ? this.sideCall(req, words) : this.turn(req, words);
     } catch (err) {
       // TurnRunner marks a stopped reply itself.
       if (req.signal.aborted) return;
-      yield { type: 'error', error: err instanceof Refused ? { kind: 'unknown', retryable: false, message: err.message } : classifyThrown(err) };
+      yield { type: 'error', error: err instanceof Refused ? { kind: 'unknown', retryable: false, message: err.message } : classifyThrown(err, words.redact) };
     }
   }
 
-  private async *turn(req: EngineRequest): AsyncGenerator<EngineEvent> {
+  private async *turn(req: EngineRequest, words: Words): AsyncGenerator<EngineEvent> {
     const { profile, signal, chatId, messageId } = req;
     const compacting = compactFocus(req) !== null;
     if (sendsClear(req)) throw new Refused(CLEAR_ON_ITS_OWN);
@@ -110,6 +117,7 @@ export class CodexChatEngine implements ChatEngine {
 
       const taken = await this.take(wanted);
       const { live } = taken;
+      words.redact = live.redact;
       yield* this.using(taken, chatId, async () => {
         const thread = { live, cwd, model, instructions };
         let plan: SessionPlan = picked;
@@ -143,11 +151,12 @@ export class CodexChatEngine implements ChatEngine {
   }
 
   /** A title or a summary: no tools, no folder, and Codex keeps nothing of it. */
-  private async *sideCall(req: EngineRequest): AsyncGenerator<EngineEvent> {
+  private async *sideCall(req: EngineRequest, words: Words): AsyncGenerator<EngineEvent> {
     const { signal, profile } = req;
     await this.usable(profile.connection.id, signal);
     const taken = await this.take(this.utility(profile.connection.id, signal));
     const { live, cwd } = taken;
+    words.redact = live.redact;
     const events = this.using(taken, UTILITY, async () => {
       const model = profile.modelId;
       const threadId = await untilAborted(startThread({ live, cwd, model, instructions: { text: 'Reply with only the requested text.', hash: '' } }, true), signal);
@@ -317,10 +326,26 @@ export class CodexChatEngine implements ChatEngine {
     return { connectionId, chatId: UTILITY, lane: `${UTILITY} ${connectionId}`, policy: UTILITY_POLICY, workspaceRoot: null, folders: [], tools: [], signal };
   }
 
+  private words(): Words {
+    return { redact: redactor(secretValues(this.deps.env?.() ?? {})) };
+  }
+
   async listModels(conn: Connection, _apiKey: string | null): Promise<DiscoveredModel[]> {
+    const words = this.words();
+    try {
+      return await this.modelsFor(conn, words);
+    } catch (err) {
+      // Shown as it is, so it is cleaned here; its name says what kind it was.
+      if (err instanceof Error) err.message = words.redact(err.message);
+      throw err;
+    }
+  }
+
+  private async modelsFor(conn: Connection, words: Words): Promise<DiscoveredModel[]> {
     const signal = AbortSignal.timeout(PROBE_MS);
     await this.usable(conn.id, signal);
     const { process, live } = await this.take(this.utility(conn.id, signal));
+    words.redact = live.redact;
     try {
       return (await untilAborted(modelsOf(live.server), signal)).map(discovered);
     } catch (err) {
@@ -337,7 +362,7 @@ export class CodexChatEngine implements ChatEngine {
       const models = await this.listModels(conn, apiKey);
       return { ok: models.length > 0, message: models.length > 0 ? `Connected; ${models.length} model(s) available.` : 'Codex gave no models for this sign-in.', latencyMs: Date.now() - start };
     } catch (err) {
-      return { ok: false, message: classifyThrown(err).message, latencyMs: Date.now() - start };
+      return { ok: false, message: classifyThrown(err, this.words().redact).message, latencyMs: Date.now() - start };
     }
   }
 
@@ -355,6 +380,6 @@ export class CodexChatEngine implements ChatEngine {
   dispose(): void {
     this.disposed = true;
     const { hooks } = this;
-    void this.pool.dispose().then(async () => (await hooks)?.close()).catch((err: unknown) => console.error('[engine-codex] could not shut down cleanly:', err instanceof Error ? err.message : err));
+    void this.pool.dispose().then(async () => (await hooks)?.close()).catch((err: unknown) => console.error('[engine-codex] could not shut down cleanly:', this.words().redact(err instanceof Error ? err.message : String(err))));
   }
 }

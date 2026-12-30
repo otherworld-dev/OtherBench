@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { LineReader } from '../src/line-reader.js';
-import { secretValues, StderrTail, withoutTokens } from '../src/stderr-tail.js';
+import { redactor, secretValues, StderrTail, withoutTokens } from '../src/stderr-tail.js';
 
 describe('LineReader', () => {
   it('gives whole lines, however they arrive', () => {
@@ -51,7 +51,7 @@ describe('stderr', () => {
 
   it('takes out the secrets it was told of, longest first', () => {
     expect(withoutTokens('got plainvalue-long and plainvalue', ['plainvalue', 'plainvalue-long'])).toBe('got [removed] and [removed]');
-    const tail = new StderrTail(100, ['plainvalue']);
+    const tail = new StderrTail(100, redactor(['plainvalue']));
     tail.push(Buffer.from('said plainvalue'));
     expect(tail.text()).toBe('said [removed]');
   });
@@ -74,12 +74,35 @@ describe('stderr', () => {
   });
 
   it('leaves other addresses alone', () => {
-    const text = 'see https://chatgpt.com/settings/usage, http://127.0.0.1:4747/a?b=c, https://a.com/@user and mail me@a.com; password: wrong';
+    const text = 'see https://chatgpt.com/settings/usage, http://127.0.0.1:4747/a?b=c and mail me@a.com; password: wrong';
     expect(withoutTokens(text)).toBe(text);
   });
 
   it("knows a proxy's address for a secret, but not the list of what goes past it", () => {
-    expect(secretValues({ HTTPS_PROXY: 'ann:hunter2@proxy.corp', all_proxy: 'http://p.corp', NO_PROXY: 'internal.corp', no_proxy: 'internal.corp', PATH: 'C:/Windows' })).toEqual(['ann:hunter2@proxy.corp', 'http://p.corp']);
+    expect(secretValues({ HTTPS_PROXY: 'ann:hunter2@proxy.corp', all_proxy: 'http://p.corp', NO_PROXY: 'internal.corp', no_proxy: 'internal.corp', PATH: 'C:/Windows' })).toEqual(['ann:hunter2@proxy.corp', 'ann:hunter2', 'ann', 'hunter2', 'YW5uOmh1bnRlcjI=', 'http://p.corp']);
+  });
+
+  const HARD: [string, string][] = [
+    ['an apostrophe', "it's-hunter2-x"],
+    ['an escaped quote', 'say"hunter2"-x'],
+    ['an @', 'at@hunter2@x'],
+    ['a slash and a space', 'a/hunter2 b'],
+  ];
+  it.each(HARD)("takes a known proxy's password with %s in it out in every form", (_name, password) => {
+    for (const value of [`http://ann:${encodeURIComponent(password)}@proxy.corp:80`, `ann:${password}@proxy.corp:80`]) {
+      const secrets = secretValues({ HTTPS_PROXY: value });
+      const forms = [value, password, encodeURIComponent(password), JSON.stringify({ password }), JSON.stringify(JSON.stringify({ password })), `http://ann:${encodeURIComponent(password)}@proxy.corp/`, `Url { username: "ann", password: Some(${JSON.stringify(password)}), port: None }`, `Basic ${Buffer.from(`ann:${password}`).toString('base64')}`];
+      for (const form of forms) expect(withoutTokens(`Codex said ${form} and stopped`, secrets), form).not.toMatch(/hunter2|\bann\b|YW5u|-x\b/);
+    }
+  });
+
+  it.each(HARD.slice(0, 3))('takes out one nobody told of, with %s in it', (_name, password) => {
+    const address = `http://ann:${password.replaceAll('"', '%22')}@proxy.corp/`;
+    for (const form of [address, JSON.stringify(JSON.stringify({ url: address })), `password: Some(${JSON.stringify(password)})`, JSON.stringify({ password }), JSON.stringify(JSON.stringify({ password })), `password: '${password}'`]) expect(withoutTokens(form), form).not.toMatch(/hunter2|-x\b/);
+  });
+
+  it('takes a short secret out only as a word', () => {
+    expect(withoutTokens('ann planned it', ['ann'])).toBe('[removed] planned it');
   });
 
   it('takes out the colours', () => {

@@ -2,9 +2,10 @@ import { describe, expect, it } from 'vitest';
 import { CARRY_ON_KINDS } from '@otherbench/core/domain/engine-traits.js';
 import { CodexExitError, CodexRequestError, CodexStartTimeout } from '../src/app-server.js';
 import { classifyThrown, classifyTurnError, USAGE_URL } from '../src/errors.js';
+import { withoutTokens } from '../src/stderr-tail.js';
 import type { CodexErrorInfo } from '../src/protocol/v2/CodexErrorInfo.js';
 
-const turn = (codexErrorInfo: CodexErrorInfo | null, message = 'It said so.', additionalDetails: string | null = null) => classifyTurnError({ message, codexErrorInfo, additionalDetails, misalignment: null }, 'gpt-x');
+const turn = (codexErrorInfo: CodexErrorInfo | null, message = 'It said so.', additionalDetails: string | null = null) => classifyTurnError({ message, codexErrorInfo, additionalDetails, misalignment: null }, 'gpt-x', withoutTokens);
 
 describe('a failed Codex turn', () => {
   it.each(['usageLimitExceeded', 'subscription_sharing_usage_limit_exceeded'])('%s is a used-up plan, with where to look and no made-up time', (code) => {
@@ -57,25 +58,25 @@ describe('what is thrown', () => {
   it('signed out is a sign-in error, in its own words', () => {
     const err = new Error('Sign in again.');
     err.name = 'CodexSignedOut';
-    expect(classifyThrown(err)).toEqual({ kind: 'auth', retryable: false, message: 'Sign in again.' });
+    expect(classifyThrown(err, withoutTokens)).toEqual({ kind: 'auth', retryable: false, message: 'Sign in again.' });
   });
 
   it('a process that ended can be tried again', () => {
-    expect(classifyThrown(new CodexExitError('Codex stopped (code 1)', { code: 1, stderr: 'boom' }))).toMatchObject({ kind: 'transient', retryable: true, message: expect.stringContaining('boom') });
+    expect(classifyThrown(new CodexExitError('Codex stopped (code 1)', { code: 1, stderr: 'boom' }), withoutTokens)).toMatchObject({ kind: 'transient', retryable: true, message: expect.stringContaining('boom') });
   });
 
   it('one that took too long to start can be tried again', () => {
-    expect(classifyThrown(new CodexStartTimeout(30_000))).toEqual({ kind: 'transient', retryable: true, message: 'Codex did not answer within 30 s.' });
+    expect(classifyThrown(new CodexStartTimeout(30_000), withoutTokens)).toEqual({ kind: 'transient', retryable: true, message: 'Codex did not answer within 30 s.' });
   });
 
   it('says the last of what an ended process wrote', () => {
     const stderr = Array.from({ length: 200 }, (_, i) => `line ${i}`).join('\n');
-    const { message } = classifyThrown(new CodexExitError('Codex stopped (code 1)', { code: 1, stderr }));
+    const { message } = classifyThrown(new CodexExitError('Codex stopped (code 1)', { code: 1, stderr }), withoutTokens);
     expect(message).toBe('Codex stopped (code 1): line 197\nline 198\nline 199');
   });
 
   it("leaves out a refused request's details", () => {
-    const error = classifyThrown(new CodexRequestError('turn/start', -32600, 'no', { secret: 'DETAILS' }));
+    const error = classifyThrown(new CodexRequestError('turn/start', -32600, 'no', { secret: 'DETAILS' }), withoutTokens);
     expect(error.message).toContain('no');
     expect(JSON.stringify(error)).not.toContain('DETAILS');
   });
@@ -86,9 +87,9 @@ it('no failure shows the user name and password of an address', () => {
   const shown = [
     turn(null, words),
     turn({ httpConnectionFailed: { httpStatusCode: null } }, words),
-    classifyThrown(new Error(words)),
-    classifyThrown(new CodexRequestError('turn/start', -32600, words)),
-    classifyThrown(new CodexExitError('Codex stopped (code 1)', { code: 1, stderr: words })),
+    classifyThrown(new Error(words), withoutTokens),
+    classifyThrown(new CodexRequestError('turn/start', -32600, words), withoutTokens),
+    classifyThrown(new CodexExitError('Codex stopped (code 1)', { code: 1, stderr: words }), withoutTokens),
   ];
   for (const { message } of shown) {
     expect(message).toContain('proxy.corp');

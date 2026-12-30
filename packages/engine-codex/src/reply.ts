@@ -130,6 +130,7 @@ export class CodexReply {
       checks: this.checks,
     };
     this.mapper = new CodexEventMapper(this.threadId, {
+      redact: live.redact,
       toolName: (full) => live.tools.toolName(full),
       asked: (id) => this.asked.get(id),
       checked: (id) => this.checks.get(id),
@@ -163,7 +164,7 @@ export class CodexReply {
   private noTurn(err: unknown): void {
     this.turnId.reject(err);
     this.turnOver.resolve();
-    void this.finish(classifyThrown(err));
+    void this.finish(classifyThrown(err, this.input.live.redact));
   }
 
   onNotification(n: ServerNotification): void {
@@ -303,7 +304,7 @@ export class CodexReply {
 
   private outcome({ status, error }: Turn): SerializedError | null {
     if (status === 'completed') return null;
-    if (error) return classifyTurnError(error, this.input.req.profile.modelId);
+    if (error) return classifyTurnError(error, this.input.req.profile.modelId, this.input.live.redact);
     return { kind: 'unknown', retryable: true, message: status === 'interrupted' ? 'Codex broke this reply off by itself.' : 'Codex failed without an error message.' };
   }
 
