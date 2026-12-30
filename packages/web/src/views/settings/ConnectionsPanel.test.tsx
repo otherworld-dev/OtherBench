@@ -25,7 +25,7 @@ vi.mock('../../state/api.js', async (importOriginal) => {
         comfyTemplates: vi.fn(async () => ({ templates: [] })),
       },
       codex: {
-        install: vi.fn(async () => ({ version: '0.180.0', downloadMb: 173, unpackedMb: 492, licence: 'Apache-2.0', folder: 'E:\\Codex', install: { state: 'missing' }, lastFailure: null, canChange: true })),
+        install: vi.fn(async () => ({ version: '0.180.0', downloadMb: 173, unpackedMb: 492, licence: 'Apache-2.0', folder: null, triedFolder: null, install: { state: 'missing' }, lastFailure: null, canChange: true })),
         signIn: vi.fn(async () => ({ account: { via: 'none' }, waiting: false, problem: null, canChange: true })),
       },
       profiles: { list: vi.fn() },

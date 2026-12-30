@@ -1,5 +1,6 @@
 import { createHmac, randomBytes } from 'node:crypto';
 import type { SecretStore } from '@otherbench/core/ports/secret-store.js';
+import type { CodexAccount } from '@otherbench/core/types/codex.js';
 import type { Connection } from '@otherbench/core/types/config.js';
 import { OpenAiAuth, OpenAiRefused } from './openai-auth.js';
 
@@ -83,7 +84,7 @@ export class CodexTokens {
     this.auth = deps.auth ?? new OpenAiAuth();
   }
 
-  async state(connectionId: string): Promise<{ via: 'plan'; email: string | null } | { via: 'api_key' } | { via: 'none' } | { via: 'expired' }> {
+  async state(connectionId: string): Promise<CodexAccount> {
     const record = await this.record(connectionId);
     if (record) return record.tokens ? { via: 'plan', email: record.email } : { via: 'expired' };
     return (await this.apiKey(connectionId)) === null ? { via: 'none' } : { via: 'api_key' };

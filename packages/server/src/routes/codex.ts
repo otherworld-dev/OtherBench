@@ -1,5 +1,6 @@
 import { Hono, type Context } from 'hono';
 import { HTTPException } from 'hono/http-exception';
+import type { CodexInstallView, CodexSignedOut, CodexSignInStarted, CodexSignInView } from '@otherbench/core/types/codex.js';
 import { CODEX, CodexInstallProblem, type CodexInstaller } from '../codex/install.js';
 import { fromTheDesktopApp } from '../computer/desktop-only.js';
 import { CodexSignInProblem, type CodexSignIn } from '../codex/sign-in.js';
@@ -39,12 +40,13 @@ export function codexRoutes(container: Container, desktopOrigins: readonly strin
     if (!container.codexInstaller) throw new HTTPException(503, { message: 'This OtherBench cannot install Codex.' });
     return container.codexInstaller;
   };
-  const view = (canChange: boolean) => ({
+  const view = (canChange: boolean): CodexInstallView => ({
     version: CODEX.version,
     downloadMb: CODEX.downloadMb,
     unpackedMb: CODEX.unpackedMb,
     licence: CODEX.licence,
     folder: installer().folder(),
+    triedFolder: installer().triedFolder(),
     install: installer().status(),
     lastFailure: installer().lastFailure(),
     canChange,
@@ -104,13 +106,13 @@ export function codexRoutes(container: Container, desktopOrigins: readonly strin
     const { signIn, tokens } = signing();
     const id = connectionOf(c);
     const account = await tokens.state(id);
-    return c.json({ account, ...signIn.progress(id), canChange: mayChange(c) });
+    return c.json<CodexSignInView>({ account, ...signIn.progress(id), canChange: mayChange(c) });
   });
 
   app.post('/sign-in/:connectionId', async (c) => {
     if (!mayChange(c)) return c.json({ error: SIGN_IN_DESKTOP_ONLY, kind: 'desktop_app_only' }, 403);
     const id = connectionOf(c);
-    return c.json(await said(() => signing().signIn.start(id)));
+    return c.json<CodexSignInStarted>(await said(() => signing().signIn.start(id)));
   });
 
   app.delete('/sign-in/:connectionId', (c) => {
@@ -124,7 +126,7 @@ export function codexRoutes(container: Container, desktopOrigins: readonly strin
     const id = connectionOf(c);
     const ended = container.codex?.endConnection(id);
     try {
-      return c.json(await signing().signIn.signOut(id));
+      return c.json<CodexSignedOut>(await signing().signIn.signOut(id));
     } finally {
       await ended;
     }

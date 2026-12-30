@@ -3,6 +3,7 @@ import { lstatSync, readdirSync, readFileSync, type Stats } from 'node:fs';
 import { mkdir, open, readdir, rename, rm, writeFile } from 'node:fs/promises';
 import { join, parse } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
+import type { CodexInstall } from '@otherbench/core/types/codex.js';
 import { followLinks } from '../library/local-path.js';
 import { isWithin } from '../shared/notes-home.js';
 import { Refused, unpackTar } from './unpack-tar.js';
@@ -16,14 +17,6 @@ export const CODEX = {
   unpackedMb: 492,
   licence: 'Apache-2.0',
 } as const;
-
-export type CodexInstall =
-  | { state: 'missing' }
-  | { state: 'installing'; percent: number }
-  | { state: 'ready'; exe: string }
-  | { state: 'wrong_version'; found: string }
-  | { state: 'failed'; reason: string }
-  | { state: 'unsupported'; reason: string };
 
 /** A refusal or a failure, in words that can be shown. */
 export class CodexInstallProblem extends Error {
@@ -75,6 +68,7 @@ export class CodexInstaller {
   private installing: { percent: number; abort: AbortController } | null = null;
   private removing = false;
   private failure: string | null = null;
+  private tried: string | null = null;
   /** The last install asked for, over or not; never rejects. */
   private running: Promise<void> = Promise.resolve();
 
@@ -90,6 +84,11 @@ export class CodexInstaller {
   folder(): string | null {
     const value = this.deps.settings.getValue(FOLDER_KEY);
     return typeof value === 'string' ? value : null;
+  }
+
+  /** Where the install that is running goes, or the one that `lastFailure` is about was to go; or null. */
+  triedFolder(): string | null {
+    return this.tried;
   }
 
   /** Why the last install since OtherBench started didn't work, or null: also while an earlier one is ready. */
@@ -147,12 +146,14 @@ export class CodexInstaller {
 
   private async run(folder: string, job: { percent: number; abort: AbortController }): Promise<void> {
     this.failure = null;
+    this.tried = folder;
     try {
       const real = await this.check(folder);
       await this.fetchInto(real, job);
       // Nothing is awaited between this and the write: once stopped, the store may be closed.
       job.abort.signal.throwIfAborted();
       this.deps.settings.setValue(FOLDER_KEY, real);
+      this.tried = null;
     } catch (err) {
       const said = job.abort.signal.aborted ? (job.abort.signal.reason as unknown) : err;
       this.failure = said instanceof CodexInstallProblem ? said.message : `Codex couldn't be installed: ${said instanceof Error ? said.message : String(said)}`;
@@ -176,6 +177,7 @@ export class CodexInstaller {
     this.removing = true;
     try {
       this.failure = null;
+      this.tried = null;
       const folder = this.folder();
       if (folder === null) return;
       const followed = await followLinks(folder);

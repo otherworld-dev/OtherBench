@@ -2,7 +2,7 @@ import { useCallback, useEffect, useId, useRef, useState, type JSX, type ReactNo
 import { ConfirmDialog } from '../../components/ConfirmDialog.js';
 import { isDesktop, openInBrowser, pickFolder } from '../../desktop/bridge.js';
 import { ApiError, api } from '../../state/api.js';
-import type { CodexInstallView, CodexSignInView } from '../../state/api/codex.js';
+import type { CodexInstallView, CodexSignInView } from '@otherbench/core/types/codex.js';
 
 /** How often an install or a sign-in under way is asked about. */
 export const CODEX_POLL_MS = 1500;
@@ -128,12 +128,14 @@ function useFocusBack(asking: boolean): { within: RefObject<HTMLDivElement | nul
 }
 
 function Install({ view, onView }: { view: CodexInstallView; onView: (next: CodexInstallView) => void }): JSX.Element {
-  const [folder, setFolder] = useState(view.folder);
+  // Null where Codex was never installed: OtherBench suggests no folder, as it is a big one and the drive is the user's choice.
+  const [folder, setFolder] = useState(view.triedFolder ?? view.folder ?? '');
   const [starting, setStarting] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const [asking, setAsking] = useState(false);
   const [moving, setMoving] = useState(false);
   const folderId = useId();
+  const roomId = useId();
   const { within, opener } = useFocusBack(asking);
   const { install, version, canChange } = view;
 
@@ -191,14 +193,20 @@ function Install({ view, onView }: { view: CodexInstallView; onView: (next: Code
             Folder
           </label>
           <div className="flex flex-wrap gap-2">
-            <input id={folderId} value={folder} onChange={(e) => setFolder(e.target.value)} spellCheck={false} className="min-w-0 flex-1 basis-48 rounded border border-[var(--border)] bg-[var(--bg)] px-2 py-1" />
+            <input id={folderId} value={folder} onChange={(e) => setFolder(e.target.value)} spellCheck={false} aria-describedby={view.folder === null ? roomId : undefined} className="min-w-0 flex-1 basis-48 rounded border border-[var(--border)] bg-[var(--bg)] px-2 py-1" />
             {isDesktop() && (
               <button type="button" onClick={() => void browse()} className={BUTTON}>
                 Browse…
               </button>
             )}
           </div>
-          <p className={HINT}>Copies in other folders stay where they are.</p>
+          {view.folder === null ? (
+            <p id={roomId} className={HINT}>
+              Choose a folder with about {Math.ceil((view.downloadMb + view.unpackedMb) / 100) * 100} MB free, on any drive.
+            </p>
+          ) : (
+            <p className={HINT}>Copies in other folders stay where they are.</p>
+          )}
           <div className="flex flex-wrap gap-2">
             <button type="button" onClick={() => void start()} disabled={starting || folder.trim() === ''} className={PRIMARY}>
               Install Codex
@@ -332,7 +340,7 @@ function SignIn({ connectionId, hasKey }: { connectionId: string; hasKey: boolea
       {asking && (
         <ConfirmDialog
           title="Sign out of ChatGPT here?"
-          message="Codex replies that are running on this connection are stopped."
+          message={`Codex replies that are running on this connection are stopped.${hasKey ? ' Codex chats will then use your API key, which OpenAI bills by use.' : ''}`}
           confirmLabel="Sign out"
           onConfirm={async () => {
             setSaid(null);

@@ -647,11 +647,11 @@ describe('the routes', () => {
 
   it('installs, says what it is and removes, from the desktop app’s window', async () => {
     await withApp(async (app, one) => {
-      expect(await call(app, 'GET')).toMatchObject({ status: 200, json: { version: '0.180.0', downloadMb: 173, unpackedMb: 492, licence: 'Apache-2.0', folder: null, canChange: true, install: { state: 'missing' } } });
+      expect(await call(app, 'GET')).toMatchObject({ status: 200, json: { version: '0.180.0', downloadMb: 173, unpackedMb: 492, licence: 'Apache-2.0', folder: null, triedFolder: null, canChange: true, install: { state: 'missing' } } });
       expect(await call(app, 'POST', { folder: 'relative' })).toMatchObject({ status: 400 });
       expect(await call(app, 'POST', { folder })).toMatchObject({ status: 202 });
       await expect.poll(() => one.status().state).toBe('ready');
-      expect(await call(app, 'GET')).toMatchObject({ json: { folder, install: { state: 'ready' } } });
+      expect(await call(app, 'GET')).toMatchObject({ json: { folder, triedFolder: null, install: { state: 'ready' } } });
       expect(await call(app, 'DELETE')).toMatchObject({ status: 200, json: { install: { state: 'missing' } } });
     });
   });
@@ -665,7 +665,7 @@ describe('the routes', () => {
       respond = (res) => res.writeHead(404).end();
       await call(app, 'POST', { folder });
       await one.settled();
-      expect(await call(app, 'GET')).toMatchObject({ json: { lastFailure: expect.stringMatching(/404/), install: { state: 'failed' } } });
+      expect(await call(app, 'GET')).toMatchObject({ json: { folder: null, triedFolder: folder, lastFailure: expect.stringMatching(/404/), install: { state: 'failed' } } });
     });
   });
 

@@ -1,7 +1,7 @@
 import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { CodexInstallView, CodexSignInView } from '../../state/api/codex.js';
+import type { CodexInstallView, CodexSignInView } from '@otherbench/core/types/codex.js';
 import { CODEX_POLL_MS, CodexCantYet, CodexSetup } from './CodexSetup.js';
 
 vi.mock('../../state/api.js', async (importOriginal) => ({
@@ -14,17 +14,19 @@ import { openInBrowser, pickFolder } from '../../desktop/bridge.js';
 import { ApiError, api } from '../../state/api.js';
 
 const codex = vi.mocked(api.codex);
+/** What the server answers where Codex was never installed, or as `over` changes it. test/codex-setup.test.tsx asks the real routes. */
 const install = (over: Partial<CodexInstallView> = {}): CodexInstallView => ({
-  version: '0.180.0', downloadMb: 173, unpackedMb: 492, licence: 'Apache-2.0', folder: 'E:\\OtherBench\\codex', install: { state: 'missing' }, lastFailure: null, canChange: true, ...over,
+  version: '0.180.0', downloadMb: 173, unpackedMb: 492, licence: 'Apache-2.0', folder: null, triedFolder: null, install: { state: 'missing' }, lastFailure: null, canChange: true, ...over,
 });
+const FOLDER = 'E:\\OtherBench\\codex';
 const signIn = (over: Partial<CodexSignInView> = {}): CodexSignInView => ({ account: { via: 'none' }, waiting: false, problem: null, canChange: true, ...over });
-const READY = install({ install: { state: 'ready', exe: 'E:\\OtherBench\\codex\\codex.exe' } });
+const READY = install({ folder: FOLDER, install: { state: 'ready', exe: 'E:\\OtherBench\\codex\\codex.exe' } });
 const PLAN = signIn({ account: { via: 'plan', email: 'me@example.com' } });
 
-function show(view: CodexInstallView, sign: CodexSignInView = signIn(), connectionId: string | null = 'cx'): ReturnType<typeof render> {
+function show(view: CodexInstallView, sign: CodexSignInView = signIn(), connectionId: string | null = 'cx', hasKey = false): ReturnType<typeof render> {
   codex.install.mockResolvedValue(view);
   codex.signIn.mockResolvedValue(sign);
-  return render(<CodexSetup connectionId={connectionId} hasKey={false} />);
+  return render(<CodexSetup connectionId={connectionId} hasKey={hasKey} />);
 }
 const button = (name: string | RegExp): HTMLElement => screen.getByRole('button', { name });
 const user = userEvent.setup();
@@ -37,7 +39,7 @@ afterEach(() => {
 
 describe('installing Codex', () => {
   it('setup shows size, licence and folder before installing', async () => {
-    show(install());
+    show(install({ folder: FOLDER }));
     const section = await screen.findByRole('region', { name: 'Codex on this computer' });
     expect(section).toHaveTextContent('173 MB to download');
     expect(section).toHaveTextContent('492 MB on disk');
@@ -51,7 +53,7 @@ describe('installing Codex', () => {
     expect(screen.getByLabelText('Folder')).toHaveValue('E:\\Tools\\Codex');
     expect(codex.startInstall).not.toHaveBeenCalled();
 
-    codex.startInstall.mockResolvedValue(install({ folder: 'E:\\Tools\\Codex', install: { state: 'installing', percent: 12 } }));
+    codex.startInstall.mockResolvedValue(install({ folder: FOLDER, triedFolder: 'E:\\Tools\\Codex', install: { state: 'installing', percent: 12 } }));
     await user.click(button('Install Codex'));
     expect(codex.startInstall).toHaveBeenCalledExactlyOnceWith('E:\\Tools\\Codex');
     expect(await screen.findByRole('progressbar', { name: 'Installing Codex' })).toHaveAttribute('aria-valuenow', '12');
@@ -59,7 +61,7 @@ describe('installing Codex', () => {
 
   it('follows the install until it is there', async () => {
     vi.useFakeTimers();
-    show(install({ install: { state: 'installing', percent: 40 } }));
+    show(install({ triedFolder: FOLDER, install: { state: 'installing', percent: 40 } }));
     await act(() => vi.advanceTimersByTimeAsync(0));
     codex.install.mockResolvedValue(READY);
     await act(() => vi.advanceTimersByTimeAsync(CODEX_POLL_MS));
@@ -70,9 +72,9 @@ describe('installing Codex', () => {
   });
 
   it.each([
-    [install({ install: { state: 'failed', reason: 'The download failed: the server answered 503.' } }), /the server answered 503/, true],
-    [install({ lastFailure: 'The disk is full.' }), /The disk is full/, true],
-    [install({ install: { state: 'wrong_version', found: '0.170.0' } }), /needs Codex 0\.180\.0, but 0\.170\.0 is installed/, true],
+    [install({ triedFolder: FOLDER, install: { state: 'failed', reason: 'The download failed: the server answered 503.' }, lastFailure: 'The download failed: the server answered 503.' }), /the server answered 503/, true],
+    [{ ...READY, triedFolder: 'E:\\Other', lastFailure: 'The disk is full.' }, /The disk is full/, false],
+    [install({ folder: FOLDER, install: { state: 'wrong_version', found: '0.170.0' } }), /needs Codex 0\.180\.0, but 0\.170\.0 is installed/, true],
     [install({ install: { state: 'unsupported', reason: 'Codex in OtherBench needs Windows.' } }), /needs Windows/, false],
   ])('says what is wrong in words (%#)', async (view, said, mayInstall) => {
     show(view);
@@ -81,10 +83,20 @@ describe('installing Codex', () => {
   });
 
   it('shows why the server refused a folder', async () => {
-    show(install());
+    show(install({ folder: FOLDER }));
     codex.startInstall.mockRejectedValue(new ApiError(400, 'Choose a folder, not a whole drive.'));
     await user.click(await screen.findByRole('button', { name: 'Install Codex' }));
     expect(await screen.findByRole('alert')).toHaveTextContent('Choose a folder, not a whole drive.');
+  });
+
+  it('installs only once a folder is chosen where there never was one', async () => {
+    show(install());
+    expect(await screen.findByLabelText('Folder')).toHaveValue('');
+    expect(button('Install Codex')).toBeDisabled();
+    vi.mocked(pickFolder).mockResolvedValue('E:\\Codex');
+    await user.click(button('Browse…'));
+    expect(screen.getByLabelText('Folder')).toHaveValue('E:\\Codex');
+    expect(button('Install Codex')).toBeEnabled();
   });
 
   it('removes it only after a question, and says why it could not', async () => {
@@ -95,7 +107,7 @@ describe('installing Codex', () => {
     const dialog = screen.getByRole('alertdialog');
     await user.click(within(dialog).getByRole('button', { name: 'Remove' }));
     expect(await within(dialog).findByText('A chat is using Codex right now.')).toBeInTheDocument();
-    codex.removeInstall.mockResolvedValueOnce(install());
+    codex.removeInstall.mockResolvedValueOnce(install({ folder: FOLDER }));
     await user.click(within(dialog).getByRole('button', { name: 'Remove' }));
     expect(await screen.findByRole('button', { name: 'Install Codex' })).toBeInTheDocument();
     // Not lost with the button that asked.
@@ -160,6 +172,15 @@ describe('signing in to Codex', () => {
     await user.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Sign out' }));
     const status = await screen.findByText(said, { exact: false });
     expect(status.textContent?.includes('ChatGPT settings')).toBe(!revoked);
+  });
+
+  it.each([
+    [true, 'Codex replies that are running on this connection are stopped. Codex chats will then use your API key, which OpenAI bills by use.'],
+    [false, 'Codex replies that are running on this connection are stopped.'],
+  ])('says before a sign-out whether an API key is used after it (%s)', async (hasKey, said) => {
+    show(READY, PLAN, 'cx', hasKey);
+    await user.click(await screen.findByRole('button', { name: 'Sign out' }));
+    expect(screen.getByRole('alertdialog')).toHaveAccessibleDescription(said);
   });
 
   it('a failed sign-out keeps its reason and can be tried again', async () => {
