@@ -96,17 +96,24 @@ interface Draft {
   height: string;
   frames: string;
   problem: string | null;
+  /** `contentsOf` the draft as it was opened. */
+  opened: string;
   /** Set when an imported workflow is being edited rather than a new one reviewed: saving PATCHes it. */
   editingId?: string;
+}
+
+/** What of a draft the person can change, to tell whether they have. Role by role, as `bindings` keeps no fixed order. */
+function contentsOf(d: Omit<Draft, 'opened'>): string {
+  return JSON.stringify([d.name, d.media, d.checkpoint, d.width, d.height, d.frames, ROLES.map((role) => [d.bindings[role]?.nodeId, d.bindings[role]?.input])]);
 }
 
 /**
  * The ComfyUI workflows OtherBench can run, inside a ComfyUI connection's form: the built-in ones, and the ones imported
  * from "Workflow → Export (API)". An import is checked by the server, which guesses which inputs hold the prompt, size and
  * so on; the person confirms or changes each before it is saved. An imported workflow's name, bindings and model file
- * can be changed later with Edit, in the same form.
+ * can be changed later with Edit, in the same form. `onUnsaved` hears whether that form holds changes not yet saved.
  */
-export function WorkflowsSection({ connectionId, baseUrl = '' }: { connectionId: string; baseUrl?: string }): JSX.Element {
+export function WorkflowsSection({ connectionId, baseUrl = '', onUnsaved }: { connectionId: string; baseUrl?: string; onUnsaved?: (unsaved: boolean) => void }): JSX.Element {
   const [workflows, setWorkflows] = useState<MediaWorkflow[] | null>(null);
   const [listError, setListError] = useState<string | null>(null);
   const [draft, setDraft] = useState<Draft | null>(null);
@@ -125,6 +132,13 @@ export function WorkflowsSection({ connectionId, baseUrl = '' }: { connectionId:
   const nameInput = useRef<HTMLInputElement>(null);
   const [formFocus, setFormFocus] = useState(0);
   const recentLoad = useRef(0);
+
+  const unsaved = draft !== null && contentsOf(draft) !== draft.opened;
+  useEffect(() => {
+    onUnsaved?.(unsaved);
+    // Gone with the section, as when the connection's kind is changed.
+    return () => onUnsaved?.(false);
+  }, [unsaved, onUnsaved]);
 
   // Overlapping loads (tab, focus, Refresh) can finish out of order, so only the latest one applies.
   // Its state is set in the callbacks, once the list has come: none of it synchronously in the effect below.
@@ -242,11 +256,12 @@ export function WorkflowsSection({ connectionId, baseUrl = '' }: { connectionId:
   }
 
   function newDraft(graph: Graph, bindings: Bindings, name: string, media: 'image' | 'video', problem: string | null, extra: Partial<Draft> = {}): Draft {
-    return {
+    const draft = {
       graph, bindings, name, media, checkpoint: '', problem,
       width: boundNumber(graph, bindings.width), height: boundNumber(graph, bindings.height), frames: boundNumber(graph, bindings.frames),
       ...extra,
     };
+    return { ...draft, opened: contentsOf(draft) };
   }
 
   function startAdd(r: RecentWorkflow): void {

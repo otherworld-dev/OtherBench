@@ -125,7 +125,8 @@ function ConnectionForm({ connection, onSaved, onDeleted, onCancel }: Connection
 
   const isCodex = kind === 'codex';
   const fields = { name, kind, baseUrl, apiKeyDraft, clearApiKey, headerRows, availability, keepKeyHere };
-  const { heading, question, leave, leaveLabel, markSaved } = usePhoneForm({ title: connection?.name ?? 'New connection', fields, onClose: onCancel });
+  const [workflowUnsaved, setWorkflowUnsaved] = useState(false);
+  const { heading, question, leave, leaveLabel, markSaved } = usePhoneForm({ title: connection?.name ?? 'New connection', fields, unsavedElsewhere: workflowUnsaved, onClose: onCancel });
 
   function validate(): string | null {
     if (name.trim().length === 0) return '"Name" is required.';
@@ -454,7 +455,7 @@ function ConnectionForm({ connection, onSaved, onDeleted, onCancel }: Connection
 
       {isCodex && <CodexCantYet />}
 
-      {connection && connection.kind === 'comfyui' && kind === 'comfyui' && <WorkflowsSection connectionId={connection.id} baseUrl={connection.baseUrl || (BASE_URL_PLACEHOLDERS['comfyui'] ?? '')} />}
+      {connection && connection.kind === 'comfyui' && kind === 'comfyui' && <WorkflowsSection connectionId={connection.id} baseUrl={connection.baseUrl || (BASE_URL_PLACEHOLDERS['comfyui'] ?? '')} onUnsaved={setWorkflowUnsaved} />}
 
       {error && <p className="text-xs text-[var(--danger)]">{error}</p>}
 

@@ -17,10 +17,11 @@ interface PhoneForm {
 
 /**
  * The form of a settings panel that has a list with a form beside it. On a phone the form takes the list's place, as a
- * page of its own: Back returns to the list, after a question when `fields` (all the form holds) isn't what was saved.
+ * page of its own: Back returns to the list, after a question when `fields` (all the form holds and saves) isn't what
+ * was saved, or when `unsavedElsewhere`: a part of the form that saves by itself has changes it hasn't saved.
  * On a wider screen both are there, and none of this happens.
  */
-export function usePhoneForm({ title, fields, onClose }: { title: string; fields: object; onClose: () => void }): PhoneForm {
+export function usePhoneForm({ title, fields, unsavedElsewhere = false, onClose }: { title: string; fields: object; unsavedElsewhere?: boolean; onClose: () => void }): PhoneForm {
   const phone = useMediaQuery(PHONE_BREAKPOINT);
   const now = JSON.stringify(fields);
   const [saved, setSaved] = useState(now);
@@ -28,7 +29,7 @@ export function usePhoneForm({ title, fields, onClose }: { title: string; fields
   const heading = useRef<HTMLHeadingElement>(null);
   useEffect(() => heading.current?.focus(), []);
 
-  const unsaved = now !== saved;
+  const unsaved = now !== saved || unsavedElsewhere;
   const leave = (): void => {
     if (phone && unsaved) setAskedFrom({ from: document.activeElement });
     else onClose();
