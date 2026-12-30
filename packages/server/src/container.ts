@@ -68,6 +68,8 @@ import { appDefaultProfileId, resolveProfile } from './profile-resolution.js';
 import { createMediaHost } from './media.js';
 import { createSandbox } from './sandbox.js';
 import { CodexInstaller } from './codex/install.js';
+import { CodexSignIn } from './codex/sign-in.js';
+import { CodexTokens } from './codex/tokens.js';
 import { subscribeAutoTitle } from './routes/chats.js';
 import { ScheduleService } from './schedule/service.js';
 import { ownSchedules } from './peer/schedules.js';
@@ -204,6 +206,9 @@ export interface Container {
   claudeImport?: ClaudeImportService;
   /** This machine's Codex program (routes/codex.ts). Always set by `createContainer`. */
   codexInstaller?: CodexInstaller;
+  /** Each Codex connection's ChatGPT sign-in, and the token it gives out. Always set by `createContainer`. */
+  codexSignIn?: CodexSignIn;
+  codexTokens?: CodexTokens;
   /**
    * App-wide events behind `GET /api/events` (v2 plan, Task 34). Always set by
    * `createContainer`, whose store announces chat changes on it; optional
@@ -689,6 +694,8 @@ async function openContainer(options: ContainerOptions, onStoreClosed: () => voi
     send: async (ctx, targets) => (chatSends ? chatSends.send(ctx, targets) : { refused: 'OtherBench is still starting. Try again in a moment.' }),
   };
   const codexInstaller = new CodexInstaller({ settings: store.settings, dataDir });
+  const codexTokens = new CodexTokens({ secrets, settings: store.settings, connection: (id) => store.connections.get(id) });
+  const codexSignIn = new CodexSignIn({ tokens: codexTokens, settings: store.settings });
   const trust = createProjectTrust(store.settings);
   const skillLibrary = createSkillLibrary({ dataDir, trust });
   const skillImport = createSkillImport({ dataDir, settings: store.settings });
@@ -944,6 +951,8 @@ async function openContainer(options: ContainerOptions, onStoreClosed: () => voi
     appNotes,
     claudeImport,
     codexInstaller,
+    codexSignIn,
+    codexTokens,
     terminals,
     claudeCounts: () => claudeEngine.counts(),
     close: () => {
@@ -969,6 +978,7 @@ async function openContainer(options: ContainerOptions, onStoreClosed: () => voi
       step(() => claudeImport.dispose());
       // Before the store closes: a finished install writes its folder there.
       step(() => codexInstaller.stop());
+      step(() => container.codexSignIn?.dispose());
       step(() => memory.dispose());
       step(() => appNotes.dispose());
       // Before the engine and store go: stops the schedule timer and its reply listeners.
@@ -1021,8 +1031,14 @@ async function openContainer(options: ContainerOptions, onStoreClosed: () => voi
       }
       if (failures.length > 0) throw failures[0];
     },
-    settled: () => Promise.all([sandboxClosed, terminalsClosed, container.claudeCopies?.settled()]).then(() => undefined),
+    settled: () => Promise.all([sandboxClosed, terminalsClosed, container.claudeCopies?.settled(), container.codexTokens?.settled()]).then(() => undefined),
   };
+  // A Codex sign-in whose connection was deleted by a paired machine, or as OtherBench was stopped, goes too.
+  const forgetGoneSignIns = (): void => void container.codexSignIn?.forgetGone().catch((err: unknown) => console.error("[otherbench-server] couldn't remove a Codex sign-in left behind:", err));
+  events.subscribe((e) => {
+    if (e.type === 'sync-applied') forgetGoneSignIns();
+  });
+  forgetGoneSignIns();
   // Exactly once per container -- see subscribeAutoTitle's doc comment for
   // why calling it more than once would be a bug (duplicate title-gen races).
   subscribeAutoTitle(container);

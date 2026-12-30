@@ -216,6 +216,11 @@ async function comfyConnectionOf(container: Container, conn: Connection, what: s
   }
 }
 
+/** Its ChatGPT sign-in goes with a connection, and is revoked. One that couldn't be removed is tried again when OtherBench next starts. */
+async function dropCodexSignIn(container: Container, connectionId: string): Promise<void> {
+  await container.codexSignIn?.connectionGone(connectionId).catch((err: unknown) => console.error(`[otherbench-server] couldn't remove the Codex sign-in of connection ${connectionId}:`, err));
+}
+
 export function connectionsRoutes(container: Container): Hono {
   const app = new Hono();
 
@@ -322,6 +327,7 @@ export function connectionsRoutes(container: Container): Hono {
       }
       return saved;
     });
+    if (existing.kind === 'codex' && updated.kind !== 'codex') await dropCodexSignIn(container, id);
     return c.json(updated);
   });
 
@@ -333,6 +339,7 @@ export function connectionsRoutes(container: Container): Hono {
     const profileIds = new Set(container.store.profiles.list().filter((p) => p.connectionId === id).map((p) => p.id));
     const chatIds = container.store.chats.list().filter((chat) => profileIds.has(chat.profileId)).map((chat) => chat.id);
     container.store.connections.delete(id);
+    if (existing.kind === 'codex') await dropCodexSignIn(container, id);
     // Best effort, and before the sweep below, which can fail the request on purpose.
     for (const chatId of chatIds) {
       await container.sandbox?.release(chatId).catch((err: unknown) => console.error(`[otherbench-server] couldn't release the sandbox of chat ${chatId}:`, err));
