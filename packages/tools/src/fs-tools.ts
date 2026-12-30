@@ -1,6 +1,6 @@
-import { constants as fsConstants, lstatSync, statSync, type Dirent } from 'node:fs';
+import { constants as fsConstants, lstatSync, realpathSync, statSync, type Dirent } from 'node:fs';
 import { mkdir, open, readdir, unlink, type FileHandle } from 'node:fs/promises';
-import { dirname, isAbsolute, join, relative, resolve as resolvePath, sep } from 'node:path';
+import { basename, dirname, isAbsolute, join, relative, resolve as resolvePath, sep } from 'node:path';
 import { secretPathRefusal } from '@otherbench/core/domain/agent-tools.js';
 import { containPath, containPathIn, PathEscapeError } from '@otherbench/core/domain/paths.js';
 import { isSetupPlace } from '@otherbench/core/domain/permissions.js';
@@ -328,14 +328,29 @@ function locate(ctx: ToolContext, candidate: string): Located {
   return { root, writable, refuseSecret, candidate: isAbsolute(candidate) ? candidate : resolvePath(ctx.workspaceRoot!, candidate) };
 }
 
-/** Whether a path, links resolved, is in one of `ToolContext.closedFolders`. The library's files are only instructions, and a loaded skill's have to be readable. */
+/** Whether a path is in one of `ToolContext.closedFolders`, or can't be told not to be. The library's files are only instructions, and a loaded skill's have to be readable. */
 function isClosed({ closedFolders = [], library }: ToolContext, resolved: string): boolean {
-  if (!closedFolders.some((folder) => relativeSegments(folder, resolved) !== null)) return false;
-  if (!library) return true;
+  if (closedFolders.length === 0) return false;
   try {
-    return relativeSegments(containPath(library, '.'), resolved) === null;
+    const real = finalPath(resolved);
+    if (!closedFolders.some((folder) => relativeSegments(finalPath(folder), real) !== null)) return false;
+    return !library || relativeSegments(finalPath(library), real) === null;
   } catch {
     return true;
+  }
+}
+
+/** Where a path really is, short names and substituted drives followed too (`containPath` leaves those). What isn't there yet is named in the nearest folder that is. */
+function finalPath(path: string): string {
+  const missing: string[] = [];
+  for (let at = resolvePath(path); ; at = dirname(at)) {
+    try {
+      return join(realpathSync.native(at), ...missing);
+    } catch (err) {
+      // A link that leads nowhere is there itself, so where it would lead isn't known.
+      if ((err as NodeJS.ErrnoException).code !== 'ENOENT' || presentSync(at) || dirname(at) === at) throw err;
+      missing.unshift(basename(at));
+    }
   }
 }
 

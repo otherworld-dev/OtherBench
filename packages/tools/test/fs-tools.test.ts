@@ -11,6 +11,7 @@ import {
   symlinkSync,
   writeFileSync,
 } from 'node:fs';
+import { execSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Worker } from 'node:worker_threads';
@@ -989,6 +990,45 @@ const canLinkFiles = (() => {
     rmSync(dir, { recursive: true, force: true });
   }
 })();
+
+describe("OtherBench's own folders, closed by the context", () => {
+  /** `path` with its short names (8.3), or null where the drive has none. */
+  const short = (path: string): string | null => {
+    const said = execSync(`for %I in ("${path}") do @echo %~sI`, { encoding: 'utf8' }).trim();
+    return said.toLowerCase() === path.toLowerCase() || !said.includes('~') ? null : said;
+  };
+  const read = async (workspaceRoot: string, path: string, closed: string) => (await readFileTool.execute({ path }, ctx({ workspaceRoot, closedFolders: [closed] }))) as Record<string, unknown>;
+  const refused = { error: true, code: 'secret_file', message: expect.stringContaining("OtherBench's own folders") as string };
+
+  it('are closed however the chat gets to them, and nothing beside them is', async () => {
+    writeFileSync(join(ws, 'a.txt'), 'alpha');
+    const link = join(base, 'link');
+    symlinkSync(base, link, 'junction');
+    for (const [root, closed] of [[base, outside], [link, outside], [base, join(link, 'outside')]] as const) {
+      expect(await read(root, 'outside/secret.txt', closed)).toMatchObject(refused);
+      expect(await read(root, 'ws/a.txt', closed)).toMatchObject({ content: 'alpha' });
+    }
+  });
+
+  it.runIf(process.platform === 'win32')('are closed by a short name too', async (test) => {
+    const [root, closed] = [short(base), short(outside)];
+    if (root === null) return test.skip();
+    expect(await read(root, 'outside/secret.txt', outside)).toMatchObject(refused);
+    expect(await read(base, 'outside/secret.txt', closed ?? join(root, 'outside'))).toMatchObject(refused);
+    writeFileSync(join(ws, 'a.txt'), 'alpha');
+    expect(await read(root, 'ws/a.txt', outside)).toMatchObject({ content: 'alpha' });
+  });
+
+  it('take no new file either, and a place that can not be told is refused', async () => {
+    const write = (path: string, closed: string) => writeFileTool.execute({ path, content: 'x' }, ctx({ workspaceRoot: base, closedFolders: [closed] }));
+    expect(await write('outside/new/x.txt', outside)).toMatchObject(refused);
+    expect(existsSync(join(outside, 'new'))).toBe(false);
+    expect(await write('ws/new/x.txt', outside)).not.toHaveProperty('error');
+    const nowhere = join(base, 'nowhere');
+    symlinkSync(join(base, 'gone'), nowhere, 'junction');
+    expect(await write('ws/y.txt', nowhere)).toMatchObject(refused);
+  });
+});
 
 describe('secret files are kept from every AI', () => {
   const TOKEN = 'TOKEN=hunter2';
