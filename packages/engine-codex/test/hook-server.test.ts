@@ -245,7 +245,7 @@ describe('the hook server', () => {
   it('ends a reply for a command that waits to leave the sandbox as well', async () => {
     const reply = codex.reply!;
     codex.reply = reply;
-    reply.checks.set('call1', { toolName: 'Bash', cwd: chat.work, command: 'x', refused: null });
+    reply.checks.set('call1', { toolName: 'Bash', cwd: chat.work, command: 'x', refused: null, parentToolUseId: null, paths: null });
     codex.reply = null;
     expect(await decideEscalation({ itemId: 'call1', command: 'x', reason: null }, reply)).toEqual({ deny: 'The reply this call was for has ended.' });
   });

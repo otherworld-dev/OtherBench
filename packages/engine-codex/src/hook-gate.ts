@@ -44,6 +44,10 @@ export interface CheckedCall {
   command: string | null;
   /** Why it was refused; null when it was allowed. */
   refused: string | null;
+  /** The command this call was made inside, by its tool use id: only a patch has one. */
+  parentToolUseId: string | null;
+  /** The files an allowed `apply_patch` may change, in full and with links followed; null for a refused one and for every other tool. */
+  paths: readonly string[] | null;
 }
 
 /** The reply a Codex process is working on. */
@@ -54,7 +58,10 @@ export interface RunningReply {
   policy: ToolPolicy;
   /** Its `signal` is the reply's: Stop refuses whatever is waiting. */
   ctx: ToolContext;
-  /** The full names (`mcp__otherbench__read_file`) of OtherBench's own tools: each is checked when it is called, so not here. */
+  /**
+   * The exact names of the tools that pass without a check here: OtherBench's own (`mcp__otherbench__read_file`), each
+   * checked when it is called, and Codex's three for a message or a question on the side, which only make text.
+   */
   ownTools: ReadonlySet<string>;
   /** Folders no command may name: the Codex home and OtherBench's data folder. */
   secretFolders: readonly string[];
@@ -90,9 +97,10 @@ export async function decideHook(call: HookCall, reply: RunningReply, options: D
   const late = new AbortController();
   const timer = setTimeout(() => late.abort(), options.answerWithinMs ?? ANSWER_WITHIN_MS);
   let answer: HookAnswer;
+  let patched: string[] | null = null;
   try {
     const signal = AbortSignal.any([reply.ctx.signal, endOf(reply).signal, late.signal, ...(options.signal ? [options.signal] : [])]);
-    answer = await decide(call, reply, signal, options.turnIdWithinMs ?? TURN_ID_WITHIN_MS);
+    answer = await decide(call, reply, signal, options.turnIdWithinMs ?? TURN_ID_WITHIN_MS, (paths) => (patched = paths));
     // Whatever it was about to say: stopped is stopped.
     if (signal.aborted) answer = { deny: late.signal.aborted ? 'Nobody answered in time, so this call was refused.' : endOf(reply).signal.aborted ? ENDED : 'The turn was stopped.' };
   } catch (err) {
@@ -101,7 +109,15 @@ export async function decideHook(call: HookCall, reply: RunningReply, options: D
     clearTimeout(timer);
   }
   const command = call.toolName === 'Bash' ? inputOf(call).command : null;
-  const checked: CheckedCall = { toolName: call.toolName, cwd: call.cwd, command: typeof command === 'string' ? command : null, refused: 'deny' in answer ? answer.deny : null };
+  const refused = 'deny' in answer ? answer.deny : null;
+  const checked: CheckedCall = {
+    toolName: call.toolName,
+    cwd: call.cwd,
+    command: typeof command === 'string' ? command : null,
+    refused,
+    parentToolUseId: call.parentToolUseId ?? null,
+    paths: refused === null ? patched : null,
+  };
   record(reply, call.toolUseId, checked);
   if (call.parentToolUseId !== undefined) record(reply, call.parentToolUseId, checked);
   return answer;
@@ -188,7 +204,7 @@ function splitQuoted(line: string): string[] | null {
   return words;
 }
 
-async function decide(call: HookCall, reply: RunningReply, signal: AbortSignal, turnIdWithinMs: number): Promise<HookAnswer> {
+async function decide(call: HookCall, reply: RunningReply, signal: AbortSignal, turnIdWithinMs: number, patches: (paths: string[]) => void): Promise<HookAnswer> {
   const { ctx, policy } = reply;
   const turnId = await firstOf(reply.turnId, signal, turnIdWithinMs);
   if (signal.aborted) return { deny: 'The turn was stopped.' };
@@ -231,6 +247,7 @@ async function decide(call: HookCall, reply: RunningReply, signal: AbortSignal, 
   /** One path that may not be used refuses the whole call. */
   function decideFiles(named: string[], write: boolean): Promise<HookAnswer> | HookAnswer {
     const paths: string[] = [];
+    const full: string[] = [];
     for (const path of named) {
       const place = findPlace(path, call.cwd, reply);
       if (place === null) return { deny: `"${call.toolName}" was blocked: ${path} is outside this chat's folders.` };
@@ -239,7 +256,9 @@ async function decide(call: HookCall, reply: RunningReply, signal: AbortSignal, 
       // Git runs programs that a repository's own settings name, one inside this repository included.
       if (write && place.path.split(/[\\/]/).some((part) => /^\.git[. ]*$/i.test(part))) return { deny: `"${call.toolName}" was blocked: ${path} is one of git's own files.` };
       paths.push(place.shown);
+      full.push(place.path);
     }
+    if (write) patches(full);
     return ask(call.toolName, { path: paths[0], paths });
   }
 }

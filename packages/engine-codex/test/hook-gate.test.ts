@@ -328,7 +328,7 @@ describe('the reply', () => {
   it('keeps what was answered for each call, a no for the patch in a command being one for the command', async () => {
     const reply = chat.reply();
     await decideHook(chat.shell('npm test'), reply);
-    expect(reply.checks.get('call1')).toEqual({ toolName: 'Bash', cwd: chat.work, command: 'npm test', refused: null });
+    expect(reply.checks.get('call1')).toEqual({ toolName: 'Bash', cwd: chat.work, command: 'npm test', refused: null, parentToolUseId: null, paths: null });
     const inner = { toolUseId: 'patch1', parentToolUseId: 'call1' };
     await decideHook(chat.call('apply_patch', patch('*** Add File: a', '+x'), inner), reply);
     expect(reply.checks.get('call1')).toMatchObject({ toolName: 'Bash', refused: null });
@@ -337,6 +337,21 @@ describe('the reply', () => {
     expect(reply.checks.get('patch1')?.refused).toBeNull();
     await decideHook(chat.shell('npm test'), reply);
     expect(reply.checks.get('call1')?.refused).toContain("couldn't tell");
+  });
+  it('keeps which files a patch was allowed for, where they really are, and the command it was in', async () => {
+    const reply = chat.reply();
+    const real = chat.folder('project', 'src');
+    symlinkSync(real, join(chat.work, 'link'), 'junction');
+    const body = patch('*** Update File: a.txt', '*** Move to: link/b.txt', '+x', '*** Delete File: src/c.txt');
+    await decideHook(chat.call('apply_patch', body, { toolUseId: 'patch1', parentToolUseId: 'call1' }), reply);
+    expect(reply.checks.get('patch1')).toMatchObject({ refused: null, parentToolUseId: 'call1', paths: [join(chat.work, 'a.txt'), join(real, 'b.txt'), join(real, 'c.txt')] });
+    await decideHook(chat.call('apply_patch', body, { toolUseId: 'patch2' }), reply);
+    expect(reply.checks.get('patch2')).toMatchObject({ parentToolUseId: null });
+    chat.answer = { choice: 'deny' };
+    await decideHook(chat.call('apply_patch', body, { toolUseId: 'patch3' }), reply);
+    expect(reply.checks.get('patch3')).toMatchObject({ refused: 'The user denied this tool call.', paths: null });
+    await decideHook(chat.call('view_image', { path: 'a.png' }, { toolUseId: 'image' }), reply);
+    expect(reply.checks.get('image')).toMatchObject({ refused: null, paths: null });
   });
 });
 
