@@ -167,9 +167,9 @@ describe('a command', () => {
       symlinkSync(extra, join(chat.work, 'more'), 'junction');
       const reply = () => chat.reply({ ctx: { folders: [{ root: extra, access: 'readwrite' }] } });
       const from = extra.replaceAll('\\', '/');
-      const commands = [`git diff ${from} src`, `git diff -- "${extra}" src`, 'git diff ../extra src', 'git diff more src', 'git diff more/a.txt src/a.ts', `git diff C^:x ${from}/a.txt`, 'git diff "x more y" src', `git log -- ${from}`, `git grep x -- ${from}`];
+      const commands = [`git diff --stat ${from} src`, `git diff --stat -- "${extra}" src`, 'git diff --stat ../extra src', 'git diff --stat more src', 'git diff --stat more/a.txt src/a.ts', `git diff --stat C^:x ${from}/a.txt`, 'git diff --stat "x more y" src', `git log -- ${from}`, `git grep x -- ${from}`, `git diff ${from} src`];
       for (const command of commands) await decideHook(chat.shell(command), reply());
-      await decideHook(chat.shell('git diff ../../extra ../src', { cwd: other }), reply());
+      await decideHook(chat.shell('git diff --stat ../../extra ../src', { cwd: other }), reply());
       expect(chat.cards).toHaveLength(commands.length + 1);
       for (const [command, cwd] of [['git diff src', chat.work], ['git diff ../src', other], [`Get-Content ${from}/a.txt`, chat.work]] as const) expect(await decideHook(chat.shell(command, { cwd }), reply())).toEqual(ALLOW);
       expect(chat.cards).toHaveLength(commands.length + 1);

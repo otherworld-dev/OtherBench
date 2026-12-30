@@ -74,6 +74,14 @@ describe('ApprovalPrompt', () => {
     expect(screen.queryByText(/set up an AI|doesn.t know this/)).not.toBeInTheDocument();
   });
 
+  it.each([['shell', 'run_command'], ['agent', 'Bash'], ['agent', 'PowerShell']] as const)('says that Always for a command covers every project (%s %s)', (source, toolName) => {
+    const shell = (args: object) => <ApprovalPrompt request={request({ source, toolName, risk: 'execute', args, summary: 'x' })} onResolve={vi.fn()} />;
+    const { rerender } = render(shell({ command: 'npm test' }));
+    expect(screen.getByTestId('approval-always-scope')).toHaveTextContent('covers this command in every project under this profile, not just this one');
+    rerender(shell({ command: 'npm test', workdir: 'E:/a' }));
+    expect(screen.getByTestId('approval-always-scope')).toHaveTextContent('covers this command in the folder it names here, in every project');
+  });
+
   it('still offers every choice for a Claude Code tool it knows', () => {
     render(<ApprovalPrompt request={request({ source: 'agent', toolName: 'Edit', args: { file_path: 'a.ts' }, summary: 'Edit(a.ts)' })} onResolve={vi.fn()} />);
     expect(screen.getByTestId('approval-chat')).toBeInTheDocument();

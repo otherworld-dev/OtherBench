@@ -1,7 +1,7 @@
-import { existsSync, readdirSync, realpathSync } from 'node:fs';
+import { existsSync, lstatSync, readdirSync, realpathSync } from 'node:fs';
 import { posix, relative, resolve, sep, win32 } from 'node:path';
-import { classifyAgentTool, OUTSIDE_SANDBOX_TOOL, pathSegments, secretPathRefusal } from '@otherbench/core/domain/agent-tools.js';
-import { namesSecretFile, readCommand, type ReadCommand } from '@otherbench/core/domain/codex-commands.js';
+import { classifyAgentTool, isSecretAgentPath, OUTSIDE_SANDBOX_TOOL, pathSegments, secretPathRefusal } from '@otherbench/core/domain/agent-tools.js';
+import { namesSecretFile, readCommand, type GitPrint, type ReadCommand } from '@otherbench/core/domain/codex-commands.js';
 import { patchPaths } from '@otherbench/core/domain/codex-patch.js';
 import { containPath, containPathIn } from '@otherbench/core/domain/paths.js';
 import type { ToolContext, ToolProvider } from '@otherbench/core/ports/tool-provider.js';
@@ -313,6 +313,18 @@ async function judgeRead(read: ReadCommand, cwd: string, reply: RunningReply): P
       return to !== null && isInside(top, to);
     });
     if (!inside) return null;
+    // An older commit can hold a secret that is gone from here, so its contents are printed only for files that are
+    // here and no secret, by name. Of a folder's, or a whole commit's, that can't be told.
+    const isFile = (path: string): boolean => isThere(path) && leadsTo(path) !== null && lstatSync(resolve(cwd, path)).isFile();
+    const mayPrint = ({ words, paths: only, blobs, now }: GitPrint): boolean => {
+      if (blobs.some((path) => isSecretAgentPath(resolve(top, path)) || isSecretAgentPath(resolve(cwd, path)))) return false;
+      if (only.length > 0 && only.every(isFile)) return true;
+      if (only.length === 0 && blobs.length > 0 && words.length === 0) return true;
+      // Git refuses a name that is a commit's as well as a file's, so one that is here is no commit.
+      if (words.length > 0 && (only.length > 0 || !words.every(isThere))) return false;
+      return (words.length > 0 && words.every(isFile)) || (now && !gitKeepsSecret(cwd));
+    };
+    if (!read.gitPrints.every(mayPrint)) return null;
     // As with ripgrep, not one of a `.claude` folder, whatever it holds now.
     const searched = ['.', ...read.paths].map((path) => pathSegments(leadsTo(path) ?? '').at(-1));
     if (read.gitGrep && (searched.includes('.claude') || gitKeepsSecret(cwd))) return null;

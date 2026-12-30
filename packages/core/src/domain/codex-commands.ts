@@ -37,6 +37,19 @@ export interface ReadCommand {
   git: boolean;
   /** It searches the text of every file git keeps. */
   gitGrep: boolean;
+  /** What each git command prints the contents of: a secret file that was removed since is still in the older commits. */
+  gitPrints: GitPrint[];
+}
+
+export interface GitPrint {
+  /** Commits, or files named without a `--`. */
+  words: string[];
+  /** After a `--`: only these are printed. */
+  paths: string[];
+  /** The path in each `commit:path`, which prints that one file. */
+  blobs: string[];
+  /** With no `words` it compares what git keeps now with what is there, and no commit. */
+  now: boolean;
 }
 
 export type CommandShell = 'powershell' | 'posix';
@@ -56,7 +69,7 @@ export function readCommand(command: string, shell: CommandShell): ReadCommand |
   const without = readLine(command.replaceAll('^', ''), shell);
   if (without === null) return null;
   const both = (key: 'paths' | 'searches' | 'gitPaths' | 'loose'): string[] => [...new Set([...read[key], ...without[key]])];
-  return { ...read, paths: both('paths'), searches: both('searches'), gitPaths: both('gitPaths'), loose: both('loose') };
+  return { ...read, gitPrints: [...read.gitPrints, ...without.gitPrints], paths: both('paths'), searches: both('searches'), gitPaths: both('gitPaths'), loose: both('loose') };
 }
 
 function readLine(command: string, shell: CommandShell): ReadCommand | null {
@@ -69,7 +82,7 @@ function readLine(command: string, shell: CommandShell): ReadCommand | null {
   } catch {
     return null;
   }
-  const read: ReadCommand = { programs: [], paths: [], searches: [], gitPaths: [], loose: [], git: false, gitGrep: false };
+  const read: ReadCommand = { programs: [], paths: [], searches: [], gitPaths: [], loose: [], git: false, gitGrep: false, gitPrints: [] };
   // To cmd a `;` is only text, and what follows it more arguments for the program before it.
   if (hasSemicolon(command) && !isSafeInCmd(command, commands)) return null;
   let output: Output = 'none';
@@ -87,7 +100,7 @@ function readLine(command: string, shell: CommandShell): ReadCommand | null {
       const loose = looseWords(words, name === 'cat' || name === 'ls');
       if (loose === null) return null;
       read.loose.push(...loose);
-      if (name === 'git') read.gitPaths.push(...loose, ...words.slice(1).flatMap(({ text }) => (text.startsWith('-') ? [] : [text])));
+      if (name === 'git') read.gitPaths.push(...words.slice(1).flatMap(({ text }) => (text.startsWith('-') ? [] : [text])));
     }
     const result: Result | null = (shell === 'powershell' ? CMDLETS.get(name)?.(words, input) : POSIX.get(name)?.(words)) ?? NATIVE.get(name)?.(words) ?? null;
     if (result === null) return null;
@@ -96,6 +109,7 @@ function readLine(command: string, shell: CommandShell): ReadCommand | null {
     read.paths.push(...result.paths);
     if (name === 'rg') read.searches.push(...result.paths);
     if (name === 'git') read.git = true;
+    if (result.prints) read.gitPrints.push(result.prints);
     if (name === 'git' && words.some(({ text }) => text === 'grep')) read.gitGrep = true;
   }
   return read.programs.length > 0 ? { ...read, paths: [...new Set(read.paths)] } : null;
@@ -117,7 +131,7 @@ function isSafeInCmd(line: string, commands: ShellCommand[]): boolean {
 
 /** What a command hands to the next in its pipe: text, or files that a later command could open. */
 type Output = 'none' | 'text' | 'files';
-type Result = { paths: string[]; output: Output };
+type Result = { paths: string[]; output: Output; prints?: GitPrint };
 
 /** No character in it that any of the shells could act on, but for spaces, plain quotes, new lines, `;` and `|`. */
 function isPlain(line: string): boolean {
@@ -367,6 +381,8 @@ function sortWords(words: ShellWord[], { alone, valued }: Options): { options: s
       const value = words[++i];
       // One that looks like an option is one, to a shell that splits the words before it otherwise.
       if (value?.literal !== true || value.text.startsWith('-')) return null;
+      // Git's: what isn't a number it might not take for the value.
+      if (text === '-n' && !/^\d+$/.test(value.text)) return null;
       options.push(text);
       if (/^(-g|--i?glob)$/.test(text)) globs.push(value.text);
     } else if (alone.test(text)) {
@@ -426,10 +442,37 @@ const GIT: Record<string, Options & { takes: 'nothing' | 'revisions' | 'pattern'
   'ls-files': { alone: /^(-[cmodsz]+|--(cached|modified|others|deleted|stage|exclude-standard|full-name))$/, takes: 'revisions' },
   blame: { alone: /^(-[wsel]+|-L\d+,\+?\d+)$/, takes: 'revisions' },
   // Not -O, which opens a pager, nor --untracked, which reads what git doesn't keep.
-  grep: { alone: /^(-[niwlcvhHFEP]+|-[ABC]\d+|--(line-number|ignore-case|word-regexp|files-with-matches|count|fixed-strings|cached))$/, valued: new Set(['-e']), takes: 'pattern' },
+  grep: { alone: /^(-[niwlcvhHFEP]+|-[ABC]\d+|--(line-number|ignore-case|word-regexp|files-with-matches|count|fixed-strings))$/, valued: new Set(['-e']), takes: 'pattern' },
 };
 
+/** These make it print contents, whatever else is asked for: `-U3` with `--stat` does (tried with 2.55). */
+const PRINTS = /^(-p|-U\d*|--patch|--check|--unified=.*|--word-diff(=.*)?)$/;
+/** With one of these, and none of those, `show` and `diff` print names and counts alone. */
+const NAMES_ONLY = /^(-s|--(stat|shortstat|numstat|name-only|name-status|summary|raw|no-patch|quiet))$/;
+/** An object by its number: it can be a file's contents, which `show` prints even with `--stat`. */
+const OBJECT = /(^|\.\.)[\da-f]{4,64}($|\.\.)/i;
+
+/** What `show`, `diff` or `log` prints the contents of: undefined for nothing, null when that can't be judged. */
+function printed(name: string, options: string[], before: string[], paths: string[]): GitPrint | undefined | null {
+  const contents = options.some((option) => PRINTS.test(option)) || (name !== 'log' && !options.some((option) => NAMES_ONLY.test(option)));
+  if ((contents || name === 'show') && before.some((word) => OBJECT.test(word))) return null;
+  if (!contents) return name === 'show' && before.some((word) => word.includes(':')) ? blobsOf(before, paths) : undefined;
+  // It prints a file under the names it had before, `.env` perhaps.
+  if (options.includes('--follow')) return null;
+  if (name === 'log') return { words: before, paths, blobs: [], now: false };
+  const print = blobsOf(before, paths);
+  return print && { ...print, now: name === 'diff' && print.blobs.length === 0 && !options.some((option) => /^--(cached|staged|merge-base)$/.test(option)) };
+}
+
+function blobsOf(before: string[], paths: string[]): GitPrint | null {
+  const blobs = before.flatMap((word) => (word.includes(':') ? [word.slice(word.indexOf(':') + 1)] : []));
+  if (blobs.some((path) => path.split('/').includes('..'))) return null;
+  return { words: before.filter((word) => !word.includes(':')), paths, blobs, now: false };
+}
+
 function readGit(given: ShellWord[]): Result | null {
+  // cmd makes several words of one with spaces, and any of those could be a commit.
+  if (given.some(({ text }) => /\s/.test(text))) return null;
   const words = given[0]?.text === '--no-pager' ? given.slice(1) : given;
   const name = words[0]?.text ?? '';
   const command = Object.hasOwn(GIT, name) ? GIT[name] : undefined;
@@ -442,6 +485,8 @@ function readGit(given: ShellWord[]): Result | null {
     rest = rest.slice(1);
     dashes = Math.max(0, dashes - 1);
   }
+  // What stands there may be a commit, whose files aren't those of now.
+  if (command.takes === 'pattern' && dashes > 0) return null;
   const paths: string[] = [];
   for (const [i, text] of rest.entries()) {
     // `.claude` holds the certificates folder, in an older commit too (`HEAD:.claude`).
@@ -455,7 +500,8 @@ function readGit(given: ShellWord[]): Result | null {
     if (path === null || /[*?[\]]/.test(path)) return null;
     paths.push(path);
   }
-  return { paths, output: 'text' };
+  const prints = /^(show|diff|log)$/.test(name) ? printed(name, sorted.options, rest.slice(0, dashes), rest.slice(dashes)) : undefined;
+  return prints === null ? null : { paths, output: 'text', ...(prints ? { prints } : {}) };
 }
 
 // --- Secrets ---

@@ -276,6 +276,13 @@ function StandardApprovalPrompt({ request, onResolve }: ApprovalPromptProps): JS
           &ldquo;Always allow&rdquo; covers the notes of every project under this profile, not just this one.
         </p>
       )}
+      {isShellCommand && !onceOnly && (
+        <p data-testid="approval-always-scope" className="text-xs text-[var(--text-muted)]">
+          {typeof (request.args as Record<string, unknown>)['workdir'] === 'string'
+            ? <>&ldquo;Always allow&rdquo; isn&rsquo;t only for this project: it covers this command in the folder it names here, in every project under this profile.</>
+            : <>&ldquo;Always allow&rdquo; covers this command in every project under this profile, not just this one.</>}
+        </p>
+      )}
       {unknownAgentTool && <p className="text-xs text-[var(--text-muted)]">OtherBench doesn&rsquo;t know this Claude Code tool, so it asks each time.</p>}
       {outsideSandbox && <p className="text-xs text-[var(--text-muted)]">Codex&rsquo;s sandbox won&rsquo;t limit this command, so OtherBench asks each time.</p>}
       {request.onceOnly === true && !outsideSandbox && <p className="text-xs text-[var(--text-muted)]">This file can set up an AI, so OtherBench asks each time.</p>}

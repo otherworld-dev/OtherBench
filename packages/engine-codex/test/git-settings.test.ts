@@ -156,4 +156,29 @@ describe('what is in the index', () => {
     await decideHook(chat.shell('git status'), chat.reply());
     expect(chat.cards).toHaveLength(2);
   });
+  it('prints no contents of an older commit but for files that are here, a removed secret being in it still', async () => {
+    writeFileSync(join(chat.work, '.env.example'), 'SECRET made up');
+    git('add', '.');
+    git('commit', '-q', '-m', 'one');
+    git('rm', '-q', '.env.example');
+    git('commit', '-q', '-m', 'two');
+    chat.folder('project', '.claude');
+    expect(git('show', 'HEAD~1')).toContain('SECRET made up');
+    expect(git('grep', 'SECRET', 'HEAD~1')).toContain('SECRET made up');
+    const asks = async (command: string, cwd = chat.work): Promise<boolean> => {
+      chat.cards.length = 0;
+      await decideHook(chat.shell(command, { cwd }), chat.reply());
+      return chat.cards.length > 0;
+    };
+    const asked = ['git show', 'git show HEAD~1', 'git show HEAD~1 -- src', 'git show HEAD~1 --stat -p', 'git log -p', 'git log -U1 -- src', 'git log --check', 'git diff HEAD~1', 'git diff HEAD~1 HEAD', 'git diff HEAD~1 -- gone.txt', 'git diff --cached', 'git diff HEAD', 'git diff HEAD~1 a.txt', 'git grep SECRET HEAD~1', 'git grep SECRET HEAD~1 -- a.txt', 'git grep --cached SECRET'];
+    for (const command of asked) expect([command, await asks(command)]).toEqual([command, true]);
+    const passes = ['git diff', 'git diff -- src', 'git diff src', 'git diff a.txt', 'git diff HEAD~1 -- a.txt', 'git diff --cached -- a.txt', 'git show HEAD~1 -- a.txt src/b.ts', 'git show HEAD~1:a.txt', 'git show --stat HEAD~1', 'git log --stat', 'git log -p -- a.txt', 'git diff --name-only HEAD~1', 'git grep x', 'git grep x -- src'];
+    for (const command of passes) expect([command, await asks(command)]).toEqual([command, false]);
+    expect(await asks('git show HEAD~1:./certificates/k.pem', join(chat.work, '.claude'))).toBe(true);
+    // One that is kept now is in a plain diff.
+    writeFileSync(join(chat.work, '.env.example'), 'made up');
+    git('add', '.env.example');
+    for (const command of ['git diff', 'git diff src', 'git diff -- src']) expect(await asks(command)).toBe(true);
+    expect(await asks('git diff a.txt')).toBe(false);
+  });
 });
