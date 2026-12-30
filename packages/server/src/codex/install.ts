@@ -1,14 +1,11 @@
-import { execFile } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { lstatSync, readdirSync, readFileSync, type Stats } from 'node:fs';
 import { mkdir, open, readdir, rename, rm, writeFile } from 'node:fs/promises';
 import { join, parse } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { promisify } from 'node:util';
-import { systemProgram } from '@otherbench/tools/system-program.js';
 import { followLinks } from '../library/local-path.js';
 import { isWithin } from '../shared/notes-home.js';
-import { tarProblem } from './tar-entries.js';
+import { Refused, unpackTar } from './unpack-tar.js';
 
 /** The one Codex OtherBench runs: what is downloaded, and the hash the whole download must have. */
 export const CODEX = {
@@ -63,8 +60,6 @@ const WINDOWS_ONLY = 'Codex can only be installed on 64-bit Windows (x64).';
 /** What an install works in, named so that the next one can tell what a killed one left. */
 const LEFT_OVER = /^\.codex-(?:(download)-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.tgz|unpack-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/;
 const NOT_OURS = (path: string): string => `${path} is there already and OtherBench didn't make it, so it is left alone.`;
-
-const run = promisify(execFile);
 
 /**
  * Downloads the pinned Codex into a folder the user chose, checks it by hash and unpacks it to
@@ -221,7 +216,7 @@ export class CodexInstaller {
     const unpacked = `.codex-unpack-${id}`;
     try {
       await this.download(join(folder, archive), job);
-      await unpack(folder, archive, unpacked, job.abort.signal);
+      await unpack(join(folder, archive), join(folder, unpacked), job.abort.signal);
       const made = join(folder, unpacked, 'package');
       if (!statOf(join(made, ...EXE))?.isFile()) throw new CodexInstallProblem(`The download has no ${EXE.join('\\')} in it, so nothing was installed.`);
       await writeFile(join(made, MARKER), JSON.stringify({ version: this.version, integrity: this.integrity }));
@@ -265,27 +260,19 @@ export class CodexInstaller {
       clearTimeout(stalled);
       await file.close();
     }
-    // The hash is of what arrived; tar.exe then opens the file again by name. Whoever could swap it in between can
+    // The hash is of what arrived; unpacking then opens the file again by name. Whoever could swap it in between can
     // write to the user's own folder, and so could as well change the unpacked program afterwards.
     if (`sha512-${hash.digest('base64')}` !== this.integrity) throw new CodexInstallProblem("The download doesn't match the pinned Codex (wrong hash), so nothing was installed.");
   }
 }
 
-/**
- * Looks at every entry before any is written. tar.exe gets everything named relative to `folder`: it can't
- * take every character of a path in its arguments.
- */
-async function unpack(folder: string, archive: string, into: string, signal: AbortSignal): Promise<void> {
-  const problem = await tarProblem(join(folder, archive), signal);
-  if (problem !== null) throw new CodexInstallProblem(`The download holds something that is not allowed, so nothing was installed: ${problem}`);
-  await mkdir(join(folder, into));
-  const running = run(systemProgram('tar.exe'), ['-xf', archive, '-C', into], { cwd: folder, signal, windowsHide: true, maxBuffer: 16 * 1024 * 1024 });
-  // A stopped one is reported before it has gone, and what it still holds can't be deleted.
-  const gone = new Promise((done) => running.child.once('close', done));
+async function unpack(archive: string, into: string, signal: AbortSignal): Promise<void> {
+  await mkdir(into);
   try {
-    await running;
-  } finally {
-    await gone;
+    await unpackTar(archive, into, signal);
+  } catch (err) {
+    if (!(err instanceof Refused)) throw err;
+    throw new CodexInstallProblem(`The download holds something that is not allowed, so nothing was installed: ${err.message}`);
   }
 }
 

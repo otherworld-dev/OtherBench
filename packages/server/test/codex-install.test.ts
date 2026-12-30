@@ -1,21 +1,22 @@
-import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { createHash, randomBytes } from 'node:crypto';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createServer, type Server, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join, parse } from 'node:path';
-import { gzipSync } from 'node:zlib';
+import { crc32, deflateRawSync, gzipSync } from 'node:zlib';
 import type { Hono } from 'hono';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createApp } from '../src/app.js';
 import { CODEX, CodexInstaller, renameWhenFree, type CodexInstallerDeps } from '../src/codex/install.js';
+import { unpackTar } from '../src/codex/unpack-tar.js';
 import { createContainer } from '../src/container.js';
 
 const EXE = 'package/vendor/x86_64-pc-windows-msvc/bin/codex.exe';
 
 interface Entry {
   name: string;
-  data?: string;
+  data?: string | Buffer;
   /** ustar type: '0' a file, '1' a hard link, '2' a symbolic link, '5' a folder, 'x' and 'g' pax records, 'L' and 'K' GNU long names. */
   type?: string;
   link?: string;
@@ -37,6 +38,13 @@ function pax(records: Record<string, string>): string {
 }
 
 /** A .tgz written header by header, so that it can hold what no honest packer would write. */
+/** Writes a header's checksum, over again where it was changed. */
+function seal(header: Buffer, off = 0): void {
+  header.write('        ', 148);
+  const sum = header.subarray(0, 512).reduce((total, byte) => total + byte, 0);
+  header.write(`${(sum + off).toString(8).padStart(6, '0')}\0 `, 148);
+}
+
 function tar(entries: Entry[]): Buffer {
   const blocks = entries.flatMap(({ name, data = '', type = '0', link = '', size, badSum }) => {
     const body = Buffer.from(data);
@@ -47,12 +55,10 @@ function tar(entries: Entry[]): Buffer {
     header.write('0000000\0', 116);
     header.write(size ?? `${body.length.toString(8).padStart(11, '0')}\0`, 124, 'latin1');
     header.write('00000000000\0', 136);
-    header.write('        ', 148);
     header.write(type, 156);
     header.write(link, 157, 100);
     header.write('ustar\x0000', 257);
-    const sum = header.reduce((total, byte) => total + byte, 0);
-    header.write(`${(sum + (badSum ? 1 : 0)).toString(8).padStart(6, '0')}\0 `, 148);
+    seal(header, badSum ? 1 : 0);
     return [header, body, Buffer.alloc((512 - (body.length % 512)) % 512)];
   });
   return Buffer.concat([...blocks, Buffer.alloc(1024)]);
@@ -195,10 +201,11 @@ describe('installing', () => {
     ['a hard link that gives a size', { name: 'package/link', type: '1', link: 'package/package.json', data: 'five!' }],
     ['a symbolic link that gives a size', { name: 'package/link', type: '2', link: '../../outside.txt', data: 'five!' }],
   ])('an archive entry outside the folder is refused: %s', async (_, bad) => {
+    writeFileSync(join(tmp, 'outside.txt'), 'keep');
     const one = serving([...GOOD, bad]);
     await expect(one.install(folder)).rejects.toThrow(/not allowed/);
     expect(readdirSync(folder)).toEqual([]);
-    expect(existsSync(join(tmp, 'outside.txt'))).toBe(false);
+    expect(readFileSync(join(tmp, 'outside.txt'), 'utf8')).toBe('keep');
   });
 
   it.each<[string, Entry[]]>([
@@ -220,10 +227,19 @@ describe('installing', () => {
     ['a size that is not octal', [{ name: 'package/h', size: '\x80\0\0\0\0\0\0\0\0\0\0\x01' }]],
     ['a header whose checksum is wrong', [{ name: 'package/h', badSum: true }]],
     ['a long name with no entry after it', [{ name: 'x', type: 'L', data: 'package/h' }]],
+    ['the same name twice', [{ name: 'package/package.json', data: 'other' }]],
+    ['two names that differ in case', [{ name: 'package/Package.JSON', data: 'other' }]],
+    ['folders that differ in case', [{ name: 'package/VENDOR/more.txt' }]],
+    ['a file where a folder is', [{ name: 'package/vendor' }]],
+    ['a device name', [{ name: 'package/NUL' }]],
+    ['a device name with an ending', [{ name: 'package/com1.txt' }]],
+    ['a character Windows has no name for', [{ name: 'package/a?b' }]],
   ])('an archive that is not plain files and folders is refused: %s', async (_, bad) => {
+    writeFileSync(join(tmp, 'outside.txt'), 'keep');
     const one = serving([...GOOD, ...bad]);
     await expect(one.install(folder)).rejects.toThrow(/not allowed/);
     expect(readdirSync(folder)).toEqual([]);
+    expect(readFileSync(join(tmp, 'outside.txt'), 'utf8')).toBe('keep');
   });
 
   it('a hard link that tar’s listing can’t show is refused, and nothing outside is written', async () => {
@@ -233,6 +249,48 @@ describe('installing', () => {
     await expect(one.install(folder)).rejects.toThrow(/not allowed/);
     expect(readFileSync(victim, 'utf8')).toBe('keep');
     expect(readdirSync(folder)).toEqual([]);
+  });
+
+  /** What tar.exe was made to write through: a hard link to a file outside, named by a pax record it can't list. */
+  const linkOut = (victim: string): Entry[] => [{ name: 'x', type: 'x', data: pax({ linkpath: victim.replaceAll('\\', '/') }) }, { name: 'package/h', type: '1', link: 'short', data: 'five!' }];
+
+  it('an archive read as GNU sparse writes nothing outside', async () => {
+    const victim = join(tmp, '\u4e2d.txt');
+    writeFileSync(victim, 'keep');
+    // A sparse header takes one more block than its size, so another reader would find headers inside `pad`.
+    const archive = tar([...GOOD, { name: 'package/sparse', data: Buffer.alloc(512) }, { name: 'package/pad', data: tar(linkOut(victim)) }]);
+    const at = tar(GOOD).length - 1024;
+    const header = archive.subarray(at, at + 512);
+    header.write('ustar  \0', 257);
+    header.write('00000000000\x0000000001000\0', 386);
+    header[482] = 1;
+    header.write('00000001000\0', 483);
+    seal(header);
+    const bytes = gzipSync(archive);
+    serve(bytes);
+    await expect(installer(bytes).install(folder)).rejects.toThrow(/not allowed/);
+    expect(readFileSync(victim, 'utf8')).toBe('keep');
+    expect(readdirSync(folder)).toEqual([]);
+  });
+
+  it('an archive with a second compressed one hidden in it is read once', async () => {
+    const victim = join(tmp, '\u4e2d.txt');
+    writeFileSync(victim, 'keep');
+    const hidden = tar(linkOut(victim));
+    const trailer = Buffer.alloc(8);
+    trailer.writeUInt32LE(crc32(hidden), 0);
+    trailer.writeUInt32LE(hidden.length, 4);
+    const archive = tar([{ name: 'x', type: 'x', data: pax({ mtime: '1' }) }, { name: 'package/blob', data: Buffer.concat([deflateRawSync(hidden), trailer]) }, ...GOOD]);
+    // The first header's name is itself a gzip header, whose extra field reaches the blob.
+    Buffer.from([0x1f, 0x8b, 8, 4, 0, 0, 0, 0, 0, 0, (1536 - 12) & 0xff, (1536 - 12) >> 8]).copy(archive);
+    seal(archive.subarray(0, 512));
+    const bytes = gzipSync(archive);
+    serve(bytes);
+    await installer(bytes).install(folder);
+    expect(readFileSync(victim, 'utf8')).toBe('keep');
+    // A file like any other.
+    expect(existsSync(join(installed(), 'blob'))).toBe(true);
+    expect(existsSync(join(installed(), 'h'))).toBe(false);
   });
 
   it.each<[string, () => Buffer]>([
@@ -435,6 +493,80 @@ describe('installing', () => {
       await expect(one.install(folder)).rejects.toThrow(/Windows/);
     }
     expect(existsSync(folder)).toBe(false);
+  });
+});
+
+describe('unpacking', () => {
+  const go = new AbortController().signal;
+  let into: string;
+  let archive: string;
+  const pack = (entries: Entry[], cut?: number): void => {
+    into = join(tmp, 'into');
+    archive = join(tmp, 'a.tgz');
+    mkdirSync(into);
+    writeFileSync(archive, gzipSync(tar(entries).subarray(0, cut)));
+  };
+
+  it('writes every file byte for byte', async () => {
+    // Empty, one block exactly, several chunks' worth, and a name too long for a header.
+    const files: [string, Buffer][] = [
+      ['empty', Buffer.alloc(0)],
+      ['block', randomBytes(512)],
+      ['blocks', randomBytes(512 * 1024)],
+      ['odd', randomBytes(1_000_001)],
+      [`${'d'.repeat(80)}/${'f'.repeat(80)}`, randomBytes(700)],
+    ];
+    pack(files.flatMap(([name, data]): Entry[] => (name.length > 90 ? [{ name: 'x', type: 'x', data: pax({ path: `package/${name}` }) }, { name: 'package/short', data }] : [{ name: `package/${name}`, data }])));
+    await unpackTar(archive, into, go);
+    for (const [name, data] of files) expect(readFileSync(join(into, 'package', name)).equals(data), name).toBe(true);
+  });
+
+  it('takes a folder listed after what is in it, but only once', async () => {
+    pack([{ name: 'package/d/a' }, { name: 'package/d/', type: '5' }]);
+    await unpackTar(archive, into, go);
+    rmSync(into, { recursive: true });
+    pack([{ name: 'package/d/', type: '5' }, { name: 'package/d', type: '5' }]);
+    await expect(unpackTar(archive, into, go)).rejects.toThrow(/two entries/);
+  });
+
+  it('writes nothing over what is there', async () => {
+    pack([{ name: 'package/a', data: 'new' }]);
+    mkdirSync(join(into, 'package'));
+    writeFileSync(join(into, 'package', 'a'), 'keep');
+    await expect(unpackTar(archive, into, go)).rejects.toThrow(/two entries/);
+    expect(readFileSync(join(into, 'package', 'a'), 'utf8')).toBe('keep');
+  });
+
+  it('refuses a body cut short', async () => {
+    pack([{ name: 'package/a', data: randomBytes(4096) }], 512 + 1000);
+    await expect(unpackTar(archive, into, go)).rejects.toThrow(/before its end/);
+  });
+
+  it('stops halfway through a file', async () => {
+    const size = 4 * 1024 * 1024;
+    pack([{ name: 'package/big', data: randomBytes(size) }]);
+    const abort = new AbortController();
+    let reads = 0;
+    const check = abort.signal.throwIfAborted.bind(abort.signal);
+    vi.spyOn(abort.signal, 'throwIfAborted').mockImplementation(() => {
+      if (++reads === 5) abort.abort(new Error('enough'));
+      check();
+    });
+    await expect(unpackTar(archive, into, abort.signal)).rejects.toThrow('enough');
+    const written = statSync(join(into, 'package', 'big')).size;
+    expect(written).toBeGreaterThan(0);
+    expect(written).toBeLessThan(size);
+    // Nothing still holds either file.
+    rmSync(into, { recursive: true });
+    rmSync(archive);
+  });
+
+  it.each<[string, { bytes: number; entries: number }]>([
+    ['bytes', { bytes: 4000, entries: 10 }],
+    ['entries', { bytes: 1_000_000, entries: 2 }],
+  ])('stops at the limit on %s', async (_, limits) => {
+    pack([{ name: 'package/a', data: randomBytes(2000) }, { name: 'package/b', data: randomBytes(2000) }, { name: 'package/c' }]);
+    await expect(unpackTar(archive, into, go, limits)).rejects.toThrow(/far more/);
   });
 });
 
