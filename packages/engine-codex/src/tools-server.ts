@@ -5,7 +5,7 @@ import type { AddressInfo } from 'node:net';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import { CallToolRequestSchema, ListToolsRequestSchema, type CallToolResult } from '@modelcontextprotocol/sdk/types.js';
-import { errorAnswer, hashedRelayName, relayedAnswer, relayName, type RelayedAnswer } from '@otherbench/core/domain/relayed-tools.js';
+import { errorAnswer, hashedRelayName, isToolError, relayedAnswer, relayName, type RelayedAnswer } from '@otherbench/core/domain/relayed-tools.js';
 import type { ToolContext, ToolSpec } from '@otherbench/core/ports/tool-provider.js';
 import { TOOLS_SERVER_NAME } from './start-config.js';
 
@@ -32,12 +32,23 @@ export interface ToolsServer {
 /** The reply a Codex process is working on. */
 export interface ToolsReply {
   tools: ToolSpec[];
-  /** Its `signal` is the reply's own, the same object for every call: the reply's images are counted by it. */
+  /**
+   * Its `signal` must be the same object for the whole reply, as the reply's images are counted by it, and must abort
+   * when the reply ends for ANY reason, not only Stop: it is all that ends a call left over, or lets go of a browser page.
+   */
   ctx: ToolContext;
+}
+
+interface Session {
+  transport: StreamableHTTPServerTransport;
+  /** How many of its calls are running. */
+  running: number;
 }
 
 const PATH = '/mcp';
 const MAX_BODY_BYTES = 20 * 1024 * 1024;
+/** Codex doesn't always say when it is done with a connection. */
+const MAX_SESSIONS = 20;
 const STOPPED = { error: true, code: 'cancelled', message: 'This call was stopped before it finished.' };
 
 /**
@@ -68,7 +79,7 @@ function codexNames(tools: readonly ToolSpec[]): Map<string, ToolSpec> {
 
 /**
  * Starts a process's server. `tools` is what Codex is told of, for as long as the process lives; a call runs the tool
- * of the reply `current` gives, and none while that is null.
+ * of the reply `current` gives (see ToolsReply for what its signal must do), and none while that is null.
  */
 export async function startToolsServer(tools: readonly ToolSpec[], current: () => ToolsReply | null): Promise<ToolsServer> {
   const listed = codexNames(tools);
@@ -77,8 +88,8 @@ export async function startToolsServer(tools: readonly ToolSpec[], current: () =
   const closing = new AbortController();
   /** Ends when the connection of the request being handled does. */
   const connection = new AsyncLocalStorage<AbortSignal>();
-  /** One for each time Codex connects: a thread does so anew. */
-  const sessions = new Map<string, StreamableHTTPServerTransport>();
+  /** One for each time Codex connects: a thread does so anew. The longest idle first. */
+  const sessions = new Map<string, Session>();
   let host = '';
 
   const call = async (name: string, args: unknown, given: AbortSignal[]): Promise<RelayedAnswer> => {
@@ -88,30 +99,50 @@ export async function startToolsServer(tools: readonly ToolSpec[], current: () =
     if (!reply) return errorAnswer('No reply is running in OtherBench for this call, so it was not run.');
     const tool = reply.tools.find((own) => own.name === known.name);
     if (!tool || tool.source !== known.source || tool.risk !== known.risk || tool.serverId !== known.serverId) return errorAnswer(`"${name}" isn't one of this reply's tools, so it was not run.`);
-    const signal = AbortSignal.any([reply.ctx.signal, closing.signal, ...given]);
+    // Codex giving up on the call, or its connection going, ends this call and only while it runs: a tool may hold on
+    // to the signal (the browser keeps its page by it), which afterwards ends with the reply.
+    const abandoned = new AbortController();
+    const abandon = (): void => abandoned.abort();
+    const signal = AbortSignal.any([reply.ctx.signal, closing.signal, abandoned.signal]);
     const run = async (): Promise<unknown> => {
+      for (const one of given) one.addEventListener('abort', abandon);
+      if (given.some((one) => one.aborted)) abandon();
       try {
-        return (await untilEnded(async () => tool.execute(args, { ...reply.ctx, signal }), signal)) ?? null;
+        const out = (await untilEnded(async () => tool.execute(args, { ...reply.ctx, signal }), signal)) ?? null;
+        return isToolError(out) ? { ...out, message: plainWords(out.message, token) } : out;
       } catch (err) {
         throw new Error(plainWords(err, token), { cause: err });
+      } finally {
+        for (const one of given) one.removeEventListener('abort', abandon);
       }
     };
     return relayedAnswer(tool, run, reply.ctx.signal, 'engine-codex');
   };
 
-  const connect = async (): Promise<StreamableHTTPServerTransport> => {
+  const connect = async (): Promise<Session> => {
     const mcp = new McpServer({ name: TOOLS_SERVER_NAME, version: '1.0.0' }, { capabilities: { tools: {} } });
     mcp.server.setRequestHandler(ListToolsRequestSchema, () => ({
       tools: [...listed].map(([name, tool]) => ({ name, description: tool.description, inputSchema: { type: 'object' as const, ...tool.parameters } })),
     }));
     mcp.server.setRequestHandler(CallToolRequestSchema, async ({ params }, { signal }) => {
       const connected = connection.getStore();
-      return (await call(params.name, params.arguments ?? {}, connected ? [signal, connected] : [signal])) as CallToolResult;
+      session.running++;
+      try {
+        return (await call(params.name, params.arguments ?? {}, connected ? [signal, connected] : [signal])) as CallToolResult;
+      } finally {
+        session.running--;
+      }
     });
-    const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: randomUUID, onsessioninitialized: (id) => void sessions.set(id, transport) });
+    const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: randomUUID, onsessioninitialized: keep });
+    const session: Session = { transport, running: 0 };
+    async function keep(id: string): Promise<void> {
+      const idle = [...sessions.values()].find((one) => one.running === 0);
+      sessions.set(id, session);
+      if (sessions.size > MAX_SESSIONS) await idle?.transport.close();
+    }
     mcp.server.onclose = () => void sessions.delete(transport.sessionId ?? '');
     await mcp.connect(transport);
-    return transport;
+    return session;
   };
 
   const handle = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
@@ -128,11 +159,15 @@ export async function startToolsServer(tools: readonly ToolSpec[], current: () =
       return refuse(res, 400);
     }
     const id = req.headers['mcp-session-id'];
-    const transport = id === undefined ? await connect() : sessions.get(String(id));
-    if (!transport) return refuse(res, 404);
+    const session = id === undefined ? await connect() : sessions.get(String(id));
+    if (!session) return refuse(res, 404);
+    if (id !== undefined) {
+      sessions.delete(String(id));
+      sessions.set(String(id), session);
+    }
     const gone = new AbortController();
     res.on('close', () => gone.abort());
-    await connection.run(gone.signal, () => transport.handleRequest(req, res, body));
+    await connection.run(gone.signal, () => session.transport.handleRequest(req, res, body));
   };
 
   const server = createServer({ requestTimeout: 30_000 }, (req, res) => {
@@ -153,7 +188,7 @@ export async function startToolsServer(tools: readonly ToolSpec[], current: () =
   const end = async (): Promise<void> => {
     closing.abort();
     const closed = new Promise<void>((resolve) => server.close(() => resolve()));
-    await Promise.all([...sessions.values()].map((transport) => transport.close()));
+    await Promise.all([...sessions.values()].map(({ transport }) => transport.close()));
     server.closeAllConnections();
     await closed;
   };

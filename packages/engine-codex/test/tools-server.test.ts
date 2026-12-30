@@ -12,7 +12,9 @@ import type { ApprovalChoice, ApprovalRequest, ToolContext, ToolSpec } from '@ot
 import { FAKE_PNG } from '@otherbench/core/testing/fake-computer.js';
 import { InMemoryStore } from '@otherbench/core/testing/fakes.js';
 import type { ToolPolicy } from '@otherbench/core/types/config.js';
+import { BrowserManager } from '@otherbench/tools/browser/manager.js';
 import { OtherBenchToolProvider } from '@otherbench/tools/provider.js';
+import { FakeFactory, fakeProxy } from '../../tools/test/browser/fakes.js';
 import { TOOLS_SERVER_NAME } from '../src/start-config.js';
 import { startToolsServer, toolsForCodex, toolsSignature, type ToolsServer } from '../src/tools-server.js';
 
@@ -255,6 +257,11 @@ describe('a call', () => {
     expect(await callTool('nextcloud__deck_add')).toEqual({ content: [{ type: 'text', text: 'From the screen.' }, { type: 'text', text: 'Board not found' }], isError: true });
   });
 
+  it("a tool's own error is in plain words too", async () => {
+    await serve([spec({ execute: async () => ({ error: true, code: 'x', message: `no answer to Bearer abc.def-1 or ${server.token}\n    at run (C:\\x\\y.js:1:2)` }) })]);
+    expect((await callTool('nextcloud__deck_add')).content).toEqual([{ type: 'text', text: 'no answer to Bearer [hidden] or [hidden]' }]);
+  });
+
   it("images go through the same screening as Claude Code's", async () => {
     const png = FAKE_PNG.toString('base64');
     const item = { type: 'image', data: png, mimeType: 'application/pdf' };
@@ -325,6 +332,79 @@ describe('ending', () => {
     expect(stop.signal.aborted).toBe(false);
   });
 
+  it("a call that finished leaves its signal live until the reply ends", async () => {
+    const seen: AbortSignal[] = [];
+    await serve([spec({ execute: async (_args, ctx) => void seen.push(ctx.signal) })]);
+    const client = await connect();
+    await callTool('nextcloud__deck_add', {}, client);
+    await callTool('nextcloud__deck_add', {}, client);
+    // Nor does the connection going afterwards end it.
+    await client.close();
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(seen.map((signal) => signal.aborted)).toEqual([false, false]);
+    stop.abort();
+    expect(seen.map((signal) => signal.aborted)).toEqual([true, true]);
+  });
+
+  it('a reply keeps hold of its browser page from one call to the next', async () => {
+    const browser = new BrowserManager({ factory: new FakeFactory(), startProxy: fakeProxy().start });
+    try {
+      await serve([
+        spec({
+          execute: async (_args, ctx) => {
+            await browser.acquire(ctx.chatId, ctx.messageId, ctx.signal, []);
+            return 'ok';
+          },
+        }),
+      ]);
+      const client = await connect();
+      const other = () => browser.acquire('c1', 'another reply', new AbortController().signal, []);
+      for (let i = 0; i < 2; i++) {
+        expect((await callTool('nextcloud__deck_add', {}, client)).isError).toBeUndefined();
+        await new Promise((resolve) => setTimeout(resolve, 50));
+        await expect(other()).rejects.toThrow();
+      }
+      stop.abort();
+      await other();
+    } finally {
+      await browser.closeAll();
+    }
+  });
+
+  it('a call left over from one reply ends with it, whatever runs next', async () => {
+    const { tool, seen, started } = endless(false);
+    await serve([tool]);
+    const client = await connect();
+    const left = callTool('nextcloud__deck_add', {}, client);
+    await started();
+    const next = new AbortController();
+    running = { tools: [spec({ execute: async () => 'next' })], ctx: context({ messageId: 'm2', signal: next.signal }) };
+    stop.abort();
+    expect((await left).isError).toBe(true);
+    expect(seen[0]!.aborted).toBe(true);
+    expect((await callTool('nextcloud__deck_add', {}, client)).content).toEqual([{ type: 'text', text: 'next' }]);
+    expect(next.signal.aborted).toBe(false);
+  });
+
+  it('of the connections Codex left behind only the last 20 are kept, and any with a call running', async () => {
+    const { tool, seen, started } = endless();
+    await serve([tool]);
+    const busy = await connect();
+    const answer = callTool('nextcloud__deck_add', {}, busy);
+    await started();
+    const idle = await connect();
+    const used = await connect();
+    for (let i = 0; i < 17; i++) await connect();
+    // The first of the idle ones, but no longer the longest idle.
+    await idle.listTools();
+    await connect();
+    await expect(used.listTools()).rejects.toThrow();
+    expect((await idle.listTools()).tools).toHaveLength(1);
+    expect(seen[0]!.aborted).toBe(false);
+    stop.abort();
+    await answer;
+  });
+
   it('closing it ends the running calls and every connection', async () => {
     const { tool, seen, started } = endless(false);
     await serve([tool]);
@@ -340,6 +420,7 @@ describe('ending', () => {
 describe('through the real approval', () => {
   let folder: string;
   let store: InMemoryStore;
+  let provider: OtherBenchToolProvider;
   let cards: ApprovalRequest[];
   let answer: ApprovalChoice | null;
 
@@ -348,7 +429,7 @@ describe('through the real approval', () => {
     store = new InMemoryStore();
     cards = [];
     answer = { choice: 'once' };
-    const provider = new OtherBenchToolProvider(store, new PermissionBroker(store), { listFor: () => [], refresh: async () => {}, shutdown: async () => {} });
+    provider = new OtherBenchToolProvider(store, new PermissionBroker(store), { listFor: () => [], refresh: async () => {}, shutdown: async () => {} });
     provider.onApprovalEvent((event) => {
       if (event.type !== 'request') return;
       cards.push(event.request);
@@ -380,6 +461,17 @@ describe('through the real approval', () => {
     expect((await callTool('write_file', { path: 'AGENTS.md', content: 'x' }, client)).isError).toBeUndefined();
     expect(cards).toMatchObject([{ toolName: 'write_file', onceOnly: true }]);
     expect(readFileSync(join(folder, 'AGENTS.md'), 'utf8')).toBe('x');
+  });
+
+  it('a card left over from a reply that ended is no use to the next', async () => {
+    answer = null;
+    const call = callTool('write_file', { path: 'a.txt', content: 'x' });
+    await vi.waitFor(() => expect(cards).toHaveLength(1));
+    running = { ...running!, ctx: { ...running!.ctx, messageId: 'm2', signal: new AbortController().signal } };
+    stop.abort();
+    expect((await call).isError).toBe(true);
+    expect(provider.resolveApproval(cards[0]!.id, { choice: 'once' })).toBe(false);
+    expect(existsSync(join(folder, 'a.txt'))).toBe(false);
   });
 
   it('Stop takes a waiting card down, and nothing is written', async () => {

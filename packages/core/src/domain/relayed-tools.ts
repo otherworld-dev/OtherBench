@@ -46,7 +46,8 @@ export function errorAnswer(text: string, about?: unknown): RelayedAnswer {
   return { content: [...said, { type: 'text', text }], isError: true };
 }
 
-function isToolError(value: unknown): value is { error: true; message: string; about?: unknown } {
+/** A tool's own error, as `relayedAnswer` knows one. */
+export function isToolError(value: unknown): value is { error: true; message: string; about?: unknown } {
   return typeof value === 'object' && value !== null && (value as { error?: unknown }).error === true && typeof (value as { message?: unknown }).message === 'string';
 }
 
