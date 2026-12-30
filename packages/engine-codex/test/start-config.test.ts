@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -172,13 +172,6 @@ describe('links and .claude folders', () => {
     expect(files[join(work, '.claude')]).toBe('read');
   });
 
-  it('nothing under a .claude that is a link gets a write rule, there or not', () => {
-    const outside = folder('outside');
-    folder('outside', 'private');
-    link(outside, '.claude');
-    expect(start().writable).toEqual([work, join(work, '.codex', 'worktrees')]);
-  });
-
   it('a link that leads nowhere gets no write rule', () => {
     folder('project', '.claude');
     const gone = folder('gone');
@@ -193,19 +186,16 @@ describe('links and .claude folders', () => {
     expect(start({ folders: [{ root: join(work, '.claude'), access: 'read' }] }).files[inner]).toBeUndefined();
   });
 
-  it('a setup name that is a link makes its target read-only too, when that could be written', () => {
-    const inside = folder('project', 'dotfiles');
-    link(inside, '.agents');
-    expect(start().files[inside]).toBe('read');
-    const extra = folder('extra');
-    const target = folder('extra', 'claude');
-    link(target, '.claude');
-    expect(start({ folders: [{ root: extra, access: 'readwrite' }] }).files[target]).toBe('read');
-    // A read rule would open a folder that is denied.
-    const secret = folder('project', 'secret');
-    const hidden = folder('project', 'secret', 'x');
-    link(hidden, '.codex');
-    expect(start({ secretFolders: [data, secret] }).files[hidden]).toBeUndefined();
+  it('refuses a setup name that is a link, wherever it leads: a rule holds for the target, and a command can replace the link', () => {
+    const gone = folder('gone');
+    for (const [name, target] of [['.agents', folder('project', 'dotfiles')], ['.codex', folder('outside')], ['.claude', gone]] as const) {
+      const path = link(target, name);
+      if (target === gone) rmSync(gone, { recursive: true });
+      expect(() => start()).toThrow(`"${path}" is a link`);
+      expect(() => start({ policy: policy({ fs: 'read' }) })).not.toThrow();
+      rmSync(path);
+    }
+    expect(() => start()).not.toThrow();
   });
 
   it('a chat folder that is a link inside a writable one is read-only: a command could have put it there', () => {
@@ -237,33 +227,34 @@ describe('links and .claude folders', () => {
     expect(start({ workspaceRoot: folder('elsewhere'), folders: [{ root: first, access: 'readwrite' }] }).files[outside]).toBe('write');
   });
 
-  it('a setup name that links to something not there yet makes that read-only', () => {
-    const later = folder('project', 'later');
-    const step = link(later, 'step');
-    link(step, '.agents');
-    rmSync(later, { recursive: true });
-    expect(start().files[later]).toBe('read');
-  });
-
-  it('refuses a setup name that links into a folder not there yet, which stops the sandbox starting', () => {
-    link(folder('project', 'one', 'two'), '.codex');
-    rmSync(join(work, 'one'), { recursive: true });
-    expect(() => start()).toThrow(/\.codex.*isn't there/);
-    expect(() => start({ policy: policy({ fs: 'read' }) })).not.toThrow();
-  });
-
   it('follows a link to a drive that is not there', () => {
     folder('project', '.claude');
     link('B:\\nowhere\\at all', '.claude', 'certificates');
     expect(start().files['B:\\nowhere\\at all']).toBe('deny');
   });
 
-  it('refuses a setup name whose links go round in a circle', () => {
-    const a = folder('project', 'a');
-    link(a, '.agents');
-    rmSync(a, { recursive: true });
-    link(join(work, '.agents'), 'a');
-    expect(() => start()).toThrow(/\.agents.*could not be followed/);
+  it("what a folder is counts by each step of its links, not only by where it ends", () => {
+    const plain = folder('plain');
+    folder('repo', '.claude', 'certificates');
+    folder('repo', '.claude', 'skills');
+    const asSetup = join(base, 'repo', '.claude', 'skills', 'x');
+    symlinkSync(plain, asSetup, 'junction');
+    expect(start({ folders: [{ root: asSetup, access: 'readwrite' }] }).files[plain]).toBe('read');
+    const asSecret = join(base, 'repo', '.claude', 'certificates', 'x');
+    symlinkSync(plain, asSecret, 'junction');
+    expect(start({ folders: [{ root: asSecret, access: 'read' }] }).files[plain]).toBe('deny');
+  });
+
+  it.runIf(process.platform === 'win32')('a link given through a drive letter that stands for a folder is seen', () => {
+    const outside = folder('outside');
+    link(outside, 'mine');
+    const drive = ['Q:', 'R:', 'U:', 'V:'].find((letter) => !existsSync(`${letter}\\`))!;
+    expect(spawnSync('subst', [drive, work]).status).toBe(0);
+    try {
+      expect(start({ folders: [{ root: `${drive}\\mine`, access: 'readwrite' }] }).files[outside]).toBe('read');
+    } finally {
+      spawnSync('subst', [drive, '/D']);
+    }
   });
 
   it('certificates are denied by the path as given, and where they really are', () => {
@@ -292,6 +283,51 @@ describe('links and .claude folders', () => {
   it("a worktree chat can't read the certificates of the repository it is in", () => {
     const tree = folder('project', '.claude', 'worktrees', 'one');
     expect(start({ workspaceRoot: tree }).files[join(work, '.claude', 'certificates')]).toBe('deny');
+  });
+});
+
+describe('a protected folder that a command could move by renaming one above it', () => {
+  it('is refused, naming both folders and what to do', () => {
+    const ro = folder('project', 'a', 'ro');
+    expect(() => start({ folders: [{ root: ro, access: 'read' }] })).toThrow(
+      `Codex can't keep "${ro}" read-only while "${work}" above it can be changed. Make "${ro}" writable, give Codex a smaller folder, or make "${work}" read-only.`
+    );
+    const secret = folder('project', 's', 'secret');
+    expect(() => start({ secretFolders: [data, secret] })).toThrow(`Codex can't keep "${secret}" closed while "${work}" above it can be changed. Give Codex a smaller folder, or make "${work}" read-only.`);
+    for (const over of [{ folders: [{ root: ro, access: 'read' as const }] }, { secretFolders: [secret] }]) expect(() => start({ ...over, policy: policy({ fs: 'read' }) })).not.toThrow();
+  });
+
+  it('is refused under a writable folder in a writable folder, however near', () => {
+    const inner = folder('project', 'inner');
+    const ro = folder('project', 'inner', 'ro');
+    expect(() => start({ folders: [{ root: inner, access: 'readwrite' }, { root: ro, access: 'read' }] })).toThrow(/read-only while/);
+  });
+
+  it('is refused when it is where a link to certificates leads', () => {
+    const store = folder('project', 'x', 'store');
+    folder('project', '.claude');
+    symlinkSync(store, join(work, '.claude', 'certificates'), 'junction');
+    expect(() => start()).toThrow(/x\\store" closed while/);
+  });
+
+  it('is fine directly under the writable folder, or where every folder between is read-only', () => {
+    for (const ro of [folder('project', 'ro'), folder('project', '.claude', 'skills', 'x'), folder('project', '.claude', 'worktrees', 'one')]) {
+      expect(start({ folders: [{ root: ro, access: 'read' }] }).files[ro]).toBe('read');
+    }
+    const outer = folder('project', 'vendor');
+    const deep = folder('project', 'vendor', 'a', 'b');
+    expect(() => start({ folders: [{ root: outer, access: 'read' }, { root: deep, access: 'read' }] })).not.toThrow();
+  });
+
+  it('a worktree chat, and the notes and skill folders OtherBench adds itself, are not refused', () => {
+    const tree = folder('project', '.claude', 'worktrees', 'one');
+    const added = [
+      { root: folder('project', '.claude', 'memory'), access: 'read' as const, notes: true as const },
+      { root: folder('data', 'library', 'skill'), access: 'read' as const, skill: true as const },
+      { root: folder('project', 'docs', 'notes'), access: 'read' as const, notes: true as const },
+      { root: folder('project', 'packages', '.claude', 'skills', 'y'), access: 'read' as const, skill: true as const },
+    ];
+    for (const workspaceRoot of [work, tree]) expect(() => start({ workspaceRoot, folders: added })).not.toThrow();
   });
 });
 

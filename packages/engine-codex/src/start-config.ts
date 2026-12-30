@@ -139,6 +139,15 @@ class Rules {
     if (had === undefined || STRICTEST.indexOf(access) < STRICTEST.indexOf(had)) this.rules.set(key, [path, access]);
   }
 
+  /** What a command may do to `path` itself, by the innermost rule. */
+  at(path: string): Access {
+    for (let at = path; ; at = win32.dirname(at)) {
+      const access = this.rules.get(at.toLowerCase())?.[1];
+      if (access !== undefined) return access;
+      if (win32.dirname(at) === at) return 'read';
+    }
+  }
+
   entries(): Record<string, Access> {
     return Object.fromEntries(this.rules.values());
   }
@@ -155,14 +164,18 @@ function permissionProfile(input: StartConfigInput, root: string | null, shell: 
   // One that is read-only wins over the same folder given as writable.
   const readOnly = folders.filter((folder) => !folder.writable).map((folder) => folder.path);
   const written: string[] = [];
+  const closed = [...secrets];
   for (const { path, steps, writable } of folders) {
     if (secrets.some((secret) => samePath(secret, path))) throw new Error(`Codex can't work in "${path}": it is OtherBench's own folder.`);
     const write = shell && input.policy.fs === 'readwrite' && writable && !readOnly.some((other) => samePath(other, path)) && !secrets.some((secret) => isInside(secret, path));
     if (write) refuseOwnProgram(path, input);
-    rules.add(path, isSecretAgentPath(path) ? 'deny' : write ? 'write' : 'read');
+    rules.add(path, [path, ...steps].some(isSecretAgentPath) ? 'deny' : write ? 'write' : 'read');
     for (const certificates of [...[path, ...steps].flatMap(certificatesAbove), win32.join(path, '.claude', 'certificates')]) {
       rules.add(certificates, 'deny');
-      rules.add(linkEnd(certificates), 'deny');
+      const end = linkEnd(certificates);
+      if (samePath(end, certificates)) continue;
+      rules.add(end, 'deny');
+      closed.push(end);
     }
     if (statSync(path).isFile()) continue;
 
@@ -170,24 +183,23 @@ function permissionProfile(input: StartConfigInput, root: string | null, shell: 
     for (const name of ['.env', '.env.*', '.claude\\certificates\\**']) rules.add(win32.join(pattern, '**', name), 'deny');
     if (!write) continue;
     written.push(path);
-    for (const name of SETUP_NAMES) rules.add(win32.join(path, name), 'read');
-    for (const name of DATA_FOLDERS) {
-      const data = win32.join(path, name);
-      const closed = [...readOnly.filter((other) => isInside(path, other)), ...secrets].some((other) => isInside(other, data));
-      // Codex follows a link in a rule, so a write rule for one would open wherever it leads.
-      if (!closed && !hasLink(data)) rules.add(data, 'write');
-    }
-  }
-  // A setup name that is a link: what it leads to is the setup, by whatever path it is written.
-  for (const path of written) {
     for (const name of SETUP_NAMES) {
       const setup = win32.join(path, name);
-      const target = linkEnd(setup);
-      // Codex's sandbox would not start at all, and says nothing a user could act on.
-      if (isThere(setup) && !isThere(win32.dirname(target))) throw new Error(`Codex can't work in "${path}": "${setup}" is a link to "${target}", which isn't there. Remove the link, or make the folder it leads to.`);
-      if (!samePath(setup, target) && written.some((folder) => isInside(folder, target)) && !secrets.some((secret) => isInside(secret, target))) rules.add(target, 'read');
+      // A rule on a link holds for what it leads to: a command could still delete the link and put its own setup there.
+      if (lstatSync(setup, { throwIfNoEntry: false })?.isSymbolicLink()) throw new Error(`Codex can't work in "${path}": "${setup}" is a link, which Codex could replace. Put the real file or folder there, or use a profile with files read-only.`);
+      rules.add(setup, 'read');
+    }
+    for (const name of DATA_FOLDERS) {
+      const data = win32.join(path, name);
+      const shut = [...readOnly.filter((other) => isInside(path, other)), ...secrets].some((other) => isInside(other, data));
+      // Codex follows a link in a rule, so a write rule for one would open wherever it leads.
+      if (!shut && !hasLink(data)) rules.add(data, 'write');
     }
   }
+  for (const { path, wanted } of folders) {
+    if (wanted !== null && !written.includes(path)) refuseMovable(rules, written, path, 'read-only', wanted === 'read' ? `Make "${path}" writable, give` : 'Give');
+  }
+  for (const path of closed) refuseMovable(rules, written, path, 'closed', 'Give');
   return {
     // With no shell nothing needs the rest of the disk, so only the chat's folders and Windows' own files are readable.
     ...(shell ? { extends: ':read-only' } : {}),
@@ -196,11 +208,25 @@ function permissionProfile(input: StartConfigInput, root: string | null, shell: 
   };
 }
 
+/**
+ * A rule names a path, so it is lost when a command renames a folder above it. That can happen when the folder and the
+ * one it is in may both be written; what is directly in a chat's folder, or in one that is itself read-only, is safe.
+ */
+function refuseMovable(rules: Rules, written: readonly string[], path: string, state: string, advice: string): void {
+  for (let above = win32.dirname(path); win32.dirname(above) !== above; above = win32.dirname(above)) {
+    if (rules.at(above) !== 'write' || rules.at(win32.dirname(above)) !== 'write') continue;
+    const folder = written.filter((outer) => isInside(outer, win32.dirname(above))).sort((a, b) => b.length - a.length)[0] ?? above;
+    throw new Error(`Codex can't keep "${path}" ${state} while "${folder}" above it can be changed. ${advice} Codex a smaller folder, or make "${folder}" read-only.`);
+  }
+}
+
 interface ChatFolder {
   /** Where it really is. */
   path: string;
   /** The path as given, then as it reads after each link in it is followed. */
   steps: string[];
+  /** The access it was given with. Null for one OtherBench added itself, which is only kept from being written by its own path. */
+  wanted: ResolvedFolder['access'] | null;
   /** Whether it may be written, as far as the chat goes. */
   writable: boolean;
 }
@@ -208,7 +234,10 @@ interface ChatFolder {
 function chatFolders(root: string, extra: readonly ResolvedFolder[]): ChatFolder[] {
   const folders = [{ root, access: 'readwrite' as const }, ...extra].map((folder: ResolvedFolder): ChatFolder => {
     const path = usableFolder(folder.root);
-    return { path, steps: linkSteps(folder.root), writable: folder.access === 'readwrite' && !folder.notes && !folder.skill && !isSetup(path) };
+    const steps = linkSteps(folder.root);
+    // Its first step is the path as typed, which the second gives with short names spelled out.
+    const added = folder.notes === true || folder.skill === true;
+    return { path, steps, wanted: added ? null : folder.access, writable: folder.access === 'readwrite' && !added && ![path, ...steps.slice(1)].some(isSetup) };
   });
   // A command can't make a link, but it can rename one that is there. So a path that goes through a writable folder
   // must end where it says: in that folder's real place, with no link after it.
@@ -277,25 +306,29 @@ function hasLink(path: string): boolean {
   }
 }
 
-/** `path`, then what it becomes as each link in it is followed, first to last. The end of it need not be there. */
+/**
+ * `path`, then how it reads at each link in it, first to last, and once that is followed. What is before a link is
+ * given by its real path, since a drive letter or a short name can stand for another folder. The end need not be there.
+ */
 function linkSteps(path: string): string[] {
   const steps = [win32.resolve(path)];
-  for (;;) {
-    const next = followFirstLink(steps.at(-1)!);
-    if (next === null) return steps;
-    if (steps.length > MAX_LINKS || !/^[A-Za-z]:\\/.test(next)) throw new Error(`Codex can't be kept from changing "${path}": its links could not be followed.`);
-    steps.push(next);
+  for (let links = 0; ; links++) {
+    const found = firstLink(steps.at(-1)!);
+    if (found === null) return steps;
+    const next = win32.resolve(win32.dirname(found.link), readlinkSync(found.link), ...found.rest);
+    if (links === MAX_LINKS || !/^[A-Za-z]:\\/.test(next)) throw new Error(`Codex can't be kept to its limits in "${path}": its links could not be followed.`);
+    steps.push(win32.join(found.link, ...found.rest), next);
   }
 }
 
-function followFirstLink(path: string): string | null {
+function firstLink(path: string): { link: string; rest: string[] } | null {
   const { root } = win32.parse(path);
   const names = path.slice(root.length).split('\\').filter((name) => name !== '');
   for (let i = 1; i <= names.length; i++) {
     const at = win32.join(root, ...names.slice(0, i));
     const found = lstatSync(at, { throwIfNoEntry: false });
     if (found === undefined) return null;
-    if (found.isSymbolicLink()) return win32.resolve(win32.dirname(at), readlinkSync(at), ...names.slice(i));
+    if (found.isSymbolicLink()) return { link: win32.join(realPath(win32.dirname(at)), win32.basename(at)), rest: names.slice(i) };
   }
   return null;
 }
