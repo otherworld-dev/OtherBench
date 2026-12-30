@@ -31,7 +31,7 @@ export interface CodexEngineDeps {
   env?: () => Record<string, string>;
   idleMs?: number;
   maxLive?: number;
-  /** Tests only. */
+  /** Another way to start Codex. The server keeps hold of each process with it until that is gone (server/src/codex/host.ts). */
   startServer?: typeof startAppServer;
   waits?: Partial<Waits>;
 }
