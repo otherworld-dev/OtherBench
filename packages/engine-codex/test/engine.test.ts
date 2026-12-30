@@ -447,6 +447,22 @@ describe.runIf(windows)('switching', () => {
     expect(chat.codex.asked('thread/start')).toHaveLength(1);
   });
 
+  it('so does a changed proxy, whose address is never shown', async () => {
+    let env: Record<string, string> = { HTTPS_PROXY: 'http://u:pass-one@p:1', NO_PROXY: 'x' };
+    await chat.clean();
+    chat = new EngineChat({ env: () => env });
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const replies = [await chat.send('one')];
+    env = { NO_PROXY: 'x', HTTPS_PROXY: 'http://u:pass-one@p:1' };
+    replies.push(await chat.send('two'));
+    expect(chat.codex.servers).toHaveLength(1);
+    env = { HTTPS_PROXY: 'http://u:pass-two@p:1', NO_PROXY: 'x' };
+    replies.push(await chat.send('three'));
+    expect(chat.codex.servers.map((server) => [server.alive, server.input.env.HTTPS_PROXY])).toEqual([[false, 'http://u:pass-one@p:1'], [true, 'http://u:pass-two@p:1']]);
+    expect(JSON.stringify([replies, log.mock.calls, chat.codex.servers.map((server) => server.input.config)])).not.toMatch(/pass-(one|two)/);
+    log.mockRestore();
+  });
+
   it('/compact compacts the thread, and is refused when there is none', async () => {
     expect((await chat.send('/compact')).error?.message).toContain('no Codex thread');
     chat.messages = [];
@@ -492,6 +508,15 @@ describe.runIf(windows)('the watch on files that set up AIs', () => {
     expect(log).toEqual(['before', 'patched', 'after']);
     expect(reply.events.filter((e) => e.type === 'tool-call')).toEqual([expect.objectContaining({ id: 'cmd', name: 'PowerShell' }), expect.objectContaining({ id: 'p', name: 'apply_patch', args: expect.objectContaining({ changes: [expect.objectContaining({ diff: '+x' })] }) })]);
     expect(results(reply)).toEqual([expect.objectContaining({ id: 'p', isError: false }), expect.objectContaining({ id: 'cmd', result: 'late output' })]);
+  });
+
+  it.each([['dies by itself', true], ['is closed', undefined]])('is told whether a command may still run when Codex %s', async (_name, left) => {
+    const ended: unknown[] = [];
+    await chat.clean();
+    chat = new EngineChat({ setupWatch: { beforeShell: async () => null, afterShell: (_ctx, leftRunning) => void ended.push(leftRunning) } });
+    chat.codex.scripts = [async (turn) => { await turn.check('a', 'Bash', { command: 'npm test' }); turn.running('a', 'npm test'); if (left) turn.server.crash(3); else await turn.server.close(); }];
+    expect((await chat.send('x')).error?.kind).toBe('transient');
+    expect(ended).toEqual([left]);
   });
 
   it('Stop waits for a command after a patch in it has ended', async () => {

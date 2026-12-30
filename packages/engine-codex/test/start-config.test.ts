@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { ToolPolicy } from '@otherbench/core/types/config.js';
 import type { ResolvedFolder } from '@otherbench/core/types/workspace.js';
-import type { AppServer } from '../src/app-server.js';
+import { CodexRequestError, type AppServer } from '../src/app-server.js';
 import { checkSandbox, startConfig, TOOLS_SERVER_NAME, TOOLS_TOKEN_ENV, type StartConfigInput } from '../src/start-config.js';
 import { readToml, type Toml } from './read-toml.js';
 
@@ -545,6 +545,12 @@ describe('checkSandbox', () => {
     ['somethingNew', /somethingNew/],
   ])('%s refuses with a reason', async (status, reason) => {
     await expect(checkSandbox(answering(async () => ({ status })))).rejects.toThrow(reason);
+  });
+
+  it.each([[-32601, 'Method not found'], [-32600, 'Invalid request: unknown variant `windowsSandbox/readiness`, expected one of `initialize`, `thread/start`']])('a Codex that does not know the question is too old (%s)', async (code, message) => {
+    const err = await checkSandbox(answering(() => Promise.reject(new CodexRequestError('windowsSandbox/readiness', code, message)))).catch((e: Error) => e.message);
+    expect(err).toMatch(/too old[^]*Update Codex/);
+    expect(err).not.toMatch(/readiness|variant/);
   });
 
   it('refuses an answer it cannot read, or none', async () => {

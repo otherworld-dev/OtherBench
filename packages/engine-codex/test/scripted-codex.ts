@@ -81,12 +81,13 @@ export class ScriptedServer implements AppServer {
   }
 
   async close(): Promise<void> {
-    this.crash(null);
+    this.alive = false;
+    this.exit({ code: null, stderr: '' });
   }
 
   crash(code: number | null, stderr = ''): void {
     this.alive = false;
-    this.exit({ code, stderr });
+    this.exit({ code, stderr, leftRunning: true });
   }
 
   say(method: string, params: object): void {

@@ -89,6 +89,8 @@ export class CodexReply {
   private state: 'running' | 'ending' | 'stopping' = 'running';
   private failure: SerializedError | null = null;
   private forgot = false;
+  /** Codex ended by itself, so nobody ended its commands. */
+  private leftRunning: true | undefined;
   /** Codex has the message, so the thread may be named as this reply's. */
   private taken = false;
 
@@ -153,6 +155,7 @@ export class CodexReply {
 
   /** The process has ended. */
   onExit(exit: AppServerExit): void {
+    this.leftRunning = exit.leftRunning;
     this.noTurn(new CodexExitError(`Codex stopped${exit.code === null ? '' : ` (code ${exit.code})`}`, exit));
   }
 
@@ -285,7 +288,7 @@ export class CodexReply {
   }
 
   private settle(): void {
-    for (const id of [...this.shells.keys()]) this.commandEnded(id);
+    for (const id of [...this.shells.keys()]) this.commandEnded(id, this.leftRunning);
     const { live } = this.input;
     if (live.reply === this) live.reply = null;
     this.settled.resolve();
@@ -334,11 +337,11 @@ export class CodexReply {
     return outcome;
   }
 
-  private commandEnded(id: string): void {
+  private commandEnded(id: string, leftRunning?: true): void {
     const ctx = this.shells.get(id);
     if (!ctx) return;
     this.shells.delete(id);
-    this.input.deps.setupWatch?.afterShell(ctx);
+    this.input.deps.setupWatch?.afterShell(ctx, leftRunning);
   }
 
   private async pair(name: string, args: unknown, signal: AbortSignal): Promise<string | undefined> {

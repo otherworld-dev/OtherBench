@@ -245,7 +245,9 @@ export class CodexChatEngine implements ChatEngine {
     const [exe, hooks] = await untilAborted(Promise.all([deps.exe(), this.hookServer()]), signal);
     const { cwd, config, shell } = this.settings(wanted);
     const tools = toolsForCodex(wanted.tools, shell);
-    const key = startKey({ folder: cwd, permissions: JSON.stringify([exe, config]), tools: [toolsSignature(tools)], connectionId: `${connectionId} ${deps.account(connectionId)}` });
+    const env = deps.env?.() ?? {};
+    // Only a hash comes of it: a proxy's address can hold a password.
+    const key = startKey({ folder: cwd, permissions: JSON.stringify([exe, config]), tools: [toolsSignature(tools)], connectionId: JSON.stringify([connectionId, deps.account(connectionId), Object.entries(env).sort()]) });
     let started: LiveCodex | undefined;
     const process = await this.pool.take({
       chatId,
@@ -258,7 +260,7 @@ export class CodexChatEngine implements ChatEngine {
           hooks,
           exe,
           home: deps.home(connectionId),
-          env: deps.env?.() ?? {},
+          env,
           version: deps.version,
           connectionId,
           chatId,

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { CARRY_ON_KINDS } from '@otherbench/core/domain/engine-traits.js';
-import { CodexExitError, CodexRequestError } from '../src/app-server.js';
+import { CodexExitError, CodexRequestError, CodexStartTimeout } from '../src/app-server.js';
 import { classifyThrown, classifyTurnError, USAGE_URL } from '../src/errors.js';
 import type { CodexErrorInfo } from '../src/protocol/v2/CodexErrorInfo.js';
 
@@ -62,6 +62,10 @@ describe('what is thrown', () => {
 
   it('a process that ended can be tried again', () => {
     expect(classifyThrown(new CodexExitError('Codex stopped (code 1)', { code: 1, stderr: 'boom' }))).toMatchObject({ kind: 'transient', retryable: true, message: expect.stringContaining('boom') });
+  });
+
+  it('one that took too long to start can be tried again', () => {
+    expect(classifyThrown(new CodexStartTimeout(30_000))).toEqual({ kind: 'transient', retryable: true, message: 'Codex did not answer within 30 s.' });
   });
 
   it('says the last of what an ended process wrote', () => {

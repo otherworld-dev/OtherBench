@@ -1,5 +1,5 @@
 import type { ErrorKind, SerializedError } from '@otherbench/core/types/messages.js';
-import { CodexExitError, CodexRequestError } from './app-server.js';
+import { CodexExitError, CodexRequestError, CodexStartTimeout } from './app-server.js';
 import type { TurnError } from './protocol/v2/TurnError.js';
 import { withoutTokens } from './stderr-tail.js';
 
@@ -48,7 +48,7 @@ export function classifyThrown(err: unknown): SerializedError {
   const message = clipped(withoutTokens(words)) || 'Codex failed without an error message.';
   // By name: the class is the server's.
   if (err instanceof Error && err.name === 'CodexSignedOut') return { kind: 'auth', retryable: false, message };
-  if (exited || err instanceof SignInUnavailable) return { kind: 'transient', retryable: true, message };
+  if (exited || err instanceof CodexStartTimeout || err instanceof SignInUnavailable) return { kind: 'transient', retryable: true, message };
   if (err instanceof CodexRequestError) return { kind: 'unknown', retryable: false, message: `Codex refused ${err.method}: ${message}` };
   return { kind: 'unknown', retryable: false, message };
 }

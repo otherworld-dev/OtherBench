@@ -5,7 +5,7 @@ import { isProtectedAgentPath, isSecretAgentPath, setupFolderTail } from '@other
 import { relativeSegments } from '@otherbench/core/domain/workspace.js';
 import type { ToolPolicy } from '@otherbench/core/types/config.js';
 import type { ResolvedFolder } from '@otherbench/core/types/workspace.js';
-import type { AppServer } from './app-server.js';
+import { CodexRequestError, type AppServer } from './app-server.js';
 
 /**
  * A chat's limits as Codex settings. Codex's own sandbox is the firm limit under OtherBench's approval cards: what is
@@ -430,6 +430,7 @@ export async function checkSandbox(server: AppServer): Promise<void> {
   try {
     status = (await server.request('windowsSandbox/readiness', undefined))?.status;
   } catch (err) {
+    if (err instanceof CodexRequestError && (err.code === -32601 || /unknown variant/i.test(err.message))) throw new Error("This version of Codex is too old for OtherBench: it can't say whether its sandbox works, so nothing was run. Update Codex, then try again.", { cause: err });
     throw new Error(`Codex could not say whether its sandbox works, so nothing was run. ${err instanceof Error ? err.message : String(err)}`, { cause: err });
   }
   if (status === 'ready') return;

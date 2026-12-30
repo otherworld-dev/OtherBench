@@ -201,7 +201,7 @@ describe('ending', () => {
       expect(String((result as PromiseRejectedResult).reason)).toMatch(/code 7[\s\S]*out of cheese/);
       expect(String((result as PromiseRejectedResult).reason)).not.toContain('abc.def');
     }
-    expect(await server.exited).toMatchObject({ code: 7, stderr: expect.stringContaining('out of cheese') });
+    expect(await server.exited).toMatchObject({ code: 7, stderr: expect.stringContaining('out of cheese'), leftRunning: true });
     expect(server.alive).toBe(false);
     await expect(server.request('model/list', {})).rejects.toThrow(/code 7/);
     await server.close();
@@ -215,7 +215,7 @@ describe('ending', () => {
     const waiting = expect(ask(server, 'test/hang')).rejects.toThrow(/closed/);
     await Promise.all([server.close(), server.close()]);
     await waiting;
-    await server.exited;
+    expect(await server.exited).not.toHaveProperty('leftRunning');
     await vi.waitFor(() => expect(family.map(isRunning)).toEqual([false, false]), 5000);
   });
 

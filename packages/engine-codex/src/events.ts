@@ -79,6 +79,9 @@ export class CodexEventMapper {
       case 'thread/tokenUsage/updated':
         this.count(n.params.turnId, n.params.tokenUsage);
         return [];
+      case 'error':
+        // One it gives up on ends the turn, which says why.
+        return n.params.willRetry ? this.notice('Codex could not get its answer from OpenAI, and is trying again.') : [];
       case 'warning':
       case 'guardianWarning':
         return this.notice(`Codex: ${n.params.message}`);

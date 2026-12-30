@@ -173,6 +173,11 @@ describe('the parts a recording lacks', () => {
     expect(from({ method: 'item/completed', params: { threadId: 'other', turnId: 'u', item: message('a', 'x') } } as unknown as ServerNotification)).toEqual([]);
   });
 
+  it('that Codex tries again after an error is said once, and an error it ends with is not', () => {
+    const error = (message: string, willRetry: boolean) => ({ method: 'error', params: { threadId: 't', turnId: 'u', willRetry, error: { message, codexErrorInfo: null, additionalDetails: null } } }) as unknown as ServerNotification;
+    expect(from(error('Reconnecting... 1/5', true), error('Reconnecting... 2/5', true), error('No.', false))).toEqual([{ type: 'notice', text: expect.stringContaining('trying again') }]);
+  });
+
   it("a hook run's id ends in its call's", () => {
     expect(hookCallId('pre-tool-use:0:C:\\<session-flags>\\config.toml:exec-1')).toBe('exec-1');
   });

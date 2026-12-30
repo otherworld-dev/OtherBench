@@ -55,6 +55,8 @@ export interface AppServerExit {
   code: number | null;
   /** The end of what it wrote to stderr, without anything that looks like a token. */
   stderr: string;
+  /** Commands it had started may run on: it ended by itself, or could not be ended. */
+  leftRunning?: true;
 }
 
 /** One running `codex app-server`. */
@@ -103,6 +105,13 @@ export class CodexExitError extends Error {
   }
 }
 
+/** It started, and then said nothing. */
+export class CodexStartTimeout extends Error {
+  constructor(ms: number) {
+    super(`Codex did not answer within ${ms / 1000} s.`);
+  }
+}
+
 /** Starts Codex and has it answer `initialize`. A start that fails, takes too long or is called off leaves no process. */
 export async function startAppServer(input: StartAppServer): Promise<AppServer> {
   for (const path of [input.exe, input.home, input.cwd]) if (!isAbsolute(path)) throw new Error(`Codex needs a full path, not "${path}".`);
@@ -117,7 +126,7 @@ export async function startAppServer(input: StartAppServer): Promise<AppServer> 
   const timeoutMs = input.startTimeoutMs ?? START_TIMEOUT_MS;
   let giveUp!: (reason: unknown) => void;
   const givenUp = new Promise<never>((_, reject) => (giveUp = reject));
-  const timer = setTimeout(() => giveUp(new Error(`Codex did not answer within ${timeoutMs / 1000} s.`)), timeoutMs);
+  const timer = setTimeout(() => giveUp(new CodexStartTimeout(timeoutMs)), timeoutMs);
   const onAbort = (): void => giveUp(input.signal?.reason);
   input.signal?.addEventListener('abort', onAbort, { once: true });
   try {
@@ -164,6 +173,7 @@ class AppServerProcess implements AppServer {
   private handler: ((r: ServerRequest) => Promise<unknown>) | null = null;
   private nextId = 1;
   private running = true;
+  private leftRunning = false;
   private closing: Promise<void> | null = null;
   /** Why it ended, when that isn't simply that it exited. */
   private reason: string | null = null;
@@ -207,6 +217,7 @@ class AppServerProcess implements AppServer {
     });
     this.child.on('exit', (code) => {
       this.running = false;
+      this.leftRunning = this.closing === null;
       // 'close' comes once its output has been read to the end.
       const timer = setTimeout(() => this.finish(code), DRAIN_MS);
       this.child.once('close', () => {
@@ -270,7 +281,10 @@ class AppServerProcess implements AppServer {
       if (this.running) this.child.kill('SIGKILL');
     }
     await within(this.exited, KILL_WAIT_MS);
-    if (this.running && this.child.pid !== undefined) console.error(`[engine-codex] Codex (process ${this.child.pid}) could not be ended and may still be running.`);
+    if (this.running && this.child.pid !== undefined) {
+      this.leftRunning = true;
+      console.error(`[engine-codex] Codex (process ${this.child.pid}) could not be ended and may still be running.`);
+    }
     this.finish(null);
   }
 
@@ -285,7 +299,7 @@ class AppServerProcess implements AppServer {
     if (this.ended) return;
     this.running = false;
     clearTimeout(this.deafTimer);
-    const exit = { code, stderr: this.stderr.text() };
+    const exit: AppServerExit = { code, stderr: this.stderr.text(), ...(this.leftRunning ? { leftRunning: true } : {}) };
     this.ended = new CodexExitError(this.reason ?? (this.closing ? 'Codex was closed' : `Codex stopped (code ${code ?? 'unknown'})`), exit);
     if (this.hasStreams()) for (const stream of [this.child.stdin, this.child.stdout, this.child.stderr]) stream.destroy();
     for (const waiting of this.waiting.values()) waiting.reject(this.ended);
