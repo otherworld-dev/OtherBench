@@ -52,6 +52,7 @@ import { turnsRoutes } from './routes/turns.js';
 import { notesRoutes } from './routes/notes.js';
 import { chatSendsRoutes } from './routes/chat-sends.js';
 import { libraryRoutes } from './routes/library.js';
+import { codexRoutes } from './routes/codex.js';
 import { setupChangesRoutes } from './routes/setup-changes.js';
 import { usageRoutes } from './routes/usage.js';
 import { artifactsRoutes } from './routes/artifacts.js';
@@ -217,6 +218,8 @@ export function createApp(container: Container, options: AppOptions = {}): Hono 
   authed.route('/release-commands', releaseCommandsRoutes(container));
   // The skills library: changed only in the desktop app's own window, and never on the peer listener.
   authed.route('/library', libraryRoutes(container, options.corsOrigins ?? []));
+  // This machine's Codex program: the same rule as the skills library.
+  authed.route('/codex', codexRoutes(container, options.corsOrigins ?? []));
   // Add-ons installed on this machine (docs/features/addons.md): the list, and each loaded one's own routes. An add-on's
   // settings change only at this machine (the desktop app's token, or a server that takes no sign-ins).
   if (!viaDoor) container.atThisMachine = (c) => !cameThroughTheDoor(c) && (remote === null || (token !== null && tokenMatches(c.req.header('Authorization'), token)));

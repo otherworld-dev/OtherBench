@@ -67,6 +67,7 @@ import { Syncer } from './peer/syncer.js';
 import { appDefaultProfileId, resolveProfile } from './profile-resolution.js';
 import { createMediaHost } from './media.js';
 import { createSandbox } from './sandbox.js';
+import { CodexInstaller } from './codex/install.js';
 import { subscribeAutoTitle } from './routes/chats.js';
 import { ScheduleService } from './schedule/service.js';
 import { ownSchedules } from './peer/schedules.js';
@@ -201,6 +202,8 @@ export interface Container {
    * without one.
    */
   claudeImport?: ClaudeImportService;
+  /** This machine's Codex program (routes/codex.ts). Always set by `createContainer`. */
+  codexInstaller?: CodexInstaller;
   /**
    * App-wide events behind `GET /api/events` (v2 plan, Task 34). Always set by
    * `createContainer`, whose store announces chat changes on it; optional
@@ -685,6 +688,7 @@ async function openContainer(options: ContainerOptions, onStoreClosed: () => voi
     list: async (ctx) => (chatSends ? chatSends.list(ctx) : { chats: [], apps: [] }),
     send: async (ctx, targets) => (chatSends ? chatSends.send(ctx, targets) : { refused: 'OtherBench is still starting. Try again in a moment.' }),
   };
+  const codexInstaller = new CodexInstaller({ settings: store.settings, dataDir });
   const trust = createProjectTrust(store.settings);
   const skillLibrary = createSkillLibrary({ dataDir, trust });
   const skillImport = createSkillImport({ dataDir, settings: store.settings });
@@ -939,6 +943,7 @@ async function openContainer(options: ContainerOptions, onStoreClosed: () => voi
     memory,
     appNotes,
     claudeImport,
+    codexInstaller,
     terminals,
     claudeCounts: () => claudeEngine.counts(),
     close: () => {
@@ -962,6 +967,8 @@ async function openContainer(options: ContainerOptions, onStoreClosed: () => voi
       step(() => void peers.close().catch((err: unknown) => console.error('[otherbench-server] error stopping the peer listener:', err)));
       // First: aborts in-flight summariser and import calls and stops new ones before the store goes away.
       step(() => claudeImport.dispose());
+      // Before the store closes: a finished install writes its folder there.
+      step(() => codexInstaller.stop());
       step(() => memory.dispose());
       step(() => appNotes.dispose());
       // Before the engine and store go: stops the schedule timer and its reply listeners.
