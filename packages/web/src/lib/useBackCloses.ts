@@ -9,10 +9,14 @@ import { PHONE_BREAKPOINT, useMediaQuery } from './useMediaQuery.js';
  * One listener for them all, as each closing by itself would close every layer on the first Back.
  */
 interface Layer {
+  /** Which opening this is, counted over all of them: the higher, the nearer the top. */
+  opened: number;
   close: () => void;
 }
 
+/** The layers there are on a phone, bottom first. */
 const layers: Layer[] = [];
+let openings = 0;
 /** Entries of ours below the current place in the history. A reload keeps the history, so it starts from the page's own. */
 let entries: number | null = null;
 /** A history.go() of ours hasn't landed yet: its popstate is not the user's Back. */
@@ -58,10 +62,17 @@ export function useBackCloses(open: boolean, close: () => void): void {
   useEffect(() => {
     latest.current = close;
   });
+  // Numbered as it opens, whatever the width. A change of width makes every open layer active at once, and React runs
+  // a child's effect before its parent's, so the order they become active in says nothing about which is on top.
+  const opened = useRef(0);
+  useEffect(() => {
+    if (open) opened.current = ++openings;
+  }, [open]);
   useEffect(() => {
     if (!active) return;
-    const layer: Layer = { close: () => latest.current() };
-    layers.push(layer);
+    const layer: Layer = { opened: opened.current, close: () => latest.current() };
+    const above = layers.findIndex((other) => other.opened > layer.opened);
+    layers.splice(above === -1 ? layers.length : above, 0, layer);
     // The same function each time, so it is only ever added once; it stays, as entries can outlive their layers.
     window.addEventListener('popstate', onPopState);
     schedule();
