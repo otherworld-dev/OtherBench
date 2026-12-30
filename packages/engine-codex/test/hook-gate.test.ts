@@ -97,6 +97,69 @@ describe('a command', () => {
     await decideHook(chat.shell('git status'), chat.reply());
     expect(chat.cards).toHaveLength(2);
   });
+  describe.runIf(windows)('that one of the shells reads otherwise', () => {
+    beforeEach(() => {
+      mkdirSync(join(chat.work, '.git'));
+      writeFileSync(join(chat.work, '.git', 'config'), '');
+      writeFileSync(join(chat.folder('out'), 'secret.txt'), 'SECRET made up');
+      writeFileSync(join(chat.folder('project', '.claude', 'certificates'), 'k.pem'), 'SECRET made up');
+      writeFileSync(join(chat.folder('project', 'src'), 'a.ts'), 'x');
+      symlinkSync(chat.folder('out'), join(chat.work, 'link'), 'junction');
+      symlinkSync(chat.folder('project', '.claude'), join(chat.work, 'inside'), 'junction');
+    });
+    it.each(['rg foo src', 'rg "import x from" src', 'git grep foo -- src', 'git log --format=%h', 'git status; git diff', 'Get-Content src\\a.ts', 'Get-Content "src\\a.ts"', 'rg foo .claude/skills'])('still passes %s', async (command) => {
+      expect(await decideHook(chat.shell(command), chat.reply())).toEqual(ALLOW);
+      expect(chat.cards).toEqual([]);
+    });
+    it.each([
+      'rg "SECRET"--pre=node scripts/x.js',
+      'git log "HEAD"--output=pwn.txt',
+      'git diff "HEAD"--output=x',
+      'Select-String "SECRET"../out/secret.txt',
+      'Select-String "SECRET"C:/Users/x/secret.txt',
+      'git log HEAD,"x"--output=x',
+      'git log --grep=a,"b"--output=x',
+      'git log HEAD ,--output=x',
+      'cat .\\./out/secret.txt',
+      'cat .\\./.\\./.\\./.ssh/id_rsa',
+      'cat .\\env',
+      'cat .e\\nv',
+      'cat .claude/certific\\ates/k.pem',
+      'rg SECRET .e\\nv',
+      'git grep SECRET -- .e\\nv',
+      'git log -1 --format=format:evil%ProgramFiles:~10,1%--output=pwn2.txt',
+      'git log --format=%+GG',
+      'git log "--format=% G?"',
+      'cat a.txt; rg ../out/secret.txt src',
+      'rg -T "a b" ../out src',
+      'rg "a link b" src',
+      'rg -T "a b" link src',
+      'ls src ..',
+      'ls src link',
+      'rg . .claude',
+      'rg . ./.claude/',
+      'rg . inside',
+      'rg "a .claude b" src',
+      'rg --hidden foo',
+      'rg --hidden --no-ignore SECRET -g ".en*"',
+      'rg -uu SECRET',
+      'rg -g "*.ts" SECRET',
+      'rg -t sh SECRET',
+      "git grep --untracked SECRET -- '.e*'",
+      'git grep SECRET -- inside',
+      'Get-ChildItem -Recurse -Force | Select-String SECRET',
+      'Select-String SECRET *',
+    ])('asks about %s', async (command) => {
+      chat.answer = { choice: 'deny' };
+      expect(await decideHook(chat.shell(command), chat.reply())).toEqual({ deny: 'The user denied this tool call.' });
+      expect(chat.cards).toMatchObject([{ toolName: 'PowerShell' }]);
+    });
+    it('asks about a search from inside .claude', async () => {
+      const cwd = join(chat.work, '.claude');
+      for (const command of ['rg SECRET', 'git grep SECRET']) await decideHook(chat.shell(command, { cwd }), chat.reply());
+      expect(chat.cards).toHaveLength(2);
+    });
+  });
   it('is held to the git rules', async () => {
     chat.store.settings.update({ gitRules: true });
     expect(await decideHook(chat.shell('git push --force origin main'), chat.reply())).toHaveProperty('deny');

@@ -10,7 +10,8 @@ import { readShellLine, type ShellCommand, type ShellWord } from './shell-line.j
  * Codex doesn't tell its hook which shell it will use, and the model can pick `cmd` or `bash` over PowerShell (seen
  * with 0.180.0), so a command counts only if it is harmless in all three. That is why much that PowerShell would take
  * as plain text is refused here: `|` or `&` in quotes (cmd acts on them), a quote inside quotes (it shifts where cmd
- * and Windows PowerShell think an argument ends), an option or path inside an argument with spaces (cmd splits it).
+ * and Windows PowerShell think an argument ends), an option or path inside an argument with spaces (cmd splits it), a
+ * word only partly in quotes (Windows PowerShell can make it two arguments), and a backslash outside quotes (bash drops it).
  *
  * Pure text. The caller still has to check the paths, that no program of the same name lies in the folder the command
  * runs in (cmd looks there first), and for git that the repository's own settings name no program.
@@ -20,8 +21,17 @@ export interface ReadCommand {
   programs: string[];
   /** What it reads or lists, as written; `.` for the folder it runs in. A pattern gives the folder it is in. */
   paths: string[];
+  /** Those of `paths` that are searched with everything in them, when they are folders. */
+  searches: string[];
+  /**
+   * What cmd would hand a program as words of their own: it splits text at spaces whatever quotes are round it, and what
+   * comes after can then be a path that wasn't one. Any of these that exists has to be as harmless as one searched.
+   */
+  loose: string[];
   /** It runs git, which also reads the repository. */
   git: boolean;
+  /** It searches the text of every file git keeps. */
+  gitGrep: boolean;
 }
 
 export type CommandShell = 'powershell' | 'posix';
@@ -39,18 +49,22 @@ export function readCommand(command: string, shell: CommandShell): ReadCommand |
   // Many programs are started through cmd (`rg.cmd`), which drops a caret: `^--pre=x` is then an option and `.^./x` a
   // folder above. So it has to be harmless without them too, and what either names is judged.
   const without = readLine(command.replaceAll('^', ''), shell);
-  return without === null ? null : { ...read, paths: [...new Set([...read.paths, ...without.paths])] };
+  if (without === null) return null;
+  const both = (key: 'paths' | 'searches' | 'loose'): string[] => [...new Set([...read[key], ...without[key]])];
+  return { ...read, paths: both('paths'), searches: both('searches'), loose: both('loose') };
 }
 
 function readLine(command: string, shell: CommandShell): ReadCommand | null {
   if (command.length > MAX_LENGTH || command.trim() === '' || !isPlain(command)) return null;
+  // cmd puts a variable's value, or a piece of it, in place of what is between two of these, wherever they are.
+  if (command.split('%').length > 2) return null;
   let commands: ShellCommand[];
   try {
     commands = readShellLine(command, shell);
   } catch {
     return null;
   }
-  const read: ReadCommand = { programs: [], paths: [], git: false };
+  const read: ReadCommand = { programs: [], paths: [], searches: [], loose: [], git: false, gitGrep: false };
   let output: Output = 'none';
   for (const [i, one] of commands.entries()) {
     if (one.group !== undefined || one.defines !== undefined || one.inner.length > 0 || one.heredocs.length > 0) return null;
@@ -60,13 +74,25 @@ function readLine(command: string, shell: CommandShell): ReadCommand | null {
     const name = shell === 'powershell' ? first.text.toLowerCase() : first.text;
     const input: Output = i > 0 && one.before === '|' ? output : 'none';
     // cmd and bash may have a program of a one-word name; `Get-Content` they don't.
-    if (!name.includes('-') && !words.every(isOneArgument)) return null;
+    if (!name.includes('-')) {
+      if (!words.every((word) => isOneArgument(word, NATIVE.has(name)))) return null;
+      // To cmd a `;` is only text, and what follows it more arguments. So it may stand only where it spoils this command:
+      // `git status;` and `--stat;` are unknown to git and ripgrep, which then do nothing.
+      const last = words.at(-1);
+      if (one.after === ';' && i < commands.length - 1 && command.includes(';') && !(NATIVE.has(name) && last?.quoted === false && (/^--[a-z-]+$/.test(last.text) || (name === 'git' && words.length === 1)))) return null;
+      // To bash's `ls`, a second word is no pattern but another folder.
+      const loose = looseWords(words, name === 'cat' || name === 'ls');
+      if (loose === null) return null;
+      read.loose.push(...loose);
+    }
     const result: Result | null = (shell === 'powershell' ? CMDLETS.get(name)?.(words, input) : POSIX.get(name)?.(words)) ?? NATIVE.get(name)?.(words) ?? null;
     if (result === null) return null;
     output = result.output;
     read.programs.push(name);
     read.paths.push(...result.paths);
+    if (NATIVE.has(name)) read.searches.push(...result.paths);
     if (name === 'git') read.git = true;
+    if (name === 'git' && words.some(({ text }) => text === 'grep')) read.gitGrep = true;
   }
   return read.programs.length > 0 ? { ...read, paths: [...new Set(read.paths)] } : null;
 }
@@ -88,28 +114,55 @@ function isPlain(line: string): boolean {
     if (c < ' ' && c !== '\t' && !(quote === '' && (c === '\n' || (c === '\r' && next === '\n')))) return false;
     if (c === '^' && /["'\r\n|]/.test(next)) return false;
     if (quote !== '') {
-      if (c === quote) quote = '';
-      else if (c === '|' || c === '"' || (quote === '"' && (c === '$' || (c === '\\' && next === '"')))) return false;
+      if (c === quote) {
+        // `"a"--pre=x` is two arguments to Windows PowerShell, and one to the others.
+        if (!/^[\s;|]?$/.test(next)) return false;
+        quote = '';
+      } else if (c === '|' || c === '"' || (quote === '"' && (c === '$' || (c === '\\' && next === '"')))) return false;
       continue;
     }
-    if (c === '"' || c === "'") quote = c;
-    else if ('$(){}@#'.includes(c)) return false;
+    if (c === '"' || c === "'") {
+      if (!/^[\s;|]?$/.test(line[i - 1] ?? '')) return false;
+      quote = c;
+    } else if ('$(){}@#'.includes(c)) return false;
     else if (c === '|' && /^\s*\|/.test(line.slice(i + 1))) return false;
-    // bash drops an unquoted backslash, so it may stand only where that changes nothing but a path's own name.
+    // See readLine: it has to be part of the word before it.
+    else if (next === ';' && /[ \t]/.test(c)) return false;
+    // In PowerShell's own commands alone, which no other shell has (see isOneArgument), and only as part of a path.
     else if (c === '\\' && !(/[\p{L}\p{N}_.:]/u.test(line[i - 1] ?? '') && /[\p{L}\p{N}_.\s*[]|^$/u.test(next))) return false;
   }
   return quote === '';
 }
 
-/** One argument for every shell and program: nothing in it that cmd or Windows PowerShell would split into an option or a path. */
-function isOneArgument(word: ShellWord): boolean {
-  const { text } = word;
+/** One argument for every shell and program: nothing in it that one of them would read as something else, or split into an option or a path. */
+function isOneArgument(word: ShellWord, native: boolean): boolean {
+  const { text, quoted } = word;
   if (text === '' || text.includes('"') || text.endsWith('\\')) return false;
-  // cmd puts a variable's value in place of `%NAME%`. In git's own formats that could only change what is printed.
+  // bash drops a backslash outside quotes: `.\./x` is `../x`, and `.e\nv` is `.env`.
+  if (!quoted && text.includes('\\')) return false;
+  // Windows PowerShell takes a comma for a list's: it hands on `,--pre=x` without it, and to a script (`rg.ps1`) `a,b` as two.
+  if (!quoted && (native ? text.includes(',') : /^,|,$/.test(text))) return false;
+  // Only where git's own list of formats decides what may follow (PRINTED).
   if (text.includes('%') && !/^--(format|pretty)=/.test(text)) return false;
   // Windows PowerShell passes `-a.b` on as two arguments.
-  if (!word.quoted && /^-[^-].*[.:]/.test(text)) return false;
+  if (!quoted && /^-[^-].*[.:]/.test(text)) return false;
+  // Git's own cat and ls, started by cmd, make file names of patterns themselves, and arguments of the lines in `@file`.
+  if (!native && quoted && /[@{}*?]/.test(text)) return false;
   return !/\s/.test(text) || text.split(/\s+/).every((piece, i) => piece === '-' || !((i > 0 && piece.startsWith('-')) || /[\\/:~]|\.\./.test(piece)));
+}
+
+/** `ReadCommand.loose` for one program: nothing when no argument has a space in it, unless it is to be `all` of them, or null when one can't be judged as a path. */
+function looseWords(words: ShellWord[], all: boolean): string[] | null {
+  if (!all && !words.some(({ text }) => /\s/.test(text))) return [];
+  const loose: string[] = [];
+  for (const { text } of words) {
+    if (/\s/.test(text)) loose.push(text.trim(), ...text.split(/\s+/).filter((piece) => piece !== ''));
+    else if (!text.startsWith('-')) {
+      if (plainPath(text, 'powershell') === null) return null;
+      loose.push(text);
+    }
+  }
+  return loose;
 }
 
 /** A path a command can be judged by, or null: on another machine, in another PowerShell drive (`Env:`), a file's hidden stream, or the home folder. */
@@ -281,8 +334,9 @@ interface Options {
 }
 
 /** A program's options and the rest of its words, `dashes` being how many of those came before a `--`. Null when an option isn't known. */
-function sortWords(words: ShellWord[], { alone, valued }: Options): { options: string[]; rest: string[]; dashes: number } | null {
+function sortWords(words: ShellWord[], { alone, valued }: Options): { options: string[]; globs: string[]; rest: string[]; dashes: number } | null {
   const options: string[] = [];
+  const globs: string[] = [];
   const rest: string[] = [];
   let dashes = -1;
   for (let i = 0; i < words.length; i++) {
@@ -292,24 +346,36 @@ function sortWords(words: ShellWord[], { alone, valued }: Options): { options: s
     if (dashes === -1 && text === '--') dashes = rest.length;
     else if (dashes !== -1 || !text.startsWith('-') || text === '-') rest.push(text);
     else if (valued?.has(text)) {
-      if (words[++i]?.literal !== true) return null;
+      const value = words[++i];
+      if (value?.literal !== true) return null;
       options.push(text);
-    } else if (alone.test(text)) options.push(text);
-    else return null;
+      if (/^(-g|--i?glob)$/.test(text)) globs.push(value.text);
+    } else if (alone.test(text)) {
+      options.push(text);
+      const glob = /^--i?glob=([^]*)$/.exec(text)?.[1];
+      if (glob !== undefined) globs.push(glob);
+    } else return null;
   }
-  return { options, rest, dashes: dashes === -1 ? rest.length : dashes };
+  return { options, globs, rest, dashes: dashes === -1 ? rest.length : dashes };
 }
 
 const RG: Options = {
-  // Not among them: --pre and --hostname-bin (they run a program), -z (runs one per file), -L (leaves the folder by its links), -f.
+  // Not among them: --pre and --hostname-bin (they run a program), -z (runs one per file), -L (leaves the folder by its links), -f;
+  // nor what makes it read the hidden and ignored files it passes over: --hidden, --no-ignore, -u, -., and -t (`-t sh` and `-t all` read `.env`).
   alone:
-    /^(-[nilcwvFoHNIUPSsxaq0]+|-[ABCm]\d+|--(files|hidden|no-ignore|no-ignore-vcs|no-config|line-number|no-line-number|ignore-case|smart-case|case-sensitive|fixed-strings|word-regexp|line-regexp|files-with-matches|files-without-match|count|count-matches|only-matching|heading|no-heading|with-filename|no-filename|column|multiline|multiline-dotall|pcre2|json|stats|trim|vimgrep|invert-match|no-messages|text|quiet|type-list)|--(glob|iglob|regexp)=.+|--(type|type-not|max-count|max-depth|after-context|before-context|context|color|max-columns|sort|sortr)=[\w-]+)$/,
-  valued: new Set(['-g', '-t', '-T', '-e', '-A', '-B', '-C', '-m', '--glob', '--iglob', '--regexp', '--type', '--type-not', '--max-count', '--max-depth', '--after-context', '--before-context', '--context', '--color', '--max-columns', '--sort', '--sortr']),
+    /^(-[nilcwvFoHNIUPSsxaq0]+|-[ABCm]\d+|--(files|no-config|line-number|no-line-number|ignore-case|smart-case|case-sensitive|fixed-strings|word-regexp|line-regexp|files-with-matches|files-without-match|count|count-matches|only-matching|heading|no-heading|with-filename|no-filename|column|multiline|multiline-dotall|pcre2|json|stats|trim|vimgrep|invert-match|no-messages|text|quiet|type-list)|--(glob|iglob|regexp)=.+|--(type-not|max-count|max-depth|after-context|before-context|context|color|max-columns|sort|sortr)=[\w-]+)$/,
+  valued: new Set(['-g', '-T', '-e', '-A', '-B', '-C', '-m', '--glob', '--iglob', '--regexp', '--type-not', '--max-count', '--max-depth', '--after-context', '--before-context', '--context', '--color', '--max-columns', '--sort', '--sortr']),
 };
+
+/**
+ * A pattern that can't stand for a name with a dot in front. ripgrep reads a hidden file that a pattern matches, so
+ * `*.local` and `src/*` read an `.env`. One that leaves files out (`!dist`) brings none in.
+ */
+const TAME_GLOB = /^(![^!].*|(?!.*\*\*)\/?(\w[\w.*?-]*\/)*\w[\w.*?-]*)$/;
 
 function readRipgrep(words: ShellWord[]): Result | null {
   const sorted = sortWords(words, RG);
-  if (sorted === null) return null;
+  if (sorted === null || !sorted.globs.every((glob) => TAME_GLOB.test(glob))) return null;
   const needsPattern = !sorted.options.some((option) => /^(-e|--regexp|--files|--type-list)(=|$)/.test(option));
   if (needsPattern && sorted.rest.length === 0) return null;
   const paths = sorted.rest.slice(needsPattern ? 1 : 0).map((path) => plainPath(path, 'powershell'));
@@ -318,8 +384,15 @@ function readRipgrep(words: ShellWord[]): Result | null {
 }
 
 // Not among them: --output, --ext-diff, --textconv, --show-signature (they write or run something), --no-index (reads any file).
+/**
+ * What `git log` may be told to print: a name git knows, or one placeholder. No text of the model's own, and no second
+ * `%`: cmd puts a variable's value in place of what is between two, and that value can hold a space and so begin an
+ * option (`%ProgramFiles:~10,1%--output=x` wrote a file). Not `%G`, in any form: it runs the program that checks signatures.
+ */
+const PRINTED = '(oneline|short|medium|full|fuller|reference|email|raw|(t?format:)?%(H|h|T|t|P|p|a[nNeEdDrtiIs]|c[nNeEdDrtiIs]|d|D|s|f|b|B))';
 const DIFF =
-  '-[pswbzMCiRr]|-U?\\d+|-n\\d+|--(oneline|stat|shortstat|numstat|name-only|name-status|summary|patch|no-patch|raw|graph|decorate|no-decorate|all|branches|tags|remotes|no-color|cached|staged|merge-base|no-ext-diff|no-textconv|no-renames|find-renames|first-parent|no-merges|merges|reverse|follow|abbrev-commit|ignore-all-space|ignore-space-change|ignore-blank-lines|exit-code|quiet|check|word-diff|topo-order|date-order|full-index|root)|--(color|decorate|max-count|skip|unified|abbrev|diff-filter|date|word-diff|find-renames)=[\\w:-]+|--(since|until|after|before|author|committer|grep)=.+|--(format|pretty)=(?!.*%G).+';
+  '-[pswbzMCiRr]|-U?\\d+|-n\\d+|--(oneline|stat|shortstat|numstat|name-only|name-status|summary|patch|no-patch|raw|graph|decorate|no-decorate|all|branches|tags|remotes|no-color|cached|staged|merge-base|no-ext-diff|no-textconv|no-renames|find-renames|first-parent|no-merges|merges|reverse|follow|abbrev-commit|ignore-all-space|ignore-space-change|ignore-blank-lines|exit-code|quiet|check|word-diff|topo-order|date-order|full-index|root)|--(color|decorate|max-count|skip|unified|abbrev|diff-filter|date|word-diff|find-renames)=[\\w:-]+|--(since|until|after|before|author|committer|grep)=.+|--(format|pretty)=' +
+  PRINTED;
 const DIFF_OPTIONS: Options = { alone: new RegExp(`^(${DIFF})$`), valued: new Set(['-n', '-S', '-G']) };
 
 const GIT: Record<string, Options & { takes: 'nothing' | 'revisions' | 'pattern' }> = {
@@ -333,8 +406,8 @@ const GIT: Record<string, Options & { takes: 'nothing' | 'revisions' | 'pattern'
   'rev-parse': { alone: /^--(show-toplevel|show-prefix|abbrev-ref|short|verify|git-dir|is-inside-work-tree)$/, takes: 'revisions' },
   'ls-files': { alone: /^(-[cmodsz]+|--(cached|modified|others|deleted|stage|exclude-standard|full-name))$/, takes: 'revisions' },
   blame: { alone: /^(-[wsel]+|-L\d+,\+?\d+)$/, takes: 'revisions' },
-  // Not -O, which opens a pager.
-  grep: { alone: /^(-[niwlcvhHFEP]+|-[ABC]\d+|--(line-number|ignore-case|word-regexp|files-with-matches|count|fixed-strings|cached|untracked))$/, valued: new Set(['-e']), takes: 'pattern' },
+  // Not -O, which opens a pager, nor --untracked, which reads what git doesn't keep.
+  grep: { alone: /^(-[niwlcvhHFEP]+|-[ABC]\d+|--(line-number|ignore-case|word-regexp|files-with-matches|count|fixed-strings|cached))$/, valued: new Set(['-e']), takes: 'pattern' },
 };
 
 function readGit(given: ShellWord[]): Result | null {
@@ -352,12 +425,15 @@ function readGit(given: ShellWord[]): Result | null {
   }
   const paths: string[] = [];
   for (const [i, text] of rest.entries()) {
+    // `.claude` holds the certificates folder, in an older commit too (`HEAD:.claude`).
+    if (/\.claude[. ]*[\\/]*$/i.test(text)) return null;
     // Before a `--` it may be a commit (`HEAD~1`, `main..dev`, `HEAD:a.txt`) or a path. Given a path outside the
     // repository, `git diff` compares files anywhere, so one that could lead out of it is judged as a path; so is
     // `C:a`, a file in whatever folder that drive is at.
     if (i < dashes && /^\w[\w./^~:+=,-]*$/.test(text) && !/^[A-Za-z]:/.test(text) && !text.split('/').includes('..')) continue;
     const path = plainPath(text, 'powershell');
-    if (path === null) return null;
+    // Git takes a pattern in quotes too, and `.e*` is `.env`.
+    if (path === null || /[*?[\]]/.test(path)) return null;
     paths.push(path);
   }
   return { paths, output: 'text' };

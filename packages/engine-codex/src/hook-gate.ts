@@ -1,6 +1,6 @@
-import { readdirSync } from 'node:fs';
+import { existsSync, readdirSync } from 'node:fs';
 import { posix, relative, resolve, sep, win32 } from 'node:path';
-import { classifyAgentTool, OUTSIDE_SANDBOX_TOOL, secretPathRefusal } from '@otherbench/core/domain/agent-tools.js';
+import { classifyAgentTool, OUTSIDE_SANDBOX_TOOL, pathSegments, secretPathRefusal } from '@otherbench/core/domain/agent-tools.js';
 import { namesSecretFile, readCommand, type ReadCommand } from '@otherbench/core/domain/codex-commands.js';
 import { patchPaths } from '@otherbench/core/domain/codex-patch.js';
 import { containPath, containPathIn } from '@otherbench/core/domain/paths.js';
@@ -274,6 +274,14 @@ function judgeRead(read: ReadCommand, cwd: string, reply: RunningReply): string[
     if (place === null || 'deny' in place) return place;
     shown.push(place.shown);
   }
+  // The certificates are in a `.claude` folder, so one isn't searched unasked, by whatever name or link it is reached.
+  const isTame = (path: string): boolean => {
+    const place = findPlace(path, cwd, reply);
+    return place !== null && !('deny' in place) && pathSegments(place.path).at(-1) !== '.claude';
+  };
+  if (![...read.searches, ...(read.gitGrep ? ['.'] : [])].every(isTame)) return null;
+  // Plain words for the most part: only one that is a file or folder's name can be read. None is on another machine.
+  if (!read.loose.every((word) => fullPath(word, cwd) !== null && (!existsSync(resolve(cwd, word)) || isTame(word)))) return null;
   return [...new Set(shown)];
 }
 
