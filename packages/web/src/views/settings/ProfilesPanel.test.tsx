@@ -274,6 +274,7 @@ describe('ProfilesPanel', () => {
     await userEvent.setup().click(screen.getByTestId('profile-row-profile-1'));
     const note = screen.getByRole('note', { name: 'What these limits mean for Codex' });
     expect(note).toHaveTextContent(/With files off, Codex gets no folder and runs no commands/);
+    expect(note).toHaveTextContent('With “Shell runs” set to “in the sandbox” it runs no commands either');
     expect(note).toHaveTextContent(/can change only the chat.s folders and can.t use the internet/);
     for (const what of ['Auto mode', 'Plan mode', 'schedules', 'jobs', 'guided chats']) expect(note).toHaveTextContent(what);
     // Codex takes none of these, so they would only mislead.
