@@ -241,7 +241,64 @@ describe('a removal that fails', () => {
     expect(second.failure).toBeNull();
     expect(await second.left!.refreshToken()).toBe('refresh-old');
     expect(await kept()).toBeNull();
-    expect(await tokens.take('c1')).toEqual({ left: null, failure: null });
+    expect(await tokens.take('c1')).toEqual({ left: null, unread: false, failure: null });
+  });
+
+  /** A sign-in newer than the one `signedIn` made. */
+  const newer = (): PlanRecord => ({ clientId: 'issued-2', email: null, tokens: { access: 'access-newer', refresh: 'refresh-newer', expiresAt: clock + HOUR, earliestRefreshAt: null } });
+  const revokedTokens = () => openai.revoked.map((r) => r['token']);
+
+  it('is revoked when a newer sign-in is written over it', async () => {
+    await signedIn(HOUR);
+    const remove = secrets.delete.bind(secrets);
+    secrets.delete = () => Promise.reject(new Error('disk full'));
+    await tokens.take('c1');
+    secrets.delete = remove;
+    expect(await tokens.keep('c1', newer())).toBe(true);
+    await expect.poll(revokedTokens).toEqual(['refresh-old']);
+    expect(await (await tokens.take('c1')).left!.refreshToken()).toBe('refresh-newer');
+  });
+
+  it('is revoked when a newer sign-in is written over it, though it could not be read before', async () => {
+    await signedIn(HOUR);
+    tokens = open();
+    const { get, delete: remove } = { get: secrets.get.bind(secrets), delete: secrets.delete.bind(secrets) };
+    secrets.get = () => Promise.reject(new Error('locked'));
+    secrets.delete = () => Promise.reject(new Error('locked'));
+    await tokens.take('c1');
+    Object.assign(secrets, { get, delete: remove });
+    expect(await tokens.keep('c1', newer())).toBe(true);
+    await expect.poll(revokedTokens).toEqual(['refresh-old']);
+  });
+
+  it('of a sign-in still being stored leaves that one to a retry', async () => {
+    let store!: () => void;
+    secrets.beforeSet = () => new Promise<void>((done) => (store = done));
+    const keeping = tokens.keep('c1', newer());
+    const remove = secrets.delete.bind(secrets);
+    secrets.delete = () => Promise.reject(new Error('disk full'));
+    await tokens.take('c1');
+    store();
+    expect(await keeping).toBe(false);
+    secrets.delete = remove;
+    expect(await (await tokens.take('c1')).left!.refreshToken()).toBe('refresh-newer');
+  });
+
+  it('a sign-in stored while the old one was being removed stays listed', async () => {
+    await signedIn(HOUR);
+    const remove = secrets.delete.bind(secrets);
+    let go!: () => void;
+    secrets.delete = async (ref) => {
+      await remove(ref);
+      await new Promise<void>((done) => (go = done));
+    };
+    const taking = tokens.take('c1');
+    await expect.poll(() => typeof go).toBe('function');
+    expect(await tokens.keep('c1', newer())).toBe(true);
+    go();
+    await taking;
+    connections.clear();
+    expect(tokens.orphans()).toEqual(['c1']);
   });
 });
 

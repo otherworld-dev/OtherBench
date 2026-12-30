@@ -112,9 +112,10 @@ export class CodexSignIn {
    */
   async signOut(connectionId: string): Promise<{ revoked: boolean }> {
     this.cancel(connectionId);
-    const { left, failure } = await this.deps.tokens.take(connectionId);
-    const revoked = await this.revoke(left);
-    if (failure === null) return { revoked };
+    const { left, unread, failure } = await this.deps.tokens.take(connectionId);
+    const revoked = (await this.revoke(left)) && !unread;
+    // A sign-in that finished meanwhile was written over the one that couldn't be removed.
+    if (failure === null || (await this.deps.tokens.record(connectionId))) return { revoked };
     console.error('[otherbench-server] could not remove a Codex sign-in:', failure);
     const problem = `The ChatGPT sign-in couldn't be removed from this computer${revoked ? ', but OpenAI has ended it' : ", and OpenAI didn't confirm that it has ended"}. Sign out again.`;
     // Unless a new sign-in was started meanwhile.
@@ -259,7 +260,8 @@ export class CodexSignIn {
     const { connectionId } = attempt;
     // The database may be closed by then, so it isn't asked.
     const gone = !this.disposed && !this.deps.tokens.isCodex(connectionId);
-    const held = !gone && (await this.deps.tokens.record(connectionId)) !== null;
+    // An expired one holds nothing at OpenAI.
+    const held = !gone && !!(await this.deps.tokens.record(connectionId))?.tokens;
     if (!held && (!this.attempts.has(connectionId) || this.isCurrent(attempt))) await this.revoke(left);
   }
 

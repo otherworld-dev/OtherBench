@@ -316,6 +316,18 @@ describe('a sign-in overtaken', () => {
     expect(await kept()).toEqual(revoked === 2 ? null : had);
   });
 
+  it('by cancel while signing in again from an expired one: what OpenAI gave is taken back', async () => {
+    await tokens.keep('c1', { clientId: 'issued', email: null, tokens: null });
+    const wait = heldExchange();
+    const page = visit(openai.agree((await signIn.start('c1')).url));
+    await wait.asked;
+    signIn.cancel('c1');
+    wait.go();
+    await page;
+    await vi.waitFor(() => expect(openai.revoked).toHaveLength(1));
+    expect(await tokens.state('c1')).toEqual({ via: 'expired' });
+  });
+
   it('cancel stops listening and is no failure', async () => {
     const { url } = await signIn.start('c1');
     signIn.cancel('c1');
@@ -357,6 +369,51 @@ describe('signing out', () => {
     expect(openai.revoked).toHaveLength(2);
     expect(await kept()).toBeNull();
     expect(signIn.progress('c1').problem).toBeNull();
+  });
+
+  it('does not claim a sign-in it could not read was ended, and a retry reads it again', async () => {
+    await through();
+    const { refresh } = (await kept())!.tokens!;
+    const { secrets } = container;
+    const get = secrets.get.bind(secrets);
+    const remove = secrets.delete.bind(secrets);
+    const fresh = () => {
+      // As after a restart: nothing is in memory.
+      const auth = new OpenAiAuth(openai.endpoints);
+      tokens = new CodexTokens({ secrets, settings: container.store.settings, connection: (id) => container.store.connections.get(id), auth });
+      signIn = new CodexSignIn({ tokens, settings: container.store.settings, auth });
+    };
+    fresh();
+    secrets.get = () => Promise.reject(new Error('locked'));
+    secrets.delete = () => Promise.reject(new Error('locked'));
+    await expect(signIn.signOut('c1')).rejects.toThrow(/didn't confirm/);
+    secrets.get = get;
+    // Signed out as far as anyone asking for a token can tell.
+    await expect(tokens.current('c1')).rejects.toThrow(/not signed in/);
+    secrets.delete = remove;
+    expect(await signIn.signOut('c1')).toEqual({ revoked: true });
+    expect(openai.revoked.map((r) => r['token'])).toEqual([refresh]);
+    expect(await kept()).toBeNull();
+
+    await through();
+    fresh();
+    secrets.get = () => Promise.reject(new Error('locked'));
+    expect(await signIn.signOut('c1')).toEqual({ revoked: false });
+    secrets.get = get;
+    expect(await kept()).toBeNull();
+  });
+
+  it('says nothing over a sign-in that finished while the old one could not be removed', async () => {
+    await through();
+    let fail!: () => void;
+    container.secrets.delete = () => new Promise<void>((_done, no) => (fail = () => no(new Error('disk full'))));
+    const out = signIn.signOut('c1');
+    await vi.waitFor(() => expect(fail).toBeTypeOf('function'));
+    expect(await through()).toMatch(/^Signed in/);
+    fail();
+    expect(await out).toEqual({ revoked: true });
+    expect(signIn.progress('c1').problem).toBeNull();
+    expect(await tokens.state('c1')).toMatchObject({ via: 'plan' });
   });
 
   it('one connection whose sign-in cannot be removed does not keep the others', async () => {

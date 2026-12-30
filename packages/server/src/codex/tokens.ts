@@ -69,6 +69,8 @@ export class CodexTokens {
   private readonly retryAt = new WeakMap<PlanRecord, number>();
   /** Signed out, but still in the SecretStore as removing it failed: given to nothing but another `take`. */
   private readonly unremoved = new Map<string, LeftToRevoke>();
+  /** Signed out, but neither read nor removed: only another `take`, or a newer sign-in, reads it again. */
+  private readonly unread = new Set<string>();
 
   constructor(private readonly deps: CodexTokensDeps) {
     this.auth = deps.auth ?? new OpenAiAuth();
@@ -114,7 +116,7 @@ export class CodexTokens {
   /** The record as it is kept, for signing in again. Never for a route. */
   async record(connectionId: string): Promise<PlanRecord | null> {
     if (!this.records.has(connectionId)) {
-      const read = recordOf(await this.deps.secrets.get(codexPlanRef(connectionId)));
+      const read = await this.read(connectionId);
       // Signed in or out while it was read: that is newer.
       if (!this.records.has(connectionId)) {
         this.records.set(connectionId, read);
@@ -128,43 +130,68 @@ export class CodexTokens {
   async keep(connectionId: string, record: PlanRecord): Promise<boolean> {
     if (!this.isCodex(connectionId)) return false;
     const before = this.records.get(connectionId);
+    // One signed out of that is still in the SecretStore: this is written over it, so it is revoked then.
+    let older = this.unremoved.get(connectionId) ?? null;
     this.records.set(connectionId, record);
     try {
       this.list(connectionId, true);
+      if (this.unread.has(connectionId)) {
+        older = leftOf(await this.read(connectionId).catch(() => null));
+        if (this.records.get(connectionId) !== record) {
+          this.revokeOlder(older, record);
+          return false;
+        }
+      }
       await this.store(connectionId, record);
     } catch (err) {
       if (this.records.get(connectionId) === record) {
         if (before === undefined) this.records.delete(connectionId);
         else this.records.set(connectionId, before);
-      }
+      } else this.revokeOlder(older, record);
       throw err;
     }
-    // Written over what couldn't be removed.
-    this.unremoved.delete(connectionId);
+    this.unread.delete(connectionId);
+    // Signed out again meanwhile, it can hold this very sign-in: that one stays.
+    if (this.unremoved.get(connectionId) === older) this.unremoved.delete(connectionId);
+    this.revokeOlder(older, record);
     return this.records.get(connectionId) === record;
   }
 
   /**
    * Forgets a sign-in at once, and gives what is `left` to revoke at OpenAI. With a `failure` it is still in the
-   * SecretStore: what is left is revoked all the same, and taking it again gives it again.
+   * SecretStore: what is left is revoked all the same, and taking it again gives it again. `unread`: it couldn't be
+   * read, so it is removed (one that never can be read must not stay for good) but can't be revoked.
    */
-  async take(connectionId: string): Promise<{ left: LeftToRevoke | null; failure: unknown }> {
-    // An unreadable record must not stop it being removed.
-    await this.record(connectionId).catch(() => null);
-    const record = this.records.get(connectionId) ?? null;
-    const refreshing = record ? this.refreshing.get(record) : undefined;
+  async take(connectionId: string): Promise<{ left: LeftToRevoke | null; unread: boolean; failure: unknown }> {
+    let found: PlanRecord | null = null;
+    let unread = false;
+    if (!this.records.has(connectionId) || this.unread.has(connectionId)) {
+      try {
+        found = await this.read(connectionId);
+      } catch (err) {
+        console.error('[otherbench-server] could not read a Codex sign-in to revoke it:', err);
+        unread = true;
+      }
+    }
+    // One signed in while it was read is newer.
+    const held = this.records.get(connectionId) ?? null;
+    if (held) unread = false;
+    const record = held ?? found;
     this.records.set(connectionId, null);
-    const last = record?.tokens?.refresh ?? null;
-    if (record?.clientId) this.unremoved.set(connectionId, { clientId: record.clientId, refreshToken: () => refreshing?.catch(() => last) ?? Promise.resolve(last) });
-    const left = this.unremoved.get(connectionId) ?? null;
+    if (unread) this.unread.add(connectionId);
+    else this.unread.delete(connectionId);
+    const left = leftOf(record, record ? this.refreshing.get(record) : undefined) ?? this.unremoved.get(connectionId) ?? null;
+    if (left) this.unremoved.set(connectionId, left);
     try {
       await this.deps.secrets.delete(codexPlanRef(connectionId));
-      this.unremoved.delete(connectionId);
-      this.list(connectionId, false);
-      return { left, failure: null };
     } catch (err) {
-      return { left, failure: err ?? new Error('unknown') };
+      return { left, unread, failure: err ?? new Error('unknown') };
     }
+    this.unread.delete(connectionId);
+    if (this.unremoved.get(connectionId) === left) this.unremoved.delete(connectionId);
+    // Unless it was signed in again while that ran.
+    if (!this.records.get(connectionId)) this.list(connectionId, false);
+    return { left, unread, failure: null };
   }
 
   /** The connections with a sign-in here that are gone, or are no longer Codex. */
@@ -179,6 +206,15 @@ export class CodexTokens {
 
   isCodex(connectionId: string): boolean {
     return this.deps.connection(connectionId)?.kind === 'codex';
+  }
+
+  /** Not waited for, and it never fails. */
+  private revokeOlder(older: LeftToRevoke | null, newer: PlanRecord): void {
+    void older?.refreshToken().then((token) => token !== null && token !== newer.tokens?.refresh && this.auth.revoke(older.clientId, token));
+  }
+
+  private async read(connectionId: string): Promise<PlanRecord | null> {
+    return recordOf(await this.deps.secrets.get(codexPlanRef(connectionId)));
   }
 
   private usable(connectionId: string): PlanRecord | null {
@@ -246,6 +282,12 @@ export class CodexTokens {
     if (ids.includes(connectionId) === signedIn) return;
     this.deps.settings.setValue(SIGNED_IN_KEY, signedIn ? [...ids, connectionId] : ids.filter((id) => id !== connectionId));
   }
+}
+
+function leftOf(record: PlanRecord | null, refreshing?: Promise<string | null>): LeftToRevoke | null {
+  if (!record?.clientId) return null;
+  const last = record.tokens?.refresh ?? null;
+  return { clientId: record.clientId, refreshToken: () => refreshing?.catch(() => last) ?? Promise.resolve(last) };
 }
 
 /** Null for none, or for one that makes no sense. */
