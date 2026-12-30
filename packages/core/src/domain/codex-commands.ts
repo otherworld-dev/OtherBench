@@ -209,20 +209,23 @@ const ACTIONS: Record<string, Kind> = { '-erroraction': 'action', '-ea': 'action
 const TEXT_OR_FILES: Output[] = ['none', 'text', 'files'];
 const FORMAT: Cmdlet = { switches: ['-autosize', '-wrap', '-hidetableheaders'], values: { '-property': 'props' }, positional: ['props'], takes: TEXT_OR_FILES, gives: 'text' };
 
+/**
+ * By their whole names, which cmd and bash have no program for. The short ones can be one there (`sls deploy`, `gci
+ * write a.txt`, `sort /o`), but for `cat`, `ls` and `pwd`, which only read wherever they are found.
+ */
 const CMDLET_LIST: [names: string[], cmdlet: Cmdlet][] = [
-  [['get-content', 'gc', 'cat'], { switches: ['-raw'], values: { '-path': 'path', '-literalpath': 'literal', '-totalcount': 'int', '-head': 'int', '-first': 'int', '-tail': 'int', '-last': 'int', '-encoding': 'word' }, positional: ['path'], gives: 'text' }],
-  [['get-childitem', 'gci', 'ls'], { switches: ['-recurse', '-file', '-directory', '-force', '-hidden', '-name'], values: { '-path': 'path', '-literalpath': 'literal', '-filter': 'glob', '-include': 'glob', '-exclude': 'glob', '-depth': 'int' }, positional: ['path', 'glob'], gives: 'files', lists: true, here: true }],
-  [['get-item', 'gi'], { switches: ['-force'], values: { '-path': 'path', '-literalpath': 'literal' }, positional: ['path'], gives: 'files', lists: true }],
+  [['get-content', 'cat'], { switches: ['-raw'], values: { '-path': 'path', '-literalpath': 'literal', '-totalcount': 'int', '-head': 'int', '-first': 'int', '-tail': 'int', '-last': 'int', '-encoding': 'word' }, positional: ['path'], gives: 'text' }],
+  [['get-childitem', 'ls'], { switches: ['-recurse', '-file', '-directory', '-force', '-hidden', '-name'], values: { '-path': 'path', '-literalpath': 'literal', '-filter': 'glob', '-include': 'glob', '-exclude': 'glob', '-depth': 'int' }, positional: ['path', 'glob'], gives: 'files', lists: true, here: true }],
+  [['get-item'], { switches: ['-force'], values: { '-path': 'path', '-literalpath': 'literal' }, positional: ['path'], gives: 'files', lists: true }],
   [['test-path'], { values: { '-path': 'path', '-literalpath': 'literal', '-pathtype': 'word' }, positional: ['path'], gives: 'text', lists: true }],
   [['resolve-path'], { switches: ['-relative'], values: { '-path': 'path', '-literalpath': 'literal' }, positional: ['path'], gives: 'files', lists: true }],
   [['get-location', 'pwd'], { gives: 'files' }],
-  [['select-string', 'sls'], { switches: ['-simplematch', '-casesensitive', '-notmatch', '-allmatches', '-list', '-quiet'], values: { '-pattern': 'text', '-path': 'path', '-literalpath': 'literal', '-context': 'ints', '-encoding': 'word' }, positional: ['text', 'path'], takes: ['none', 'text'], gives: 'text' }],
-  [['select-object', 'select'], { switches: ['-unique'], values: { '-first': 'int', '-last': 'int', '-skip': 'int', '-index': 'ints', '-property': 'props', '-expandproperty': 'props' }, positional: ['props'], takes: TEXT_OR_FILES, gives: 'same' }],
-  // Not by its other name: `sort` is a program that writes files.
+  [['select-string'], { switches: ['-simplematch', '-casesensitive', '-notmatch', '-allmatches', '-list', '-quiet'], values: { '-pattern': 'text', '-path': 'path', '-literalpath': 'literal', '-context': 'ints', '-encoding': 'word' }, positional: ['text', 'path'], takes: ['none', 'text'], gives: 'text' }],
+  [['select-object'], { switches: ['-unique'], values: { '-first': 'int', '-last': 'int', '-skip': 'int', '-index': 'ints', '-property': 'props', '-expandproperty': 'props' }, positional: ['props'], takes: TEXT_OR_FILES, gives: 'same' }],
   [['sort-object'], { switches: ['-descending', '-unique', '-casesensitive'], values: { '-property': 'props' }, positional: ['props'], takes: TEXT_OR_FILES, gives: 'same' }],
-  [['measure-object', 'measure'], { switches: ['-line', '-word', '-character', '-sum', '-average', '-maximum', '-minimum'], values: { '-property': 'props' }, positional: ['props'], takes: TEXT_OR_FILES, gives: 'text' }],
-  [['format-table', 'ft'], FORMAT],
-  [['format-list', 'fl'], FORMAT],
+  [['measure-object'], { switches: ['-line', '-word', '-character', '-sum', '-average', '-maximum', '-minimum'], values: { '-property': 'props' }, positional: ['props'], takes: TEXT_OR_FILES, gives: 'text' }],
+  [['format-table'], FORMAT],
+  [['format-list'], FORMAT],
   [['out-string'], { switches: ['-stream'], values: { '-width': 'int' }, takes: TEXT_OR_FILES, gives: 'text' }],
   [['write-output'], { positional: ['text'], gives: 'text' }],
 ];

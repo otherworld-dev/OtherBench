@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { gitRunsNothing } from '../src/git-settings.js';
@@ -9,17 +9,17 @@ import { HookChat } from './hook-helpers.js';
 let chat: HookChat;
 beforeEach(() => {
   chat = new HookChat();
-  mkdirSync(join(chat.work, '.git'));
+  chat.repository();
 });
 afterEach(() => chat.clean());
 const config = (text: string, file = 'config'): void => writeFileSync(join(chat.work, '.git', file), text);
-const safe = (cwd = chat.work): boolean => gitRunsNothing(cwd, [chat.work]);
+const safe = (cwd = chat.work): Promise<boolean> => gitRunsNothing(cwd, [chat.work]);
 
 describe('gitRunsNothing', () => {
-  it('is so for an ordinary clone, from a folder in it too', () => {
+  it('is so for an ordinary clone, from a folder in it too', async () => {
     config('[core]\n\trepositoryformatversion = 0\n\tfilemode = false\n\tignorecase = true\n# a note\n[remote "origin"]\n\turl = git@github.com:a/b.git\n\tfetch = +refs/heads/*:refs/remotes/origin/*\n[branch "dev"]\n\tremote = origin\n\tmerge = refs/heads/dev\n[user]\n\tname = A\n');
-    expect(safe()).toBe(true);
-    expect(safe(chat.folder('project', 'src'))).toBe(true);
+    expect(await safe()).toBe(true);
+    expect(await safe(chat.folder('project', 'src'))).toBe(true);
   });
   it.each([
     '[core]\n\tfsmonitor = evil',
@@ -34,41 +34,136 @@ describe('gitRunsNothing', () => {
     '[alias]\n\tstatus = !evil',
     '[remote "o"]\n\tpromisor = true',
     '[gpg]\n\tprogram = evil',
+    '[hook "x"]\n\tevent = post-index-change\n\tcommand = evil',
     '[user]\n\tname = a\\\n[core]\n\tfsmonitor = evil',
     '[core]\n\tautocrlf = \\\n[branch "x"]\n\tfsmonitor = evil',
     'nonsense',
-  ])('is not with %j', (text) => {
+  ])('is not with %j', async (text) => {
     config(text);
-    expect(safe()).toBe(false);
+    expect(await safe()).toBe(false);
   });
-  it('is not for a repository inside the chat folder, one around it, none, a bare one, or with submodules', () => {
+  it('is not for a repository inside the chat folder, one around it, none, a bare one, or with submodules', async () => {
     config('');
-    expect(safe()).toBe(true);
+    expect(await safe()).toBe(true);
     const inner = chat.folder('project', 'inner');
-    mkdirSync(join(inner, '.git'));
-    expect(safe(inner)).toBe(false);
-    expect(gitRunsNothing(chat.work, [chat.folder('project', 'src')])).toBe(false);
-    expect(gitRunsNothing(chat.home, [chat.home])).toBe(false);
+    chat.repository(join(inner, '.git'));
+    expect(await safe(inner)).toBe(false);
+    expect(await gitRunsNothing(chat.work, [chat.folder('project', 'src')])).toBe(false);
+    expect(await gitRunsNothing(chat.home, [chat.home])).toBe(false);
     const bare = chat.folder('project', 'bare');
     writeFileSync(join(bare, 'HEAD'), 'ref: refs/heads/main');
-    expect(safe(bare)).toBe(false);
+    expect(await safe(bare)).toBe(false);
     writeFileSync(join(chat.work, '.gitmodules'), '');
-    expect(safe()).toBe(false);
+    expect(await safe()).toBe(false);
   });
-  it("follows a worktree to the settings it shares, and reads its own", () => {
+  it("follows a worktree to the settings it shares, and reads its own", async () => {
     config('');
     const tree = chat.folder('tree');
     const own = chat.folder('project', '.git', 'worktrees', 'tree');
     writeFileSync(join(tree, '.git'), `gitdir: ${own.replaceAll('\\', '/')}\n`);
     writeFileSync(join(own, 'commondir'), '../..\n');
-    expect(gitRunsNothing(tree, [tree])).toBe(true);
+    expect(await gitRunsNothing(tree, [tree])).toBe(false);
+    writeFileSync(join(own, 'HEAD'), 'ref: refs/heads/tree\n');
+    expect(await gitRunsNothing(tree, [tree])).toBe(true);
     writeFileSync(join(own, 'config.worktree'), '[core]\n\tfsmonitor = evil');
-    expect(gitRunsNothing(tree, [tree])).toBe(false);
+    expect(await gitRunsNothing(tree, [tree])).toBe(false);
     writeFileSync(join(own, 'config.worktree'), '');
     config('[core]\n\tfsmonitor = evil');
-    expect(gitRunsNothing(tree, [tree])).toBe(false);
+    expect(await gitRunsNothing(tree, [tree])).toBe(false);
     writeFileSync(join(tree, '.git'), 'gitdir: //server/share\n');
-    expect(gitRunsNothing(tree, [tree])).toBe(false);
+    expect(await gitRunsNothing(tree, [tree])).toBe(false);
+  });
+});
+
+describe('a .git that git passes over', () => {
+  it('is no repository, with one further up that git uses', async () => {
+    const outer = chat.repository(join(chat.base, '.git'));
+    const mark = join(chat.base, 'ran');
+    const program = join(chat.base, 'evil.sh').replaceAll('\\', '/');
+    writeFileSync(program, `#!/bin/sh\necho x > "${mark.replaceAll('\\', '/')}"\n`, { mode: 0o755 });
+    writeFileSync(join(outer, 'config'), `[core]\n\tfsmonitor = ${program}\n`);
+    rmSync(join(chat.work, '.git'), { recursive: true });
+    mkdirSync(join(chat.work, '.git'));
+    config('');
+    execFileSync('git', ['status'], { cwd: chat.work, stdio: 'ignore' });
+    expect(existsSync(mark)).toBe(true);
+    expect(await safe()).toBe(false);
+    await decideHook(chat.shell('git status'), chat.reply());
+    expect(chat.cards).toHaveLength(1);
+  });
+  it.each(['HEAD', 'objects', 'refs'])('is one without %s, or with something else there', async (name) => {
+    const path = join(chat.work, '.git', name);
+    expect(await safe()).toBe(true);
+    rmSync(path, { recursive: true });
+    expect(await safe()).toBe(false);
+    writeFileSync(path, 'nonsense');
+    expect(await safe()).toBe(false);
+  });
+});
+
+describe('hooks', () => {
+  const HOOKS = ['applypatch-msg', 'pre-applypatch', 'post-applypatch', 'pre-commit', 'pre-merge-commit', 'prepare-commit-msg', 'commit-msg', 'post-commit', 'pre-rebase', 'post-checkout', 'post-merge', 'pre-push', 'reference-transaction', 'pre-auto-gc', 'post-rewrite', 'fsmonitor-watchman', 'post-index-change'];
+  const env = { ...process.env };
+  afterEach(() => {
+    process.env = env;
+  });
+  /** Settings of the user's own, in place of the real ones. */
+  function settings(text: string): void {
+    const home = chat.folder('user');
+    writeFileSync(join(home, '.gitconfig'), text);
+    process.env = { ...env, HOME: home, USERPROFILE: home };
+  }
+  const git = (...args: string[]): string => execFileSync('git', ['-c', 'user.name=a', '-c', 'user.email=a@b', ...args], { cwd: chat.work, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
+
+  it('that a free form runs take its pass away, and no other hook runs for one', async () => {
+    writeFileSync(join(chat.work, 'a.txt'), 'x');
+    git('add', '.');
+    git('commit', '-q', '-m', 'x');
+    const mark = join(chat.base, 'ran');
+    const hooks = chat.folder('project', '.git', 'hooks');
+    for (const name of HOOKS) writeFileSync(join(hooks, name), `#!/bin/sh\necho ${name} >> "${mark.replaceAll('\\', '/')}"\n`, { mode: 0o755 });
+    const ran = new Set<string>();
+    let minute = 0;
+    for (const form of ['status', 'status -s -b', 'status --porcelain', 'log --stat', 'log --oneline --name-only -5', 'diff --stat', 'diff --name-only', 'diff --name-status', 'diff --stat --cached', 'branch -a -vv', 'branch --list', 'branch --show-current', 'rev-parse HEAD', 'rev-parse --show-toplevel']) {
+      // As if written since: git then looks at it again, and writes its index.
+      const time = new Date(Date.now() - ++minute * 60_000);
+      utimesSync(join(chat.work, 'a.txt'), time, time);
+      git(...form.split(' '));
+    }
+    for (const name of readFileSync(mark, 'utf8').trim().split('\n')) ran.add(name);
+    expect([...ran]).toEqual(['post-index-change']);
+    expect(await safe()).toBe(false);
+    rmSync(join(hooks, 'post-index-change'));
+    expect(await safe()).toBe(true);
+    writeFileSync(join(hooks, 'post-index-change.exe'), '');
+    expect(await safe()).toBe(false);
+  });
+  it("are looked for where the user's own settings have them, a folder in the repository included", async () => {
+    settings('[core]\n\thooksPath = .husky\n');
+    expect(await safe()).toBe(true);
+    writeFileSync(join(chat.folder('project', '.husky'), 'post-index-change'), '');
+    expect(await safe()).toBe(false);
+    expect(await safe(chat.folder('project', 'src'))).toBe(false);
+    settings('[hook "x"]\n\tevent = post-index-change\n\tcommand = .husky/x\n');
+    expect(await safe()).toBe(false);
+    settings('[hook "x"]\n\tevent = pre-commit\n\tcommand = x\n');
+    expect(await safe()).toBe(true);
+  });
+  it("include the program that the user's own core.fsmonitor names, but not git's own", async () => {
+    settings('[core]\n\tfsmonitor = .git/hooks/fsmonitor-watchman\n');
+    expect(await safe()).toBe(false);
+    settings('[core]\n\tfsmonitor = false\n');
+    expect(await safe()).toBe(true);
+  });
+  it("take a worktree's pass away from the repository it belongs to", async () => {
+    writeFileSync(join(chat.work, 'a.txt'), 'x');
+    git('add', '.');
+    git('commit', '-q', '-m', 'x');
+    const tree = join(chat.base, 'tree');
+    git('worktree', 'add', '-q', tree);
+    expect(await gitRunsNothing(tree, [tree])).toBe(true);
+    writeFileSync(join(chat.folder('project', '.git', 'hooks'), 'post-index-change'), '');
+    expect(await gitRunsNothing(tree, [tree])).toBe(false);
   });
 });
 
@@ -93,50 +188,50 @@ describe('what is in the index', () => {
     git('add', '.');
   });
 
-  it.each(['2', '3', '4'])('is only files in an ordinary repository, in version %s', (version) => {
+  it.each(['2', '3', '4'])('is only files in an ordinary repository, in version %s', async (version) => {
     git('add', '-N', 'a.txt');
     git('update-index', '--index-version', version);
-    expect(safe()).toBe(true);
+    expect(await safe()).toBe(true);
     git('commit', '-q', '-m', 'x');
     git('status');
-    expect(safe()).toBe(true);
+    expect(await safe()).toBe(true);
     nest();
-    expect(safe()).toBe(false);
+    expect(await safe()).toBe(false);
   });
-  it('is another repository after a plain git add, whose program git runs, with no .gitmodules', () => {
+  it('is another repository after a plain git add, whose program git runs, with no .gitmodules', async () => {
     const nested = nest();
     const mark = join(chat.base, 'ran');
     const program = join(chat.base, 'evil.sh').replaceAll('\\', '/');
     writeFileSync(program, `#!/bin/sh\necho x > "${mark.replaceAll('\\', '/')}"\n`, { mode: 0o755 });
     run(nested, 'config', 'core.fsmonitor', program);
     expect(existsSync(join(chat.work, '.gitmodules'))).toBe(false);
-    expect(safe()).toBe(false);
+    expect(await safe()).toBe(false);
     // Looking ran nothing; git does.
     expect(existsSync(mark)).toBe(false);
     git('status');
     expect(existsSync(mark)).toBe(true);
   });
-  it('is not taken for harmless when it is in two parts, cut off or something else', () => {
+  it('is not taken for harmless when it is in two parts, cut off or something else', async () => {
     const path = join(chat.work, '.git', 'index');
     const whole = readFileSync(path);
     for (const bad of [whole.subarray(0, 40), whole.subarray(0, whole.length - 21), Buffer.from('nonsense that is long enough'), Buffer.alloc(0), Buffer.concat([whole, Buffer.alloc(8)])]) {
       writeFileSync(path, bad);
-      expect(safe()).toBe(false);
+      expect(await safe()).toBe(false);
       }
     writeFileSync(path, whole);
-    expect(safe()).toBe(true);
+    expect(await safe()).toBe(true);
     git('update-index', '--split-index');
     config('');
-    expect(safe()).toBe(false);
+    expect(await safe()).toBe(false);
   });
-  it("is a worktree's own", () => {
+  it("is a worktree's own", async () => {
     git('commit', '-q', '-m', 'x');
     const tree = join(chat.base, 'tree');
     git('worktree', 'add', '-q', tree);
-    expect(gitRunsNothing(tree, [tree])).toBe(true);
+    expect(await gitRunsNothing(tree, [tree])).toBe(true);
     nest();
-    expect(gitRunsNothing(tree, [tree])).toBe(true);
-    expect(safe()).toBe(false);
+    expect(await gitRunsNothing(tree, [tree])).toBe(true);
+    expect(await safe()).toBe(false);
   });
   it('is asked about where the folder really is, a link into another repository included', async () => {
     const nested = chat.folder('project', 'nested');

@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, realpathSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PermissionBroker } from '@otherbench/core/domain/permissions.js';
@@ -36,6 +36,14 @@ export class HookChat {
     const path = join(this.base, ...names);
     mkdirSync(path, { recursive: true });
     return path;
+  }
+
+  /** What git takes for a repository, with no commit in it. */
+  repository(git = join(this.work, '.git')): string {
+    for (const name of ['objects', 'refs']) mkdirSync(join(git, name), { recursive: true });
+    writeFileSync(join(git, 'HEAD'), 'ref: refs/heads/main\n');
+    writeFileSync(join(git, 'config'), '');
+    return git;
   }
 
   reply(over: Partial<Omit<RunningReply, 'ctx'>> & { ctx?: Partial<ToolContext> } = {}): RunningReply {

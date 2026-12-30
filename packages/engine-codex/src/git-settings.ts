@@ -1,5 +1,8 @@
+import { execFile } from 'node:child_process';
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
+import { resolveExecutable } from '@otherbench/tools/mcp/spawn.js';
+import { codexEnv } from './child-env.js';
 
 /**
  * Whether git, run in `cwd` to read something, runs no program that a repository's settings name. Even `git status`
@@ -9,19 +12,50 @@ import { dirname, join, relative, resolve } from 'node:path';
  * So the nearest repository has to be one of the chat's own folders, whose settings Codex's sandbox keeps read-only,
  * and every setting in it one of those below, which are only text or a switch. Nor may it hold another repository: git
  * goes into each one its index names, with or without `.gitmodules`, and that one's settings can be anything. The user's
- * own settings, outside the repository, are the user's.
+ * own settings, outside the repository, are the user's, but for those that can name a file in it: see `hooksRunNothing`.
  */
-export function gitRunsNothing(cwd: string, folders: readonly string[]): boolean {
+export async function gitRunsNothing(cwd: string, folders: readonly string[]): Promise<boolean> {
   try {
     const top = repositoryOf(cwd);
     if (top === null || !folders.some((folder) => relative(folder, top) === '')) return false;
     if (existsSync(join(top, '.gitmodules'))) return false;
     const { own, common } = gitFolders(join(top, '.git'));
+    if (!isRepository(own, common)) return false;
     const files = [join(common, 'config'), join(own, 'config.worktree')];
-    return files.every((file) => !existsSync(file) || isHarmless(readFileSync(file, 'utf8'))) && keepsOnlyFiles(own);
+    return files.every((file) => !existsSync(file) || isHarmless(readFileSync(file, 'utf8'))) && keepsOnlyFiles(own) && (await hooksRunNothing(top));
   } catch {
     return false;
   }
+}
+
+/** What git asks of a repository's folder. One without it git passes over, and uses one further up that nobody has looked at. */
+function isRepository(own: string, common: string): boolean {
+  if (!/^(ref:\s*refs\/|[\da-f]{40})/.test(readFileSync(join(own, 'HEAD'), 'utf8'))) return false;
+  return ['objects', 'refs'].every((name) => statSync(join(common, name)).isDirectory());
+}
+
+/**
+ * Of git's hooks, a command that only reads can run these two: `post-index-change`, since `status` and `diff` write the
+ * index anew, and the program `core.fsmonitor` names. Where the hooks are, and those names, can come from the user's own
+ * settings and still be a path in the repository (`.husky`), so git is asked, which runs nothing for either.
+ */
+async function hooksRunNothing(top: string): Promise<boolean> {
+  const [hooks, monitor, named] = await Promise.all([
+    askGit(top, 'rev-parse', '--git-path', 'hooks'),
+    askGit(top, 'config', '--get', 'core.fsmonitor'),
+    // A hook can also be a command in the settings, since git 2.54.
+    askGit(top, 'config', '--get-regexp', '^hook\\..*\\.event$', 'post-index-change'),
+  ]);
+  if (!hooks || named !== '' || monitor === null || !/^(|true|false|yes|no|on|off|\d+)$/i.test(monitor)) return false;
+  return !['post-index-change', 'post-index-change.exe'].some((name) => existsSync(join(resolve(top, hooks), name)));
+}
+
+/** What git answers in `top`, with the settings a git that Codex runs would have: empty for one that isn't set, null when it can't. */
+function askGit(top: string, ...args: string[]): Promise<string | null> {
+  return new Promise((done) => {
+    const env = codexEnv(process.env, {}, '');
+    execFile(resolveExecutable('git', { env }), ['-C', top, ...args], { env, encoding: 'utf8', timeout: 10_000, windowsHide: true }, (err, out) => done(err === null ? out.replace(/\r?\n$/, '') : err.code === 1 && out === '' ? '' : null));
+  });
 }
 
 /** A file, one that can be run, and a link. Not 160000, another repository, nor 40000, a folder whose files aren't listed. */

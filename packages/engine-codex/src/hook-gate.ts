@@ -313,7 +313,7 @@ async function judgeRead(read: ReadCommand, cwd: string, reply: RunningReply): P
   // Git goes by where a folder really is: through a link it could be in another repository than its path says.
   if (read.git && !isSamePath(realpathSync.native(cwd), cwd)) return null;
   // Git reads the whole repository, so it has to be the chat's own folder.
-  if (read.git && !gitRunsNothing(cwd, chatFolders(reply))) return null;
+  if (read.git && !(await gitRunsNothing(cwd, chatFolders(reply)))) return null;
   const paths = read.git ? ['.', ...read.paths] : read.paths;
   const shown: string[] = [];
   for (const path of paths.length > 0 ? paths : ['.']) {

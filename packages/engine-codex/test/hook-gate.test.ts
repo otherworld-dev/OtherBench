@@ -1,4 +1,4 @@
-import { mkdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ANSWER_WITHIN_MS, decideEscalation, decideHook, endReply, type HookAnswer } from '../src/hook-gate.js';
@@ -89,7 +89,7 @@ describe('a command', () => {
   it('git is a read only where the repository runs nothing', async () => {
     await decideHook(chat.shell('git status'), chat.reply());
     expect(chat.cards).toHaveLength(1);
-    mkdirSync(join(chat.work, '.git'));
+    chat.repository();
     writeFileSync(join(chat.work, '.git', 'config'), '[core]\n\tbare = false\n');
     expect(await decideHook(chat.shell('git status'), chat.reply())).toEqual(ALLOW);
     expect(chat.cards).toHaveLength(1);
@@ -99,8 +99,7 @@ describe('a command', () => {
   });
   describe.runIf(windows)('that one of the shells reads otherwise', () => {
     beforeEach(() => {
-      mkdirSync(join(chat.work, '.git'));
-      writeFileSync(join(chat.work, '.git', 'config'), '');
+      chat.repository();
       writeFileSync(join(chat.folder('out'), 'secret.txt'), 'SECRET made up');
       writeFileSync(join(chat.folder('project', '.claude', 'certificates'), 'k.pem'), 'SECRET made up');
       chat.folder('project', '.claude', 'skills');
