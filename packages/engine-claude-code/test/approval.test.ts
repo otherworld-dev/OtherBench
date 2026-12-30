@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, parse } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -12,8 +12,11 @@ import { PermissionBroker } from '@otherbench/core/domain/permissions.js';
 import { SUBAGENT_STATUS_REFUSAL } from '@otherbench/core/domain/chat-status-tool.js';
 import { InMemoryStore } from '@otherbench/core/testing/fakes.js';
 
+// By its long name: GitHub's temp folder is under `RUNNER~1`, and a short name in a full path always gets a card.
+const TEMP = realpathSync.native(tmpdir());
+
 let ws: string;
-beforeEach(() => { ws = mkdtempSync(join(tmpdir(), 'otherbench-cc-')); mkdirSync(join(ws, 'src')); });
+beforeEach(() => { ws = mkdtempSync(join(TEMP, 'otherbench-cc-')); mkdirSync(join(ws, 'src')); });
 afterEach(() => rmSync(ws, { recursive: true, force: true }));
 
 const policy: ToolPolicy = { fs: 'readwrite', shell: true, mcpServerIds: [], approvalMode: 'ask_on_mutate' };
@@ -626,8 +629,8 @@ describe('permissionDeniedHook', () => {
 describe('extra folders (spec 2026-10-07-extra-folders)', () => {
   let refs: string, notes: string;
   beforeEach(() => {
-    refs = mkdtempSync(join(tmpdir(), 'otherbench-cc-refs-'));
-    notes = mkdtempSync(join(tmpdir(), 'otherbench-cc-notes-'));
+    refs = mkdtempSync(join(TEMP, 'otherbench-cc-refs-'));
+    notes = mkdtempSync(join(TEMP, 'otherbench-cc-notes-'));
   });
   afterEach(() => {
     rmSync(refs, { recursive: true, force: true });
@@ -837,7 +840,7 @@ describe('createGate and the helpers of a reply', () => {
 
   it("asks about every edit of Claude's in OtherBench's own library, whatever was granted", async () => {
     const data = join(ws, 'data');
-    const outside = mkdtempSync(join(tmpdir(), 'otherbench-cc-library-'));
+    const outside = mkdtempSync(join(TEMP, 'otherbench-cc-library-'));
     try {
       mkdirSync(join(data, 'library', 'skills', 'a'), { recursive: true });
       symlinkSync(join(data, 'library', 'skills'), join(ws, 'linked'), 'junction');

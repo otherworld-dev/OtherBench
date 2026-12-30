@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterAll, vi } from 'vitest';
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PermissionBroker, SUBAGENT_THREAD_REFUSAL } from '../src/domain/permissions.js';
@@ -7,6 +7,9 @@ import type { Decision } from '../src/domain/permissions.js';
 import type { RiskClass, ToolContext, ToolSpec } from '../src/ports/tool-provider.js';
 import type { ToolPolicy } from '../src/types/config.js';
 import { InMemoryStore } from '../src/testing/fakes.js';
+
+// By its long name: GitHub's temp folder is under `RUNNER~1`, and a short name in a full path always gets a card.
+const TEMP = realpathSync.native(tmpdir());
 
 function makeTool(overrides: Partial<ToolSpec> = {}): ToolSpec {
   return {
@@ -53,7 +56,7 @@ function expectAsk(decision: Decision): Extract<Decision, { kind: 'ask' }> {
 // containPath to resolve something that actually exists (path constraints
 // are now compared after resolution, not as raw strings -- see
 // domain/permissions.ts).
-const realBase = mkdtempSync(join(tmpdir(), 'otherbench-permissions-'));
+const realBase = mkdtempSync(join(TEMP, 'otherbench-permissions-'));
 const realWs = join(realBase, 'ws');
 mkdirSync(join(realWs, 'src'), { recursive: true });
 writeFileSync(join(realWs, 'secret.env'), 'API_KEY=hunter2');
