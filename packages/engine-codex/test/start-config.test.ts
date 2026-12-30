@@ -102,6 +102,13 @@ describe('the profile as a sandbox', () => {
     expect(feature(made.settings, 'shell_tool')).toBe(false);
   });
 
+  it('no shell reads the user\'s profile scripts, and no skill of Codex\'s own is offered', () => {
+    each(({ settings }) => {
+      expect(settings['allow_login_shell']).toBe(false);
+      expect(settings['skills']).toEqual({ include_instructions: false, bundled: { enabled: false } });
+    });
+  });
+
   it('no combination yields full access or an unset sandbox', () => {
     each(({ config, settings, profile }) => {
       expect(settings['windows']).toEqual({ sandbox: 'mxc' });

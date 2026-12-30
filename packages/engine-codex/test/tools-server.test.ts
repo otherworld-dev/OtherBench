@@ -239,6 +239,22 @@ describe('a call', () => {
     expect(execute).not.toHaveBeenCalled();
   });
 
+  it("is given Codex's own id for it, and hands on what the tool gave as it was", async () => {
+    const raw = [{ type: 'image', data: FAKE_PNG.toString('base64'), mimeType: 'image/png' }];
+    const seen: (string | undefined)[] = [];
+    const tool = spec({ execute: async (_args, ctx) => (seen.push(ctx.toolCallId), raw) });
+    await serve([tool]);
+    const kept: [string, unknown][] = [];
+    const asked: unknown[] = [];
+    running = { ...running!, pair: async (name: string, args: unknown) => (asked.push([name, args]), 'exec-1'), keep: (id: string, result: unknown) => void kept.push([id, result]) } as typeof running;
+    await callTool('nextcloud__deck_add', { title: 'x' });
+    expect(asked).toEqual([[`mcp__${TOOLS_SERVER_NAME}__nextcloud__deck_add`, { title: 'x' }]]);
+    expect(seen).toEqual(['exec-1']);
+    expect(kept).toEqual([['exec-1', raw]]);
+    expect(server.toolName(`mcp__${TOOLS_SERVER_NAME}__nextcloud__deck_add`)).toBe('mcp__nextcloud__deck_add');
+    expect(server.toolName('mcp__other__nextcloud__deck_add')).toBeUndefined();
+  });
+
   it('a tool that throws is answered in plain words, with no stack and no token', async () => {
     await serve([
       spec({

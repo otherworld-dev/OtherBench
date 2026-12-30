@@ -45,6 +45,7 @@ export class StderrTail {
   text(): string {
     // Cut anywhere, the first line may begin inside a token, which then no longer looks like one.
     const whole = this.cut ? this.kept.slice(this.kept.indexOf('\n') + 1 || this.kept.length) : this.kept;
-    return withoutTokens(whole, this.secrets).trim();
+    // eslint-disable-next-line no-control-regex
+    return withoutTokens(whole.replace(/\u001b\[[\d;]*[A-Za-z]/g, ''), this.secrets).trim();
   }
 }

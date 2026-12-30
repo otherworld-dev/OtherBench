@@ -1,0 +1,352 @@
+import { existsSync } from 'node:fs';
+import { CLEAR_ON_ITS_OWN } from '@otherbench/core/domain/context-lines.js';
+import { pickSession, returnTo, SessionClaims, SessionRecord, type SessionInput, type SessionPlan } from '@otherbench/core/domain/engine-session.js';
+import { compactFocus, newImages, omittedImagesNotice, sendsClear, skippedFiles } from '@otherbench/core/domain/new-message.js';
+import { toolContextFor } from '@otherbench/core/domain/tool-context.js';
+import type { ChatEngine, ConnectionTestResult, DiscoveredModel, EngineEvent, EngineRequest } from '@otherbench/core/ports/chat-engine.js';
+import type { ToolSpec } from '@otherbench/core/ports/tool-provider.js';
+import type { Connection, ToolPolicy } from '@otherbench/core/types/config.js';
+import type { EngineMeta } from '@otherbench/core/types/messages.js';
+import type { CodexEngineDeps } from './deps.js';
+import { classifyThrown, SignInUnavailable } from './errors.js';
+import { HookServer } from './hook-server.js';
+import { LiveCodex } from './live-codex.js';
+import { discovered, effortFor, modelsOf } from './models.js';
+import { ProcessPool, startKey, type PooledProcess } from './process-pool.js';
+import type { UserInput } from './protocol/v2/UserInput.js';
+import { auditViolation, CodexReply } from './reply.js';
+import { startConfig } from './start-config.js';
+import { resumeThread, startThread } from './threads.js';
+import { toolsForCodex, toolsSignature } from './tools-server.js';
+import { instructionsFor, userInput } from './user-input.js';
+import { untilAborted } from './within.js';
+
+export type { CodexEngineDeps } from './deps.js';
+
+const NOTHING_TO_COMPACT = "There's no Codex thread here to compact. Send a message first, or use /clear to start fresh.";
+/** What side calls and model lists run as: no chat's, so no chat's end closes it. */
+const UTILITY = 'utility';
+const UTILITY_POLICY: ToolPolicy = { fs: 'off', shell: false, mcpServerIds: [], approvalMode: 'always_ask' };
+const PROBE_MS = 60_000;
+
+/** What decides which process a reply can use. */
+interface Wanted {
+  connectionId: string;
+  /** What its replies' contexts name as their chat. */
+  chatId: string;
+  lane: string;
+  policy: ToolPolicy;
+  workspaceRoot: string | null;
+  folders: NonNullable<EngineRequest['folders']>;
+  tools: readonly ToolSpec[];
+  signal: AbortSignal;
+}
+
+interface Taken {
+  process: PooledProcess;
+  live: LiveCodex;
+  cwd: string;
+}
+
+/** A refusal in words of its own. */
+class Refused extends Error {}
+
+/**
+ * Runs OtherBench turns through Codex's app-server, on a ChatGPT sign-in. Codex owns the agent loop, its shell and its
+ * patches, in its own sandbox; OtherBench owns permission (hook-gate.ts, tools-server.ts), what is held against it
+ * (call-watch.ts) and the transcript. One process works on one reply at a time.
+ */
+export class CodexChatEngine implements ChatEngine {
+  private readonly pool: ProcessPool;
+  private readonly claims = new SessionClaims();
+  private readonly record: SessionRecord;
+  private readonly lives = new Set<LiveCodex>();
+  /** What each chat's ended replies still have to clear up. */
+  private readonly clearing = new Map<string, Set<Promise<void>>>();
+  private hooks: Promise<HookServer> | null = null;
+  private disposed = false;
+
+  constructor(private readonly deps: CodexEngineDeps) {
+    this.pool = new ProcessPool(deps.idleMs, deps.maxLive);
+    this.record = new SessionRecord('codex', deps.sessions);
+  }
+
+  async *stream(req: EngineRequest): AsyncIterable<EngineEvent> {
+    try {
+      yield* req.purpose === 'utility' ? this.sideCall(req) : this.turn(req);
+    } catch (err) {
+      // TurnRunner marks a stopped reply itself.
+      if (req.signal.aborted) return;
+      yield { type: 'error', error: err instanceof Refused ? { kind: 'unknown', retryable: false, message: err.message } : classifyThrown(err) };
+    }
+  }
+
+  private async *turn(req: EngineRequest): AsyncGenerator<EngineEvent> {
+    const { profile, signal, chatId, messageId } = req;
+    const compacting = compactFocus(req) !== null;
+    if (sendsClear(req)) throw new Refused(CLEAR_ON_ITS_OWN);
+    if (req.job === true || req.guided !== undefined) throw new Refused("Codex can't be used in this chat.");
+    if (req.handover === true) throw new Refused('Codex keeps no summary to hand over. Send /compact, or start a new chat.');
+    if (req.workspaceRoot && !existsSync(req.workspaceRoot)) throw new Refused(`Workspace folder ${req.workspaceRoot} doesn't exist.`);
+    // First of all, so that being signed out says so and starts nothing.
+    await this.signedIn(profile.connection.id, signal);
+    // What a stopped reply left running could still write in the chat's folder.
+    await untilAborted(Promise.all([...(this.clearing.get(chatId) ?? [])]), signal);
+
+    const context = toolContextFor(req);
+    const wanted: Wanted = { connectionId: profile.connection.id, chatId, lane: `${chatId} ${profile.id}`, policy: profile.toolPolicy, workspaceRoot: req.workspaceRoot, folders: context.folders ?? [], tools: req.tools, signal };
+    const { cwd } = this.settings(wanted);
+    const backend = `codex:${profile.connection.id}`;
+    const sessionInput = this.sessionInput(req, backend, cwd);
+    const picked = pickSession({ ...sessionInput, claims: this.claims });
+    try {
+      if (compacting && !(picked.mode === 'continue' && picked.catchUp === undefined)) throw new Refused(NOTHING_TO_COMPACT);
+      const compactNotice = compactFocus(req) ? 'Codex decides itself what a summary keeps, so the words after /compact were not used.' : null;
+      const { images, omitted } = await newImages(req);
+      const skipped = skippedFiles(req.messages.at(-1));
+      const notices = [...(skipped.length > 0 ? [`Not sent to Codex (only images are): ${skipped.join(', ')}.`] : []), omittedImagesNotice(omitted, 'Codex'), compactNotice].filter((text) => text !== null);
+      const instructions = instructionsFor(profile.systemPrompt);
+      const model = profile.modelId;
+
+      const taken = await this.take(wanted);
+      const { live } = taken;
+      yield* this.using(taken, chatId, async () => {
+        const thread = { live, cwd, model, instructions };
+        let plan: SessionPlan = picked;
+        // Another branch may have used it since it was picked.
+        if (plan.mode === 'continue' && plan.catchUp !== undefined && returnTo(sessionInput)?.sessionId !== plan.sessionId) plan = { mode: 'fresh' };
+        if (plan.mode === 'continue') {
+          const told = req.messages.findLast((m) => m.engineMeta?.engine === 'codex' && m.engineMeta.sessionId === (picked as { sessionId: string }).sessionId)?.engineMeta?.instructions;
+          if (!(await this.leaveOthers(live, plan.sessionId)) || !(await untilAborted(resumeThread(thread, plan.sessionId, told), signal))) {
+            if (compacting) throw new Refused(NOTHING_TO_COMPACT);
+            // Nothing is lost by it after another engine's reply: the new thread is given the whole history.
+            if (plan.catchUp === undefined) notices.unshift("The earlier Codex thread couldn't be used, so OtherBench started a new one with this chat's history.");
+            plan = { mode: 'fresh' };
+          }
+        }
+        const threadId = plan.mode === 'continue' ? plan.sessionId : await untilAborted(startThread(thread), signal);
+        const effort = effortFor((await untilAborted(live.models(), signal)).find((one) => one.model === model), req.effort);
+
+        // Before the message is sent: a crash after it must not leave a thread holding a reply its list doesn't name.
+        const told = { told: req.messages.slice(0, -1), toldChanged: req.failedRepliesChanged };
+        if (plan.mode === 'fresh') this.record.began(threadId, { chatId, messageId, ...told });
+        else this.record.continued(threadId, { chatId, messageId, ...(plan.catchUp !== undefined ? told : {}) });
+        const meta: EngineMeta = { engine: 'codex', sessionId: threadId, backend, cwd, instructions: instructions.hash };
+        const reply = new CodexReply({ req, live, meta, deps: this.deps, secretFolders: this.secretFolders(wanted) });
+        reply.events.push({ type: 'engine-meta', meta }, ...notices.map((text): EngineEvent => ({ type: 'notice', text })));
+        const input = userInput(req, plan, images);
+        return { reply, begin: compacting ? () => this.compact(live, threadId) : () => this.send(live, threadId, model, effort, input) };
+      }, signal);
+    } finally {
+      if (picked.mode === 'continue') this.claims.release(picked.sessionId);
+    }
+  }
+
+  /** A title or a summary: no tools, no folder, and Codex keeps nothing of it. */
+  private async *sideCall(req: EngineRequest): AsyncGenerator<EngineEvent> {
+    const { signal, profile } = req;
+    await this.signedIn(profile.connection.id, signal);
+    const taken = await this.take(this.utility(profile.connection.id, signal));
+    const { live, cwd } = taken;
+    const events = this.using(taken, UTILITY, async () => {
+      const model = profile.modelId;
+      const threadId = await untilAborted(startThread({ live, cwd, model, instructions: { text: 'Reply with only the requested text.', hash: '' } }, true), signal);
+      const effort = effortFor((await untilAborted(live.models(), signal)).find((one) => one.model === model), 'low');
+      const meta: EngineMeta = { engine: 'codex', sessionId: threadId, backend: `codex:${profile.connection.id}`, cwd };
+      const { setupWatch: _, ...deps } = this.deps;
+      const reply = new CodexReply({ req: { ...req, tools: [], workspaceRoot: null, folders: [], profile: { ...profile, toolPolicy: UTILITY_POLICY } }, live, meta, deps, secretFolders: this.deps.secretFolders, chatId: UTILITY });
+      const input = userInput({ ...req, messages: req.messages.slice(-1) }, { mode: 'fresh' }, []);
+      return { reply, begin: () => this.send(live, threadId, model, effort, input) };
+    }, signal);
+    for await (const event of events) if (event.type === 'text-delta' || event.type === 'finish' || event.type === 'error') yield event;
+  }
+
+  /**
+   * One reply on a process that was taken for it, which goes back once nothing of the reply runs any more. Stopped or
+   * failed before the reply began, the process is ended: Codex may still be busy with what it was asked.
+   */
+  private async *using({ process, live }: Taken, chatId: string, open: () => Promise<{ reply: CodexReply; begin: () => Promise<string | null> }>, signal: AbortSignal): AsyncGenerator<EngineEvent> {
+    let over: Promise<void> | null = null;
+    try {
+      const { reply, begin } = await open();
+      signal.throwIfAborted();
+      const onStop = (): void => reply.stop();
+      signal.addEventListener('abort', onStop, { once: true });
+      over = reply.over;
+      try {
+        reply.begin(begin);
+        yield* reply.events;
+      } finally {
+        signal.removeEventListener('abort', onStop);
+        // Whoever read it may simply have gone.
+        reply.stop();
+      }
+    } finally {
+      this.clearUp(chatId, (over ?? live.server.close()).then(() => this.pool.release(process)));
+    }
+  }
+
+  private clearUp(chatId: string, work: Promise<void>): void {
+    const all = this.clearing.get(chatId) ?? new Set();
+    this.clearing.set(chatId, all.add(work));
+    void work.finally(() => {
+      all.delete(work);
+      if (all.size === 0 && this.clearing.get(chatId) === all) this.clearing.delete(chatId);
+    });
+  }
+
+  private async send(live: LiveCodex, threadId: string, model: string, effort: string | null, input: UserInput[]): Promise<string> {
+    const { turn } = await live.server.request('turn/start', { threadId, input, model, summary: 'auto', ...(effort === null ? {} : { effort }) });
+    return turn.id;
+  }
+
+  /** Codex tells of the turn it does it in, but doesn't answer with it. */
+  private async compact(live: LiveCodex, threadId: string): Promise<null> {
+    await live.server.request('thread/compact/start', { threadId });
+    return null;
+  }
+
+  /**
+   * Ends any other process that has the thread: two would write in one file. False when that one is answering, so the
+   * thread can't be had.
+   */
+  private async leaveOthers(live: LiveCodex, threadId: string): Promise<boolean> {
+    const others = [...this.lives].filter((other) => other !== live && other.server.alive && other.loaded.has(threadId));
+    if (others.some((other) => other.reply !== null)) return false;
+    await Promise.all(others.map((other) => other.server.close()));
+    return true;
+  }
+
+  private async signedIn(connectionId: string, signal: AbortSignal): Promise<void> {
+    try {
+      await untilAborted(this.deps.tokens.current(connectionId), signal);
+    } catch (err) {
+      if (signal.aborted || (err instanceof Error && err.name === 'CodexSignedOut')) throw err;
+      throw new SignInUnavailable(`Codex's sign-in could not be renewed. Try again in a moment. ${err instanceof Error ? err.message : ''}`.trim());
+    }
+  }
+
+  private sessionInput(req: EngineRequest, backend: string, cwd: string): SessionInput {
+    const { sessions } = this.deps;
+    return {
+      engine: 'codex',
+      history: req.messages,
+      backend,
+      cwd,
+      ...(req.latestMessageForSession ? { latestMessageForSession: req.latestMessageForSession } : {}),
+      ...(sessions && req.branchIds ? { returning: { chatId: req.chatId, sessions, branchIds: req.branchIds, ...(req.engineOf ? { engineOf: req.engineOf } : {}) } } : {}),
+    };
+  }
+
+  /** A process for these limits, live or new. */
+  private async take(wanted: Wanted): Promise<Taken> {
+    const { connectionId, chatId, lane, signal } = wanted;
+    const { deps } = this;
+    const [exe, hooks] = await untilAborted(Promise.all([deps.exe(), this.hookServer()]), signal);
+    const { cwd, config, shell } = this.settings(wanted);
+    const tools = toolsForCodex(wanted.tools, shell);
+    const key = startKey({ folder: cwd, permissions: JSON.stringify([exe, config]), tools: [toolsSignature(tools)], connectionId: `${connectionId} ${deps.account(connectionId)}` });
+    let started: LiveCodex | undefined;
+    const process = await this.pool.take({
+      chatId,
+      lane,
+      connectionId,
+      key,
+      signal,
+      start: async (startSignal) => {
+        started = await LiveCodex.start({
+          hooks,
+          exe,
+          home: deps.home(connectionId),
+          env: deps.env?.() ?? {},
+          version: deps.version,
+          connectionId,
+          chatId,
+          limits: this.limits(wanted),
+          tools,
+          signal: startSignal,
+          ...(deps.startServer ? { startServer: deps.startServer } : {}),
+          onStray: (violation) => {
+            console.error(`[engine-codex] Codex ${violation.why}; closed it.`);
+            const { last } = started ?? {};
+            if (last) auditViolation(deps.audit, last, violation);
+          },
+        });
+        const live = started;
+        this.lives.add(live);
+        void live.server.exited.then(() => this.lives.delete(live));
+        return live.server;
+      },
+    });
+    const live = started ?? [...this.lives].find((one) => one.server === process.server);
+    if (!live) throw new Error('Codex stopped before the reply began.');
+    return { process, live, cwd };
+  }
+
+  private limits({ policy, workspaceRoot, folders, chatId, connectionId }: Wanted) {
+    return { policy, workspaceRoot, folders, scratch: this.deps.scratchFolder(chatId), secretFolders: this.secretFolders({ connectionId }) };
+  }
+
+  private secretFolders({ connectionId }: Pick<Wanted, 'connectionId'>): string[] {
+    return [...this.deps.secretFolders, this.deps.home(connectionId)];
+  }
+
+  /** How a process for these limits is started, as far as that is the same for each. Throws when Codex can't be held to them. */
+  private settings(wanted: Wanted) {
+    const helper = (mode: string) => ({ command: process.execPath, args: [this.deps.hookProgram, mode] });
+    return startConfig({ ...this.limits(wanted), hook: helper('hook'), token: helper('token'), toolsUrl: 'http://127.0.0.1/mcp' });
+  }
+
+  private hookServer(): Promise<HookServer> {
+    if (this.disposed) return Promise.reject(new Error('OtherBench is shutting down.'));
+    return (this.hooks ??= HookServer.start({ program: this.deps.hookProgram, tokens: this.deps.tokens }).catch((err: unknown) => {
+      this.hooks = null;
+      throw err;
+    }));
+  }
+
+  private utility(connectionId: string, signal: AbortSignal): Wanted {
+    return { connectionId, chatId: UTILITY, lane: `${UTILITY} ${connectionId}`, policy: UTILITY_POLICY, workspaceRoot: null, folders: [], tools: [], signal };
+  }
+
+  async listModels(conn: Connection, _apiKey: string | null): Promise<DiscoveredModel[]> {
+    const signal = AbortSignal.timeout(PROBE_MS);
+    await this.signedIn(conn.id, signal);
+    const { process, live } = await this.take(this.utility(conn.id, signal));
+    try {
+      return (await untilAborted(modelsOf(live.server), signal)).map(discovered);
+    } catch (err) {
+      await live.server.close();
+      throw err;
+    } finally {
+      this.pool.release(process);
+    }
+  }
+
+  async testConnection(conn: Connection, apiKey: string | null): Promise<ConnectionTestResult> {
+    const start = Date.now();
+    try {
+      const models = await this.listModels(conn, apiKey);
+      return { ok: models.length > 0, message: models.length > 0 ? `Connected; ${models.length} model(s) available.` : 'Codex gave no models for this sign-in.', latencyMs: Date.now() - start };
+    } catch (err) {
+      return { ok: false, message: classifyThrown(err).message, latencyMs: Date.now() - start };
+    }
+  }
+
+  /** How many Codex processes are up, and how many of them wait for a message (the server's memory log). */
+  counts(): { processes: number; idle: number } {
+    const up = [...this.lives].filter((live) => live.server.alive);
+    return { processes: up.length, idle: up.filter((live) => live.reply === null).length };
+  }
+
+  closeChats(gone: (chatId: string) => boolean): void {
+    void this.pool.closeChats((chatId) => chatId !== UTILITY && gone(chatId));
+  }
+
+  /** Ends every process. Whatever is answering says that Codex was closed. */
+  dispose(): void {
+    this.disposed = true;
+    const { hooks } = this;
+    void this.pool.dispose().then(async () => (await hooks)?.close()).catch((err: unknown) => console.error('[engine-codex] could not shut down cleanly:', err instanceof Error ? err.message : err));
+  }
+}

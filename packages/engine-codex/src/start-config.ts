@@ -108,6 +108,10 @@ export function startConfig(input: StartConfigInput): StartConfig {
     ['project_root_markers', []],
     ['project_doc_max_bytes', 0],
     ['features.shell_tool', shell],
+    // A login shell would run the user's profile scripts, in the sandbox, before every command.
+    ['allow_login_shell', false],
+    // OtherBench gives each chat its skills. Codex would tell the model of those it finds in the folder and in its home.
+    ['skills', { include_instructions: false, bundled: { enabled: false } }],
     ...FEATURES_OFF.map((name): [string, TomlValue] => [`features.${name}`, false]),
     ['agents.enabled', false],
     ['web_search', 'disabled'],

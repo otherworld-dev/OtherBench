@@ -77,6 +77,7 @@ describe('what a connection is signed in with', () => {
   it('is the plan first, then the API key, then nothing', async () => {
     expect(await tokens.state('c1')).toEqual({ via: 'none' });
     await expect(tokens.current('c1')).rejects.toBeInstanceOf(CodexSignedOut);
+    await expect(tokens.current('c1')).rejects.toMatchObject({ name: 'CodexSignedOut' });
     connections.set('c1', { kind: 'codex', secretRef: 'conn:c1' });
     await secrets.set('conn:c1', 'sk-key');
     expect(await tokens.state('c1')).toEqual({ via: 'api_key' });

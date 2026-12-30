@@ -56,6 +56,12 @@ describe('stderr', () => {
     expect(tail.text()).toBe('said [removed]');
   });
 
+  it('takes out the colours', () => {
+    const tail = new StderrTail(200);
+    tail.push(Buffer.from('\u001b[31mERROR\u001b[0m \u001b[2mit broke\u001b[0m'));
+    expect(tail.text()).toBe('ERROR it broke');
+  });
+
   it('leaves ordinary text alone', () => {
     const text = 'error: task-something-longer failed at desk-abcdefghij, token count 12, start_time: 3, part.1.of-the-thing';
     expect(withoutTokens(text)).toBe(text);

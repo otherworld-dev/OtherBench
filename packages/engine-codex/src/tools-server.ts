@@ -25,6 +25,8 @@ export interface ToolsServer {
   name: string;
   /** Each tool's full name in Codex (`mcp__<name>__read_file`), for `RunningReply.ownTools`. */
   toolNames: ReadonlySet<string>;
+  /** OtherBench's own name for the tool with this full name. */
+  toolName(full: string): string | undefined;
   /** Ends every call that is running, and every connection. */
   close(): Promise<void>;
 }
@@ -37,6 +39,10 @@ export interface ToolsReply {
    * when the reply ends for ANY reason, not only Stop: it is all that ends a call left over, or lets go of a browser page.
    */
   ctx: ToolContext;
+  /** The id Codex has for a call of this tool (by its full name), once Codex has told of it, so that its card and its progress show on it. */
+  pair?(fullName: string, args: unknown, signal: AbortSignal): Promise<string | undefined>;
+  /** Given what a call gave before it is made ready for Codex: images and videos are for the user to see. */
+  keep?(toolCallId: string, result: unknown): void;
 }
 
 interface Session {
@@ -108,8 +114,11 @@ export async function startToolsServer(tools: readonly ToolSpec[], current: () =
       for (const one of given) one.addEventListener('abort', abandon);
       if (given.some((one) => one.aborted)) abandon();
       try {
-        const out = (await untilEnded(async () => tool.execute(args, { ...reply.ctx, signal }), signal)) ?? null;
-        return isToolError(out) ? { ...out, message: plainWords(out.message, token) } : out;
+        const id = await reply.pair?.(fullName(name), args, signal);
+        const out = (await untilEnded(async () => tool.execute(args, { ...reply.ctx, signal, ...(id === undefined ? {} : { toolCallId: id }) }), signal)) ?? null;
+        const plain = isToolError(out) ? { ...out, message: plainWords(out.message, token) } : out;
+        if (id !== undefined) reply.keep?.(id, plain);
+        return plain;
       } catch (err) {
         throw new Error(plainWords(err, token), { cause: err });
       } finally {
@@ -197,10 +206,13 @@ export async function startToolsServer(tools: readonly ToolSpec[], current: () =
     url: `http://${host}${PATH}`,
     token,
     name: TOOLS_SERVER_NAME,
-    toolNames: new Set([...listed.keys()].map((name) => `mcp__${TOOLS_SERVER_NAME}__${name}`)),
+    toolNames: new Set([...listed.keys()].map(fullName)),
+    toolName: (full) => [...listed].find(([name]) => fullName(name) === full)?.[1].name,
     close: () => (ended ??= end()),
   };
 }
+
+const fullName = (name: string): string => `mcp__${TOOLS_SERVER_NAME}__${name}`;
 
 const digest = (text: string): Buffer => createHash('sha256').update(text).digest();
 

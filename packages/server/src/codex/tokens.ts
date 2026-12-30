@@ -20,6 +20,9 @@ export function codexPlanRef(connectionId: string): string {
 
 /** There is nothing to give out: never signed in, signed out, or OpenAI ended it. */
 export class CodexSignedOut extends Error {
+  /** The engine knows it by this. */
+  override readonly name = 'CodexSignedOut';
+
   constructor(message = 'Codex is not signed in. Sign in with ChatGPT, or add an API key, in Settings.') {
     super(message);
   }

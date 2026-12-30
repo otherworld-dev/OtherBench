@@ -66,6 +66,7 @@ export function grantedByLabel(grantedBy: string): string {
     case 'auto:endpoint': return 'auto mode (no classifier)';
     case 'deny:cancelled': return 'stopped (not denied)';
     case 'deny:auto': return 'blocked by auto mode';
+    case 'deny:unchecked': return 'reply stopped: ran without a check';
     case 'deny:plan': return 'refused: no plan approved yet';
     case 'deny:unattended': return 'refused: nobody to approve (scheduled run)';
     default: return grantedBy;
