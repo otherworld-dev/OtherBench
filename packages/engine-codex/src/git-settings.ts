@@ -12,7 +12,7 @@ import { codexEnv } from './child-env.js';
  * So the nearest repository has to be one of the chat's own folders, whose settings Codex's sandbox keeps read-only,
  * and every setting in it one of those below, which are only text or a switch. Nor may it hold another repository: git
  * goes into each one its index names, with or without `.gitmodules`, and that one's settings can be anything. The user's
- * own settings, outside the repository, are the user's, but for those that can name a file in it: see `hooksRunNothing`.
+ * own settings, outside the repository, are the user's, but for those that can run a file in it: see `programsRunNothing`.
  */
 export async function gitRunsNothing(cwd: string, folders: readonly string[]): Promise<boolean> {
   try {
@@ -22,7 +22,7 @@ export async function gitRunsNothing(cwd: string, folders: readonly string[]): P
     const { own, common } = gitFolders(join(top, '.git'));
     if (!isRepository(own, common)) return false;
     const files = [join(common, 'config'), join(own, 'config.worktree')];
-    return files.every((file) => !existsSync(file) || isHarmless(readFileSync(file, 'utf8'))) && keepsOnlyFiles(own) && (await hooksRunNothing(top));
+    return files.every((file) => !existsSync(file) || isHarmless(readFileSync(file, 'utf8'))) && keepsOnlyFiles(own) && (await programsRunNothing(top));
   } catch {
     return false;
   }
@@ -34,19 +34,33 @@ function isRepository(own: string, common: string): boolean {
   return ['objects', 'refs'].every((name) => statSync(join(common, name)).isDirectory());
 }
 
+/** What decides whether a program runs, of the settings git goes by. A hook can also be a command there, since git 2.54. */
+const PROGRAMS = String.raw`^(core\.fsmonitor|hook\..*\.event|filter\..*\.(clean|process))$`;
+/** Git LFS as it sets itself up, found by its name on the PATH, not in the folder git runs in; or none. */
+const LFS_OR_NONE = /^(|git-lfs clean -- %f|git-lfs filter-process)$/;
+
 /**
  * Of git's hooks, a command that only reads can run these two: `post-index-change`, since `status` and `diff` write the
- * index anew, and the program `core.fsmonitor` names. Where the hooks are, and those names, can come from the user's own
- * settings and still be a path in the repository (`.husky`), so git is asked, which runs nothing for either.
+ * index anew, and the program `core.fsmonitor` names. Of its filters, the one that reads a changed file in (`clean`, or
+ * `process` for many at once); none that writes one out (`smudge`) or shows a change (`textconv`). All can come from
+ * the user's own settings and still be a path in the repository (`.husky`) or look for their code there (`python -m x`),
+ * so git is asked, which runs nothing for it.
  */
-async function hooksRunNothing(top: string): Promise<boolean> {
-  const [hooks, monitor, named] = await Promise.all([
-    askGit(top, 'rev-parse', '--git-path', 'hooks'),
-    askGit(top, 'config', '--get', 'core.fsmonitor'),
-    // A hook can also be a command in the settings, since git 2.54.
-    askGit(top, 'config', '--get-regexp', '^hook\\..*\\.event$', 'post-index-change'),
-  ]);
-  if (!hooks || named !== '' || monitor === null || !/^(|true|false|yes|no|on|off|\d+)$/i.test(monitor)) return false;
+async function programsRunNothing(top: string): Promise<boolean> {
+  const [hooks, settings] = await Promise.all([askGit(top, 'rev-parse', '--git-path', 'hooks'), askGit(top, 'config', '-z', '--get-regexp', PROGRAMS)]);
+  if (!hooks || settings === null) return false;
+  // The last of a name counts, but a hook has all its events. One with no value has no line for it.
+  const last = new Map<string, string | null>();
+  for (const setting of settings.split('\0').filter((one) => one !== '')) {
+    const end = setting.indexOf('\n');
+    const [name, value] = end === -1 ? [setting, null] : [setting.slice(0, end), setting.slice(end + 1)];
+    if (name.startsWith('hook.') && (value === null || value.includes('post-index-change'))) return false;
+    last.set(name, value);
+  }
+  for (const [name, value] of last) {
+    if (name === 'core.fsmonitor' && !/^(|true|false|yes|no|on|off|\d+)$/i.test(value ?? '')) return false;
+    if (name.startsWith('filter.') && (value === null || !LFS_OR_NONE.test(value))) return false;
+  }
   return !['post-index-change', 'post-index-change.exe'].some((name) => existsSync(join(resolve(top, hooks), name)));
 }
 

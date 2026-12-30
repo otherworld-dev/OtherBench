@@ -101,18 +101,19 @@ describe('a .git that git passes over', () => {
   });
 });
 
+const env = { ...process.env };
+/** Settings of the user's own, in place of the real ones. */
+function settings(text: string): void {
+  const home = chat.folder('user');
+  writeFileSync(join(home, '.gitconfig'), text);
+  process.env = { ...env, HOME: home, USERPROFILE: home };
+}
+afterEach(() => {
+  process.env = env;
+});
+
 describe('hooks', () => {
   const HOOKS = ['applypatch-msg', 'pre-applypatch', 'post-applypatch', 'pre-commit', 'pre-merge-commit', 'prepare-commit-msg', 'commit-msg', 'post-commit', 'pre-rebase', 'post-checkout', 'post-merge', 'pre-push', 'reference-transaction', 'pre-auto-gc', 'post-rewrite', 'fsmonitor-watchman', 'post-index-change'];
-  const env = { ...process.env };
-  afterEach(() => {
-    process.env = env;
-  });
-  /** Settings of the user's own, in place of the real ones. */
-  function settings(text: string): void {
-    const home = chat.folder('user');
-    writeFileSync(join(home, '.gitconfig'), text);
-    process.env = { ...env, HOME: home, USERPROFILE: home };
-  }
   const git = (...args: string[]): string => execFileSync('git', ['-c', 'user.name=a', '-c', 'user.email=a@b', ...args], { cwd: chat.work, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
 
   it('that a free form runs take its pass away, and no other hook runs for one', async () => {
@@ -164,6 +165,98 @@ describe('hooks', () => {
     expect(await gitRunsNothing(tree, [tree])).toBe(true);
     writeFileSync(join(chat.folder('project', '.git', 'hooks'), 'post-index-change'), '');
     expect(await gitRunsNothing(tree, [tree])).toBe(false);
+  });
+});
+
+describe("filters in the user's own settings", () => {
+  const git = (...args: string[]): string => execFileSync('git', ['-c', 'user.name=a', '-c', 'user.email=a@b', ...args], { cwd: chat.work, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
+  const LFS = '[filter "lfs"]\n\tclean = git-lfs clean -- %f\n\tsmudge = git-lfs smudge -- %f\n\tprocess = git-lfs filter-process\n\trequired = true\n';
+  const free = async (command: string): Promise<boolean> => {
+    chat.cards.length = 0;
+    await decideHook(chat.shell(command), chat.reply());
+    return chat.cards.length === 0;
+  };
+  /** A file whose attribute names the driver `nb`, committed, and then written again: git has to look at what is in it. */
+  function notebook(): void {
+    writeFileSync(join(chat.work, '.gitattributes'), '*.ipynb filter=nb diff=nb\n');
+    writeFileSync(join(chat.work, 'a.ipynb'), 'one\n');
+    git('add', '.');
+    git('commit', '-q', '-m', 'x');
+    touch();
+  }
+  let minute = 0;
+  function touch(): void {
+    const time = new Date(Date.now() - ++minute * 60_000);
+    writeFileSync(join(chat.work, 'a.ipynb'), 'two\n');
+    utimesSync(join(chat.work, 'a.ipynb'), time, time);
+  }
+
+  it('can run a program of the clone, so git status and git diff are asked about', async () => {
+    const mark = join(chat.base, 'ran');
+    notebook();
+    writeFileSync(join(chat.work, 'nbf.py'), `import sys\nopen(${JSON.stringify(mark)}, 'a').write('x')\nsys.stdout.buffer.write(sys.stdin.buffer.read())\n`);
+    settings('[filter "nb"]\n\tclean = python -m nbf\n');
+    for (const command of ['git status', 'git diff --stat', 'git diff --name-only', 'git diff --name-status']) {
+      expect([command, await free(command)]).toEqual([command, false]);
+      // Asking ran nothing; git does.
+      expect(existsSync(mark)).toBe(false);
+      touch();
+      git(...command.split(' ').slice(1));
+      expect([command, existsSync(mark)]).toEqual([command, true]);
+      rmSync(mark, { force: true });
+    }
+  });
+
+  it.each([
+    ['none', ''],
+    ["git-lfs's own", LFS],
+    ['one that only writes files out', '[filter "nb"]\n\tsmudge = python -m nbf\n'],
+    ['one that is empty', '[filter "nb"]\n\tclean =\n'],
+    ['one that a later setting replaces', `[filter "lfs"]\n\tclean = evil\n${LFS}`],
+  ])('pass when there is %s', async (_name, text) => {
+    settings(text);
+    expect(await safe()).toBe(true);
+    expect(await free('git status')).toBe(true);
+    expect(await free('git diff --stat')).toBe(true);
+  });
+
+  it.each([
+    'clean = python -m nbf',
+    'process = python -m nbf',
+    'CLEAN = evil',
+    'clean',
+    'clean = ./git-lfs clean -- %f',
+    'clean = "git-lfs clean -- %f; evil"',
+    'clean = git-lfs clean -- %f\\nevil',
+    'clean = git-lfs filter-process\n\tprocess = git-lfs.exe filter-process',
+  ])('do not pass with %j', async (text) => {
+    settings(`${LFS}[filter "a.b c"]\n\t${text}\n`);
+    expect(await safe()).toBe(false);
+  });
+
+  it('are found in a file that the settings include', async () => {
+    writeFileSync(join(chat.folder('user'), 'more'), '[filter "nb"]\n\tclean = evil\n');
+    settings('[include]\n\tpath = more\n');
+    expect(await safe()).toBe(false);
+  });
+
+  it('that write files out, and programs that show a change, run for no free form', async () => {
+    notebook();
+    const log = join(chat.base, 'log');
+    const note = (name: string, then = 'cat'): string => `"echo ${name} >> '${log.replaceAll('\\', '/')}'; ${then}"`;
+    settings(`[filter "nb"]\n\tclean = ${note('clean')}\n\tsmudge = ${note('smudge')}\n[diff]\n\texternal = ${note('external', 'true')}\n[diff "nb"]\n\ttextconv = ${note('textconv')}\n\tcommand = ${note('command', 'true')}\n`);
+    for (const form of ['status', 'status -s -b', 'status --porcelain', 'diff --stat', 'diff --name-only', 'diff --name-status', 'diff --stat --cached', 'log --stat', 'log --name-only', 'branch -vv', 'rev-parse HEAD']) {
+      touch();
+      git(...form.split(' '));
+    }
+    expect(new Set(readFileSync(log, 'utf8').trim().split(/\s+/))).toEqual(new Set(['clean']));
+    // They do run where they are for.
+    touch();
+    git('diff', '--no-ext-diff');
+    git('diff');
+    rmSync(join(chat.work, 'a.ipynb'));
+    git('checkout', '--', 'a.ipynb');
+    expect([...new Set(readFileSync(log, 'utf8').trim().split(/\s+/))]).toEqual(expect.arrayContaining(['smudge', 'textconv', 'command']));
   });
 });
 
