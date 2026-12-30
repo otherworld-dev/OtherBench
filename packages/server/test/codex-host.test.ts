@@ -1,15 +1,18 @@
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, join, parse } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { build } from 'esbuild';
 import type { Hono } from 'hono';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { codexEnv } from '@otherbench/engine-codex/child-env.js';
 import type { CanonMessage } from '@otherbench/core/types/messages.js';
 import { fakeCodexStartsIn, installFakeCodex, readFakeCodex } from '../../web/e2e/fixtures/codex/install.mjs';
 import { createApp } from '../src/app.js';
 import { installedCodex } from '../src/codex/host.js';
-import { hookProgramCandidates, hookProgramPath } from '../src/codex/hook-program.js';
+import { hookProgramCandidates, hookProgramPath } from '../src/codex/hook-program-path.js';
 import { CODEX, type CodexInstall } from '../src/codex/install.js';
 import { codexProxyEnv } from '../src/codex/proxy-env.js';
 import { createContainer, type Container } from '../src/container.js';
@@ -37,11 +40,47 @@ describe('what Codex gets of the environment', () => {
 });
 
 describe('the program that checks each call', () => {
-  it('is beside cli.js in the desktop app, and in its package in a checkout', () => {
-    expect(hookProgramCandidates('file:///C:/app/server/cli.js')[0]).toMatch(/server[\\/]hook-program\.js$/);
-    expect(hookProgramCandidates('file:///C:/repo/packages/server/dist/codex/host.js')[1]).toMatch(/packages[\\/]engine-codex[\\/]dist[\\/]hook-program\.js$/);
-    expect(hookProgramCandidates('file:///C:/repo/packages/server/src/codex/host.ts')[1]).toMatch(/packages[\\/]engine-codex[\\/]src[\\/]hook-program\.ts$/);
-    expect(existsSync(hookProgramPath())).toBe(true);
+  const server = fileURLToPath(new URL('..', import.meta.url));
+  let app: string;
+  beforeAll(async () => {
+    // As scripts/bundle.mjs puts it beside cli.js; scripts/smoke.mjs starts the one in the real bundle.
+    app = mkdtempSync(join(tmpdir(), 'ob-codex-bundle-'));
+    await build({ bundle: true, platform: 'node', format: 'esm', target: 'node24', entryPoints: [join(server, '../engine-codex/src/hook-program.ts')], outfile: join(app, 'codex-hook-program.js') });
+    writeFileSync(join(app, 'package.json'), '{"type":"module"}');
+  });
+  afterAll(() => rmSync(app, { recursive: true, force: true }));
+
+  /** The exit code Codex would see with nobody to ask: 2 blocks the call, and any other lets it run. */
+  const alone = (program: string): number | null => {
+    const { OTHERBENCH_HELPER_FILE: _, ...env } = process.env;
+    return spawnSync(process.execPath, [program, 'hook'], { input: '{}', env }).status;
+  };
+
+  it('is found from the compiled server, from its source and from the desktop app, and blocks each time', () => {
+    for (const [from, found] of [
+      [join(server, 'dist/codex/hook-program-path.js'), join(server, '../engine-codex/dist/hook-program.js')],
+      [join(server, 'src/codex/hook-program-path.ts'), join(server, '../engine-codex/src/hook-program.ts')],
+      [join(app, 'cli.js'), join(app, 'codex-hook-program.js')],
+    ] as const) {
+      const program = hookProgramPath(pathToFileURL(from).href);
+      expect(program).toBe(found);
+      expect(alone(program)).toBe(2);
+    }
+  });
+
+  it('is what the compiled module itself finds', async () => {
+    const compiled = (await import(pathToFileURL(join(server, 'dist/codex/hook-program-path.js')).href)) as { hookProgramPath: () => string };
+    expect(alone(compiled.hookProgramPath())).toBe(2);
+  });
+
+  it('shares its name beside cli.js with no module of the server', () => {
+    const name = basename(hookProgramCandidates('file:///C:/app/cli.js')[0]!, '.js');
+    expect(readdirSync(join(server, 'src'), { recursive: true }).map((path) => parse(String(path)).name)).not.toContain(name);
+  });
+
+  it('is asked for in words when it is nowhere', () => {
+    const empty = pathToFileURL(join(app, 'elsewhere', 'deeper', 'still', 'cli.js')).href;
+    expect(() => hookProgramPath(empty)).toThrow(/^Codex can't be used: the program that checks what it does is missing/);
   });
 });
 
@@ -183,6 +222,18 @@ describe.runIf(windows)('Codex in the server', () => {
 
   it('keeps the key on this machine unless told otherwise', async () => {
     expect(container.store.connections.get(connectionId)!.syncSecret).toBe(false);
+    const { id } = await call<{ id: string }>('POST', '/connections', { name: 'Was OpenAI', kind: 'openai', apiKey: 'sk-other' });
+    expect(container.store.connections.get(id)!.syncSecret).toBe(true);
+    await call('PATCH', `/connections/${id}`, { kind: 'codex' });
+    expect(container.store.connections.get(id)!.syncSecret).toBe(false);
+    // The user's own choice stands, then and later.
+    await call('PATCH', `/connections/${id}`, { syncSecret: true });
+    await call('PATCH', `/connections/${id}`, { kind: 'codex', name: 'Codex too' });
+    expect(container.store.connections.get(id)!.syncSecret).toBe(true);
+    await call('PATCH', `/connections/${id}`, { kind: 'openai' });
+    await call('PATCH', `/connections/${id}`, { kind: 'codex', syncSecret: true });
+    expect(container.store.connections.get(id)!.syncSecret).toBe(true);
+    await call('DELETE', `/connections/${id}`);
   });
 
   it.each(['signing out', 'taking its key away', 'deleting the connection'])('%s ends the replies that run on it', async (how) => {

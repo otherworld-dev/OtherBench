@@ -4,7 +4,7 @@ import { basename, join } from 'node:path';
 import { startAppServer, type AppServer, type StartAppServer } from '@otherbench/engine-codex/app-server.js';
 import type { CodexEngineDeps } from '@otherbench/engine-codex/deps.js';
 import { CodexChatEngine } from '@otherbench/engine-codex/engine.js';
-import { hookProgramPath } from './hook-program.js';
+import { hookProgramPath } from './hook-program-path.js';
 import { CODEX, CodexInstallProblem, type CodexInstaller } from './install.js';
 import { codexProxyEnv } from './proxy-env.js';
 import type { CodexTokens } from './tokens.js';
@@ -89,7 +89,10 @@ export class CodexHost {
       home: (connectionId) => this.folder('homes', connectionId),
       account: (connectionId) => tokens.account(connectionId),
       tokens,
-      hookProgram: hookProgramPath(),
+      // Looked for when Codex is used, so that a missing one stops Codex and not OtherBench.
+      get hookProgram() {
+        return hookProgramPath();
+      },
       approvals: deps.approvals,
       audit: deps.audit,
       ...(deps.sessions ? { sessions: deps.sessions } : {}),

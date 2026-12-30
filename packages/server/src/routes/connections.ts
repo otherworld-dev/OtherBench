@@ -225,6 +225,11 @@ async function dropCodexSignIn(container: Container, connectionId: string): Prom
   await container.codexSignIn?.connectionGone(connectionId).catch((err: unknown) => console.error(`[otherbench-server] couldn't remove the Codex sign-in of connection ${connectionId}:`, err));
 }
 
+/** Whether a connection's key goes to paired machines when nobody said. What signs in to Codex stays on this machine. */
+function syncsSecretByDefault(kind: ConnectionKind): boolean {
+  return kind !== 'codex';
+}
+
 export function connectionsRoutes(container: Container): Hono {
   const app = new Hono();
 
@@ -259,8 +264,7 @@ export function connectionsRoutes(container: Container): Hono {
       checkedAt: null,
       // A loopback address is only reachable on this machine (v2 spec §5), unless the caller says otherwise.
       availability: body.availability !== undefined ? parseAvailability(container, body.availability) : defaultAvailability(kind, baseUrl ?? null, container.store.nodes.self().id),
-      // What signs in to Codex stays on this machine unless the user says otherwise.
-      syncSecret: body.syncSecret !== undefined ? parseSyncSecret(body.syncSecret) : kind !== 'codex',
+      syncSecret: body.syncSecret !== undefined ? parseSyncSecret(body.syncSecret) : syncsSecretByDefault(kind),
     });
     return c.json(created, 201);
   });
@@ -307,6 +311,8 @@ export function connectionsRoutes(container: Container): Hono {
       patch.availability = defaultAvailability(patch.kind ?? existing.kind, patch.baseUrl !== undefined ? patch.baseUrl : existing.baseUrl, container.store.nodes.self().id);
     }
     if (body.syncSecret !== undefined) patch.syncSecret = parseSyncSecret(body.syncSecret);
+    // Of another kind it follows that kind's default, but is never turned on by it: the user may have kept this key here.
+    else if (patch.kind !== undefined && patch.kind !== existing.kind && !syncsSecretByDefault(patch.kind)) patch.syncSecret = false;
 
     if ('apiKey' in body) {
       if (body.apiKey === null) {

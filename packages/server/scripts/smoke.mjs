@@ -139,8 +139,8 @@ console.log('[smoke] the bundled export reader read an export and refused a brok
 
 // The program Codex runs before each call, started as Codex starts it: only a clear yes lets a call through, and
 // with nobody to ask it blocks (exit code 2). Beside cli.js, where the bundled server looks for it.
-const hookProgram = join(dirname(bundle), 'hook-program.js');
-if (!existsSync(hookProgram)) fail('hook-program.js is missing beside cli.js');
+const hookProgram = join(dirname(bundle), 'codex-hook-program.js');
+if (!existsSync(hookProgram)) fail('codex-hook-program.js is missing beside cli.js');
 let hookAnswer = { allow: true };
 const hookServer = createServer((req, res) => {
   req.resume();
