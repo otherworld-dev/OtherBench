@@ -215,6 +215,73 @@ describe('links and .claude folders', () => {
     expect(start({ workspaceRoot: folder('elsewhere'), folders: [linked] }).files[outside]).toBe('write');
   });
 
+  it("a folder given through the workspace's own link stays writable", () => {
+    const linked = join(base, 'L');
+    symlinkSync(work, linked, 'junction');
+    const sub = folder('project', 'sub');
+    const { files } = start({ workspaceRoot: linked, folders: [{ root: join(linked, 'sub'), access: 'readwrite' }] });
+    expect(files[work]).toBe('write');
+    expect(files[sub]).toBe('write');
+  });
+
+  it('a link at any step through a writable folder makes the folder it ends at read-only', () => {
+    const outside = folder('outside');
+    const deep = folder('outside', 'deep');
+    link(outside, 'mine');
+    const first = join(base, 'first');
+    symlinkSync(join(work, 'mine'), first, 'junction');
+    expect(start({ folders: [{ root: first, access: 'readwrite' }] }).files[outside]).toBe('read');
+    expect(start({ folders: [{ root: join(first, 'deep'), access: 'readwrite' }] }).files[deep]).toBe('read');
+    expect(start({ folders: [{ root: join(work, 'mine', 'deep'), access: 'readwrite' }] }).files[deep]).toBe('read');
+    // The same links, but through nothing a command could change.
+    expect(start({ workspaceRoot: folder('elsewhere'), folders: [{ root: first, access: 'readwrite' }] }).files[outside]).toBe('write');
+  });
+
+  it('a setup name that links to something not there yet makes that read-only', () => {
+    const later = folder('project', 'later');
+    const step = link(later, 'step');
+    link(step, '.agents');
+    rmSync(later, { recursive: true });
+    expect(start().files[later]).toBe('read');
+  });
+
+  it('refuses a setup name that links into a folder not there yet, which stops the sandbox starting', () => {
+    link(folder('project', 'one', 'two'), '.codex');
+    rmSync(join(work, 'one'), { recursive: true });
+    expect(() => start()).toThrow(/\.codex.*isn't there/);
+    expect(() => start({ policy: policy({ fs: 'read' }) })).not.toThrow();
+  });
+
+  it('follows a link to a drive that is not there', () => {
+    folder('project', '.claude');
+    link('B:\\nowhere\\at all', '.claude', 'certificates');
+    expect(start().files['B:\\nowhere\\at all']).toBe('deny');
+  });
+
+  it('refuses a setup name whose links go round in a circle', () => {
+    const a = folder('project', 'a');
+    link(a, '.agents');
+    rmSync(a, { recursive: true });
+    link(join(work, '.agents'), 'a');
+    expect(() => start()).toThrow(/\.agents.*could not be followed/);
+  });
+
+  it('certificates are denied by the path as given, and where they really are', () => {
+    const real = folder('store', 'one');
+    const setup = folder('repo', '.claude');
+    symlinkSync(real, join(setup, 'tree'), 'junction');
+    const kept = folder('kept');
+    symlinkSync(kept, join(setup, 'certificates'), 'junction');
+    const { files } = start({ folders: [{ root: join(setup, 'tree'), access: 'read' }] });
+    expect(files[real]).toBe('read');
+    expect(files[join(setup, 'certificates')]).toBe('deny');
+    expect(files[kept]).toBe('deny');
+    const own = folder('own');
+    folder('project', '.claude');
+    link(own, '.claude', 'certificates');
+    expect(start().files[own]).toBe('deny');
+  });
+
   it('certificates are denied when the folder is a .claude, in any case', () => {
     for (const [repo, name] of [['a', '.claude'], ['b', '.CLAUDE']] as const) {
       const setup = folder(repo, name);

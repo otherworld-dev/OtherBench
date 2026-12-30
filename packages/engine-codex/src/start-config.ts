@@ -1,4 +1,4 @@
-import { lstatSync, realpathSync, statSync } from 'node:fs';
+import { lstatSync, readlinkSync, realpathSync, statSync } from 'node:fs';
 import { win32 } from 'node:path';
 import { isProtectedAgentPath, isSecretAgentPath, setupFolderTail } from '@otherbench/core/domain/agent-tools.js';
 import { relativeSegments } from '@otherbench/core/domain/workspace.js';
@@ -62,6 +62,7 @@ const HOOK_TIMEOUT_S = 3600;
 const TOOL_TIMEOUT_S = 21_600;
 /** Windows takes 32,767 characters; the rest is for codex.exe's own path. */
 const MAX_COMMAND_LINE = 31_000;
+const MAX_LINKS = 40;
 
 /** Read-only at the top of each chat folder. `.git` too: its settings and hooks name programs that git runs outside the sandbox. */
 const SETUP_NAMES = ['AGENTS.md', 'AGENTS.override.md', 'CLAUDE.md', 'CLAUDE.local.md', '.claude', '.codex', '.agents', '.mcp.json', '.git'];
@@ -154,18 +155,19 @@ function permissionProfile(input: StartConfigInput, root: string | null, shell: 
   // One that is read-only wins over the same folder given as writable.
   const readOnly = folders.filter((folder) => !folder.writable).map((folder) => folder.path);
   const written: string[] = [];
-  for (const { path, writable } of folders) {
+  for (const { path, steps, writable } of folders) {
     if (secrets.some((secret) => samePath(secret, path))) throw new Error(`Codex can't work in "${path}": it is OtherBench's own folder.`);
     const write = shell && input.policy.fs === 'readwrite' && writable && !readOnly.some((other) => samePath(other, path)) && !secrets.some((secret) => isInside(secret, path));
     if (write) refuseOwnProgram(path, input);
     rules.add(path, isSecretAgentPath(path) ? 'deny' : write ? 'write' : 'read');
-    for (const certificates of certificatesAbove(path)) rules.add(certificates, 'deny');
+    for (const certificates of [...[path, ...steps].flatMap(certificatesAbove), win32.join(path, '.claude', 'certificates')]) {
+      rules.add(certificates, 'deny');
+      rules.add(linkEnd(certificates), 'deny');
+    }
     if (statSync(path).isFile()) continue;
 
     const pattern = globLiteral(path);
     for (const name of ['.env', '.env.*', '.claude\\certificates\\**']) rules.add(win32.join(pattern, '**', name), 'deny');
-    // By name as well: a pattern only covers what is there when a command starts.
-    rules.add(win32.join(path, '.claude', 'certificates'), 'deny');
     if (!write) continue;
     written.push(path);
     for (const name of SETUP_NAMES) rules.add(win32.join(path, name), 'read');
@@ -180,7 +182,9 @@ function permissionProfile(input: StartConfigInput, root: string | null, shell: 
   for (const path of written) {
     for (const name of SETUP_NAMES) {
       const setup = win32.join(path, name);
-      const target = realPath(setup);
+      const target = linkEnd(setup);
+      // Codex's sandbox would not start at all, and says nothing a user could act on.
+      if (isThere(setup) && !isThere(win32.dirname(target))) throw new Error(`Codex can't work in "${path}": "${setup}" is a link to "${target}", which isn't there. Remove the link, or make the folder it leads to.`);
       if (!samePath(setup, target) && written.some((folder) => isInside(folder, target)) && !secrets.some((secret) => isInside(secret, target))) rules.add(target, 'read');
     }
   }
@@ -192,16 +196,28 @@ function permissionProfile(input: StartConfigInput, root: string | null, shell: 
   };
 }
 
-/** The workspace and the extra folders, with their links followed, and whether each may be written as far as the chat goes. */
-function chatFolders(root: string, extra: readonly ResolvedFolder[]): { path: string; writable: boolean }[] {
-  const folders = [{ root, access: 'readwrite' as const }, ...extra].map((folder: ResolvedFolder) => {
+interface ChatFolder {
+  /** Where it really is. */
+  path: string;
+  /** The path as given, then as it reads after each link in it is followed. */
+  steps: string[];
+  /** Whether it may be written, as far as the chat goes. */
+  writable: boolean;
+}
+
+function chatFolders(root: string, extra: readonly ResolvedFolder[]): ChatFolder[] {
+  const folders = [{ root, access: 'readwrite' as const }, ...extra].map((folder: ResolvedFolder): ChatFolder => {
     const path = usableFolder(folder.root);
-    return { given: win32.resolve(folder.root), path, writable: folder.access === 'readwrite' && !folder.notes && !folder.skill && !isSetup(path) };
+    return { path, steps: linkSteps(folder.root), writable: folder.access === 'readwrite' && !folder.notes && !folder.skill && !isSetup(path) };
   });
-  // A command can't make a link, but it can rename one that is there to a chat folder's name.
-  const planted = ({ given, path }: { given: string; path: string }): boolean =>
-    !samePath(given, path) && folders.some((other) => other.writable && [other.given, other.path].some((outer) => isInside(outer, given) && !samePath(outer, given)));
-  return folders.map((folder) => ({ path: folder.path, writable: folder.writable && !planted(folder) }));
+  // A command can't make a link, but it can rename one that is there. So a path that goes through a writable folder
+  // must end where it says: in that folder's real place, with no link after it.
+  const planted = ({ path, steps }: ChatFolder): boolean =>
+    folders.some((outer) => outer.writable && [outer.path, outer.steps[0]!].some((start) => steps.some((step) => {
+      const rest = relativeSegments(start, step);
+      return rest !== null && !samePath(win32.join(outer.path, ...rest), path);
+    })));
+  return folders.map((folder) => ({ ...folder, writable: folder.writable && !planted(folder) }));
 }
 
 /** Whether a chat's folder is itself something an AI reads as its setup (a `.claude/skills/x`, or a file `AGENTS.md`), or git's own. */
@@ -253,12 +269,45 @@ function certificatesAbove(path: string): string[] {
 
 /** Whether `path`, or the nearest folder above it that is there, is reached through a link. A link that leads nowhere counts. */
 function hasLink(path: string): boolean {
-  if (lstatSync(path, { throwIfNoEntry: false }) === undefined) return hasLink(win32.dirname(path));
+  if (!isThere(path)) return hasLink(win32.dirname(path));
   try {
     return !samePath(realpathSync.native(path), path);
   } catch {
     return true;
   }
+}
+
+/** `path`, then what it becomes as each link in it is followed, first to last. The end of it need not be there. */
+function linkSteps(path: string): string[] {
+  const steps = [win32.resolve(path)];
+  for (;;) {
+    const next = followFirstLink(steps.at(-1)!);
+    if (next === null) return steps;
+    if (steps.length > MAX_LINKS || !/^[A-Za-z]:\\/.test(next)) throw new Error(`Codex can't be kept from changing "${path}": its links could not be followed.`);
+    steps.push(next);
+  }
+}
+
+function followFirstLink(path: string): string | null {
+  const { root } = win32.parse(path);
+  const names = path.slice(root.length).split('\\').filter((name) => name !== '');
+  for (let i = 1; i <= names.length; i++) {
+    const at = win32.join(root, ...names.slice(0, i));
+    const found = lstatSync(at, { throwIfNoEntry: false });
+    if (found === undefined) return null;
+    if (found.isSymbolicLink()) return win32.resolve(win32.dirname(at), readlinkSync(at), ...names.slice(i));
+  }
+  return null;
+}
+
+/** Where a path leads once its links are followed, there or not. */
+function linkEnd(path: string): string {
+  const end = linkSteps(path).at(-1)!;
+  return isThere(end) || win32.dirname(end) === end ? realPath(end) : win32.join(linkEnd(win32.dirname(end)), win32.basename(end));
+}
+
+function isThere(path: string): boolean {
+  return lstatSync(path, { throwIfNoEntry: false }) !== undefined;
 }
 
 /** The path with its links followed, or as given when it isn't there. */
