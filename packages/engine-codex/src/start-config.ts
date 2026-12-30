@@ -1,3 +1,4 @@
+import { randomBytes } from 'node:crypto';
 import { lstatSync, readlinkSync, realpathSync, statSync } from 'node:fs';
 import { win32 } from 'node:path';
 import { isProtectedAgentPath, isSecretAgentPath, setupFolderTail } from '@otherbench/core/domain/agent-tools.js';
@@ -51,6 +52,13 @@ export interface StartConfig {
 
 /** The variable that holds the token for OtherBench's tools. Hidden from the commands Codex runs. */
 export const TOOLS_TOKEN_ENV = 'OTHERBENCH_TOOLS_TOKEN';
+
+/**
+ * What Codex calls the server of OtherBench's tools, as in `mcp__<this>__read_file`. The hook lets those through unasked,
+ * so no config file may be able to name a server so: it is new each time OtherBench starts. Not for each Codex process,
+ * as a tool's name is part of what OpenAI caches of a chat.
+ */
+export const TOOLS_SERVER_NAME = `otherbench_${randomBytes(8).toString('hex')}`;
 
 /** The only address a sign-in or key is sent to. Never a connection's own: a paired machine can change that. */
 const OPENAI_URL = 'https://api.openai.com/v1';
@@ -119,7 +127,7 @@ export function startConfig(input: StartConfigInput): StartConfig {
     ],
     ['features.hooks', true],
     ['hooks.PreToolUse', [{ matcher: '*', hooks: [{ type: 'command', command: hookCommand(input.hook), timeout: HOOK_TIMEOUT_S, onFailure: 'block' }] }]],
-    ['mcp_servers.otherbench', { url: input.toolsUrl, bearer_token_env_var: TOOLS_TOKEN_ENV, tool_timeout_sec: TOOL_TIMEOUT_S, default_tools_approval_mode: 'approve' }],
+    [`mcp_servers.${TOOLS_SERVER_NAME}`, { url: input.toolsUrl, bearer_token_env_var: TOOLS_TOKEN_ENV, tool_timeout_sec: TOOL_TIMEOUT_S, default_tools_approval_mode: 'approve' }],
   ];
   const config = settings.map(([name, value]) => `${name}=${toml(value)}`);
   if (commandLineLength(config) > MAX_COMMAND_LINE) throw new Error("Codex can't be started with this many folders: use fewer or shorter folders.");

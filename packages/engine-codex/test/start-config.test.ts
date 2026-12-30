@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { ToolPolicy } from '@otherbench/core/types/config.js';
 import type { ResolvedFolder } from '@otherbench/core/types/workspace.js';
 import type { AppServer } from '../src/app-server.js';
-import { checkSandbox, startConfig, TOOLS_TOKEN_ENV, type StartConfigInput } from '../src/start-config.js';
+import { checkSandbox, startConfig, TOOLS_SERVER_NAME, TOOLS_TOKEN_ENV, type StartConfigInput } from '../src/start-config.js';
 import { readToml, type Toml } from './read-toml.js';
 
 const policy = (over: Partial<ToolPolicy> = {}): ToolPolicy => ({ fs: 'readwrite', shell: true, mcpServerIds: [], approvalMode: 'ask_on_mutate', ...over });
@@ -507,7 +507,7 @@ describe('the other settings', () => {
 
   it("OtherBench's tools are reached by the name of a variable, never its value", () => {
     expect(start().settings['mcp_servers']).toEqual({
-      otherbench: { url: 'http://127.0.0.1:5123/mcp', bearer_token_env_var: TOOLS_TOKEN_ENV, tool_timeout_sec: 21_600, default_tools_approval_mode: 'approve' },
+      [TOOLS_SERVER_NAME]: { url: 'http://127.0.0.1:5123/mcp', bearer_token_env_var: TOOLS_TOKEN_ENV, tool_timeout_sec: 21_600, default_tools_approval_mode: 'approve' },
     });
   });
 });

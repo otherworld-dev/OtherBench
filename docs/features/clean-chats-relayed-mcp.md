@@ -12,7 +12,7 @@ These follow spec 2026-10-11-claude-code-clean-chat-and-mcp-design. They replace
   - **Deleting a chat.** Its scratch folder is removed too.
 - **OtherBench's MCP servers in Claude Code chats.** Claude Code profiles now use the MCP checklist ("MCP servers (from OtherBench)").
   - **How tools get there.** OtherBench's per-process server (`otherbench_<16 hex>`) carries one tool per tool of each allowlisted, connected server, in folder and clean chats alike. They come from `OtherBenchToolProvider.relayMcpTools`: the same specs `listTools` builds, but ungated.
-  - **Naming.** Claude Code calls them `mcp__otherbench_<hex>__<server>__<tool>`, cut to 64 characters with a short hash when longer (`engine-claude-code/src/relay.ts`).
+  - **Naming.** Claude Code calls them `mcp__otherbench_<hex>__<server>__<tool>`, cut to 64 characters with a short hash when longer (`core/src/domain/relayed-tools.ts`).
   - **Approval.** The gate approves each call with the very ToolSpec an API model would get (`source: 'mcp'`, its server id and hint risk). Grants, the read-only pass under "ask on mutate" and cards therefore behave the same, and only then does the server run the call through OtherBench's own MCP connection.
   - **Reporting and restarts.** Calls are reported under the API name `mcp__<server>__<tool>`. A change to the relayed tools starts a new process.
   - **How the server is built.** It answers `tools/list` and `tools/call` itself on an MCP `McpServer` rather than through the SDK's zod-only `tool()` helper, so the tools keep their real JSON schemas. A live probe confirmed Claude Code uses a tool served this way, even with no settings and no built-in tools (`test/fixtures/raw-server-probe.mjs` and its README section).

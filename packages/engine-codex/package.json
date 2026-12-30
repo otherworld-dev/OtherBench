@@ -13,6 +13,7 @@
     "build": "tsc -b"
   },
   "dependencies": {
+    "@modelcontextprotocol/sdk": "1.30.0",
     "@otherbench/core": "*",
     "@otherbench/tools": "*"
   },
