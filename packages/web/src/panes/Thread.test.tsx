@@ -652,7 +652,7 @@ describe('Thread auto-scroll', () => {
     fireEvent.scroll(scroller);
     scroller.scrollTop = 600;
     act(() => {
-      useOtherBenchStore.getState().loadMessages('chat-1', [variantMessage('r1', 'root', { status: 'streaming', parts: [{ type: 'text', text: 'hello world' }] })], null);
+      useOtherBenchStore.getState().applyTurnEvent({ messageId: 'r1', type: 'text-delta', text: 'lo world' });
     });
     expect(scroller.scrollTop).toBe(1000);
   });
