@@ -49,12 +49,14 @@ export interface Requests {
   /** Ends the commands a stopped reply left running: `turn/interrupt` alone doesn't. */
   'thread/backgroundTerminals/clean': { params: ThreadBackgroundTerminalsCleanParams; result: ThreadBackgroundTerminalsCleanResponse };
   'turn/start': { params: TurnStartParams; result: TurnStartResponse };
+  /** Not used yet: for messages into a running reply, which come with the next stage. */
   'turn/steer': { params: TurnSteerParams; result: TurnSteerResponse };
   'turn/interrupt': { params: TurnInterruptParams; result: TurnInterruptResponse };
   'model/list': { params: ModelListParams; result: ModelListResponse };
   'hooks/list': { params: HooksListParams; result: HooksListResponse };
   'config/value/write': { params: ConfigValueWriteParams; result: ConfigWriteResponse };
   'windowsSandbox/readiness': { params: undefined; result: WindowsSandboxReadinessResponse };
+  /** Not used yet: for the plan's usage, which comes with the next stage. */
   'account/rateLimits/read': { params: GetAccountRateLimitsParams | undefined; result: GetAccountRateLimitsResponse };
 }
 

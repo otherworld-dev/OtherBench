@@ -56,8 +56,8 @@ const NOT_OURS = (path: string): string => `${path} is there already and OtherBe
 
 /**
  * Downloads the pinned Codex into a folder the user chose, checks it by hash and unpacks it to
- * `<folder>\codex-<version>`. Nothing else in the folder is ever written over or removed: `<folder>\homes`
- * holds what belongs to signing in.
+ * `<folder>\codex-<version>`. Nothing else in the folder is ever written over or removed. Codex's homes and threads
+ * aren't there: they are in OtherBench's data folder (`CodexHost`).
  */
 export class CodexInstaller {
   private readonly url: string;
