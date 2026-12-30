@@ -141,15 +141,11 @@ describe('a patch', () => {
     expect(same.look(started('cmd', 'a'))).toMatchObject(HAD_NOT);
   });
 
-  it('whose check names no command is tied to one by order and files, and in doubt is not', () => {
-    expect(watched(['cmd', allowed('Bash')], ['p', patch(['a'])]).look(started('cmd', 'a'))).toBeNull();
-    // Asked about before the command was: it isn't in it.
-    expect(watched(['p', patch(['a'])], ['cmd', allowed('Bash')]).look(started('cmd', 'a'))).not.toBeNull();
-    // Another one came first and hasn't run.
-    expect(watched(['cmd', allowed('Bash')], ['p', patch(['b'])], ['q', patch(['a'])]).look(started('cmd', 'a'))).not.toBeNull();
-    // Codex names the command for some, a refused one too, so it would have for this one.
-    expect(watched(['cmd', allowed('Bash')], ['p', { ...refused('apply_patch'), parentToolUseId: 'cmd' }], ['q', patch(['a'])]).look(started('cmd', 'a'))).not.toBeNull();
-    expect(watched(['cmd', allowed('Bash')], ['p', patch(['b'], 'cmd')], ['q', patch(['a'])]).look(started('cmd', 'a'))).not.toBeNull();
+  it('inside a command does not pass by a check that names no command, or another one', () => {
+    expect(watched(['cmd', allowed('Bash')], ['p', patch(['a'])]).look(started('cmd', 'a'))).toMatchObject(HAD_NOT);
+    expect(watched(['p', patch(['a'])], ['cmd', allowed('Bash')]).look(started('cmd', 'a'))).toMatchObject(HAD_NOT);
+    expect(watched(['cmd', allowed('Bash')], ['p', { ...refused('apply_patch'), parentToolUseId: 'cmd' }], ['q', patch(['a'])]).look(started('cmd', 'a'))).toMatchObject(HAD_NOT);
+    expect(watched(['cmd', allowed('Bash')], ['p', patch(['b'], 'cmd')], ['q', patch(['a'])]).look(started('cmd', 'a'))).toMatchObject({ why: expect.stringContaining('other files than') });
   });
 });
 

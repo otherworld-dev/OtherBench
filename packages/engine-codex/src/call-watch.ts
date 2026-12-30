@@ -29,13 +29,9 @@ export class Checks extends Map<string, CheckedCall> {
     return this.passed.some((one) => one.id === id && this.allowed(id, one.check.toolName) !== null);
   }
 
-  /** The allowed patches that can have been made inside this command, oldest first. `sure`: Codex named the command. */
-  patchesIn(command: string): { sure: boolean; patches: { id: string; check: CheckedCall }[] } {
-    const all = this.passed.filter(({ id, check }) => check.toolName === 'apply_patch' && this.allowed(id, 'apply_patch') === check);
-    // Only a Codex that never names a command leaves it to be told by what was asked about after the command was.
-    if ([...this.values()].some((check) => check.parentToolUseId !== null)) return { sure: true, patches: all.filter(({ check }) => check.parentToolUseId === command) };
-    const asked = this.passed.findIndex(({ id, check }) => id === command && check.toolName === 'Bash');
-    return { sure: false, patches: all.filter((one) => this.passed.indexOf(one) > asked) };
+  /** The allowed patches that Codex said were made inside this command, oldest first. */
+  patchesIn(command: string): { id: string; check: CheckedCall }[] {
+    return this.passed.filter(({ id, check }) => check.toolName === 'apply_patch' && check.parentToolUseId === command && this.allowed(id, 'apply_patch') === check);
   }
 }
 
@@ -131,10 +127,8 @@ export class CallWatch {
       return null;
     }
     const own = this.checks.allowed(item.id, 'apply_patch');
-    const { sure, patches } = own || !this.checks.allowed(item.id, 'Bash') ? { sure: true, patches: own ? [{ id: item.id, check: own }] : [] } : this.checks.patchesIn(item.id);
-    let left = patches.filter(({ id }) => !this.used.has(id));
-    // Told by order alone: only the oldest can be the one.
-    if (!sure) left = left.slice(0, 1);
+    const inCommand = this.checks.allowed(item.id, 'Bash') ? this.checks.patchesIn(item.id) : [];
+    const left = (own ? [{ id: item.id, check: own }] : inCommand).filter(({ id }) => !this.used.has(id));
     if (left.length === 0) return this.unchecked(item.id);
     const match = left.find(({ check }) => isFor(check, item));
     if (!match) return 'changed other files than OtherBench had allowed';
