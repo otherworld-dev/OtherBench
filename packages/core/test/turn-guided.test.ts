@@ -76,6 +76,44 @@ function knowingStore(): InMemoryStore {
   return store;
 }
 
+describe('TurnRunner with a Codex profile', () => {
+  const codexProfile = (): ResolvedProfile => {
+    const p = wideProfile();
+    return { ...p, connection: { ...p.connection, kind: 'codex' } };
+  };
+  const send = (runner: TurnRunner) => runner.run({ chatId: 'g-chat', parentId: null, userParts: [{ type: 'text', text: 'go' }], profiles: [codexProfile()] });
+  const failure = async (store: InMemoryStore, engine: FakeChatEngine, runner: TurnRunner) => {
+    const { assistantMessageIds } = await send(runner);
+    await vi.waitFor(() => expect(store.messages.get(assistantMessageIds[0]!)!.status).toBe('error'));
+    expect(engine.requests).toHaveLength(0);
+    return store.messages.get(assistantMessageIds[0]!)!.error?.message;
+  };
+
+  it('refuses a guided chat', async () => {
+    const store = new InMemoryStore();
+    makeChat(store, { planMode: false });
+    const engine = new FakeChatEngine([finish]);
+    const runner = new TurnRunner(store, engine, { guidedFor: () => turnFor([]) });
+    expect(await failure(store, engine, runner)).toBe("Codex can't run guided chats yet. Choose another profile.");
+  });
+
+  it('refuses a chat with Plan mode on', async () => {
+    const store = new InMemoryStore();
+    makeChat(store, { autoMode: false });
+    const engine = new FakeChatEngine([finish]);
+    expect(await failure(store, engine, new TurnRunner(store, engine))).toBe('Codex has no Plan mode yet. Turn Plan mode off, or choose another profile.');
+  });
+
+  it("never sends the chat's Auto, which Codex doesn't have", async () => {
+    const store = new InMemoryStore();
+    makeChat(store, { planMode: false });
+    const engine = new FakeChatEngine([finish]);
+    await send(new TurnRunner(store, engine));
+    await vi.waitFor(() => expect(engine.requests).toHaveLength(1));
+    expect(engine.requests[0]!.autoMode).toBe(false);
+  });
+});
+
 describe('TurnRunner in a guided chat', () => {
   it('runs as the guided profile with only its add-on tools, whatever profile and switches it was sent with', async () => {
     const store = knowingStore();

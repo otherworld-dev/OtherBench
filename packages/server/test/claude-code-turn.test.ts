@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { TurnRunner } from '@otherbench/core/domain/turn.js';
 import { FakeChatEngine, InMemoryStore } from '@otherbench/core/testing/fakes.js';
 import type { ResolvedProfile } from '@otherbench/core/types/config.js';
+import type { ChatEngine } from '@otherbench/core/ports/chat-engine.js';
 import { RoutingChatEngine } from '../src/engine-router.js';
 
 const ws = '/ws';
@@ -26,6 +27,9 @@ const profile: ResolvedProfile = {
   model: null,
 };
 
+/** The router's engines; Codex is one of its own unless given. */
+const engines = (api: ChatEngine, claudeCode: ChatEngine, codex: ChatEngine = new FakeChatEngine([])) => ({ api, claude_code: claudeCode, codex });
+
 describe('claude_code turns through the routing engine', () => {
   it('persists the session on the assistant message and offers it to the next turn', async () => {
     const store = new InMemoryStore();
@@ -40,7 +44,7 @@ describe('claude_code turns through the routing engine', () => {
         { type: 'finish', usage, finishReason: 'stop' },
       ];
     });
-    const runner = new TurnRunner(store, new RoutingChatEngine(aisdk, cc), { pathExists });
+    const runner = new TurnRunner(store, new RoutingChatEngine(engines(aisdk, cc)), { pathExists });
     const chat = store.chats.create({ id: 'chat-1', title: 't', profileId: 'p1', headMessageId: null, workspaceRoot: ws, pinned: false, archivedAt: null });
 
     const first = await runner.run({ chatId: chat.id, parentId: null, userParts: [{ type: 'text', text: 'one' }], profiles: [profile] });
@@ -57,7 +61,7 @@ describe('claude_code turns through the routing engine', () => {
   it('hands the chat\'s auto mode to the Claude Code engine through the router', async () => {
     const store = new InMemoryStore();
     const cc = new FakeChatEngine([{ type: 'finish', usage, finishReason: 'stop' }]);
-    const runner = new TurnRunner(store, new RoutingChatEngine(new FakeChatEngine([]), cc), { pathExists });
+    const runner = new TurnRunner(store, new RoutingChatEngine(engines(new FakeChatEngine([]), cc)), { pathExists });
     const chat = store.chats.create({ id: 'chat-1', title: 't', profileId: 'p1', headMessageId: null, workspaceRoot: ws, pinned: false, archivedAt: null, autoMode: true });
 
     const first = await runner.run({ chatId: chat.id, parentId: null, userParts: [{ type: 'text', text: 'one' }], profiles: [profile] });

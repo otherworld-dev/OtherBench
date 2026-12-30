@@ -179,6 +179,15 @@ describe('ConnectionsPanel', () => {
     await waitFor(() => expect(mockedCreate).toHaveBeenCalledWith(expect.objectContaining({ name: 'LM Studio', kind: 'lmstudio', baseUrl: null })));
   });
 
+  it('offers Codex under a plain name, with nothing to do with Claude Code', async () => {
+    const user = userEvent.setup();
+    render(<ConnectionsPanel />);
+    await user.click(screen.getByRole('button', { name: '+ New connection' }));
+    await user.selectOptions(screen.getByLabelText('Connection kind'), 'codex');
+    expect(screen.getByRole('option', { name: 'ChatGPT (Codex)' })).toBeDefined();
+    expect(screen.queryByText(/local Claude Code/)).toBeNull();
+  });
+
   it('lists ComfyUI first among the generation kinds', async () => {
     const user = userEvent.setup();
     render(<ConnectionsPanel />);

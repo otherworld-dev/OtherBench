@@ -6,11 +6,12 @@ import { isGenerationKind } from '@otherbench/core/domain/media.js';
 import { WorkflowsSection } from './WorkflowsSection.js';
 import { engineTraits } from '@otherbench/core/domain/engine-traits.js';
 
-const CONNECTION_KINDS: readonly ConnectionKind[] = ['anthropic', 'openai', 'openai_compatible', 'google', 'ollama', 'lmstudio', 'claude_code', 'mock', 'comfyui', 'a1111', 'openai_images'];
+const CONNECTION_KINDS: readonly ConnectionKind[] = ['anthropic', 'openai', 'openai_compatible', 'google', 'ollama', 'lmstudio', 'claude_code', 'codex', 'mock', 'comfyui', 'a1111', 'openai_images'];
 
 /** Kinds shown under a name of their own (the rest show as their kind). */
 const KIND_LABELS: Partial<Record<ConnectionKind, string>> = {
   lmstudio: 'LM Studio',
+  codex: 'ChatGPT (Codex)',
   comfyui: 'ComfyUI (recommended)',
   a1111: 'Automatic1111',
   openai_images: 'OpenAI-compatible images',
@@ -21,6 +22,7 @@ const BASE_URL_PLACEHOLDERS: Partial<Record<ConnectionKind, string>> = {
   ollama: 'Defaults to http://127.0.0.1:11434',
   lmstudio: 'Defaults to http://127.0.0.1:1234',
   claude_code: 'Leave empty to use your Claude login',
+  codex: 'Leave empty',
   comfyui: 'http://127.0.0.1:8188',
   a1111: 'http://127.0.0.1:7860',
   openai_images: 'http://127.0.0.1:8080/v1',

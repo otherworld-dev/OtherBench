@@ -214,8 +214,8 @@ function parseToolPolicy(container: Container, value: unknown, base: ToolPolicy 
 
 /** Whether a move between two connections, or a connection's change of kind, is one between Claude Code and another kind. */
 export function movesEngine(from: Connection | null, to: Connection | null): boolean {
-  const runsOwnTools = (conn: Connection | null): boolean => conn !== null && engineTraits(conn).runsOwnTools;
-  return runsOwnTools(from) !== runsOwnTools(to);
+  const claudeCode = (conn: Connection | null): boolean => conn !== null && engineTraits(conn).engine === 'claude_code';
+  return claudeCode(from) !== claudeCode(to);
 }
 
 function getProfileOrThrow(container: Container, id: string): Profile {

@@ -7,7 +7,7 @@ import { useOtherBenchStore } from '../../state/store.js';
 /** Whether a profile's chats run on Claude Code, which has its own list of skills. */
 export function useHasOwnSkills(profile: Profile | null): boolean {
   const connection = useOtherBenchStore((s) => s.connections.find((c) => c.id === profile?.connectionId));
-  return connection !== undefined && engineTraits(connection).runsOwnTools;
+  return connection !== undefined && engineTraits(connection).engine === 'claude_code';
 }
 
 export const OWN_SKILLS = "This profile runs on Claude Code, which decides for itself which skills it uses, so there is nothing to switch here.";

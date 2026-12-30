@@ -156,14 +156,14 @@ function ProfileForm({ profile, mcpServers, mcpServersFailed, onSaved, onDeleted
   const [deleting, setDeleting] = useState(false);
 
   const connection = connections.find((c) => c.id === connectionId);
-  const isClaudeCode = !!connection && engineTraits(connection).runsOwnTools;
+  const isClaudeCode = !!connection && engineTraits(connection).engine === 'claude_code';
   const modelsForConnection = models.filter((m) => m.connectionId === connectionId);
 
   function handleConnectionChange(newConnectionId: string): void {
     setConnectionId(newConnectionId);
     // It means something else on the other side of Claude Code, and may go to another provider, so it is asked for afresh.
     const next = connections.find((c) => c.id === newConnectionId);
-    if ((!!next && engineTraits(next).runsOwnTools) !== isClaudeCode) setAgentUserSettings(false);
+    if ((!!next && engineTraits(next).engine === 'claude_code') !== isClaudeCode) setAgentUserSettings(false);
     const stillValid = models.some((m) => m.connectionId === newConnectionId && m.modelId === modelId);
     if (!stillValid) {
       const first = models.find((m) => m.connectionId === newConnectionId);

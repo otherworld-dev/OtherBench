@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { useState, type JSX } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Connection, Profile } from '@otherbench/core/types/config.js';
-import { ComparePicker, groupProfiles, ProfilePicker } from './ProfilePickers.js';
+import { ComparePicker, groupProfiles, isClaudeCodeProfile, ProfilePicker } from './ProfilePickers.js';
 
 const conn = (id: string, kind: Connection['kind'], baseUrl: string | null = null): Connection => ({ id, kind, baseUrl }) as Connection;
 const prof = (id: string, connectionId: string): Profile => ({ id, name: `Name ${id}`, modelId: `model-${id}`, connectionId, archivedAt: null }) as Profile;
@@ -28,6 +28,17 @@ const openCompare = (): Promise<void> => userEvent.click(screen.getByRole('butto
 const headings = (list: HTMLElement): string[] => within(list).queryAllByRole('group').map((g) => document.getElementById(g.getAttribute('aria-labelledby')!)!.textContent);
 
 afterEach(cleanup);
+
+describe('a Codex profile', () => {
+  const connections = [conn('cx', 'codex'), conn('cc', 'claude_code')];
+
+  it('is not taken for Claude Code, and says whose tools it has', async () => {
+    expect(isClaudeCodeProfile(prof('gpt', 'cx'), connections)).toBe(false);
+    expect(isClaudeCodeProfile(prof('opus', 'cc'), connections)).toBe(true);
+    render(<ProfilePicker profiles={[prof('gpt', 'cx')]} connections={connections} primaryProfile={null} selectedProfileIds={[]} pickerOpen setPickerOpen={vi.fn()} choosePrimaryProfile={vi.fn(async () => {})} />);
+    expect(screen.getByRole('option').textContent).toContain('Codex tools');
+  });
+});
 
 describe('groupProfiles', () => {
   it('groups by who runs the model, in a set order, keeps the order inside a group and leaves empty groups out', () => {

@@ -46,6 +46,7 @@ import { ClaudeAccountService } from './claude-accounts/service.js';
 import { HandoverService } from './handover/service.js';
 import { attachAccountSwitcher } from './claude-accounts/switcher.js';
 import type { BrowserPort } from './routes/browser.js';
+import { codexUnavailable } from './codex-unavailable.js';
 import { endpointModelLister, RoutingChatEngine } from './engine-router.js';
 import { ClaudeImportService } from './import/claude-import.js';
 import { defaultCoworkRoot } from './import/cowork-reader.js';
@@ -726,8 +727,7 @@ async function openContainer(options: ContainerOptions, onStoreClosed: () => voi
     },
   });
   const engine = new RoutingChatEngine(
-    aisdkEngine,
-    claudeEngine,
+    { api: aisdkEngine, claude_code: claudeEngine, codex: codexUnavailable },
     // A title or memory call names no account: it runs on main, or one with room while main is limited.
     () => claudeAccounts?.defaultRef() ?? MAIN_ACCOUNT,
     (folder) => setupWatch.heldIn(folder)

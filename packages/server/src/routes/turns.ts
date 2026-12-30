@@ -162,13 +162,13 @@ export function contextCommandOf(parts: Part[], profiles: ResolvedProfile[]): Pa
 }
 
 /**
- * The profile a /compact runs on: the one that wrote the Claude Code reply it
- * sits under, whatever was selected (its session is the one compacted). Null
+ * The profile a /compact runs on: the one that wrote the reply it sits under,
+ * whatever was selected (its engine session is the one compacted). Null
  * when the message above isn't such a reply, or its profile can't be resolved.
  */
 async function compactProfile(container: Container, chatId: string, parentId: string | null): Promise<ResolvedProfile | null> {
   const parent = parentId ? container.store.messages.get(parentId) : null;
-  if (!parent || parent.chatId !== chatId || parent.role !== 'assistant' || parent.engineMeta?.engine !== 'claude_code' || !parent.producedBy) return null;
+  if (!parent || parent.chatId !== chatId || parent.role !== 'assistant' || !parent.engineMeta || !parent.producedBy) return null;
   try {
     return await resolveProfile(container, parent.producedBy.profileId);
   } catch {

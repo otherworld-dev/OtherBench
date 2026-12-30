@@ -39,6 +39,13 @@ const input = {
 const signal = () => new AbortController().signal;
 
 describe('GuidedRunner', () => {
+  it("refuses a Codex profile, which can't run guided chats yet", () => {
+    const { runner, store } = setup();
+    store.connections.update('cc', { kind: 'codex' });
+    expect(() => runner.forAddon({ id: 'helper', name: 'Helper' }).createChat(input)).toThrow("Codex can't run guided chats yet. Choose another profile.");
+    expect(store.chats.list()).toEqual([]);
+  });
+
   it("keeps one add-on's chats from another's", async () => {
     const { runner } = setup();
     const mine = runner.forAddon({ id: 'helper', name: 'Helper' });

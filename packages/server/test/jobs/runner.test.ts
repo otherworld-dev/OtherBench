@@ -42,6 +42,14 @@ function setup(over: Partial<JobRunnerDeps> = {}) {
 }
 
 describe('JobRunner', () => {
+  it("createChat refuses a Codex profile, which can't run jobs yet", () => {
+    const { store, runner } = setup();
+    store.connections.create({ id: 'cx', name: 'Codex', kind: 'codex', baseUrl: null, secretRef: null, extraHeaders: {}, status: 'unknown', statusMessage: null, checkedAt: null });
+    store.profiles.create({ id: 'p-codex', name: 'Codex', description: null, colour: null, connectionId: 'cx', modelId: 'm', systemPrompt: null, params: {}, toolPolicy: { fs: 'off', shell: false, mcpServerIds: [], approvalMode: 'always_ask' }, isDefault: false, archivedAt: null });
+    expect(() => runner.createChat({ title: 'Job', folder: FOLDER, profileId: 'p-codex' })).toThrow("Codex can't run jobs yet. Choose another profile.");
+    expect(store.chats.list()).toEqual([]);
+  });
+
   it('createChat records the chat as a job chat in its folder, on this machine, never in Auto', () => {
     const { store, runner } = setup();
     const { chatId } = runner.createChat({ title: 'Job: App (j1)', folder: FOLDER, profileId: 'p1' });

@@ -7,7 +7,7 @@
  */
 import { runsShellInSandbox, type ConnectionKind, type ToolPolicy } from '../types/config.js';
 import { cronMatchesDate, cronMinutesOfDay, normaliseCron, parseCron } from './cron.js';
-import { engineTraits } from './engine-traits.js';
+import { CODEX_NO_SCHEDULES, engineTraits } from './engine-traits.js';
 
 export const SCHEDULE_NAME_MAX = 80;
 export const SCHEDULE_PROMPT_MAX = 20_000;
@@ -501,7 +501,8 @@ function hostShell(policy: ToolPolicy): boolean {
  * and computer use.
  */
 export function unattendedWarnings(policy: ToolPolicy, connectionKind: ConnectionKind, hasFolder: boolean, autoMode = false): string[] {
-  const { offersAuto, runsOwnTools } = engineTraits({ kind: connectionKind });
+  const { engine, offersAuto, runsOwnTools } = engineTraits({ kind: connectionKind });
+  if (engine === 'codex') return [CODEX_NO_SCHEDULES];
   if (offersAuto && autoMode) {
     const lines = ["Auto mode decides Claude Code's tool calls. One it blocks is refused, and so is one it would still ask you about."];
     if (runsShellInSandbox(policy) && hasFolder) lines.push(SANDBOX_HOSTS_WARNING);
@@ -512,7 +513,7 @@ export function unattendedWarnings(policy: ToolPolicy, connectionKind: Connectio
   const lines: string[] = [];
   if (!runsOwnTools && hostShell(policy)) lines.push('Shell commands on this machine need approval. Run the shell in the sandbox to use it unattended.');
   if (policy.fs === 'readwrite' && (!runsOwnTools || hasFolder)) lines.push('File changes need approval unless an Always grant covers them.');
-  if (runsOwnTools && hasFolder && hostShell(policy)) lines.push("Claude Code's shell commands need approval.");
+  if (engine === 'claude_code' && hasFolder && hostShell(policy)) lines.push("Claude Code's shell commands need approval.");
   // A sandboxed command needs no card under "Ask on changes", but a host off its list is a card (never automatic).
   // Claude Code with no folder gets no sandboxed run_command at all.
   if (runsShellInSandbox(policy) && (!runsOwnTools || hasFolder)) lines.push(SANDBOX_HOSTS_WARNING);

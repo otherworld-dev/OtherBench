@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { ENGINE_GROUP_NAMES, engineGroup, engineOfMessage, engineTraits, usesClaudeLogin } from '../src/domain/engine-traits.js';
-import type { ConnectionKind } from '../src/types/config.js';
+import { ENGINE_GROUP_NAMES, engineGroup, engineOfMessage, engineProfiles, engineTraits, usesClaudeLogin } from '../src/domain/engine-traits.js';
+import type { ConnectionKind, Profile } from '../src/types/config.js';
 import type { CanonMessage } from '../src/types/messages.js';
 
 const userMessage = (): CanonMessage => ({ id: 'u1', chatId: 'c', parentId: null, role: 'user', parts: [], status: 'complete', error: null, producedBy: null, createdAt: 1 });
@@ -25,6 +25,28 @@ describe('engineTraits', () => {
     for (const kind of API_KINDS) expect(engineTraits({ kind })).toMatchObject({ engine: 'api', runsOwnTools: false, keepsSessions: false, offersAuto: false, compactsItself: false });
   });
 
+  it('runs Codex on its own engine, taking the tools it is handed', () => {
+    expect(engineTraits({ kind: 'codex' })).toEqual({
+      engine: 'codex',
+      runsOwnTools: true,
+      keepsSessions: true,
+      compactsItself: true,
+      offersEffort: true,
+      takesListedTools: true,
+      takesMidReplyMessages: false,
+      offersAuto: false,
+      readsProjectFiles: false,
+      mayRunJobs: false,
+      mayRunGuidedChats: false,
+    });
+    expect(engineGroup({ kind: 'codex', baseUrl: null })).toBe('codex');
+  });
+
+  it('hands listed tools to the API engines and Codex, not to Claude Code', () => {
+    for (const kind of API_KINDS) expect(engineTraits({ kind }).takesListedTools).toBe(true);
+    expect(engineTraits({ kind: 'claude_code' }).takesListedTools).toBe(false);
+  });
+
   it('switches nothing on for a generation connection', () => {
     for (const kind of GENERATION) {
       const { engine, ...flags } = engineTraits({ kind });
@@ -38,11 +60,20 @@ describe('engineTraits', () => {
     for (const kind of ['something_new', 'toString']) {
       const { engine, ...flags } = engineTraits({ kind: kind as ConnectionKind });
       expect(engine).toBe('api');
-      expect(Object.keys(flags)).toHaveLength(9);
+      expect(Object.keys(flags)).toHaveLength(10);
       expect(Object.values(flags).every((v) => v === false)).toBe(true);
       expect(engineGroup({ kind: kind as ConnectionKind, baseUrl: null })).toBe('other');
       expect(engineGroup({ kind: kind as ConnectionKind, baseUrl: 'http://127.0.0.1:1234' })).toBe('other');
     }
+  });
+});
+
+describe('engineProfiles', () => {
+  it('leaves out a profile whose connection kind this build does not know', () => {
+    const connection = (id: string, kind: string) => ({ id, name: id, kind: kind as ConnectionKind, baseUrl: null, secretRef: null, extraHeaders: {}, status: 'unknown' as const, statusMessage: null, checkedAt: null });
+    const profile = (id: string) => ({ id, connectionId: id, archivedAt: null }) as Profile;
+    const listed = engineProfiles({ profiles: [profile('new'), profile('cx')], connections: [connection('new', 'something_new'), connection('cx', 'codex')], selfNodeId: 'n' });
+    expect(listed.map((g) => [g.group, g.profiles.map((p) => p.id)])).toEqual([['codex', ['cx']]]);
   });
 });
 

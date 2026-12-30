@@ -65,7 +65,7 @@ function parseAttachments(container: Container, chatId: string, value: unknown):
  */
 async function isCommandNote(container: Container, chatId: string, text: string, profiles: ResolvedProfile[]): Promise<boolean> {
   if (contextCommandOf([{ type: 'text', text }], profiles)) return true;
-  const claudeCode = profiles.find((p) => engineTraits(p.connection).runsOwnTools);
+  const claudeCode = profiles.find((p) => engineTraits(p.connection).engine === 'claude_code');
   if (!claudeCode || commandNameOf(text) === null) return false;
   let rows: readonly CommandRow[] = [];
   try {

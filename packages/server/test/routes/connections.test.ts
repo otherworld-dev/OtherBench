@@ -136,6 +136,12 @@ describe('POST /api/connections', () => {
     expect(body['secretRef']).toBeNull();
   });
 
+  it('creates a Codex connection, usable from any machine', async () => {
+    const res = await app().request('/api/connections', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: 'ChatGPT', kind: 'codex' }) });
+    expect(res.status).toBe(201);
+    expect(await json(res)).toMatchObject({ kind: 'codex', availability: 'anywhere' });
+  });
+
   it('rejects a missing name with 400', async () => {
     const res = await app().request('/api/connections', {
       method: 'POST',

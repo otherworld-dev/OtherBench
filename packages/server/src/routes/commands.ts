@@ -37,7 +37,7 @@ export function commandsRoutes(container: Container): Hono {
     try {
       const rows = await engineCommands(container, chatId, await resolveProfile(container, profileId));
       // Claude Code has nothing to say before its first reply in a chat, which isn't the same as having none.
-      const unknown = rows.length === 0 && connection !== null && engineTraits(connection).runsOwnTools;
+      const unknown = rows.length === 0 && connection !== null && engineTraits(connection).engine === 'claude_code';
       return c.json({ commands: [...ours, ...rows.filter((row) => !taken.has(row.name.toLowerCase()))], ...(unknown ? { unknown } : {}) });
     } catch (err) {
       console.warn(`[otherbench-server] could not list chat ${chatId}'s commands:`, err instanceof Error ? err.message : err);

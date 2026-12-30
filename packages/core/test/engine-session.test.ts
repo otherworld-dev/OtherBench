@@ -1,0 +1,67 @@
+import { describe, expect, it } from 'vitest';
+import { pickSession, SessionClaims, SessionRecord } from '../src/domain/engine-session.js';
+import type { EngineSession } from '../src/ports/store/engine-sessions.js';
+import { InMemoryStore } from '../src/testing/fakes.js';
+import type { EngineId } from '../src/domain/engine-traits.js';
+import type { CanonMessage } from '../src/types/messages.js';
+
+const msg = (id: string, role: CanonMessage['role'], engine?: 'claude_code' | 'codex'): CanonMessage => ({
+  id,
+  chatId: 'c',
+  parentId: null,
+  role,
+  parts: [{ type: 'text', text: `text of ${id}` }],
+  status: 'complete',
+  error: null,
+  producedBy: null,
+  createdAt: 1,
+  ...(engine ? { engineMeta: { engine, sessionId: engine === 'codex' ? 'thread-1' : 'session-1', backend: 'b', cwd: 'E:/ws' } } : {}),
+});
+
+/** Codex replied, then Claude, and now the user has written again. */
+const history = [msg('u1', 'user'), msg('x1', 'assistant', 'codex'), msg('u2', 'user'), msg('a1', 'assistant', 'claude_code'), msg('u3', 'user')];
+
+function plan(engine: EngineId, row: Partial<EngineSession> = {}) {
+  const held: EngineSession = { chatId: 'c', engine: 'codex', sessionId: 'thread-1', unsafe: false, caughtUp: false, messageIds: ['x1'], ...row };
+  return pickSession({
+    engine,
+    history,
+    backend: 'b',
+    cwd: 'E:/ws',
+    claims: new SessionClaims(),
+    latestMessageForSession: (id) => (id === 'thread-1' ? 'x1' : 'a1'),
+    returning: {
+      chatId: 'c',
+      sessions: { get: (asked, id) => (asked === 'codex' && id === 'thread-1' ? held : null) },
+      branchIds: () => new Set(history.map((m) => m.id)),
+      engineOf: (m) => (m.role === 'assistant' ? (m.engineMeta?.engine ?? null) : null),
+    },
+  });
+}
+
+describe('pickSession for Codex', () => {
+  it('returns to its own session with what Claude did since', () => {
+    const chosen = plan('codex');
+    expect(chosen).toMatchObject({ mode: 'continue', sessionId: 'thread-1' });
+    expect(chosen.mode === 'continue' && chosen.catchUp).toContain('text of a1');
+    expect(chosen.mode === 'continue' && chosen.catchUp).not.toContain('text of x1');
+  });
+
+  it('never picks a Codex session for Claude', () => {
+    const codexLast = history.slice(0, 2).concat(msg('u2', 'user'));
+    const chosen = pickSession({ engine: 'claude_code', history: codexLast, backend: 'b', cwd: 'E:/ws', claims: new SessionClaims(), latestMessageForSession: () => 'x1' });
+    expect(chosen).toEqual({ mode: 'fresh' });
+    expect(pickSession({ engine: 'codex', history: codexLast, backend: 'b', cwd: 'E:/ws', claims: new SessionClaims(), latestMessageForSession: () => 'x1' })).toEqual({ mode: 'continue', sessionId: 'thread-1' });
+  });
+});
+
+describe('SessionRecord', () => {
+  it('records under the engine it was made for', () => {
+    const store = new InMemoryStore();
+    store.chats.create({ id: 'c', title: 't', profileId: 'p', headMessageId: null, workspaceRoot: null, pinned: false, archivedAt: null });
+    store.messages.create({ id: 'x1', chatId: 'c', parentId: null, role: 'assistant', parts: [], status: 'complete', error: null, producedBy: null });
+    new SessionRecord('codex', store.engineSessions).began('thread-1', { chatId: 'c', messageId: 'x1' });
+    expect(store.engineSessions.get('codex', 'thread-1')?.messageIds).toEqual(['x1']);
+    expect(store.engineSessions.get('claude_code', 'thread-1')).toBeNull();
+  });
+});

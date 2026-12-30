@@ -3,10 +3,16 @@ import type { Dispatch, JSX, ReactNode, RefObject, SetStateAction } from 'react'
 import type { Connection, Profile } from '@otherbench/core/types/config.js';
 import { ENGINE_GROUP_NAMES, ENGINE_GROUPS, engineGroup, engineTraits, type EngineGroup } from '@otherbench/core/domain/engine-traits.js';
 
-/** True when the profile runs through Claude Code (its own tools, needs a workspace) rather than OtherBench's tool layer. */
+/** True when the profile runs through Claude Code (its own tools and slash commands, needs a workspace). */
 export function isClaudeCodeProfile(profile: Profile, connections: Connection[]): boolean {
   const connection = connections.find((c) => c.id === profile.connectionId);
-  return !!connection && engineTraits(connection).runsOwnTools;
+  return !!connection && engineTraits(connection).engine === 'claude_code';
+}
+
+/** Whose tools the profile's replies use. */
+function toolsLabel(profile: Profile, connections: Connection[]): string {
+  if (isClaudeCodeProfile(profile, connections)) return 'CC tools';
+  return connections.find((c) => c.id === profile.connectionId)?.kind === 'codex' ? 'Codex tools' : 'OtherBench tools';
 }
 
 /** The profiles by who runs them, in the order given; a group with none is left out. One whose connection is gone is still listed, under Other. */
@@ -92,7 +98,7 @@ export function ProfilePicker({ profiles, connections, primaryProfile, selectedP
                   className="block w-full px-3 py-1.5 text-left text-sm hover:bg-[var(--bg-sunken)]"
                 >
                   {p.name} <span className="text-[var(--text-muted)]">· {p.modelId}</span>
-                  <span className="label-caps ml-1 text-[0.6875rem] text-[var(--text-faint)]">{isClaudeCodeProfile(p, connections) ? 'CC tools' : 'OtherBench tools'}</span>
+                  <span className="label-caps ml-1 text-[0.6875rem] text-[var(--text-faint)]">{toolsLabel(p, connections)}</span>
                 </button>
               </li>
             )}

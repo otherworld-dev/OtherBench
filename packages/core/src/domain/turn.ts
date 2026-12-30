@@ -36,7 +36,7 @@ import { cutAtContextLine } from './context-lines.js';
 import { openHistoryView, retryOnOverflow, sessionHistory } from './turn-history.js';
 import type { HistorySummaryPart } from './history-summary.js';
 import type { GuidedTurn, ProjectFiles, TurnEvent, TurnInput, TurnResult, TurnRunnerOptions } from './turn-types.js';
-import { engineOfMessage, engineTraits, usesClaudeLogin } from './engine-traits.js';
+import { CODEX_NO_PLAN_MODE, engineOfMessage, engineRefusal, engineTraits, usesClaudeLogin } from './engine-traits.js';
 import { foreignToolsAsNotes, withOthersWorkedHere } from './engine-switch.js';
 
 // `appendDelta` lives in parts.ts now (the web folds with it too); kept exported here for peer/forward.ts.
@@ -747,6 +747,16 @@ export class TurnRunner {
       // A self-started reply is held to the chat's plan mode like any other (a fresh, closed gate):
       // nothing changes before a plan is approved, however the turn began.
       const planMode = chat?.planMode === true && !handover && !job && !isGuided;
+      // What this engine can't do yet is refused in words, never run without it.
+      const { engine: reader, keepsSessions } = engineTraits(profile.connection);
+      const refused =
+        (job ? engineRefusal(profile.connection, 'jobs') : null) ??
+        (isGuided ? engineRefusal(profile.connection, 'guided chats') : null) ??
+        (planMode && reader === 'codex' ? CODEX_NO_PLAN_MODE : null);
+      if (refused !== null) {
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        throw new Error(refused);
+      }
       // Listed fresh per variant (not cached on the runner) so each variant's
       // request reflects THIS profile's own toolPolicy, and so a grant
       // revoked or an MCP server re-enabled between turns is picked up on
@@ -764,7 +774,7 @@ export class TurnRunner {
         profile.model?.supportsTools === false
           ? listed.filter((t) => t.source !== 'artifact' && t.source !== 'recall' && t.source !== 'thread' && t.source !== 'subagent' && t.source !== 'chats' && t.source !== 'note' && t.source !== 'skill' && t.source !== 'addon')
           : listed;
-      // Claude Code runs its own sub-agents (Task/Agent); OtherBench's tool is for API profiles only.
+      // Claude Code runs its own sub-agents (Task/Agent) and Codex has none; OtherBench's tool is for API profiles only.
       const ownAgents = engineTraits(profile.connection).runsOwnTools ? usable.filter((t) => t.source !== 'subagent') : usable;
       // And in case a tool provider lists them anyway (the profile above has both off).
       const offered = incognito ? ownAgents.filter((t) => t.source !== 'recall' && t.source !== 'chats') : ownAgents;
@@ -799,7 +809,6 @@ export class TurnRunner {
       );
       // A model API is sent the real history, so it is told when another engine worked here, and that engine's
       // calls to tools it isn't offered go as text. An engine that keeps sessions gets the history block instead.
-      const { engine: reader, keepsSessions } = engineTraits(profile.connection);
       const engineOf = (m: CanonMessage) => engineOfMessage(m, (id) => this.store.connections.get(id)?.kind ?? null);
       // Read once for all that is made from it: in a long chat each read holds the server up for over 100 ms.
       const branch = cutAtContextLine(this.store.messages.pathToRoot(userMessageId));
@@ -969,7 +978,8 @@ export class TurnRunner {
         // Nobody can catch what auto mode's classifier allows in a scheduled
         // run (the classifier isn't a security boundary), so it is used there
         // only when the schedule says so, never because of the chat's Auto.
-        autoMode: job || isGuided ? false : unattended ? variant.unattendedAuto === true : autoMode,
+        // Codex has no Auto: the chat's switch, on for every new chat, says nothing to it.
+        autoMode: job || isGuided || reader === 'codex' ? false : unattended ? variant.unattendedAuto === true : autoMode,
         ...(unattended ? { unattended: true } : {}),
         ...(job ? { job: true } : {}),
         // The names the broker's guided rule allows, and the same tools ungated for Claude Code's relay (its gate decides each call first).

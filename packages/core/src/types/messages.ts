@@ -143,7 +143,7 @@ export interface ProducedBy {
  * this message was produced in. See engine-claude-code/src/session.ts.
  */
 export interface EngineMeta {
-  engine: 'claude_code';
+  engine: 'claude_code' | 'codex';
   sessionId: string;
   /** `'claude'` for the Claude login, or the endpoint base URL. */
   backend: string;
