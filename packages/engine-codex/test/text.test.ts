@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { LineReader } from '../src/line-reader.js';
-import { StderrTail, withoutTokens } from '../src/stderr-tail.js';
+import { secretValues, StderrTail, withoutTokens } from '../src/stderr-tail.js';
 
 describe('LineReader', () => {
   it('gives whole lines, however they arrive', () => {
@@ -54,6 +54,32 @@ describe('stderr', () => {
     const tail = new StderrTail(100, ['plainvalue']);
     tail.push(Buffer.from('said plainvalue'));
     expect(tail.text()).toBe('said [removed]');
+  });
+
+  it.each([
+    'proxy http://ann:hunter2@proxy.corp:8080/ refused',
+    'via http://ann:hunter2@proxy.corp:8080',
+    'socks5h://ann:hunter2@10.0.0.1:1080: timed out',
+    'cloning "https://hunter2@github.com/a/b.git"',
+    'odd http://ann:p@hunter2@proxy.corp',
+    'HTTPS_PROXY=HTTP://ann:hunter2@proxy.corp,next',
+    String.raw`{\"url\":\"http://ann:hunter2@proxy.corp\"}`,
+    'Url { scheme: "http", username: "ann", password: Some("hunter2"), host: Some(Domain("proxy.corp")) }',
+    String.raw`Url { username: "ann", password: Some("it's\\\\hunter2"), host: "proxy.corp" }`,
+  ])('takes the user name and password out of the address in %s', (text) => {
+    const clean = withoutTokens(text);
+    expect(clean).toContain('[removed]');
+    expect(clean).toContain(text.includes('github') ? 'github.com' : text.includes('10.0') ? '10.0.0.1' : 'proxy.corp');
+    expect(clean).not.toMatch(/hunter2|\bann\b/);
+  });
+
+  it('leaves other addresses alone', () => {
+    const text = 'see https://chatgpt.com/settings/usage, http://127.0.0.1:4747/a?b=c, https://a.com/@user and mail me@a.com; password: wrong';
+    expect(withoutTokens(text)).toBe(text);
+  });
+
+  it("knows a proxy's address for a secret, but not the list of what goes past it", () => {
+    expect(secretValues({ HTTPS_PROXY: 'ann:hunter2@proxy.corp', all_proxy: 'http://p.corp', NO_PROXY: 'internal.corp', no_proxy: 'internal.corp', PATH: 'C:/Windows' })).toEqual(['ann:hunter2@proxy.corp', 'http://p.corp']);
   });
 
   it('takes out the colours', () => {

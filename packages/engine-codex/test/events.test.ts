@@ -170,12 +170,19 @@ describe('the parts a recording lacks', () => {
   it("a warning is a notice, once, and another thread's messages are not shown", () => {
     const warning = { method: 'warning', params: { threadId: 't', message: 'Careful.' } } as ServerNotification;
     expect(from(warning, warning)).toEqual([{ type: 'notice', text: 'Codex: Careful.' }]);
+    const address = { method: 'warning', params: { threadId: 't', message: 'http://ann:hunter2@proxy.corp is slow.' } } as ServerNotification;
+    expect(from(address)).toEqual([{ type: 'notice', text: 'Codex: http://[removed]@proxy.corp is slow.' }]);
     expect(from({ method: 'item/completed', params: { threadId: 'other', turnId: 'u', item: message('a', 'x') } } as unknown as ServerNotification)).toEqual([]);
   });
 
   it('that Codex tries again after an error is said once, and an error it ends with is not', () => {
     const error = (message: string, willRetry: boolean) => ({ method: 'error', params: { threadId: 't', turnId: 'u', willRetry, error: { message, codexErrorInfo: null, additionalDetails: null } } }) as unknown as ServerNotification;
     expect(from(error('Reconnecting... 1/5', true), error('Reconnecting... 2/5', true), error('No.', false))).toEqual([{ type: 'notice', text: expect.stringContaining('trying again') }]);
+  });
+
+  it('why a call of a tool failed is shown without a password in it', () => {
+    const [, result] = from(item('item/completed', { type: 'mcpToolCall', id: 'c', server: 's', tool: 't', arguments: {}, status: 'failed', result: null, error: { message: 'no route by http://ann:hunter2@proxy.corp' } }));
+    expect(result).toMatchObject({ result: 'no route by http://[removed]@proxy.corp', isError: true });
   });
 
   it("a hook run's id ends in its call's", () => {

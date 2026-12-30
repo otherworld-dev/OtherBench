@@ -80,3 +80,18 @@ describe('what is thrown', () => {
     expect(JSON.stringify(error)).not.toContain('DETAILS');
   });
 });
+
+it('no failure shows the user name and password of an address', () => {
+  const words = 'error sending request by http://ann:hunter2@proxy.corp:8080/';
+  const shown = [
+    turn(null, words),
+    turn({ httpConnectionFailed: { httpStatusCode: null } }, words),
+    classifyThrown(new Error(words)),
+    classifyThrown(new CodexRequestError('turn/start', -32600, words)),
+    classifyThrown(new CodexExitError('Codex stopped (code 1)', { code: 1, stderr: words })),
+  ];
+  for (const { message } of shown) {
+    expect(message).toContain('proxy.corp');
+    expect(message).not.toMatch(/hunter2|ann:/);
+  }
+});

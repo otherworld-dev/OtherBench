@@ -6,6 +6,7 @@ import type { ServerNotification } from './protocol/ServerNotification.js';
 import type { HookRunSummary } from './protocol/v2/HookRunSummary.js';
 import type { ThreadItem } from './protocol/v2/ThreadItem.js';
 import type { TokenUsageBreakdown } from './protocol/v2/TokenUsageBreakdown.js';
+import { withoutTokens } from './stderr-tail.js';
 
 /** A call as OtherBench's approval had it. */
 export interface AskedCall {
@@ -84,7 +85,7 @@ export class CodexEventMapper {
         return n.params.willRetry ? this.notice('Codex could not get its answer from OpenAI, and is trying again.') : [];
       case 'warning':
       case 'guardianWarning':
-        return this.notice(`Codex: ${n.params.message}`);
+        return this.notice(`Codex: ${withoutTokens(n.params.message)}`);
       case 'model/rerouted':
         return this.notice(`Codex answered with ${n.params.toModel} instead of ${n.params.fromModel}.`);
       default:
@@ -217,7 +218,7 @@ export class CodexEventMapper {
         if (raw !== undefined) return { result: raw, isError: isToolError(raw) };
         const text = (item.result?.content ?? []).map((part) => ((part as { text?: unknown } | null)?.text ?? '') as string).filter(Boolean).join('\n');
         const isError = item.status !== 'completed' || item.error !== null;
-        return { result: item.error?.message ?? (text || (isError ? 'The tool failed.' : 'Done.')), isError };
+        return { result: item.error ? withoutTokens(item.error.message) : (text || (isError ? 'The tool failed.' : 'Done.')), isError };
       }
       default:
         return { result: null, isError: false };
