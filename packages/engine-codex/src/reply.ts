@@ -185,7 +185,8 @@ export class CodexReply {
         const call = callIn(item);
         if (call) this.input.live.passed.add(`${call.tool} ${item.id}`);
         if (n.method === 'item/completed') {
-          // A patch inside a command has the command's id, and ends before it does.
+          // Not a patch with the command's id: one inside a command ends before it does. A command that is only a patch never
+          // becomes an item (seen with 0.180.0), so that one counts as running until the reply is over.
           if (item.type === 'commandExecution') this.commandEnded(item.id);
         } else if (item.type === 'mcpToolCall') this.toolCalls.push({ id: item.id, name: `mcp__${item.server}__${item.tool}`, args: item.arguments ?? {}, taken: false });
         for (const wake of this.onCall) wake();

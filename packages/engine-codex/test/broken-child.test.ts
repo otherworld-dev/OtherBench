@@ -20,7 +20,8 @@ describe('a child that goes wrong', () => {
   it('one refused before it has any streams (too many open files) is a failed start', async () => {
     const child = new EventEmitter() as ChildProcess;
     spawned.next = child;
-    setTimeout(() => child.emit('error', new Error('spawn EMFILE')), 20);
+    // Once it is listened to, however long the start took to get there.
+    child.once('newListener', () => setImmediate(() => child.emit('error', new Error('spawn EMFILE'))));
     await expect(startAppServer(input)).rejects.toThrow(/could not be started \(spawn EMFILE\)/);
   });
 
