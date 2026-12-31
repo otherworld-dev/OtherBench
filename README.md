@@ -93,6 +93,8 @@ npm run serve -- --port 8080 --db ./my-otherbench.db --host 0.0.0.0 --token secr
   `~/.otherbench/otherbench.db`). Provider API keys are stored separately, encrypted,
   next to it (`secrets.json`) — see `docs/HANDOVER.md` for the exact
   guarantees that does and doesn't give you.
+  Give it a folder of its own: AI file tools can't open anything in the folder
+  it is in.
 - `--host` — OtherBench **refuses to start** on a non-loopback host unless you
   also pass `--token`, since that would otherwise expose the whole API
   (including a way to read provider keys) to anything that can reach it.

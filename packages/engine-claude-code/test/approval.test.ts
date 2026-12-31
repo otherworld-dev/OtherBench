@@ -928,3 +928,54 @@ describe('createGate: a helper sending work to other chats', () => {
     expect((requestApproval.mock.calls[0]![3] as ToolContext).shownSubagent).toEqual({ callId: 'task-0', label: 'earlier helper', parentProfileId: 'p' });
   });
 });
+
+describe("OtherBench's own folders", () => {
+  let data: string;
+  beforeEach(() => {
+    data = join(ws, 'data');
+    mkdirSync(join(data, 'job-git', 'job'), { recursive: true });
+    mkdirSync(join(data, 'library'));
+    mkdirSync(join(data, 'keys'));
+    writeFileSync(join(data, 'otherbench.db'), 'x');
+  });
+  const ask = async (toolName: string, input: Record<string, unknown>, over: Partial<ToolContext> = {}, claudePlaces: string[] = []) => {
+    const requestApproval = vi.fn(async () => ({ allowed: true as const, grantedBy: 'policy' }));
+    const own = { folders: [data], always: [join(data, 'keys')], library: join(data, 'library') };
+    const decision = await createGate({ approvals: { requestApproval }, policy, ctx: { ...ctx(), ...over }, ownFolders: own, claudePlaces })(toolName, input);
+    expect(requestApproval).toHaveBeenCalledTimes('allow' in decision && decision.allow ? 1 : 0);
+    return decision;
+  };
+  const refusal = { allow: false, reason: expect.stringContaining("is in one of OtherBench's own folders, which it keeps from every AI.") as string };
+
+  it("are closed to each of Claude Code's file tools, however the path gets there", async () => {
+    symlinkSync(data, join(ws, 'link'), 'junction');
+    for (const file of [join(data, 'otherbench.db'), 'data/otherbench.db', 'link/otherbench.db', 'src/../data/new/x.txt', 'data/library/../otherbench.db', ...(process.platform === 'win32' ? ['data./otherbench.db'] : [])]) {
+      for (const [tool, input] of [['Read', { file_path: file }], ['Edit', { file_path: file }], ['Write', { file_path: file }], ['NotebookEdit', { notebook_path: file }], ['Grep', { path: file, pattern: 'x' }], ['Glob', { path: file, pattern: '*' }]] as const) {
+        expect(await ask(tool, { ...input }), `${tool} ${file}`).toMatchObject(refusal);
+      }
+    }
+    for (const input of [{ pattern: 'data/**' }, { pattern: `${data}/**` }, { pattern: 'otherbench.db', path: 'data' }]) expect(await ask('Glob', input), input.pattern).toMatchObject(refusal);
+    expect(await ask('Grep', { pattern: 'x', glob: 'data/*.db' })).toMatchObject(refusal);
+    // With no path they look in the chat's folder.
+    for (const tool of ['Grep', 'Glob']) expect(await ask(tool, { pattern: '*' }, { workspaceRoot: data })).toMatchObject(refusal);
+  });
+
+  it('leave what is beside them alone, and a search of a folder above', async () => {
+    for (const [tool, input] of [['Read', { file_path: 'src/a.ts' }], ['Write', { file_path: 'src/a.ts' }], ['Grep', { pattern: 'data/x' }], ['Glob', { pattern: '**/*.ts' }], ['Glob', { pattern: 'data', path: 'src' }], ['Bash', { command: 'type data' }]] as const) {
+      expect(await ask(tool, { ...input }), tool).toEqual({ allow: true });
+    }
+  });
+
+  it("stay open where a chat works in its own folder inside one, in the library and in Claude Code's own places", async () => {
+    const job = join(data, 'job-git', 'job');
+    expect(await ask('Write', { file_path: 'a.txt' }, { workspaceRoot: job })).toEqual({ allow: true });
+    expect(await ask('Grep', { pattern: 'x' }, { workspaceRoot: job })).toEqual({ allow: true });
+    expect(await ask('Read', { file_path: join(data, 'otherbench.db') }, { workspaceRoot: job, folders: [{ root: ws, access: 'read' }] })).toMatchObject(refusal);
+    expect(await ask('Read', { file_path: 'data/library/a/SKILL.md' })).toEqual({ allow: true });
+    const spilled = join(data, 'claude', 'projects', 'p', 'tool-results', 'x.txt');
+    expect(await ask('Read', { file_path: spilled })).toMatchObject(refusal);
+    expect(await ask('Read', { file_path: spilled }, {}, [join(data, 'claude', 'projects', 'p')])).toEqual({ allow: true });
+    expect(await ask('Read', { file_path: spilled }, { job: true }, [join(data, 'claude', 'projects', 'p')])).toMatchObject(refusal);
+    expect(await ask('Read', { file_path: 'secrets.json' }, { workspaceRoot: join(data, 'keys') })).toMatchObject(refusal);
+  });
+});

@@ -1,4 +1,4 @@
-import { isAbsolute, relative, sep } from 'node:path';
+import { isAbsolute, relative, resolve, sep } from 'node:path';
 import type { HelperRegistry } from './helpers.js';
 import type { CanUseTool, HookCallback } from '@anthropic-ai/claude-agent-sdk';
 import { AGENT_PATH_ARG_KEYS, classifyAgentTool, isSecretAgentPath, secretPathRefusal } from '@otherbench/core/domain/agent-tools.js';
@@ -10,6 +10,7 @@ import { RECALL_TOOL } from '@otherbench/core/domain/recall.js';
 import { STATUS_TOOL } from '@otherbench/core/domain/chat-status-tool.js';
 import { AGENDA_TOOL } from '@otherbench/core/domain/chat-agenda-tool.js';
 import { PROPOSE_COMMAND_TOOL } from '@otherbench/core/domain/propose-command.js';
+import { ownFolderCheck, ownFolderRefusal, type OwnFolders } from '@otherbench/core/domain/own-folders.js';
 import { containPath, containPathIn, type ContainedIn } from '@otherbench/core/domain/paths.js';
 import type { ToolContext, ToolProvider, ToolSpec } from '@otherbench/core/ports/tool-provider.js';
 import type { ToolPolicy, ToolSource } from '@otherbench/core/types/config.js';
@@ -119,13 +120,19 @@ function staticPrefix(pattern: string): string {
  * path in one is contained too (containPathIn), and its `path` is absolute,
  * since it isn't under the workspace. A file-write into a read-only one is
  * reported as `readOnly`, and never sent to the broker either.
+ *
+ * `isClosed` says which paths are in OtherBench's own folders: one is reported
+ * as `own`. For Glob and Grep that goes for the folder they start in and the
+ * one their pattern names; what a search of a folder above finds there can't
+ * be left out here.
  */
 export function normaliseAgentArgs(
   toolName: string,
   input: Record<string, unknown>,
   workspaceRoot: string,
   folders: readonly ResolvedFolder[] = [],
-): { args: Record<string, unknown> } | { outside: string } | { home: string } | { unusable: string } | { readOnly: string } | { secret: string } | { shortName: string } {
+  isClosed: (path: string) => boolean = () => false,
+): { args: Record<string, unknown> } | { outside: string } | { home: string } | { unusable: string } | { readOnly: string } | { secret: string } | { shortName: string } | { own: string } {
   const { category } = classifyAgentTool(toolName);
   if (category !== 'file-read' && category !== 'file-write') return { args: { ...input } };
   const contain = (raw: string): ContainedIn | null => {
@@ -140,6 +147,7 @@ export function normaliseAgentArgs(
   // itself, through the deny rules OtherBench gives every process (SECRET_DENY_RULES).
   if (toolName === 'Grep' && typeof input['glob'] === 'string' && /\.env|certificates/i.test(input['glob'])) return { secret: input['glob'] };
   let rel: string | undefined;
+  let base: string | undefined;
   for (const key of AGENT_PATH_ARG_KEYS) {
     if (!(key in input)) continue;
     const v = input[key];
@@ -151,6 +159,8 @@ export function normaliseAgentArgs(
     if (secretPathRefusal(v.trim(), { root: containPath(contained.root, '.'), path: contained.path }) !== null) {
       return isSecretAgentPath(v.trim()) || isSecretAgentPath(contained.path) ? { secret: v } : { shortName: v };
     }
+    if (isClosed(contained.path)) return { own: v };
+    base ??= contained.path;
     if (category === 'file-write' && !contained.writable) return { readOnly: v };
     if (rel === undefined) {
       if (contained.root === workspaceRoot) {
@@ -161,6 +171,8 @@ export function normaliseAgentArgs(
       }
     }
   }
+  // With no path they look in the chat's folder.
+  if (base === undefined && isClosed((base = containPath(workspaceRoot, '.')))) return { own: base };
   const patKey = PATTERN_KEYS[toolName];
   const pat = patKey ? input[patKey] : undefined;
   if (typeof pat === 'string') {
@@ -170,6 +182,7 @@ export function normaliseAgentArgs(
       const prefix = staticPrefix(t);
       if (t.startsWith('~') || contain(prefix === '' ? '.' : prefix) === null) return { outside: pat };
     }
+    if (isClosed(resolve(base, staticPrefix(t)))) return { own: pat };
   }
   return { args: rel === undefined ? { ...input } : { ...input, path: rel } };
 }
@@ -205,6 +218,10 @@ export function createGate(deps: {
    * (the sandboxed shell above all) is given them.
    */
   claudeFolders?: readonly ResolvedFolder[];
+  /** OtherBench's own folders on this machine, closed to Claude Code's file tools too. */
+  ownFolders?: OwnFolders;
+  /** Where Claude Code keeps its own files (process-options.ts claudePlaces): open even where its config folder is inside one of `ownFolders`. */
+  claudePlaces?: readonly string[];
   /** A handover summary (spec 2026-11-06-fresh-chat-handover-design): every call is refused, so the reply never waits on a card. */
   handover?: boolean;
 }): Gate {
@@ -251,7 +268,9 @@ export function createGate(deps: {
       // A job chat never reaches Claude Code's own folders (the user's skills, its project memory, the global
       // CLAUDE.md): a write there would carry the job's instructions into the user's own sessions.
       const extra = deps.ctx.job === true ? [] : (deps.claudeFolders ?? []);
-      const normalised = own || !workspaceRoot ? { args: { ...input } } : normaliseAgentArgs(toolName, input, workspaceRoot, [...(deps.ctx.folders ?? []), ...extra]);
+      const places = [workspaceRoot, ...(deps.ctx.folders ?? []).map((f) => f.root), ...(deps.ctx.job === true ? [] : (deps.claudePlaces ?? []))];
+      const isClosed = (path: string): boolean => (deps.ownFolders ? ownFolderCheck(deps.ownFolders, places)(path) : false);
+      const normalised = own || !workspaceRoot ? { args: { ...input } } : normaliseAgentArgs(toolName, input, workspaceRoot, [...(deps.ctx.folders ?? []), ...extra], isClosed);
       if ('outside' in normalised) {
         return { allow: false, reason: `"${toolName}" was blocked: ${normalised.outside} is outside this chat's workspace folder.` };
       }
@@ -263,6 +282,9 @@ export function createGate(deps: {
       }
       if ('secret' in normalised) {
         return { allow: false, reason: `"${toolName}" was blocked: ${normalised.secret} is a secret file that OtherBench keeps from every AI.` };
+      }
+      if ('own' in normalised) {
+        return { allow: false, reason: `"${toolName}" was blocked: ${ownFolderRefusal(normalised.own)}` };
       }
       if ('readOnly' in normalised) {
         return { allow: false, reason: `"${toolName}" was blocked: ${normalised.readOnly} is in a read-only folder.` };

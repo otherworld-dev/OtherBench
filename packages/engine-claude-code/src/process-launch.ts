@@ -11,7 +11,7 @@ import { canUseToolFor, createGate, permissionDeniedHook, preToolUseHook, type G
 import type { ClaudeCodeEngineDeps } from './deps.js';
 import { LiveProcess, PromptQueue, type OtherBenchServerSwitches } from './live.js';
 import { otherBenchArtifactTool, otherBenchMcpServer, otherBenchPlanTool, otherBenchRecallTool, otherBenchServerName, otherBenchStatusTool, otherBenchAgendaTool, otherBenchToolName, type OtherBenchServerTool } from './otherbench-server.js';
-import { claudeFolders } from './process-options.js';
+import { claudeFolders, closedToClaude } from './process-options.js';
 import { relayServerTool, type Relay } from './relay.js';
 import { OWNER_WAIT_MS } from './reply-binding.js';
 import type { SessionPlan } from './session.js';
@@ -102,7 +102,7 @@ export function launchProcess(deps: ClaudeCodeEngineDeps, options: Options, key:
     // A reply may have begun while this waited: its gate decides.
     if (live?.binding) return live.binding.gate(toolName, toolInput, signal, opts);
     if (!helper) return { allow: false, reason: 'No OtherBench reply is waiting on this tool call.' };
-    return createGate({ approvals: deps.approvals, claudeFolders: claudeFolders(deps, helper.ctx.workspaceRoot, account), ...helper })(toolName, toolInput, signal, opts);
+    return createGate({ approvals: deps.approvals, claudeFolders: claudeFolders(deps, helper.ctx.workspaceRoot, account), ...closedToClaude(deps, helper.ctx.workspaceRoot, account), ...helper })(toolName, toolInput, signal, opts);
   };
   const permissionDenied: HookCallback = async (hookInput, toolUseId, hookOptions) => {
     if (live?.binding) return live.binding.permissionDenied ? live.binding.permissionDenied(hookInput, toolUseId, hookOptions) : {};

@@ -197,6 +197,9 @@
   protected: the standard's `/pull` copies it into Claude Code's session
   store, so a forged transcript there would be resumed. A path that climbs
   with `..` gets no exemption.
+- Claude Code's file tools may not open anything in OtherBench's own folders
+  either (its data folder and the secrets' folder), as no AI's may: see the
+  security posture in the [handover](../HANDOVER.md).
 - Claude Code's file tools may not touch the claude-setup standard's secrets
   at all: anything under `.claude/certificates/`, and `.env`/`.env.*` in any
   folder (`isSecretAgentPath`), judged on the path given, where it resolves

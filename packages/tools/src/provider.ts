@@ -28,6 +28,7 @@ import { gitRuleRefusal, mayRunGit, type GitFacts } from '@otherbench/core/domai
 import { cardLine } from '@otherbench/core/domain/card-text.js';
 import { COMPUTER_LIMITS, COMPUTER_OFF_REASON, COMPUTER_UNATTENDED_REASON, isUnattendedRun, screenContentError } from '@otherbench/core/domain/computer-apps.js';
 import { allowedWhilePlanning, asksInAutoMode, isDeferrableInAutoMode, PermissionBroker, type Decision } from '@otherbench/core/domain/permissions.js';
+import type { OwnFolders } from '@otherbench/core/domain/own-folders.js';
 import { PLAN_REFUSAL } from '@otherbench/core/domain/thread-tools.js';
 import { UserAsks } from '@otherbench/core/domain/user-asks.js';
 import type { SkillLibrary } from '@otherbench/core/domain/skills.js';
@@ -115,6 +116,8 @@ export interface OtherBenchToolProviderOptions {
   setupWatch?: ReplySetupWatch;
   /** What the git safety rules ask about a repository (docs/features/git-rules.md). Without it, a commit they would have to check is refused while they are on. */
   gitFacts?: GitFacts;
+  /** OtherBench's own folders on this machine, which no file tool opens. Without it, none are closed. */
+  ownFolders?: OwnFolders;
 }
 
 const NO_GIT_FACTS: GitFacts = {
@@ -216,6 +219,7 @@ export class OtherBenchToolProvider implements ToolProvider {
   private readonly commands: CommandShelf | null;
   private readonly setupWatch: ReplySetupWatch | undefined;
   private readonly gitFacts: GitFacts;
+  private readonly ownFolders: OwnFolders | undefined;
 
   constructor(
     private readonly store: Store,
@@ -246,6 +250,7 @@ export class OtherBenchToolProvider implements ToolProvider {
     this.commands = options.commands ?? null;
     this.setupWatch = options.setupWatch;
     this.gitFacts = options.gitFacts ?? NO_GIT_FACTS;
+    this.ownFolders = options.ownFolders;
   }
 
   onApprovalEvent(cb: (event: ToolApprovalEvent) => void): () => void {
@@ -643,11 +648,16 @@ export class OtherBenchToolProvider implements ToolProvider {
     return gitRuleRefusal(command, (own ? ctx.shellCwd : undefined) ?? ctx.workspaceRoot, this.gitFacts, { shell, home: homedir(), signal: ctx.signal });
   }
 
+  /** OtherBench's own folders and its library, over whatever an engine put in the context. */
+  private closed(ctx: ToolContext): ToolContext {
+    return { ...ctx, library: this.broker.library, ownFolders: this.ownFolders };
+  }
+
   /** Said here for every file tool, so nothing an engine put in the context counts as that approval. */
   private fileContext(ctx: ToolContext, setupApproved: boolean): ToolContext {
     const { setupWrote: _none, ...rest } = ctx;
     const watch = this.setupWatch;
-    return { ...rest, setupApproved, library: this.broker.library, ...(setupApproved && watch ? { setupWrote: (write: SetupWrite) => watch.approvedWrite(write) } : {}) };
+    return { ...this.closed(rest), setupApproved, ...(setupApproved && watch ? { setupWrote: (write: SetupWrite) => watch.approvedWrite(write) } : {}) };
   }
 
   /**
@@ -689,7 +699,7 @@ export class OtherBenchToolProvider implements ToolProvider {
     }
     let result: unknown;
     try {
-      result = await tool.execute(call.args, tool.source === 'fs' ? this.fileContext(ctx, call.setup === true) : ctx);
+      result = await tool.execute(call.args, tool.source === 'fs' ? this.fileContext(ctx, call.setup === true) : tool.source === 'note' ? this.closed(ctx) : ctx);
     } catch (err) {
       if (!isScreenTool(tool.source)) throw err;
       // An engine error can quote the page: the browser's error carries the page's line, naming the site the call was approved for.

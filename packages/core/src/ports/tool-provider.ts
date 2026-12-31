@@ -1,6 +1,7 @@
 import type { Grant, LiveCall } from './store.js';
 import type { ToolPolicy, ToolSource } from '../types/config.js';
 import type { ResolvedFolder } from '../types/workspace.js';
+import type { OwnFolders } from '../domain/own-folders.js';
 import type { SetupWrite } from './setup-watch.js';
 import type { AskAnswerResult, AskInput, AskOutcome, AskReply, PlanGate, UserAsk } from '../types/thread.js';
 import type { MediaProgress } from './media.js';
@@ -147,10 +148,12 @@ export interface ToolContext {
    */
   setupApproved?: boolean;
   /**
-   * OtherBench's own folders, with their links resolved, that no file tool may open anything in, bar its library's
-   * files. For an engine whose own commands may not either: set only by the Codex engine.
+   * Folders no file tool may open anything in, bar the library's files, on top of `ownFolders` and with no exception
+   * for a chat's folder inside one. For an engine whose own commands may not either: set only by the Codex engine.
    */
   closedFolders?: readonly string[];
+  /** OtherBench's own folders, closed to every AI's file tools (domain/own-folders.ts). Set only by `OtherBenchToolProvider`. */
+  ownFolders?: OwnFolders;
   /** OtherBench's own library, which a file tool's write may be led into as an AI's setup files. Set only by `OtherBenchToolProvider`. */
   library?: string | null;
   /** Set with `setupApproved`, also only by `OtherBenchToolProvider`: the file tool says what it wrote, so the setup watch doesn't take it for a surprise. */

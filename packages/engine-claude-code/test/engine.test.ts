@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync } from 'node:fs';
 import { HelperStopError } from '@otherbench/core/ports/chat-engine.js';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -16,6 +16,7 @@ import { ClaudeCodeChatEngine, SECRET_DENY_RULES, type QueryFn } from '../src/en
 import { agentDisallowedTools } from '@otherbench/core/domain/agent-tools.js';
 import { liveKey } from '../src/live.js';
 import { OTHERBENCH_PROMPT } from '../src/process-options.js';
+import { claudeProjectName } from '../src/skill-folders.js';
 import { buildRelay } from '../src/relay.js';
 import type { OtherBenchServerTool } from '../src/otherbench-server.js';
 import type { ToolSpec } from '@otherbench/core/ports/tool-provider.js';
@@ -1350,6 +1351,30 @@ describe('ClaudeCodeChatEngine artifacts', () => {
     expect(artifactTool).toHaveBeenCalledWith({ chatId: req().chatId, messageId: req().messageId, mcpServerIds: [] }, { command: 'view', id: 'calc' });
     expect(JSON.parse((handled as { content: { text: string }[] }).content[0]!.text)).toEqual({ ok: true, args: { command: 'view', id: 'calc' } });
     e.dispose();
+  });
+
+  it("refuses a file in OtherBench's own folders, but not in an account's config folder kept there", async () => {
+    const root = mkdtempSync(join(realpathSync.native(tmpdir()), 'otherbench-own-'));
+    try {
+      const data = join(root, 'data');
+      const config = join(data, 'claude-work');
+      mkdirSync(config, { recursive: true });
+      const verdicts: unknown[] = [];
+      const { query } = fakeQuery(async function* ({ options }) {
+        yield init('sess-1');
+        for (const file_path of [join(data, 'otherbench.db'), join(config, 'projects', claudeProjectName(root), 's', 'tool-results', 'a.txt'), join(config, '.credentials.json')]) {
+          const out = await options.hooks!.PreToolUse![0]!.hooks[0]!({ hook_event_name: 'PreToolUse', tool_name: 'Read', tool_input: { file_path }, tool_use_id: file_path } as never, file_path, sig());
+          verdicts.push((out as { hookSpecificOutput: { permissionDecision: string } }).hookSpecificOutput.permissionDecision);
+        }
+        yield success();
+      });
+      const e = new ClaudeCodeChatEngine({ query, approvals, listEndpointModels: async () => [], baseEnv: { CLAUDE_CONFIG_DIR: config }, ownFolders: { folders: [data], always: [] } });
+      await collect(e.stream(req({ workspaceRoot: root })));
+      expect(verdicts).toEqual(['deny', 'allow', 'deny']);
+      e.dispose();
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 
   it("hands the artifact executor the profile's MCP servers, so a live declaration is checked against them", async () => {

@@ -2,12 +2,13 @@ import type { Options, Settings } from '@anthropic-ai/claude-agent-sdk';
 import { CLEAN_CHAT_AGENT_TOOLS, agentDisallowedTools } from '@otherbench/core/domain/agent-tools.js';
 import { jobGitProblem, plantedCommandInFolder, plantedCommandReason } from '@otherbench/core/domain/job.js';
 import { hardenedGitEnv, UNSAFE_GIT_ENV } from '@otherbench/core/domain/hardened-git.js';
+import type { OwnFolders } from '@otherbench/core/domain/own-folders.js';
 import type { EngineRequest } from '@otherbench/core/ports/chat-engine.js';
 import type { ClaudeAccountRef } from '@otherbench/core/types/claude-accounts.js';
 import type { ResolvedFolder } from '@otherbench/core/types/workspace.js';
 import type { ClaudeCodeEngineDeps } from './deps.js';
 import { buildChildEnv } from './env.js';
-import { claudeGlobalFiles, claudeProjectFolders, claudeSkillFolders } from './skill-folders.js';
+import { claudeGlobalFiles, claudePlaces, claudeProjectFolders, claudeSkillFolders } from './skill-folders.js';
 
 /**
  * Deny rules for the claude-setup standard's secrets (core isSecretAgentPath),
@@ -39,10 +40,20 @@ const processSettings = (): Settings => ({ disableSkillShellExecution: true, per
  */
 export function claudeFolders(deps: ClaudeCodeEngineDeps, workspaceRoot: string | null, account: ClaudeAccountRef | undefined): ResolvedFolder[] {
   if (!workspaceRoot) return [];
-  const base = deps.baseEnv ?? process.env;
-  // Another account's skills and projects are in its own config folder; main reads the inherited one as before.
-  const env = account?.configDir ? { ...base, CLAUDE_CONFIG_DIR: account.configDir } : base;
+  const env = accountEnv(deps, account);
   return [...claudeSkillFolders(env, workspaceRoot), ...claudeProjectFolders(env, workspaceRoot), ...claudeGlobalFiles(env, workspaceRoot)];
+}
+
+/** What the gate is told of OtherBench's own folders, and of Claude Code's places, which stay open inside them. */
+export function closedToClaude(deps: ClaudeCodeEngineDeps, workspaceRoot: string | null, account: ClaudeAccountRef | undefined): { ownFolders?: OwnFolders; claudePlaces?: string[] } {
+  if (!deps.ownFolders) return {};
+  return { ownFolders: deps.ownFolders, claudePlaces: workspaceRoot ? claudePlaces(accountEnv(deps, account), workspaceRoot) : [] };
+}
+
+/** Another account's skills and projects are in its own config folder; main reads the inherited one. */
+function accountEnv(deps: ClaudeCodeEngineDeps, account: ClaudeAccountRef | undefined): NodeJS.ProcessEnv {
+  const base = deps.baseEnv ?? process.env;
+  return account?.configDir ? { ...base, CLAUDE_CONFIG_DIR: account.configDir } : base;
 }
 
 /**

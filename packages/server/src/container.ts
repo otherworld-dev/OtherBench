@@ -81,6 +81,7 @@ import { backgroundBlocksSwitch } from './background-switch.js';
 import { startTurn } from './turn-start.js';
 import { TurnGate } from './turn-gate.js';
 import { realFolderPath } from './real-folder.js';
+import { ownFoldersOf } from './own-folders.js';
 import { SetupReplies } from './shared/setup-replies.js';
 import { overlaps, SetupWatchService } from './shared/setup-watch.js';
 import { ChatSendService } from './chat-sends/service.js';
@@ -710,7 +711,8 @@ async function openContainer(options: ContainerOptions, onStoreClosed: () => voi
   // Claude's folders are looked in for the names of its commands only once someone changes or proposes one.
   const claudeDirs = (): string[] => [...(options.claudeConfigDir === undefined ? [] : [options.claudeConfigDir]), ...(claudeAccounts?.list() ?? []).map((account) => account.configDir)];
   const commandShelf = createCommandShelf({ dataDir, claudeDirs, changed: () => events.emit({ type: 'project-skills-changed' }) });
-  const toolProvider = new OtherBenchToolProvider(store, broker, mcpManager, { skills: skillLibrary, commands: commandShelf, sandbox, browser, media, chats, setupWatch: setupReplies, gitFacts: jobGit.branchFacts(), ...(computer ? { computer } : {}) });
+  const ownFolders = ownFoldersOf({ dbPath: options.dbPath, secretsPath: options.secretsPath, dataDir });
+  const toolProvider = new OtherBenchToolProvider(store, broker, mcpManager, { ownFolders, skills: skillLibrary, commands: commandShelf, sandbox, browser, media, chats, setupWatch: setupReplies, gitFacts: jobGit.branchFacts(), ...(computer ? { computer } : {}) });
   const claudeScratchRoot =
     options.dbPath === ':memory:' ? mkdtempSync(join(tmpdir(), 'otherbench-claude-scratch-')) : join(dirname(options.dbPath), 'claude-scratch');
   // Built after the engine, which reads it only once a request is made.
@@ -718,6 +720,7 @@ async function openContainer(options: ContainerOptions, onStoreClosed: () => voi
   const claudeEngine = new ClaudeCodeChatEngine({
     query: query,
     approvals: toolProvider,
+    ownFolders,
     listEndpointModels: endpointModelLister(aisdkEngine),
     // Which replies each Claude Code session holds, so a chat can come back to one after another engine replied.
     sessions: store.engineSessions,
