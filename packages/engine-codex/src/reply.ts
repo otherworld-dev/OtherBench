@@ -9,7 +9,7 @@ import { redact } from '@otherbench/tools/provider/audit.js';
 import { CodexExitError, type AppServerExit } from './app-server.js';
 import { CallWatch, callIn, Checks, type Violation } from './call-watch.js';
 import { WAITS, type CodexEngineDeps, type Waits } from './deps.js';
-import { classifyThrown, classifyTurnError } from './errors.js';
+import { classifyThrown, classifyTurnError, isRefusedThread } from './errors.js';
 import { EventQueue } from './event-queue.js';
 import { CodexEventMapper, type AskedCall } from './events.js';
 import { decideEscalation, type RunningReply } from './hook-gate.js';
@@ -36,6 +36,10 @@ export interface ReplyInput {
   req: EngineRequest;
   live: LiveCodex;
   meta: EngineMeta;
+  /** The thread began with this reply. */
+  fresh: boolean;
+  /** OpenAI doesn't take the thread any more. */
+  onRefusedThread?: () => void;
   secretFolders: readonly string[];
   deps: Pick<CodexEngineDeps, 'approvals' | 'audit' | 'setupWatch' | 'waits'>;
   /** The chat the process is registered for, when that isn't the request's. */
@@ -304,7 +308,12 @@ export class CodexReply {
 
   private outcome({ status, error }: Turn): SerializedError | null {
     if (status === 'completed') return null;
-    if (error) return classifyTurnError(error, this.input.req.profile.modelId, this.input.live.redact);
+    if (error) {
+      const { req, live, fresh, onRefusedThread } = this.input;
+      const failed = classifyTurnError(error, req.profile.modelId, live.redact, fresh);
+      if (isRefusedThread(failed)) onRefusedThread?.();
+      return failed;
+    }
     return { kind: 'unknown', retryable: true, message: status === 'interrupted' ? 'Codex broke this reply off by itself.' : 'Codex failed without an error message.' };
   }
 

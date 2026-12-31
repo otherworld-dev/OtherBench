@@ -8,7 +8,7 @@ import type { ToolSpec } from '@otherbench/core/ports/tool-provider.js';
 import type { Connection, ToolPolicy } from '@otherbench/core/types/config.js';
 import type { EngineMeta } from '@otherbench/core/types/messages.js';
 import type { CodexEngineDeps } from './deps.js';
-import { classifyThrown, SignInUnavailable } from './errors.js';
+import { classifyThrown, isRefusedThread, SignInUnavailable } from './errors.js';
 import { HookServer } from './hook-server.js';
 import { LiveCodex } from './live-codex.js';
 import { discovered, effortFor, modelsOf } from './models.js';
@@ -69,6 +69,8 @@ export class CodexChatEngine implements ChatEngine {
   private readonly lives = new Set<LiveCodex>();
   /** What each chat's ended replies still have to clear up. */
   private readonly clearing = new Map<string, Set<Promise<void>>>();
+  /** Threads OpenAI refused, for the notice when a reply is tried again: the failed one that says so is then gone. */
+  private readonly refused = new Set<string>();
   private hooks: Promise<HookServer> | null = null;
   private disposed = false;
 
@@ -106,8 +108,10 @@ export class CodexChatEngine implements ChatEngine {
     const backend = `codex:${profile.connection.id}`;
     const sessionInput = this.sessionInput(req, backend, cwd);
     const picked = pickSession({ ...sessionInput, claims: this.claims });
+    const last = req.messages.findLast((m) => m.engineMeta?.engine === 'codex');
+    const refused = isRefusedThread(last?.error) || this.refused.has(last?.engineMeta?.sessionId ?? '');
     try {
-      if (compacting && !(picked.mode === 'continue' && picked.catchUp === undefined)) throw new Refused(NOTHING_TO_COMPACT);
+      if (compacting && (refused || !(picked.mode === 'continue' && picked.catchUp === undefined))) throw new Refused(NOTHING_TO_COMPACT);
       const compactNotice = compactFocus(req) ? 'Codex decides itself what a summary keeps, so the words after /compact were not used.' : null;
       const { images, omitted } = await newImages(req);
       const skipped = skippedFiles(req.messages.at(-1));
@@ -120,7 +124,8 @@ export class CodexChatEngine implements ChatEngine {
       words.redact = live.redact;
       yield* this.using(taken, chatId, async () => {
         const thread = { live, cwd, model, instructions };
-        let plan: SessionPlan = picked;
+        let plan: SessionPlan = refused ? { mode: 'fresh' } : picked;
+        if (refused) notices.unshift("OpenAI didn't accept the earlier Codex thread, so OtherBench started a new one with this chat's history.");
         // Another branch may have used it since it was picked.
         if (plan.mode === 'continue' && plan.catchUp !== undefined && returnTo(sessionInput)?.sessionId !== plan.sessionId) plan = { mode: 'fresh' };
         if (plan.mode === 'continue') {
@@ -140,7 +145,10 @@ export class CodexChatEngine implements ChatEngine {
         if (plan.mode === 'fresh') this.record.began(threadId, { chatId, messageId, ...told });
         else this.record.continued(threadId, { chatId, messageId, ...(plan.catchUp !== undefined ? told : {}) });
         const meta: EngineMeta = { engine: 'codex', sessionId: threadId, backend, cwd, instructions: instructions.hash };
-        const reply = new CodexReply({ req, live, meta, deps: this.deps, secretFolders: this.secretFolders(wanted) });
+        const reply = new CodexReply({ req, live, meta, fresh: plan.mode === 'fresh', deps: this.deps, secretFolders: this.secretFolders(wanted), onRefusedThread: () => {
+          this.refused.add(threadId);
+          this.record.unsafe(threadId);
+        } });
         reply.events.push(...notices.map((text): EngineEvent => ({ type: 'notice', text })));
         const input = userInput(req, plan, images);
         return { reply, begin: compacting ? () => this.compact(live, threadId) : () => this.send(live, threadId, model, effort, input) };
@@ -163,7 +171,7 @@ export class CodexChatEngine implements ChatEngine {
       const effort = effortFor((await untilAborted(live.models(), signal)).find((one) => one.model === model), 'low');
       const meta: EngineMeta = { engine: 'codex', sessionId: threadId, backend: `codex:${profile.connection.id}`, cwd };
       const { setupWatch: _, ...deps } = this.deps;
-      const reply = new CodexReply({ req: { ...req, tools: [], workspaceRoot: null, folders: [], profile: { ...profile, toolPolicy: UTILITY_POLICY } }, live, meta, deps, secretFolders: this.deps.secretFolders, chatId: UTILITY });
+      const reply = new CodexReply({ req: { ...req, tools: [], workspaceRoot: null, folders: [], profile: { ...profile, toolPolicy: UTILITY_POLICY } }, live, meta, fresh: true, deps, secretFolders: this.deps.secretFolders, chatId: UTILITY });
       const input = userInput({ ...req, messages: req.messages.slice(-1) }, { mode: 'fresh' }, []);
       return { reply, begin: () => this.send(live, threadId, model, effort, input) };
     }, signal);

@@ -8,6 +8,8 @@ export const USAGE_URL = 'https://chatgpt.com/settings/usage';
 
 /** A code Codex passes on from OpenAI as it came, wherever in the error it is. */
 const USED_UP = /usage_?limit_?(exceeded|reached)|subscription_sharing_usage_limit/i;
+/** A ChatGPT plan doesn't take something in the thread, so it never will again. */
+const REFUSED_THREAD = /subscription_sharing_unsupported_capability/i;
 const SPEND_LIMITS = ['apiKeySpendLimitExceeded', 'projectSpendLimitExceeded', 'organizationSpendLimitExceeded', 'gatewaySpendLimitExceeded', 'sessionBudgetExceeded'];
 const POLICY = ['cyberPolicy', 'bioPolicy', 'misalignmentPolicyViolation'];
 const BUSY = ['serverOverloaded', 'internalServerError', 'policyCapacityUnavailable', 'flexUnavailable'];
@@ -15,16 +17,38 @@ const MAX_WORDS = 600;
 
 const clipped = (text: string): string => (text.length > MAX_WORDS ? `${text.slice(0, MAX_WORDS)}...` : text);
 
-/** Why a turn failed, for the user, by the code Codex gives; its words are only read for a used-up plan. */
-export function classifyTurnError({ message, codexErrorInfo: info, additionalDetails }: TurnError, modelId: string, redact: Redact): SerializedError {
+/** Codex passes on what OpenAI answered as it came, at times after words of its own: the message in it, for its JSON. */
+function inWords(message: string): string {
+  const at = message.indexOf('{');
+  if (at === -1) return message;
+  try {
+    const { error } = JSON.parse(message.slice(at)) as { error?: { message?: unknown } | null };
+    return typeof error?.message === 'string' ? message.slice(0, at) + error.message : message;
+  } catch {
+    return message;
+  }
+}
+
+/** Whether a reply failed because of what its thread holds: the next one needs another thread. */
+export const isRefusedThread = (error: SerializedError | null | undefined): boolean => (error?.detail as { refusedThread?: unknown } | null | undefined)?.refusedThread === true;
+
+/**
+ * Why a turn failed, for the user, by the code Codex gives; its words are only read for a used-up plan and a thread the
+ * plan refuses. `fresh`: the thread was new, so another new one is no way out.
+ */
+export function classifyTurnError({ message, codexErrorInfo: info, additionalDetails }: TurnError, modelId: string, redact: Redact, fresh = false): SerializedError {
   const [code, value] = typeof info === 'string' ? [info, null] : (Object.entries(info ?? {})[0] ?? ['', null]);
   const status = typeof value === 'object' && value !== null && 'httpStatusCode' in value && typeof value.httpStatusCode === 'number' ? value.httpStatusCode : null;
   const overHttp = typeof info === 'object' && info !== null && /^(http|response)/.test(code);
-  const words = clipped(redact(message).trim());
+  const words = clipped(redact(inWords(message)).trim());
   const error = (kind: ErrorKind, retryable: boolean, text: string, detail?: object): SerializedError => ({ kind, retryable, message: text, ...(detail ? { detail } : {}) });
   const andWhy = (text: string): string => (words ? `${text} Codex said: ${words}` : text);
 
   if (USED_UP.test(code) || USED_UP.test(message) || USED_UP.test(additionalDetails ?? '')) return error('rate_limit', true, `Your ChatGPT plan's Codex usage is used up. See ${USAGE_URL} for when it is back.`, { usageLimit: true });
+  if ([code, message, additionalDetails ?? ''].some((text) => REFUSED_THREAD.test(text))) {
+    const next = fresh ? 'This was a fresh Codex thread already, so try another model, or another AI.' : 'Send it again: OtherBench will start a fresh Codex thread with the whole conversation.';
+    return error('unknown', !fresh, `ChatGPT's plan doesn't accept part of this chat. ${next}`, { refusedThread: true });
+  }
   if (SPEND_LIMITS.includes(code)) return error('rate_limit', false, andWhy('A spending limit on this account has been reached.'));
   if (code === 'rateLimitExceeded' || status === 429) return error('rate_limit', true, `OpenAI is limiting requests right now. Try again in a moment. If it goes on, your plan may be used up: see ${USAGE_URL}.`);
   if (code === 'unauthorized' || status === 401) return error('auth', false, "OpenAI didn't accept this ChatGPT sign-in. Sign in again in Settings.");

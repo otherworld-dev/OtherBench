@@ -99,7 +99,7 @@ export class EngineChat {
       await onEvent?.(event);
     }
     const out = outcome(req.messageId, events);
-    this.messages = [...this.messages, this.message('assistant', out.text, { id: req.messageId, status: out.error ? 'error' : 'complete', ...(out.meta ? { engineMeta: out.meta } : {}) })];
+    this.messages = [...this.messages, this.message('assistant', out.text, { id: req.messageId, status: out.error ? 'error' : 'complete', error: out.error ?? null, ...(out.meta ? { engineMeta: out.meta } : {}) })];
     return out;
   }
 

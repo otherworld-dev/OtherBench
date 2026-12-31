@@ -9,6 +9,7 @@ import { HELPER_FILE_ENV } from '../src/hook-server.js';
 import { TOOLS_SERVER_NAME, TOOLS_TOKEN_ENV } from '../src/start-config.js';
 import { EngineChat, outcome, type Outcome } from './engine-chat.js';
 import { policy, windows } from './hook-helpers.js';
+import type { Script } from './scripted-codex.js';
 
 let chat: EngineChat;
 beforeEach(() => void (chat = new EngineChat()));
@@ -327,6 +328,71 @@ describe.runIf(windows)('when it goes wrong', () => {
     expect(crashed).toMatchObject({ text: 'Work', error: { kind: 'transient', retryable: true, message: expect.stringContaining('panicked') } });
     expect((await chat.send('y')).error).toBeUndefined();
     expect(chat.codex.asked('thread/resume')).toHaveLength(1);
+  });
+
+  describe('a thread the ChatGPT plan refuses', () => {
+    const REFUSED = JSON.stringify({ error: { message: 'Remove unsupported input items.', type: 'invalid_request_error', param: 'input', code: 'subscription_sharing_unsupported_capability' } });
+    const refuse: Script = (turn) => turn.complete('failed', { message: REFUSED, codexErrorInfo: 'other', additionalDetails: null });
+    const answers = (text: string): Script => (turn) => { turn.text(text); turn.done(); };
+    const threads = (): string[] => chat.codex.asked('turn/start').map((params) => params.threadId as string);
+    const FRESH = [expect.stringContaining('started a new one')];
+    let failed: Outcome;
+    beforeEach(async () => {
+      chat.codex.scripts = [answers('First answer.'), refuse, answers('Fine.')];
+      await chat.send('one');
+      failed = await chat.send('two');
+      expect(failed.error?.message).toContain('Send it again');
+      expect(threads()).toEqual(['th-1', 'th-1']);
+    });
+
+    it('is left for a fresh one with the history at the next message, which the one after carries on', async () => {
+      const next = await chat.send('three');
+      expect(next).toMatchObject({ text: 'Fine.', error: undefined });
+      expect(notices(next)).toEqual(FRESH);
+      expect(inputOf(2)).toMatch(/one[^]*First answer\.[^]*two[^]*three$/);
+      expect(notices(await chat.send('four'))).toEqual([]);
+      expect(threads()).toEqual(['th-1', 'th-1', 'th-2', 'th-2']);
+    });
+
+    it.each(['in place', 'beside it'])('so it is when the reply is tried again %s', async (how) => {
+      chat.messages = chat.messages.slice(0, -1);
+      const again = await chat.answer(how === 'in place' ? { messageId: failed.id } : {});
+      expect(notices(again)).toEqual(FRESH);
+      expect(inputOf(2)).toMatch(/one[^]*First answer\.[^]*two$/);
+      expect(threads()[2]).toBe('th-2');
+    });
+
+    it('so it is after a restart, by what the failed reply says', async () => {
+      const { messages } = chat;
+      const before = chat;
+      chat = new EngineChat();
+      await before.clean();
+      chat.messages = messages.map((m) => (m.engineMeta ? { ...m, engineMeta: { ...m.engineMeta, cwd: chat.hooks.work } } : m));
+      chat.codex.threads.add('th-1');
+      expect(notices(await chat.send('three'))).toEqual(FRESH);
+      expect(chat.codex.asked('thread/resume')).toEqual([]);
+    });
+
+    it('is not returned to after another AI replied', async () => {
+      chat.claude('What is 2+2?', 'Four.');
+      expect((await chat.send('three')).error).toBeUndefined();
+      expect(inputOf(2)).toMatch(/First answer\.[^]*Four\.[^]*three$/);
+      expect(threads()[2]).toBe('th-2');
+      expect(chat.hooks.store.engineSessions.get('codex', 'th-1')?.unsafe).toBe(true);
+    });
+
+    it('can not be compacted', async () => {
+      expect((await chat.send('/compact')).error?.message).toContain('no Codex thread');
+    });
+
+    it('asks once for each message, and promises nothing more when the fresh one is refused too', async () => {
+      chat.codex.scripts = [refuse];
+      const next = await chat.send('three');
+      expect(next.error?.message).not.toContain('Send it again');
+      expect(threads()).toHaveLength(3);
+      await chat.send('four');
+      expect(threads()).toEqual(['th-1', 'th-1', 'th-2', 'th-3']);
+    });
   });
 
   it('a used-up plan and being signed out offer to carry on with another AI', async () => {

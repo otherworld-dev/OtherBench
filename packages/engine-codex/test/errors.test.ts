@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { CARRY_ON_KINDS } from '@otherbench/core/domain/engine-traits.js';
 import { CodexExitError, CodexRequestError, CodexStartTimeout } from '../src/app-server.js';
-import { classifyThrown, classifyTurnError, USAGE_URL } from '../src/errors.js';
+import { classifyThrown, classifyTurnError, isRefusedThread, USAGE_URL } from '../src/errors.js';
 import { withoutTokens } from '../src/stderr-tail.js';
 import type { CodexErrorInfo } from '../src/protocol/v2/CodexErrorInfo.js';
 
@@ -47,6 +47,41 @@ describe('a failed Codex turn', () => {
   it('those another AI could carry on from are of the kinds that offer it', () => {
     for (const code of ['usageLimitExceeded', 'unauthorized', 'serverOverloaded', 'cyberPolicy']) expect(CARRY_ON_KINDS).toContain(turn(code).kind);
     expect(CARRY_ON_KINDS).not.toContain(turn('contextWindowExceeded').kind);
+  });
+
+  /** As Codex 0.180.0 passes on what the plan route answers. */
+  const refusal = (code: string, message: string): string => JSON.stringify({ error: { message, type: 'invalid_request_error', param: 'input', code } });
+
+  it("says OpenAI's own words, not its JSON", () => {
+    const json = refusal('invalid_value', 'The input is wrong.');
+    expect(turn('other', json).message).toBe('The input is wrong.');
+    expect(turn('other', `Error running remote compact task: ${json}`).message).toBe('Error running remote compact task: The input is wrong.');
+    expect(turn({ httpConnectionFailed: { httpStatusCode: 500 } }, json).message).toMatch(/Codex said: The input is wrong\.$/);
+  });
+
+  it.each(['{"error":{"message":7}}', '{"error":null}', '{"other":1}', '{not json', 'null', 'a {b} c'])('shows %s as it is', (words) => {
+    expect(turn('other', words).message).toBe(words);
+  });
+
+  it("cleans OpenAI's words of tokens, also one that JSON writes otherwise", () => {
+    const { message } = classifyTurnError({ message: refusal('x', 'sent Bearer abcdefgh12345678, a"b\\c'), codexErrorInfo: 'other', additionalDetails: null, misalignment: null }, 'gpt-x', (text) => withoutTokens(text).replaceAll('a"b\\c', '[secret]'));
+    expect(message).not.toContain('abcdefgh12345678');
+    expect(message).toContain('[secret]');
+  });
+
+  it.each(['', 'Error running remote compact task: '])('a chat the plan takes no more is said in words, and marked for a fresh thread (%s)', (lead) => {
+    const words = lead + refusal('subscription_sharing_unsupported_capability', 'Remove unsupported input items.');
+    const error = turn('other', words);
+    expect(error).toMatchObject({ kind: 'unknown', retryable: true, message: expect.stringMatching(/plan doesn't accept part of this chat\. Send it again: .*fresh Codex thread/), detail: { refusedThread: true } });
+    expect(error.message).not.toMatch(/[{}]/);
+    expect(isRefusedThread(error)).toBe(true);
+    expect(isRefusedThread(turn('other'))).toBe(false);
+  });
+
+  it('does not promise a fresh thread when it was one', () => {
+    const error = classifyTurnError({ message: refusal('subscription_sharing_unsupported_capability', 'No.'), codexErrorInfo: 'other', additionalDetails: null, misalignment: null }, 'gpt-x', withoutTokens, true);
+    expect(error).toMatchObject({ retryable: false, detail: { refusedThread: true } });
+    expect(error.message).not.toContain('Send it again');
   });
 
   it('never shows a token', () => {
