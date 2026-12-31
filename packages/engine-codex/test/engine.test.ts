@@ -341,7 +341,7 @@ describe.runIf(windows)('when it goes wrong', () => {
       chat.codex.scripts = [answers('First answer.'), refuse, answers('Fine.')];
       await chat.send('one');
       failed = await chat.send('two');
-      expect(failed.error?.message).toContain('Send it again');
+      expect(failed.error?.message).toContain('Your next message will start a fresh Codex thread');
       expect(threads()).toEqual(['th-1', 'th-1']);
     });
 
@@ -388,7 +388,7 @@ describe.runIf(windows)('when it goes wrong', () => {
     it('asks once for each message, and promises nothing more when the fresh one is refused too', async () => {
       chat.codex.scripts = [refuse];
       const next = await chat.send('three');
-      expect(next.error?.message).not.toContain('Send it again');
+      expect(next.error?.message).not.toContain('next message');
       expect(threads()).toHaveLength(3);
       await chat.send('four');
       expect(threads()).toEqual(['th-1', 'th-1', 'th-2', 'th-3']);

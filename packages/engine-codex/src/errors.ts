@@ -17,13 +17,15 @@ const MAX_WORDS = 600;
 
 const clipped = (text: string): string => (text.length > MAX_WORDS ? `${text.slice(0, MAX_WORDS)}...` : text);
 
-/** Codex passes on what OpenAI answered as it came, at times after words of its own: the message in it, for its JSON. */
+/** Codex passes on what OpenAI answered as it came, at times between words of its own: the message in it, for its JSON. */
 function inWords(message: string): string {
-  const at = message.indexOf('{');
+  const at = message.search(/\{\s*"/);
+  const end = message.lastIndexOf('}') + 1;
   if (at === -1) return message;
   try {
-    const { error } = JSON.parse(message.slice(at)) as { error?: { message?: unknown } | null };
-    return typeof error?.message === 'string' ? message.slice(0, at) + error.message : message;
+    const { error, detail, message: plain } = JSON.parse(message.slice(at, end)) as { error?: { message?: unknown } | null; detail?: unknown; message?: unknown };
+    const said = [error?.message, detail, plain].find((words) => typeof words === 'string');
+    return said === undefined ? message : message.slice(0, at) + said + message.slice(end);
   } catch {
     return message;
   }
@@ -46,8 +48,8 @@ export function classifyTurnError({ message, codexErrorInfo: info, additionalDet
 
   if (USED_UP.test(code) || USED_UP.test(message) || USED_UP.test(additionalDetails ?? '')) return error('rate_limit', true, `Your ChatGPT plan's Codex usage is used up. See ${USAGE_URL} for when it is back.`, { usageLimit: true });
   if ([code, message, additionalDetails ?? ''].some((text) => REFUSED_THREAD.test(text))) {
-    const next = fresh ? 'This was a fresh Codex thread already, so try another model, or another AI.' : 'Send it again: OtherBench will start a fresh Codex thread with the whole conversation.';
-    return error('unknown', !fresh, `ChatGPT's plan doesn't accept part of this chat. ${next}`, { refusedThread: true });
+    const next = fresh ? 'This was a fresh Codex thread already, so try another model, another AI, or an OpenAI API key.' : 'Your next message will start a fresh Codex thread with the whole conversation. If that is refused too, use an OpenAI API key.';
+    return error('unknown', !fresh, andWhy(`ChatGPT's plan doesn't accept part of this chat. ${next}`), { refusedThread: true });
   }
   if (SPEND_LIMITS.includes(code)) return error('rate_limit', false, andWhy('A spending limit on this account has been reached.'));
   if (code === 'rateLimitExceeded' || status === 429) return error('rate_limit', true, `OpenAI is limiting requests right now. Try again in a moment. If it goes on, your plan may be used up: see ${USAGE_URL}.`);
@@ -69,7 +71,7 @@ export function classifyThrown(err: unknown, redact: Redact): SerializedError {
   const exited = err instanceof CodexExitError;
   // Of what a process wrote before it ended, the last lines say why.
   const words = exited && err.exit.stderr ? `${err.message.split(':')[0]}: ${err.exit.stderr.split('\n').slice(-3).join('\n')}` : err instanceof Error ? err.message : String(err);
-  const message = clipped(redact(words)) || 'Codex failed without an error message.';
+  const message = clipped(redact(inWords(words))) || 'Codex failed without an error message.';
   // By name: the class is the server's.
   if (err instanceof Error && err.name === 'CodexSignedOut') return { kind: 'auth', retryable: false, message };
   if (exited || err instanceof CodexStartTimeout || err instanceof SignInUnavailable) return { kind: 'transient', retryable: true, message };

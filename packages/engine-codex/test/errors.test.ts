@@ -59,6 +59,16 @@ describe('a failed Codex turn', () => {
     expect(turn({ httpConnectionFailed: { httpStatusCode: 500 } }, json).message).toMatch(/Codex said: The input is wrong\.$/);
   });
 
+  it.each([
+    ['unexpected status 400: {"error":{"message":"No."}}, request id: abc', 'unexpected status 400: No., request id: abc'],
+    ['{"detail":"Model not supported."}', 'Model not supported.'],
+    ['{ "message": "Not now." }', 'Not now.'],
+    ['turn {t-1} failed: {"error":{"message":"No."}}', 'turn {t-1} failed: No.'],
+  ])('finds the words in %s', (words, said) => {
+    expect(turn('other', words).message).toBe(said);
+    expect(classifyThrown(new CodexRequestError('turn/start', -32600, words), withoutTokens).message).toBe(`Codex refused turn/start: ${said}`);
+  });
+
   it.each(['{"error":{"message":7}}', '{"error":null}', '{"other":1}', '{not json', 'null', 'a {b} c'])('shows %s as it is', (words) => {
     expect(turn('other', words).message).toBe(words);
   });
@@ -72,7 +82,7 @@ describe('a failed Codex turn', () => {
   it.each(['', 'Error running remote compact task: '])('a chat the plan takes no more is said in words, and marked for a fresh thread (%s)', (lead) => {
     const words = lead + refusal('subscription_sharing_unsupported_capability', 'Remove unsupported input items.');
     const error = turn('other', words);
-    expect(error).toMatchObject({ kind: 'unknown', retryable: true, message: expect.stringMatching(/plan doesn't accept part of this chat\. Send it again: .*fresh Codex thread/), detail: { refusedThread: true } });
+    expect(error).toMatchObject({ kind: 'unknown', retryable: true, message: expect.stringMatching(/plan doesn't accept part of this chat\. Your next message will start a fresh Codex thread.*OpenAI API key.*Codex said: .*Remove unsupported input items\.$/), detail: { refusedThread: true } });
     expect(error.message).not.toMatch(/[{}]/);
     expect(isRefusedThread(error)).toBe(true);
     expect(isRefusedThread(turn('other'))).toBe(false);
@@ -81,7 +91,8 @@ describe('a failed Codex turn', () => {
   it('does not promise a fresh thread when it was one', () => {
     const error = classifyTurnError({ message: refusal('subscription_sharing_unsupported_capability', 'No.'), codexErrorInfo: 'other', additionalDetails: null, misalignment: null }, 'gpt-x', withoutTokens, true);
     expect(error).toMatchObject({ retryable: false, detail: { refusedThread: true } });
-    expect(error.message).not.toContain('Send it again');
+    expect(error.message).not.toContain('next message');
+    expect(error.message).toMatch(/OpenAI API key.*Codex said: No\.$/);
   });
 
   it('never shows a token', () => {
