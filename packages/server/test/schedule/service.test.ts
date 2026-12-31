@@ -172,7 +172,7 @@ describe("ScheduleService: the schedule's Auto", () => {
     const req = engine.requests[0]!;
     expect(req.unattended).toBe(true);
     expect(req.autoMode).toBe(true);
-    expect(lastUserText(req)).toContain('Nobody is watching this run: auto mode decides tool calls, and any that would still need approval will be refused.');
+    expect(lastUserText(req)).toContain('Nobody is watching this run: auto mode is on, and any call that would still need approval will be refused.');
   });
 
   it('stays out of auto mode when the schedule allows it but the profile is not Claude Code, or when the schedule leaves it off', async () => {

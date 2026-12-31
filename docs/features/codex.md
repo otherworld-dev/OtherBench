@@ -80,10 +80,11 @@ The broker holds Codex to a plan as it holds the others: until `propose_plan` is
 A schedule runs on Codex as on any profile ([Scheduled tasks](scheduled-tasks.md)). Nobody is there, so nothing waits for anybody:
 
 - Whatever would raise a card is refused, and Codex is told what to do instead. That holds for the hook, OtherBench's own tools, the card to leave the sandbox and a host OtherBench's sandbox asks for. The audit says `deny:unattended`.
-- With "Use auto mode" on the schedule, what the table under [Auto](#auto) lets by runs. The rest is refused, unless an "Always" covers it. Leaving the sandbox and changing a setup file are refused whatever was granted, and so is `message_chats`.
+- With "Use auto mode" on the schedule, what the table under [Auto](#auto) lets by runs. The rest is refused, unless an "Always" covers it. Leaving the sandbox is refused whatever was granted, and so are `message_chats` and a patch or a file tool's write to a setup file. A command with an "Always" can still change a setup file in a subfolder; at the top of the chat's folders the sandbox keeps them read-only.
+- `.git` is read-only in the sandbox and a patch there is refused, so a run can't use `git add` or `git commit`.
 - `ask_user`, `propose_plan` and Codex's own question (`item/tool/requestUserInput`) are answered at once: nobody is here, use your judgement. In a chat with Plan mode on, the run looks around and ends with its plan, as on Claude Code.
 - Not installed, signed out, a sign-in that has ended, no sandbox, a used-up plan: the run fails with the reason a chat would give, and the schedule's history shows it.
-- The time limit ends the reply as Stop does, with every command it started.
+- The time limit ends the reply as Stop does, with every command it started. A Codex that never answers while it starts, or opens its thread, is ended after a minute and the run fails. So a schedule with no limit doesn't hang on it.
 - A paired machine's schedule runs there, on that machine's own Codex and sign-in. A ChatGPT sign-in never leaves the machine it was made on, so sign in there first.
 
 ### Web search

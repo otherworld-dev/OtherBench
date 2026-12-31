@@ -264,7 +264,7 @@ export function ScheduleEditor({ schedule, prefill, machine, onSaved, onCancel }
               </label>
               <p id={`${id}-auto-help`} className="text-xs text-[var(--text-muted)]">
                 {connection?.kind === 'codex'
-                  ? "Codex runs its commands and changes files in its sandbox without your approval, instead of being refused. Nobody checks what it does there, so only use it for "
+                  ? "Whatever Codex may do in its own sandbox goes ahead without your approval, instead of being refused. So do OtherBench's tools that keep to this chat. Nobody checks what it does there, so only use it for "
                   : "Claude Code's classifier decides the tool calls that would need your approval, instead of them being refused. Nobody checks what it allows, so only use it for "}
                 work you'd let run on its own, and keep in mind that text the run reads (an issue, a web page) can try to steer it.
               </p>

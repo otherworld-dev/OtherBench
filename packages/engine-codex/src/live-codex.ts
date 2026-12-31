@@ -1,5 +1,5 @@
 import type { ToolSpec } from '@otherbench/core/ports/tool-provider.js';
-import { startAppServer, type AppServer } from './app-server.js';
+import { CodexStartTimeout, startAppServer, type AppServer } from './app-server.js';
 import { callIn, type Violation } from './call-watch.js';
 import type { HookProcess, HookServer } from './hook-server.js';
 import { modelsOf } from './models.js';
@@ -23,6 +23,8 @@ export interface StartLive {
   limits: Omit<StartConfigInput, 'token' | 'hook' | 'toolsUrl'>;
   tools: readonly ToolSpec[];
   signal: AbortSignal;
+  /** How long it has to say whether its sandbox works. */
+  answerMs: number;
   startServer?: typeof startAppServer;
   /** Something ran while no reply did. */
   onStray(violation: Violation): void;
@@ -30,6 +32,17 @@ export interface StartLive {
 
 /** A reply only needs them to choose an effort. */
 const MODELS_MS = 10_000;
+
+/** What Codex answers, or a failure once `signal` ends or `ms` is up. Its process is then no use any more, and is the caller's to close. */
+export async function answered<T>(work: Promise<T>, ms: number, signal?: AbortSignal): Promise<T> {
+  const late = new AbortController();
+  const timer = setTimeout(() => late.abort(new CodexStartTimeout(ms)), ms);
+  try {
+    return await untilAborted(work, signal ? AbortSignal.any([signal, late.signal]) : late.signal);
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 /** A running Codex with OtherBench's hook and tools, and what is known of it from one reply to the next. */
 export class LiveCodex {
@@ -69,7 +82,7 @@ export class LiveCodex {
       const redact = redactor([...secretValues(env), hook.secret]);
       server = await (input.startServer ?? startAppServer)({ exe: input.exe, home, cwd, config, env, version: input.version, signal: input.signal });
       live = new LiveCodex(server, hook, tools, redact, input.onStray);
-      await checkSandbox(server);
+      await answered(checkSandbox(server), input.answerMs, input.signal);
       const { close } = tools;
       const started = live;
       void server.exited

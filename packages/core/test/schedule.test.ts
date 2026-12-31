@@ -290,9 +290,9 @@ describe('texts', () => {
     );
   });
 
-  it("says what happens to tool calls in a run whose schedule allows Claude Code's auto mode", () => {
+  it('says what happens to tool calls in a run whose schedule has auto mode on', () => {
     expect(scheduledPromptText({ ...base, trigger: 'scheduled', at: slot, dueAt: slot, previousAt: null, autoMode: true })).toBe(
-      '[Scheduled run "Weekly report": Monday 12 October 2026, 09:00 (Europe/London). This is the first run. Nobody is watching this run: auto mode decides tool calls, and any that would still need approval will be refused.]\n\nhello'
+      '[Scheduled run "Weekly report": Monday 12 October 2026, 09:00 (Europe/London). This is the first run. Nobody is watching this run: auto mode is on, and any call that would still need approval will be refused.]\n\nhello'
     );
   });
 
@@ -365,7 +365,8 @@ describe('unattendedWarnings', () => {
 
   describe('on Codex', () => {
     const quiet = { agentWeb: false, chatMessages: false };
-    const leaves = "A command that has to leave Codex's sandbox is refused, whatever you have allowed: git commit, for one, or anything that needs the network.";
+    const leaves = "A command that has to leave Codex's sandbox is refused, whatever you have allowed. Anything that needs the network is one.";
+    const git = "Git's own files are read-only to Codex's commands, so a scheduled run can't use git add or git commit.";
     const setup = 'A change to a file that sets up an AI, such as AGENTS.md, is refused, whatever you have allowed.';
     const mcp = 'MCP tools not marked read-only need an Always grant.';
     const web = 'Where Codex can search the web, that needs an Always grant.';
@@ -376,6 +377,7 @@ describe('unattendedWarnings', () => {
       expect(unattendedWarnings(all, 'codex', true)).toEqual([
         "Codex's commands need approval, bar simple looks such as git status, unless an Always grant covers them.",
         leaves,
+        git,
         'File changes need approval unless an Always grant covers them.',
         setup,
         mcp,
@@ -388,10 +390,21 @@ describe('unattendedWarnings', () => {
 
     it('with Auto says what it may do on its own, and what is refused all the same', () => {
       const auto = 'Auto mode lets Codex work on its own, in its sandbox and this chat\'s folders. Whatever would still ask you is refused.';
-      const outside = "A command that names a place outside the chat's folders needs an Always grant, and so does a change inside a .git folder.";
-      expect(unattendedWarnings(all, 'codex', true, true)).toEqual([auto, leaves, outside, setup, mcp, web, chats]);
-      expect(unattendedWarnings(policy({ ...all, approvalMode: 'always_ask' }), 'codex', true, true)).toEqual([auto, leaves, outside, setup, 'MCP tools need an Always grant.', web, chats]);
+      const outside = "A command that names a place outside the chat's folders needs an Always grant.";
+      expect(unattendedWarnings(all, 'codex', true, true)).toEqual([auto, leaves, git, outside, setup, mcp, web, chats]);
+      expect(unattendedWarnings(policy({ ...all, approvalMode: 'always_ask' }), 'codex', true, true)).toEqual([auto, leaves, git, outside, setup, 'MCP tools need an Always grant.', web, chats]);
       expect(unattendedWarnings(policy(quiet), 'codex', true, true)).toEqual([auto]);
+    });
+
+    it("names the file tools' change inside .git only where Codex has no commands of its own, and only with Auto", () => {
+      const files = policy({ ...quiet, fs: 'readwrite' });
+      expect(unattendedWarnings(files, 'codex', true, true)).toContain('A change inside a .git folder needs an Always grant.');
+      expect(unattendedWarnings(files, 'codex', true)).not.toContain('A change inside a .git folder needs an Always grant.');
+      expect(unattendedWarnings(files, 'codex', false, true)).toHaveLength(1);
+    });
+
+    it('says nothing of a sandbox host with no folder, where there is no sandbox to use', () => {
+      expect(unattendedWarnings(policy({ ...quiet, shell: true, shellRuns: 'sandbox' }), 'codex', false)).toEqual([]);
     });
 
     it('says nothing of commands or files with no folder, and names a website, the screen and a sandbox host in both', () => {

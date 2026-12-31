@@ -8,7 +8,7 @@ import type { EngineEvent, EngineRequest } from '@otherbench/core/ports/chat-eng
 import type { ToolContext, ToolProvider } from '@otherbench/core/ports/tool-provider.js';
 import type { EngineMeta, SerializedError } from '@otherbench/core/types/messages.js';
 import { redact } from '@otherbench/tools/provider/audit.js';
-import { CodexExitError, type AppServerExit } from './app-server.js';
+import { CodexExitError, CodexStartTimeout, type AppServerExit } from './app-server.js';
 import { CallWatch, callIn, Checks, type Violation } from './call-watch.js';
 import { WAITS, type CodexEngineDeps, type Waits } from './deps.js';
 import { classifyThrown, classifyTurnError, isRefusedThread } from './errors.js';
@@ -214,7 +214,11 @@ export class CodexReply {
         if (id !== null) this.turnId.resolve(id);
         else void this.turnBegan.promise.then((began) => this.turnId.resolve(began));
       },
-      (err: unknown) => this.noTurn(err)
+      (err: unknown) => {
+        this.noTurn(err);
+        // It may have begun the turn all the same.
+        if (err instanceof CodexStartTimeout) void live.server.close();
+      }
     );
   }
 

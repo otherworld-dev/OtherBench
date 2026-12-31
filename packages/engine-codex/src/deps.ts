@@ -41,6 +41,8 @@ export interface CodexEngineDeps {
 }
 
 export interface Waits {
+  /** For Codex to say whether its sandbox works, to open a thread, a long one included, and to begin a turn. After that the process is closed. */
+  answerMs: number;
   /** For everything a stopped reply left to end, and for the terminals of one that ended by itself. After that the process is closed. */
   cleanMs: number;
   /** For the results of calls still running when a reply ends by itself. */
@@ -49,4 +51,4 @@ export interface Waits {
   planMs: number;
 }
 
-export const WAITS: Waits = { cleanMs: 5_000, resultsMs: 2_000, planMs: 20_000 };
+export const WAITS: Waits = { answerMs: 60_000, cleanMs: 5_000, resultsMs: 2_000, planMs: 20_000 };

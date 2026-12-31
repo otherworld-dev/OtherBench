@@ -470,7 +470,7 @@ export function scheduledPromptText(input: ScheduledPromptInput): string {
   sentences.push(previousAt === null ? 'This is the first run.' : `The previous run was ${formatInZone(previousAt, timezone, 'date')}.`);
   sentences.push(
     input.autoMode === true
-      ? 'Nobody is watching this run: auto mode decides tool calls, and any that would still need approval will be refused.'
+      ? 'Nobody is watching this run: auto mode is on, and any call that would still need approval will be refused.'
       : 'Nobody is watching this run, so tool calls that need approval will be refused.'
   );
   const limit = input.timeLimitMinutes ?? null;
@@ -541,13 +541,17 @@ function codexWarnings(policy: ToolPolicy, hasFolder: boolean, autoMode: boolean
   const ownShell = codexHasShell(policy, hasFolder ? '.' : null);
   if (autoMode) lines.push("Auto mode lets Codex work on its own, in its sandbox and this chat's folders. Whatever would still ask you is refused.");
   else if (ownShell) lines.push("Codex's commands need approval, bar simple looks such as git status, unless an Always grant covers them.");
-  if (ownShell) lines.push("A command that has to leave Codex's sandbox is refused, whatever you have allowed: git commit, for one, or anything that needs the network.");
-  if (ownShell && autoMode) lines.push("A command that names a place outside the chat's folders needs an Always grant, and so does a change inside a .git folder.");
+  if (ownShell) {
+    lines.push("A command that has to leave Codex's sandbox is refused, whatever you have allowed. Anything that needs the network is one.");
+    lines.push("Git's own files are read-only to Codex's commands, so a scheduled run can't use git add or git commit.");
+    if (autoMode) lines.push("A command that names a place outside the chat's folders needs an Always grant.");
+  }
   if (hasFolder && policy.fs === 'readwrite') {
     if (!autoMode) lines.push(FILES_WARNING);
+    else if (!ownShell) lines.push('A change inside a .git folder needs an Always grant.');
     lines.push('A change to a file that sets up an AI, such as AGENTS.md, is refused, whatever you have allowed.');
   }
-  if (runsShellInSandbox(policy)) lines.push(SANDBOX_HOSTS_WARNING);
+  if (runsShellInSandbox(policy) && hasFolder) lines.push(SANDBOX_HOSTS_WARNING);
   if (policy.mcpServerIds.length > 0) lines.push(alwaysAsk ? 'MCP tools need an Always grant.' : 'MCP tools not marked read-only need an Always grant.');
   // Only on an API key, which isn't known here.
   if (policy.agentWeb !== false) lines.push('Where Codex can search the web, that needs an Always grant.');

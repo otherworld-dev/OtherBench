@@ -10,7 +10,7 @@ import type { EngineMeta } from '@otherbench/core/types/messages.js';
 import { WAITS, type CodexEngineDeps } from './deps.js';
 import { classifyThrown, isRefusedThread, SignInUnavailable } from './errors.js';
 import { HookServer } from './hook-server.js';
-import { LiveCodex } from './live-codex.js';
+import { answered, LiveCodex } from './live-codex.js';
 import { discovered, effortFor, modelsOf } from './models.js';
 import { attachmentsOf, ReplyNotes, type Note } from './notes.js';
 import { CARRY_OUT, NotCarriedOut, notCarriedOut, whilePlanning } from './plan-switch.js';
@@ -150,14 +150,14 @@ export class CodexChatEngine implements ChatEngine {
         if (plan.mode === 'continue' && plan.catchUp !== undefined && returnTo(sessionInput)?.sessionId !== plan.sessionId) plan = { mode: 'fresh' };
         if (plan.mode === 'continue') {
           const told = req.messages.findLast((m) => m.engineMeta?.engine === 'codex' && m.engineMeta.sessionId === (picked as { sessionId: string }).sessionId)?.engineMeta?.instructions;
-          if (!(await this.leaveOthers(live, plan.sessionId)) || !(await untilAborted(resumeThread(thread, plan.sessionId, told), signal))) {
+          if (!(await this.leaveOthers(live, plan.sessionId)) || !(await answered(resumeThread(thread, plan.sessionId, told), this.answerMs, signal))) {
             if (compacting) throw new Refused(STARTS_ANEW);
             // Nothing is lost by it after another engine's reply: the new thread is given the whole history.
             if (plan.catchUp === undefined) notices.unshift("The earlier Codex thread couldn't be used, so OtherBench started a new one with this chat's history.");
             plan = { mode: 'fresh' };
           }
         }
-        const id = plan.mode === 'continue' ? plan.sessionId : await untilAborted(startThread(thread), signal);
+        const id = plan.mode === 'continue' ? plan.sessionId : await answered(startThread(thread), this.answerMs, signal);
         threadId = id;
         const effort = effortFor((await untilAborted(live.models(), signal)).find((one) => one.model === model), req.effort);
 
@@ -235,7 +235,7 @@ export class CodexChatEngine implements ChatEngine {
     words.redact = live.redact;
     const open = async () => {
       const told = first.forgot ? undefined : thread.instructions.hash;
-      if (!(await this.leaveOthers(live, threadId)) || !(await untilAborted(resumeThread({ ...thread, live }, threadId, told), signal))) throw new Error('its Codex thread could not be opened again.');
+      if (!(await this.leaveOthers(live, threadId)) || !(await answered(resumeThread({ ...thread, live }, threadId, told), this.answerMs, signal))) throw new Error('its Codex thread could not be opened again.');
       const reply = new CodexReply({ ...input, live, plansOnly: false, after: first });
       return { reply, begin: () => this.send(live, threadId, thread.model, effort, [{ type: 'text', text: CARRY_OUT, text_elements: [] }]) };
     };
@@ -251,7 +251,7 @@ export class CodexChatEngine implements ChatEngine {
     words.redact = live.redact;
     const events = this.using(taken, UTILITY, async () => {
       const model = profile.modelId;
-      const threadId = await untilAborted(startThread({ live, cwd, model, instructions: { text: 'Reply with only the requested text.', hash: '' } }, true), signal);
+      const threadId = await answered(startThread({ live, cwd, model, instructions: { text: 'Reply with only the requested text.', hash: '' } }, true), this.answerMs, signal);
       const effort = effortFor((await untilAborted(live.models(), signal)).find((one) => one.model === model), 'low');
       const meta: EngineMeta = { engine: 'codex', sessionId: threadId, backend: `codex:${profile.connection.id}`, cwd };
       const { setupWatch: _, ...deps } = this.deps;
@@ -301,13 +301,14 @@ export class CodexChatEngine implements ChatEngine {
   }
 
   private async send(live: LiveCodex, threadId: string, model: string, effort: string | null, input: UserInput[]): Promise<string> {
-    const { turn } = await live.server.request('turn/start', { threadId, input, model, summary: 'auto', ...(effort === null ? {} : { effort }) });
+    // Not with the reply's signal: Stop ends the turn by its id, so it waits for that.
+    const { turn } = await answered(live.server.request('turn/start', { threadId, input, model, summary: 'auto', ...(effort === null ? {} : { effort }) }), this.answerMs);
     return turn.id;
   }
 
   /** Codex tells of the turn it does it in, but doesn't answer with it. */
   private async compact(live: LiveCodex, threadId: string): Promise<null> {
-    await live.server.request('thread/compact/start', { threadId });
+    await answered(live.server.request('thread/compact/start', { threadId }), this.answerMs);
     return null;
   }
 
@@ -378,6 +379,7 @@ export class CodexChatEngine implements ChatEngine {
           limits: this.limits(wanted),
           tools,
           signal: startSignal,
+          answerMs: this.answerMs,
           ...(deps.startServer ? { startServer: deps.startServer } : {}),
           onStray: (violation) => {
             console.error(`[engine-codex] Codex ${violation.why}; closed it.`);
@@ -416,6 +418,10 @@ export class CodexChatEngine implements ChatEngine {
       this.hooks = null;
       throw err;
     }));
+  }
+
+  private get answerMs(): number {
+    return this.deps.waits?.answerMs ?? WAITS.answerMs;
   }
 
   private utility(connectionId: string, signal: AbortSignal): Wanted {

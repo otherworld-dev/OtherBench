@@ -387,7 +387,7 @@ describe('SchedulesView', () => {
     expect(dialog).not.toHaveTextContent('Auto mode lets Codex work on its own');
     await user.click(within(dialog).getByRole('checkbox', { name: /auto mode/i }));
     expect(dialog).toHaveTextContent('Auto mode lets Codex work on its own');
-    expect(dialog).toHaveTextContent('Codex runs its commands and changes files in its sandbox');
+    expect(dialog).toHaveTextContent('Whatever Codex may do in its own sandbox goes ahead without your approval');
     expect(dialog).not.toHaveTextContent('classifier');
   });
 

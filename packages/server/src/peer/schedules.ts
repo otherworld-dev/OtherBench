@@ -53,7 +53,7 @@ export function ownSchedules(store: Store, runs: ScheduleRunState | undefined): 
       invalid: s.invalid !== undefined,
       target: s.target.kind === 'chat' ? { kind: 'chat', chatId: s.target.chatId } : { kind: 'project', projectId: s.target.projectId },
       profileId: s.profileId,
-      // As a run decides it: the schedule's Auto counts only on a Claude Code profile.
+      // As a run decides it: the schedule's Auto counts only where the profile's AI has one.
       autoMode: s.autoMode && !!connection && engineTraits(connection).offersAuto,
       timeLimitMinutes: s.timeLimitMinutes,
       running: runs?.isRunning(s.id) ?? false,

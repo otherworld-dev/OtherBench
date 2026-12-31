@@ -352,6 +352,38 @@ describe.runIf(windows)('when it goes wrong', () => {
     expect(chat.codex.asked('thread/resume')).toHaveLength(1);
   });
 
+  describe('a Codex that stops answering', () => {
+    const never = () => new Promise(() => {});
+    const silent = async (method: string, first?: string): Promise<EngineChat> => {
+      const codex = new EngineChat({ waits: { cleanMs: 300, resultsMs: 200, answerMs: 100 } });
+      if (first) await codex.send(first);
+      if (method === 'thread/resume') await codex.codex.last.close();
+      codex.codex.answers[method] = never;
+      return codex;
+    };
+
+    it.each([['windowsSandbox/readiness'], ['hooks/list'], ['thread/start'], ['thread/resume', 'x'], ['turn/start'], ['thread/compact/start', 'x']])('to %s is ended, and the reply fails in words', async (method, first) => {
+      const codex = await silent(method, first);
+      const reply = await codex.send(method.includes('compact') ? '/compact' : 'y');
+      expect(reply.error).toMatchObject({ kind: 'transient', message: expect.stringMatching(/^Codex did not answer within/) });
+      expect(codex.codex.last.alive).toBe(false);
+      delete codex.codex.answers[method];
+      expect((await codex.send('again')).error).toBeUndefined();
+      await codex.clean();
+    });
+
+    it('while it starts holds up no later start once its reply was stopped', async () => {
+      chat.codex.answers['windowsSandbox/readiness'] = never;
+      const stop = new AbortController();
+      const stopped = chat.send('x', { signal: stop.signal });
+      await vi.waitFor(() => expect(chat.codex.asked('windowsSandbox/readiness')).toHaveLength(1));
+      stop.abort();
+      await stopped;
+      delete chat.codex.answers['windowsSandbox/readiness'];
+      expect((await chat.send('y')).error).toBeUndefined();
+    });
+  });
+
   describe('a thread the ChatGPT plan refuses', () => {
     const REFUSED = JSON.stringify({ error: { message: 'Remove unsupported input items.', type: 'invalid_request_error', param: 'input', code: 'subscription_sharing_unsupported_capability' } });
     const refuse: Script = (turn) => turn.complete('failed', { message: REFUSED, codexErrorInfo: 'other', additionalDetails: null });
