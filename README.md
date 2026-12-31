@@ -86,7 +86,7 @@ UI from the same origin — open that URL in a browser. Useful flags (all
 optional):
 
 ```
-npm run serve -- --port 8080 --db ./my-otherbench.db --host 0.0.0.0 --token secret123
+npm run serve -- --port 8080 --db ./otherbench-data/otherbench.db --host 0.0.0.0 --token secret123
 ```
 
 - `--db <path>` — where the SQLite database lives (defaults to
