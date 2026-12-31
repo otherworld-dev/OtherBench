@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -11,6 +12,15 @@ import type { HookCall, RunningReply } from '../src/hook-gate.js';
 
 export const windows = process.platform === 'win32';
 export const policy = (over: Partial<ToolPolicy> = {}): ToolPolicy => ({ fs: 'readwrite', shell: true, mcpServerIds: [], approvalMode: 'ask_on_mutate', ...over });
+
+/**
+ * Who Windows lets at a file or folder, a line each, but for SYSTEM and Administrators: they can open anything, and
+ * Windows itself puts them on a new folder where its parent hands no rights down, as on a hosted runner.
+ */
+export function rightsOf(path: string): string[] {
+  const lines = execFileSync('icacls', [path], { encoding: 'utf8' }).split(/\r?\n/).filter((line) => /:\(/.test(line));
+  return lines.filter((line) => !/(NT AUTHORITY\\SYSTEM|BUILTIN\\Administrators):/i.test(line));
+}
 
 /** A chat with a folder, its own folders kept secret, and OtherBench's real approval behind it. */
 export class HookChat {

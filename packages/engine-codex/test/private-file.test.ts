@@ -1,9 +1,8 @@
-import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, beforeEach, expect, it } from 'vitest';
 import { writePrivateFile } from '../src/private-file.js';
-import { HookChat, windows } from './hook-helpers.js';
+import { HookChat, rightsOf, windows } from './hook-helpers.js';
 
 let chat: HookChat;
 beforeEach(() => (chat = new HookChat()));
@@ -16,7 +15,7 @@ it('writes a new file in a new folder that only this user can open, before the f
   expect(readFileSync(path, 'utf8')).toBe('größe');
   if (!windows) return expect([folder, path].map((p) => statSync(p).mode & 0o777)).toEqual([0o700, 0o600]);
   for (const [of, inherited] of [[folder, false], [path, true]] as const) {
-    const rights = execFileSync('icacls', [of], { encoding: 'utf8' }).split(/\r?\n/).filter((line) => /:\(/.test(line));
+    const rights = rightsOf(of);
     expect(rights).toHaveLength(1);
     expect(rights[0]!.toLowerCase()).toContain(process.env.USERNAME!.toLowerCase());
     // The file has its rights from the folder: none of its own were ever set on it.

@@ -1,4 +1,4 @@
-import { execFileSync, spawn } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createServer, request, type Server } from 'node:http';
 import { stripTypeScriptTypes } from 'node:module';
@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { decideEscalation } from '../src/hook-gate.js';
 import { HELPER_FILE_ENV, HookServer, type HookProcess, type TokenSource } from '../src/hook-server.js';
-import { HookChat, windows } from './hook-helpers.js';
+import { HookChat, rightsOf, windows } from './hook-helpers.js';
 
 // Node runs the TypeScript as it is, so this is the program itself.
 const PROGRAM = fileURLToPath(new URL('../src/hook-program.ts', import.meta.url));
@@ -309,7 +309,7 @@ describe('the hook server', () => {
   });
   it('writes the secret where only this user can read it', () => {
     if (!windows) return expect(statSync(fileOf(codex)).mode & 0o777).toBe(0o600);
-    const rights = execFileSync('icacls', [fileOf(codex)], { encoding: 'utf8' }).split(/\r?\n/).filter((line) => /:\(/.test(line));
+    const rights = rightsOf(fileOf(codex));
     expect(rights).toHaveLength(1);
     expect(rights[0]!.toLowerCase()).toContain(process.env.USERNAME!.toLowerCase());
   });

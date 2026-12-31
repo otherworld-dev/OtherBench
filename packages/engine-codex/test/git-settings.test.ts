@@ -112,10 +112,15 @@ const env = { ...process.env };
 function settings(text: string): void {
   const home = chat.folder('user');
   writeFileSync(join(home, '.gitconfig'), text);
-  process.env = { ...env, HOME: home, USERPROFILE: home };
+  // Set in place: since Node 24.24 a program started with no `env` of its own doesn't get an object put here instead.
+  process.env.HOME = home;
+  process.env.USERPROFILE = home;
 }
 afterEach(() => {
-  process.env = env;
+  for (const name of ['HOME', 'USERPROFILE']) {
+    if (env[name] === undefined) delete process.env[name];
+    else process.env[name] = env[name];
+  }
 });
 
 describe('hooks', () => {
