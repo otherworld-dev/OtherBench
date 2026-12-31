@@ -464,6 +464,10 @@ describe('the other settings', () => {
     each(({ settings }) => expect(feature(settings, 'unified_exec_tty')).toBe(false));
   });
 
+  it('puts a changed effort in the request, not in the history, where a ChatGPT plan refuses it', () => {
+    each(({ settings }) => expect(feature(settings, 'reasoning_effort_override')).toBe(false));
+  });
+
   it('everything OtherBench does itself, or does not check, is off', () => {
     each(({ settings }) => {
       for (const name of ['plugins', 'remote_plugin', 'apps', 'memories', 'multi_agent', 'multi_agent_v2', 'goals', 'sleep_tool', 'image_generation', 'browser_use', 'computer_use', 'daemon_auto_start', 'daemon_updates']) {

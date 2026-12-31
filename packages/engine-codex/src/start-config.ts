@@ -114,6 +114,9 @@ export function startConfig(input: StartConfigInput): StartConfig {
     // OtherBench gives each chat its skills. Codex would tell the model of those it finds in the folder and in its home.
     ['skills', { include_instructions: false, bundled: { enabled: false } }],
     ...FEATURES_OFF.map((name): [string, TomlValue] => [`features.${name}`, false]),
+    // On, a changed effort goes in the history as an item, which a ChatGPT plan refuses: the thread would fail for good. Each
+    // resume counts as such a change. Off, the effort is in each request, and items a thread already has are left out.
+    ['features.reasoning_effort_override', false],
     ['agents.enabled', false],
     ['web_search', 'disabled'],
     ['analytics.enabled', false],
