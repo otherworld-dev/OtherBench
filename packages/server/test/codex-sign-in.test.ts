@@ -7,6 +7,7 @@ import type { Hono } from 'hono';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { FakeSecretStore, InMemoryStore } from '@otherbench/core/testing/fakes.js';
 import type { Connection } from '@otherbench/core/types/config.js';
+import type { PlanUsage } from '@otherbench/core/types/usage.js';
 import { createApp } from '../src/app.js';
 import { createContainer, type Container } from '../src/container.js';
 import { OPENAI, OpenAiAuth } from '../src/codex/openai-auth.js';
@@ -501,6 +502,28 @@ describe('the routes', () => {
     }
     expect(await kept()).not.toBeNull();
     expect(signIn.progress('c1').waiting).toBe(false);
+  });
+
+  it('gives the plan usage Codex told of, and where to see it on ChatGPT when signed in with the plan', async () => {
+    const USAGE = '/api/codex/usage/c1';
+    const seeAt = 'https://chatgpt.com/settings/usage';
+    const planUsage = vi.fn(async (): Promise<PlanUsage | null> => null);
+    container.engine = { planUsage } as unknown as Container['engine'];
+    expect((await call('GET', USAGE)).json).toEqual({ usage: null, seeAt: null });
+    await through();
+    // As the plan route always is: no figures, so only the page.
+    expect((await call('GET', USAGE)).json).toEqual({ usage: null, seeAt });
+    const usage = { fetchedAt: 1, windows: [{ id: 'five_hour', label: '5-hour', percent: 7, resetsAt: null }] };
+    planUsage.mockResolvedValue(usage);
+    expect((await call('GET', USAGE)).json).toEqual({ usage, seeAt });
+    expect(planUsage).toHaveBeenLastCalledWith(expect.objectContaining({ id: 'c1' }));
+    // An API key has no plan to look at.
+    await signIn.signOut('c1');
+    await container.secrets.set('key-ref', 'sk-test');
+    container.store.connections.update('c1', { secretRef: 'key-ref' });
+    planUsage.mockResolvedValue(null);
+    expect((await call('GET', USAGE)).json).toEqual({ usage: null, seeAt: null });
+    expect((await call('GET', '/api/codex/usage/nope')).status).toBe(404);
   });
 
   it('says so for a connection that is not there or not Codex', async () => {

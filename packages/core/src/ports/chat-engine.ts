@@ -117,7 +117,7 @@ export interface EngineRequest {
    * (`TurnInput.unattendedAuto`), never the chat's.
    */
   autoMode?: boolean;
-  /** The chat's effort (`Chat.effort`), read fresh for every turn. Only the Claude Code engine reads it; unset follows the user's Claude Code settings. */
+  /** The chat's effort (`Chat.effort`), read fresh for every turn. The Claude Code and Codex engines read it; unset follows the user's Claude Code settings, or the Codex model's own. */
   effort?: ClaudeEffort;
   /** The Claude account this turn runs on (`Chat.claudeAccount`, resolved). Only the Claude Code engine reads it; unset is main. */
   claudeAccount?: ClaudeAccountRef;
@@ -157,8 +157,9 @@ export interface EngineRequest {
   /** The skills this turn may load (`ToolContext.skills`). Set only by `TurnRunner`, never on a sub-agent's request. */
   skills?: ReplySkills;
   /**
-   * A handover summary (the message answered holds a `handover-request` part): the Claude Code engine sends its
-   * fixed prompt and refuses every tool call, so the reply can never stop on a card. Other engines ignore it.
+   * A handover summary (the message answered holds a `handover-request` part): an engine that writes
+   * handovers (`EngineTraits.writesHandovers`) sends its fixed prompt and refuses every tool call, so the reply can
+   * never stop on a card. The others ignore it.
    */
   handover?: boolean;
   /** The reply's sub-agent runner, handed to tools on `ToolContext.subagents`. Absent: the `subagent` tool says sub-agents aren't available. */
@@ -275,7 +276,7 @@ export interface ChatEngine {
   /**
    * How much of the subscription's usage limits `conn`'s login has used, or
    * null when it has no plan limits (an API key or endpoint, or the engine
-   * can't tell). Only the Claude Code engine answers (Deck #825). Rejects
+   * can't tell). Only the Claude Code engine (Deck #825) and Codex's answer. Rejects
    * when the reading fails.
    */
   planUsage?(conn: Connection, account?: ClaudeAccountRef): Promise<PlanUsage | null>;

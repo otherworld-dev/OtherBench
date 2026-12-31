@@ -31,7 +31,13 @@
   Updates run one at a time across all projects (a single queue, so a project's
   own updates stay in order), on the Memory model setting, else the project's
   default profile, else the app default, as one tool-less `purpose:
-  'utility'` call with a 120 s timeout. The prompt asks for under 3,500
+  'utility'` call with a 120 s timeout. The next of those stands in when the
+  first can't be used: archived, or its connection gone. When the first is
+  Codex, it also does when Codex answers that it can't (its plan is used up,
+  it is signed out or not installed), once; a timeout has none
+  (`askMemoryProfile` in `memory/shared.ts`, global memory and app facts too).
+  No other engine's failure moves on, so a note meant for a local model never
+  goes elsewhere because that model was off. The prompt asks for under 3,500
   characters (`MEMORY_TARGET_CHARS`) so a model that miscounts still lands
   under the 4,000 cap. The answer must keep the headings and the cap; Pinned
   is put back verbatim if the model changed it. A note refused only for its

@@ -41,7 +41,7 @@ export interface RecordedUsage extends Usage {
   latencyMs: number;
 }
 
-/** One of a Claude plan's usage limits (Deck #825): the 5-hour window, the weekly one, or a per-model weekly one. */
+/** One of a Claude or ChatGPT plan's usage limits (Deck #825): the 5-hour window, the weekly one, or a per-model weekly one. */
 export interface PlanWindow {
   /** `five_hour`, `seven_day`, `seven_day_opus`, `seven_day_sonnet`, or `model:<name>` for a per-model weekly window. */
   id: string;
@@ -53,7 +53,7 @@ export interface PlanWindow {
   resetsAt: number | null;
 }
 
-/** How much of the Claude subscription's limits is used, as last read (epoch ms). */
+/** How much of the subscription's limits is used, as last read (epoch ms). */
 export interface PlanUsage {
   windows: PlanWindow[];
   fetchedAt: number;

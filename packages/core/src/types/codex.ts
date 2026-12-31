@@ -1,5 +1,7 @@
 /** What `/api/codex` answers (server/src/routes/codex.ts), typed once for the server that sends it and the web app that shows it. */
 
+import type { PlanUsage } from './usage.js';
+
 /** The Codex program on this machine. */
 export type CodexInstall =
   | { state: 'missing' }
@@ -40,6 +42,12 @@ export interface CodexSignInView {
 /** The address to open in the system's browser. It holds no token. */
 export interface CodexSignInStarted {
   url: string;
+}
+
+/** `usage` is what Codex last told of the plan. `seeAt` is where to look it up, for a connection signed in with a ChatGPT plan. */
+export interface CodexUsageView {
+  usage: PlanUsage | null;
+  seeAt: string | null;
 }
 
 /** `revoked`: whether OpenAI confirmed it. */

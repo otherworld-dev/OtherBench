@@ -35,6 +35,8 @@ export interface EngineTraits {
   readsProjectFiles: boolean;
   mayRunJobs: boolean;
   mayRunGuidedChats: boolean;
+  /** Can sum its own chat up for a fresh one with every tool refused (`EngineRequest.handover`). */
+  writesHandovers: boolean;
 }
 
 const API: EngineTraits = {
@@ -49,6 +51,7 @@ const API: EngineTraits = {
   readsProjectFiles: false,
   mayRunJobs: true,
   mayRunGuidedChats: true,
+  writesHandovers: false,
 };
 
 /** Generation connections (images and video) are never a chat model, so nothing is on. */
@@ -67,6 +70,7 @@ const TRAITS: Record<ConnectionKind, EngineTraits> = {
     readsProjectFiles: true,
     mayRunJobs: true,
     mayRunGuidedChats: true,
+    writesHandovers: true,
   },
   codex: {
     engine: 'codex',
@@ -80,6 +84,7 @@ const TRAITS: Record<ConnectionKind, EngineTraits> = {
     readsProjectFiles: false,
     mayRunJobs: false,
     mayRunGuidedChats: false,
+    writesHandovers: true,
   },
   anthropic: API,
   openai: API,

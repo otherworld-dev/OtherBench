@@ -4,7 +4,7 @@ import { HTTPException } from 'hono/http-exception';
 import { isCompareSet } from '@otherbench/core/domain/tree.js';
 import { InvalidAttachmentReferenceError, RegenerateError, workspaceUnresolvedMessage } from '@otherbench/core/domain/turn.js';
 import { CLEAR_ON_ITS_OWN, contextLineOf, contextPart, NOTHING_TO_COMPACT, parseContextCommand, type ParsedCommand } from '@otherbench/core/domain/context-lines.js';
-import { HANDOVER_NO_REGENERATE, HANDOVER_NOT_CLAUDE_CODE, isHandoverRequest } from '@otherbench/core/domain/handover.js';
+import { HANDOVER_NO_REGENERATE, HANDOVER_NO_SESSION_ENGINE, isHandoverRequest } from '@otherbench/core/domain/handover.js';
 import type { Part } from '@otherbench/core/types/messages.js';
 import type { ResolvedProfile } from '@otherbench/core/types/config.js';
 import { BACKGROUND_RUNNING, BackgroundRunningError, stopThenStart } from '../background-switch.js';
@@ -354,9 +354,9 @@ export function turnsRoutes(container: Container): Hono {
 
     const body = (await readJsonBody(c)) as RetryBody;
     const profile = await resolveProfile(container, message.producedBy.profileId);
-    // As the handover itself is refused (handover/service.ts): another engine wouldn't refuse the tools.
+    // As the handover itself is refused (handover/service.ts): a model API wouldn't refuse the tools.
     const parent = message.parentId ? container.store.messages.get(message.parentId) : null;
-    if (parent && isHandoverRequest(parent) && engineTraits(profile.connection).engine !== 'claude_code') return c.json({ error: HANDOVER_NOT_CLAUDE_CODE }, 400);
+    if (parent && isHandoverRequest(parent) && !engineTraits(profile.connection).writesHandovers) return c.json({ error: HANDOVER_NO_SESSION_ENGINE }, 400);
     return startSwitching(container, c, message.chatId, [profile], body.stopBackground, async () => {
       // Looked at again now the profile has resolved: a second Retry of the same
       // reply that got here first has it streaming already, and resetting its

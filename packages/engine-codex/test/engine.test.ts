@@ -649,7 +649,7 @@ describe.runIf(windows)('when it goes wrong', () => {
   });
 
   it('a chat it can not be used in is refused in words, and starts nothing', async () => {
-    for (const over of [{ job: true }, { guided: { tools: [], relay: [] } }, { handover: true }, { workspaceRoot: 'E:\\nowhere-at-all' }]) expect((await chat.send('x', over)).error?.kind).toBe('unknown');
+    for (const over of [{ job: true }, { guided: { tools: [], relay: [] } }, { workspaceRoot: 'E:\\nowhere-at-all' }]) expect((await chat.send('x', over)).error?.kind).toBe('unknown');
     expect((await chat.send('/clear now')).error?.message).toContain('/clear');
     expect(chat.codex.servers).toHaveLength(0);
   });

@@ -11,7 +11,7 @@ import { useOtherBenchStore } from '../state/store.js';
 const BUSY = "Wait for this chat to finish what it's doing first.";
 
 /**
- * The fresh chat card under a big Claude Code chat's latest reply (spec
+ * The fresh chat card under a big Claude Code or Codex chat's latest reply (spec
  * 2026-11-06-fresh-chat-handover-design): it never blocks anything, and nothing
  * waits on it. Only the thread's last message offers it (`offerHandover`), so one
  * card at most is mounted, and it looks through the message pool only past the

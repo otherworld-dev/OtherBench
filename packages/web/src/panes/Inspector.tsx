@@ -7,6 +7,7 @@ import { chatMessagesOf, useChatMessages } from '../state/chatMessages.js';
 import { useOtherBenchStore } from '../state/store.js';
 import { ClaudeCodeSection } from './ClaudeCodeSection.js';
 import { isClaudeLoginChat } from '../state/claudeAccounts.js';
+import { FreshChatSwitch } from './FreshChatSwitch.js';
 import { InspectorMemory } from './InspectorMemory.js';
 import { InspectorProject } from './InspectorProject.js';
 import { Section } from './InspectorSection.js';
@@ -66,6 +67,20 @@ function ClaudeCodeInspectorSection({ chatId }: { chatId: string }): JSX.Element
   return (
     <Section title="Claude Code session">
       <ClaudeCodeSection chatId={chatId} />
+    </Section>
+  );
+}
+
+/** For a chat with Codex replies and no Claude Code session, whose section has the switch already. */
+function CodexInspectorSection({ chatId }: { chatId: string }): JSX.Element | null {
+  const codexOnly = useOtherBenchStore((s) => {
+    const engines = new Set(chatMessagesOf(s.messages, chatId).map((m) => m.engineMeta?.engine));
+    return engines.has('codex') && !engines.has('claude_code');
+  });
+  if (!codexOnly) return null;
+  return (
+    <Section title="Codex">
+      <FreshChatSwitch chatId={chatId} />
     </Section>
   );
 }
@@ -150,6 +165,7 @@ export function Inspector({ chat, profile, collapsed, onToggleCollapsed, disable
       <Section title="Profile">{chat ? <ProfileSection profile={profile} incognito={isIncognito(chat)} /> : <EmptyState>No chat selected.</EmptyState>}</Section>
 
       {chat && <ClaudeCodeInspectorSection chatId={chat.id} />}
+      {chat && <CodexInspectorSection chatId={chat.id} />}
 
       <Section title="Tool grants">
         <ElsewhereNote chat={chat} what="These are its grants there." />

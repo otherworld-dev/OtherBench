@@ -1,3 +1,4 @@
+import { engineTraits } from '@otherbench/core/domain/engine-traits.js';
 import { isHandoverRequest } from '@otherbench/core/domain/handover.js';
 import { isCompareSet } from '@otherbench/core/domain/tree.js';
 import type { CanonMessage } from '@otherbench/core/types/messages.js';
@@ -10,7 +11,7 @@ export const pendingHandovers = new Set<string>();
 
 /**
  * The reply the fresh chat card under `message` hands over, or null for no card: a finished
- * Claude Code reply with nothing after it, or a handover summary that failed or was stopped (then
+ * Claude Code or Codex reply with nothing after it, or a handover summary that failed or was stopped (then
  * the reply it was asked of, so the card comes back). Never a summary that finished.
  */
 export function handoverTarget(message: CanonMessage, pool: Record<string, CanonMessage>): string | null {
@@ -23,5 +24,5 @@ export function handoverTarget(message: CanonMessage, pool: Record<string, Canon
   if (parent && isHandoverRequest(parent)) {
     return message.status === 'complete' ? null : parent.parentId;
   }
-  return message.status === 'complete' && message.engineMeta?.engine === 'claude_code' ? message.id : null;
+  return message.status === 'complete' && message.engineMeta && engineTraits({ kind: message.engineMeta.engine }).writesHandovers ? message.id : null;
 }

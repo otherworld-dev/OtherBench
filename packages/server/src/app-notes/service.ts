@@ -22,7 +22,7 @@ import type { NextcloudClient } from '../nextcloud/client.js';
 import { writeWikiPage } from '../nextcloud/wiki.js';
 import { appDefaultProfileId } from '../profile-resolution.js';
 import { realScheduler, type Scheduler } from '../memory/scheduler.js';
-import { askMemoryModel, errorMessage, pickMemoryProfile } from '../memory/shared.js';
+import { askMemoryModel, askMemoryProfile, errorMessage } from '../memory/shared.js';
 
 /** How long filing a fact may wait on the model before it goes under the fallback heading. */
 export const FACT_PLACEMENT_TIMEOUT_MS = 45_000;
@@ -217,15 +217,17 @@ export class AppNotesService {
   private async place(app: App, body: string, text: string, section: string | null): Promise<{ section: string; replaces: string | null } | null> {
     try {
       const chosen = this.store.settings.get().memoryProfileId;
-      const profile = await pickMemoryProfile(this.store, this.resolveProfile, [chosen, app.defaultProfileId, appDefaultProfileId(this.store)], chosen);
-      if (!profile) return null;
-      const answer = await askMemoryModel(
-        { engine: this.engine, scheduler: this.scheduler, now: this.now, timeoutMs: this.timeoutMs, running: this.running },
-        profile,
-        `app-notes:${app.id}`,
-        null,
-        factPlacementPrompt(body, text, section)
+      const asked = await askMemoryProfile(this.store, this.resolveProfile, [chosen, app.defaultProfileId, appDefaultProfileId(this.store)], chosen, (profile) =>
+        askMemoryModel(
+          { engine: this.engine, scheduler: this.scheduler, now: this.now, timeoutMs: this.timeoutMs, running: this.running },
+          profile,
+          `app-notes:${app.id}`,
+          null,
+          factPlacementPrompt(body, text, section)
+        )
       );
+      if (!asked) return null;
+      const { answer } = asked;
       if (!answer.ok) {
         console.warn(`[otherbench-server] filing a fact in app ${app.id}'s notes: ${answer.error}`);
         return null;

@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import { OUTSIDE_SANDBOX_TOOL } from '@otherbench/core/domain/agent-tools.js';
 import { compactFocus } from '@otherbench/core/domain/new-message.js';
+import { HANDOVER_NO_TOOLS } from '@otherbench/core/domain/handover.js';
 import { UNATTENDED_QUESTION } from '@otherbench/core/domain/thread-tools.js';
 import { toolContextFor } from '@otherbench/core/domain/tool-context.js';
 import type { EngineEvent, EngineRequest } from '@otherbench/core/ports/chat-engine.js';
@@ -149,7 +150,7 @@ export class CodexReply {
     // Read anew each time: loading a skill adds its folder.
     const context = (): ToolContext => ({ ...toolContextFor(req, signal), chatId, closedFolders: input.secretFolders, codexAuto });
     this.tools = {
-      tools: req.tools,
+      tools: req.handover === true ? [] : req.tools,
       get ctx() {
         return context();
       },
@@ -169,6 +170,7 @@ export class CodexReply {
       checks: this.checks,
       held: () => this.isHeld(),
       planOver: this.planOver.signal,
+      ...(req.handover === true ? { noTools: HANDOVER_NO_TOOLS } : {}),
     };
     this.mapper = new CodexEventMapper(this.threadId, {
       redact: live.redact,

@@ -26,6 +26,7 @@ vi.mock('../state/api.js', () => ({
     notes: { send: vi.fn(), withdraw: vi.fn() },
     appNotes: { addFact: vi.fn() },
     claude: { planUsage: vi.fn(async () => ({ usage: null })), accounts: { list: vi.fn(async () => ({ accounts: [] })) } },
+    codex: { usage: vi.fn(async () => ({ usage: null, seeAt: null })) },
     attachments: {
       upload: vi.fn(),
       list: vi.fn(),
@@ -989,7 +990,6 @@ describe('Composer auto mode toggle', () => {
     renderWith({ profileId: 'gpt', autoMode: true });
     expect(toggle()).toHaveAttribute('aria-pressed', 'true');
     expect(toggle()).toHaveAttribute('title', expect.stringMatching(/^Auto mode is on: Codex works in this chat.s folders without asking\. It still asks before/));
-    expect(screen.queryByRole('combobox', { name: 'Effort' })).not.toBeInTheDocument();
     expect(screen.queryByRole('combobox', { name: 'Claude account' })).not.toBeInTheDocument();
     const user = userEvent.setup();
     await user.click(screen.getByRole('button', { name: 'Compare' }));
@@ -1115,6 +1115,19 @@ describe('Composer auto mode toggle', () => {
       await waitFor(() => expect(effort()).toHaveValue(''));
     });
 
+    it('shows for Codex too, with what its levels mean there', async () => {
+      const user = userEvent.setup();
+      const chat = renderWith({ profileId: 'gpt' });
+      mockedChatsPatch.mockResolvedValue({ ...chat, effort: 'max' });
+      expect(effort().getAttribute('title')).toBe("Effort: how much Codex thinks before it answers, from the next message. Default is the model's own, and a level the model doesn't have becomes the nearest it has.");
+      await user.selectOptions(effort(), 'max');
+      expect(mockedChatsPatch).toHaveBeenCalledWith('chat-1', { effort: 'max' });
+
+      await user.click(screen.getByRole('button', { name: 'Compare' }));
+      await user.click(screen.getByRole('checkbox', { name: 'Sonnet' }));
+      expect(effort().getAttribute('title')).toMatch(/^Effort: how much Claude Code and Codex think .*your Claude Code settings.*the Codex model's own/);
+    });
+
     it('goes back to what it was and says why when saving fails', async () => {
       mockedChatsPatch.mockRejectedValue(new ApiError(500, 'Database is locked.'));
       renderWith({ profileId: 'sonnet', effort: 'medium' });
@@ -1206,6 +1219,19 @@ describe('Composer auto mode toggle', () => {
       expect(await account()).toHaveValue('main');
       expect(useOtherBenchStore.getState().chats[0]!.claudeAccount).toBe('main');
     });
+  });
+
+  it("links to ChatGPT's usage page beside Effort for a Codex profile, and leaves Claude's meter to a Claude login", async () => {
+    vi.mocked(api.codex.usage).mockResolvedValue({ usage: null, seeAt: 'https://chatgpt.com/settings/usage' });
+    vi.mocked(api.claude.planUsage).mockClear();
+    renderWith({ profileId: 'gpt' });
+    expect(await screen.findByRole('link', { name: 'Plan usage' })).toBeInTheDocument();
+    expect(api.codex.usage).toHaveBeenCalledWith('cx');
+    expect(api.claude.planUsage).not.toHaveBeenCalled();
+    cleanup();
+    renderWith({ profileId: 'sonnet' });
+    await waitFor(() => expect(api.claude.planUsage).toHaveBeenCalled());
+    expect(screen.queryByRole('link', { name: 'Plan usage' })).toBeNull();
   });
 
   it('shows the Claude plan usage beside Effort for a profile on the Claude login, and not on an endpoint or another engine', async () => {

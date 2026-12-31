@@ -2,13 +2,14 @@ import { act, cleanup, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { PlanUsage } from '@otherbench/core/types/usage.js';
 
-vi.mock('../state/api.js', () => ({ api: { claude: { planUsage: vi.fn(), accounts: { list: vi.fn() } } } }));
+vi.mock('../state/api.js', () => ({ api: { claude: { planUsage: vi.fn(), accounts: { list: vi.fn() } }, codex: { usage: vi.fn() } } }));
 
 import { api } from '../state/api.js';
 import { useClaudeAccounts } from '../state/claudeAccounts.js';
-import { formatReset, PLAN_USAGE_POLL_MS, PlanUsageMeter, usageDetails } from './PlanUsageMeter.js';
+import { CodexUsageMeter, formatReset, PLAN_USAGE_POLL_MS, PlanUsageMeter, usageDetails } from './PlanUsageMeter.js';
 
 const planUsage = vi.mocked(api.claude.planUsage);
+const codexUsage = vi.mocked(api.codex.usage);
 const at = (h: number, m: number, dayOffset = 0) => new Date(2026, 9, 7 + dayOffset, h, m).getTime();
 const time = (ms: number) => new Date(ms).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 
@@ -164,5 +165,51 @@ describe('formatReset', () => {
     const now = at(13, 30);
     expect(formatReset(at(15, 10), now)).toBe(time(at(15, 10)));
     expect(formatReset(at(16, 0, 2), now)).toBe(`${new Date(at(16, 0, 2)).toLocaleDateString([], { weekday: 'short' })} ${time(at(16, 0, 2))}`);
+  });
+});
+
+describe('CodexUsageMeter', () => {
+  const seeAt = 'https://chatgpt.com/settings/usage';
+  beforeEach(() => {
+    codexUsage.mockReset().mockResolvedValue({ usage: null, seeAt });
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+  });
+  afterEach(() => {
+    cleanup();
+    vi.restoreAllMocks();
+  });
+
+  it("with none (always so on the plan route), the meter links to ChatGPT's usage page and shows no number", async () => {
+    render(<CodexUsageMeter busy={false} connectionId="cx" />);
+    await settle();
+    expect(codexUsage).toHaveBeenCalledWith('cx');
+    const link = screen.getByRole('link', { name: 'Plan usage' });
+    expect(link).toHaveAttribute('href', seeAt);
+    expect(link).toHaveAttribute('target', '_blank');
+    expect(link.textContent).not.toMatch(/\d/);
+    expect(screen.queryByTestId('plan-usage')).toBeNull();
+  });
+
+  it('shows the figures when Codex gives them, read again as a reply ends', async () => {
+    const { rerender } = render(<CodexUsageMeter busy connectionId="cx" />);
+    await settle();
+    codexUsage.mockResolvedValue({ usage: { ...reading(7, 80), windows: reading(7, 80).windows.slice(0, 2) }, seeAt });
+    rerender(<CodexUsageMeter busy={false} connectionId="cx" />);
+    await settle();
+    expect(screen.getByTestId('plan-usage')).toHaveTextContent('5h 7% · week 80%');
+    expect(screen.getByTestId('plan-usage')).toHaveAccessibleName(expect.stringContaining('ChatGPT plan usage. 5-hour: 7% used'));
+    expect(screen.queryByRole('link')).toBeNull();
+  });
+
+  it('shows nothing on an API key, or when it can not be read', async () => {
+    codexUsage.mockResolvedValue({ usage: null, seeAt: null });
+    const { container } = render(<CodexUsageMeter busy={false} connectionId="cx" />);
+    await settle();
+    expect(container).toBeEmptyDOMElement();
+    codexUsage.mockRejectedValue(new Error('no'));
+    cleanup();
+    const failed = render(<CodexUsageMeter busy={false} connectionId="cx" />);
+    await settle();
+    expect(failed.container).toBeEmptyDOMElement();
   });
 });

@@ -8,7 +8,7 @@ import type { CanonMessage } from '@otherbench/core/types/messages.js';
 import { appDefaultProfileId } from '../profile-resolution.js';
 import { collectMessageTree } from '../chat-read.js';
 import { realScheduler, type Scheduler } from './scheduler.js';
-import { MEMORY_UPDATE_TIMEOUT_MS, MemoryQueue, askForNote, errorMessage, pickMemoryProfile } from './shared.js';
+import { MEMORY_UPDATE_TIMEOUT_MS, MemoryQueue, askForNote, askMemoryProfile, errorMessage } from './shared.js';
 
 /** `lastError` when no profile can run the summariser. */
 export const NO_GLOBAL_MEMORY_MODEL_MESSAGE = 'No model available for global memory';
@@ -196,18 +196,19 @@ export class GlobalMemoryService {
     const before = this.store.globalMemory.get();
     const currentBody = before.note || emptyGlobalMemoryBody();
     const chosen = this.store.settings.get().memoryProfileId;
-    const profile = await pickMemoryProfile(this.store, this.resolveProfile, [chosen, appDefaultProfileId(this.store)], chosen);
-    if (!profile) return this.fail(chatId, NO_GLOBAL_MEMORY_MODEL_MESSAGE);
-
-    const answer = await askForNote(
-      { engine: this.engine, scheduler: this.scheduler, now: this.now, timeoutMs: this.timeoutMs, running: this.running, store: this.store },
-      profile,
-      chatId,
-      pending.findLast((m) => m.role === 'assistant')!.id,
-      globalMemoryUpdatePrompt(currentBody, renderMemoryTranscript(pending)),
-      (output) => finaliseGlobalSummary(currentBody, output),
-      GLOBAL_MEMORY_HEADINGS
+    const asked = await askMemoryProfile(this.store, this.resolveProfile, [chosen, appDefaultProfileId(this.store)], chosen, (profile) =>
+      askForNote(
+        { engine: this.engine, scheduler: this.scheduler, now: this.now, timeoutMs: this.timeoutMs, running: this.running, store: this.store },
+        profile,
+        chatId,
+        pending.findLast((m) => m.role === 'assistant')!.id,
+        globalMemoryUpdatePrompt(currentBody, renderMemoryTranscript(pending)),
+        (output) => finaliseGlobalSummary(currentBody, output),
+        GLOBAL_MEMORY_HEADINGS
+      )
     );
+    if (!asked) return this.fail(chatId, NO_GLOBAL_MEMORY_MODEL_MESSAGE);
+    const { profile, answer } = asked;
     if (!answer.ok) return this.fail(chatId, `Global memory update failed: ${answer.error}`);
     const checked = answer.check;
     if (!checked.ok) return this.fail(chatId, `The memory model (${profile.name}) wrote a global note that was rejected: ${checked.reason}`);

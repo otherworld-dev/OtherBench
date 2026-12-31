@@ -33,6 +33,14 @@ function autoTitle(on: boolean, claudeCode: boolean, codex: boolean, endpointOnl
   return endpointOnly ? `Run tool calls your profile allows without asking (no classifier checks them on a local model; ${now})` : `Let Claude Code decide routine tool calls (${now})`;
 }
 
+/** What the effort levels do for the AIs in the turn. */
+function effortTitle(claudeCode: boolean, codex: boolean): string {
+  if (!codex) return 'Effort: how much Claude Code thinks before it answers, from the next message. Default follows your Claude Code settings.';
+  const nearest = "a level the model doesn't have becomes the nearest it has";
+  if (!claudeCode) return `Effort: how much Codex thinks before it answers, from the next message. Default is the model's own, and ${nearest}.`;
+  return `Effort: how much Claude Code and Codex think before they answer, from the next message. Default follows your Claude Code settings, and the Codex model's own. In Codex ${nearest}.`;
+}
+
 /** The composer toolbar's Plan and Auto toggles, effort and Claude account: the chat's settings for its next turns. */
 export function ChatSettingsControls({ settings, planMode, codex, claudeCode, autoActive, endpointOnly, effort, claudeAccount }: ChatSettingsControlsProps): JSX.Element {
   const { planSaving, togglePlanMode, autoSaving, toggleAutoMode, effortSaving, changeEffort, accountSaving, changeAccount } = settings;
@@ -64,12 +72,12 @@ export function ChatSettingsControls({ settings, planMode, codex, claudeCode, au
         </button>
       )}
 
-      {claudeCode && (
+      {(claudeCode || codex) && (
         <select
           aria-label="Effort"
           value={effort ?? ''}
           disabled={effortSaving}
-          title="Effort: how much Claude Code thinks before it answers, from the next message. Default follows your Claude Code settings."
+          title={effortTitle(claudeCode, codex)}
           onChange={(e) => void changeEffort(isClaudeEffort(e.target.value) ? e.target.value : null)}
           className={`chip shrink-0 field-sizing-content bg-[var(--bg)] px-1.5 py-0.5 font-mono text-[0.6875rem] ${effort ? 'chip-on' : ''}`}
         >

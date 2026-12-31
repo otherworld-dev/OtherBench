@@ -29,6 +29,10 @@ Codex's own folders are in `<database name>.codex` in OtherBench's data folder: 
   - None goes into a `/compact`.
 - **Checklist.** Codex keeps it with OtherBench's `update_todos`. A model with a plan tool of its own (`turn/plan/updated`) draws the same card, unless the reply used OtherBench's.
 - **Compaction.** `/compact` and Codex's own show the same line in the thread. Codex doesn't give the summary's text. A `/compact` that ends with nothing compacted fails and says so.
+- **Effort.** The composer's picker, as for Claude Code. OtherBench doesn't know a model's levels before Codex starts, so all five are offered, and one the model doesn't have becomes the nearest lower one, or its lowest (`effortFor` in `models.ts`). "default" is the model's own.
+- **Titles, project and global memory, and filing app facts** (`sideCall` in `engine.ts`). A call of their own on a thread that is never written to disk, in an empty folder, with no commands, no OtherBench tools and nobody to ask, so no card can come of it. Any profile can be the Memory model in Settings, a Codex one too. When Codex says it can't answer (the plan is used up, it is signed out or not installed), the project's or the app's default profile stands in, once ([Project memory](project-memory.md)). A title falls back to the message's first words.
+- **A fresh chat.** A big chat is offered one as on Claude Code ([Fresh chat handover](fresh-chat-handover.md)). Codex sums up on the chat's own thread with every tool refused, and the new chat starts on Codex.
+- **Plan usage** (`plan-usage.ts`, `GET /api/codex/usage/:connectionId`). On a ChatGPT-plan sign-in Codex gives no figures, so the composer has a "Plan usage" link to ChatGPT's own page instead of a number. If Codex does send some in a reply (`account/rateLimits/updated`), they show as Claude's do, 5-hour and weekly, told apart by the window's length. They are kept in memory only, and no Codex is started to ask. With an API key there is no plan and nothing shows. With a Claude login in the same turn, Claude's meter shows instead.
 - **Stop** interrupts the turn and ends its commands. A process that doesn't comply is closed.
 
 ## How a call reaches PermissionBroker
@@ -140,11 +144,11 @@ Under "Ask on changes", with Codex's shell on. Every path must be in the chat's 
 
 Not built:
 
-- No jobs or guided chats. OtherBench can't yet hold Codex to the limits they need.
-- No web search on a ChatGPT plan, and no plan usage figures. Each reply still records its tokens.
-- No handover to a fresh chat and no sub-agents.
+- No jobs, guided chats or sub-agents. For the first two, OtherBench can't yet hold Codex to the limits they need.
+- A fresh chat is offered by size only, from 300,000 tokens a call unless you change it in Settings. Codex may compact its thread before a chat gets that big, and then the offer never comes. There is no other way to ask for one.
 - A message sent into a reply waits for its answer in the message box while Codex starts or changes process, for some seconds.
 - A question Codex asks with its own tool gets no card. It is shown in the thread; answer in your next message. In a scheduled run Codex is told that nobody is here.
+- No web search on a ChatGPT plan, and no plan usage figures there. Each reply still records its tokens.
 - A used-up plan can show as a general rate limit: Codex 0.180.0 drops OpenAI's code from some errors.
 
 The sandbox:
@@ -178,7 +182,7 @@ Elsewhere:
 - An "Always" for a command is saved under the name `PowerShell`, as Claude Code's are. If the profile later moves to Claude Code, it covers the same command there, where nothing runs in Codex's sandbox. Look through the profile's grants when you change its AI.
 - If a sign-in can't be removed from disk, it is back after a restart. The message says to sign out again.
 - Tried live on 2026-12-31, on a test copy with a ChatGPT plan (`gpt-6.1-terra`): install, sign-in, the connection test, reading, editing and committing, refused and blocked commands, a read-only profile and one with the shell off, Stop, resume after a restart, changes of effort, switching between Claude and Codex, a comparison, MCP tools, Auto, and Plan mode with changes asked for, the approval and Stop during the card.
-- Not tried live: a scheduled run, an API key and with it web search, a proxy, the installed desktop app and signing out.
+- Not tried live: a title, a memory update and a handover on Codex, plan usage figures, a scheduled run, an API key and with it web search, a proxy, the installed desktop app and signing out.
 
 ## When Codex is updated
 
@@ -192,6 +196,7 @@ Much of this rests on how 0.180.0 behaves. Check again:
 - **What is in a request:** the ChatGPT-plan route refuses kinds of input items it doesn't know, and the thread then fails for good. `features.reasoning_effort_override=false` keeps a changed effort out of the history as a `configuration_update` item. Look at the item types in the requests after a resume, a changed effort, a changed model and `/compact`.
 - **Messages while it works:** that `clientUserMessageId` still comes back as the `clientId` of a `userMessage` item, and what becomes of one that is unread when its turn ends.
 - **Code mode:** that OtherBench's tools are in the request as direct tools, and that a script waits for a card (`features.code_mode`).
+- **Plan usage:** whether the plan sign-in gives figures now, and the fields of `account/rateLimits/updated` in `plan-usage.ts`.
 - **Web search:** that `features.standalone_web_search` still brings the tool the hook hears of and takes away the hosted one, and the fields in `web-call.ts`.
 - **Tool names:** `Bash`, `apply_patch`, `view_image`, `webrun`, `update_plan` and the rest of `MESSAGE_TOOLS` in `reply.ts`, and how MCP tool names are rewritten (`tools-server.ts`).
 

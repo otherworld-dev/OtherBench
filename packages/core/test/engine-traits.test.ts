@@ -38,6 +38,7 @@ describe('engineTraits', () => {
       readsProjectFiles: false,
       mayRunJobs: false,
       mayRunGuidedChats: false,
+      writesHandovers: true,
     });
     expect(engineGroup({ kind: 'codex', baseUrl: null })).toBe('codex');
   });
@@ -45,6 +46,12 @@ describe('engineTraits', () => {
   it('hands listed tools to the API engines and Codex, not to Claude Code', () => {
     for (const kind of API_KINDS) expect(engineTraits({ kind }).takesListedTools).toBe(true);
     expect(engineTraits({ kind: 'claude_code' }).takesListedTools).toBe(false);
+  });
+
+  it('lets the engines that keep a session write a handover, and no model API', () => {
+    expect(engineTraits({ kind: 'claude_code' }).writesHandovers).toBe(true);
+    expect(engineTraits({ kind: 'codex' }).writesHandovers).toBe(true);
+    for (const kind of API_KINDS) expect(engineTraits({ kind }).writesHandovers).toBe(false);
   });
 
   it('switches nothing on for a generation connection', () => {
@@ -60,7 +67,7 @@ describe('engineTraits', () => {
     for (const kind of ['something_new', 'toString']) {
       const { engine, ...flags } = engineTraits({ kind: kind as ConnectionKind });
       expect(engine).toBe('api');
-      expect(Object.keys(flags)).toHaveLength(10);
+      expect(Object.keys(flags)).toHaveLength(11);
       expect(Object.values(flags).every((v) => v === false)).toBe(true);
       expect(engineGroup({ kind: kind as ConnectionKind, baseUrl: null })).toBe('other');
       expect(engineGroup({ kind: kind as ConnectionKind, baseUrl: 'http://127.0.0.1:1234' })).toBe('other');

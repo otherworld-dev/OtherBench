@@ -2,11 +2,13 @@ import { existsSync } from 'node:fs';
 import { CLEAR_ON_ITS_OWN } from '@otherbench/core/domain/context-lines.js';
 import { pickSession, returnTo, SessionClaims, SessionRecord, type SessionInput, type SessionPlan } from '@otherbench/core/domain/engine-session.js';
 import { compactFocus, sendsClear } from '@otherbench/core/domain/new-message.js';
+import { HANDOVER_PROMPT } from '@otherbench/core/domain/handover.js';
 import { toolContextFor } from '@otherbench/core/domain/tool-context.js';
 import type { ChatEngine, ConnectionTestResult, DiscoveredModel, EngineBackgroundEvent, EngineEvent, EngineRequest } from '@otherbench/core/ports/chat-engine.js';
 import type { ToolSpec } from '@otherbench/core/ports/tool-provider.js';
 import type { Connection, ToolPolicy } from '@otherbench/core/types/config.js';
 import type { EngineMeta } from '@otherbench/core/types/messages.js';
+import type { PlanUsage } from '@otherbench/core/types/usage.js';
 import { WAITS, type CodexEngineDeps } from './deps.js';
 import { classifyThrown, isRefusedThread, SignInUnavailable } from './errors.js';
 import { HookServer } from './hook-server.js';
@@ -14,6 +16,7 @@ import { answered, LiveCodex } from './live-codex.js';
 import { discovered, effortFor, modelsOf } from './models.js';
 import { attachmentsOf, ReplyNotes, type Note } from './notes.js';
 import { CARRY_OUT, NotCarriedOut, notCarriedOut, whilePlanning } from './plan-switch.js';
+import { mergeRateLimits, stillOpen } from './plan-usage.js';
 import { ProcessPool, startKey, type PooledProcess } from './process-pool.js';
 import type { UserInput } from './protocol/v2/UserInput.js';
 import { auditViolation, CodexReply, replyLife, type ReplyInput } from './reply.js';
@@ -21,12 +24,13 @@ import { startConfig } from './start-config.js';
 import { redactor, secretValues, type Redact } from './stderr-tail.js';
 import { resumeThread, startThread, type ThreadInput } from './threads.js';
 import { toolsSignature } from './tools-server.js';
-import { instructionsFor, userInput } from './user-input.js';
+import { asText, instructionsFor, userInput } from './user-input.js';
 import { untilAborted } from './within.js';
 
 export type { CodexEngineDeps } from './deps.js';
 
 const NOTHING_TO_COMPACT = "There's no Codex thread here to compact. Send a message first, or use /clear to start fresh.";
+const NOTHING_TO_HAND_OVER = "There's no Codex thread here to hand over. Send a message first, then start the fresh chat.";
 const STARTS_ANEW = "Your next message starts a new Codex thread with this chat's history, so there's nothing to compact yet.";
 /** What side calls and model lists run as: no chat's, so no chat's end closes it. */
 const UTILITY = 'utility';
@@ -76,6 +80,8 @@ export class CodexChatEngine implements ChatEngine {
   private readonly refused = new Set<string>();
   /** What was sent to each reply that runs, by its message. */
   private readonly notes = new Map<string, ReplyNotes>();
+  /** What was last said of each connection's plan, and for which account. */
+  private readonly usage = new Map<string, { account: string; usage: PlanUsage }>();
   private background: (event: EngineBackgroundEvent) => void = () => {};
   private hooks: Promise<HookServer> | null = null;
   private disposed = false;
@@ -103,9 +109,9 @@ export class CodexChatEngine implements ChatEngine {
   private async *turn(req: EngineRequest, words: Words): AsyncGenerator<EngineEvent> {
     const { profile, signal, chatId, messageId } = req;
     const compacting = compactFocus(req) !== null;
+    const handover = req.handover === true;
     if (sendsClear(req)) throw new Refused(CLEAR_ON_ITS_OWN);
     if (req.job === true || req.guided !== undefined) throw new Refused("Codex can't be used in this chat.");
-    if (req.handover === true) throw new Refused('Codex keeps no summary to hand over. Send /compact, or start a new chat.');
     if (req.workspaceRoot && !existsSync(req.workspaceRoot)) throw new Refused(`Workspace folder ${req.workspaceRoot} doesn't exist.`);
     // First of all, so that a missing install or sign-in says so and starts nothing.
     await this.usable(profile.connection.id, signal);
@@ -124,14 +130,16 @@ export class CodexChatEngine implements ChatEngine {
     const last = req.messages.findLast((m) => m.engineMeta?.engine === 'codex');
     const refused = isRefusedThread(last?.error) || this.refused.has(last?.engineMeta?.sessionId ?? '');
     const life = replyLife(signal);
-    // One sent while Codex summarises would have nowhere to land.
-    const notes = compacting ? null : new ReplyNotes(req, this.deps.waits?.resultsMs ?? WAITS.resultsMs);
+    // One sent while Codex summarises would have nowhere to land, or land in the fresh chat's summary.
+    const notes = compacting || handover ? null : new ReplyNotes(req, this.deps.waits?.resultsMs ?? WAITS.resultsMs);
     if (notes) this.notes.set(messageId, notes);
     let threadId: string | null = null;
     /** A new thread, held while a reply is between two processes. */
     let held: string | null = null;
     try {
       if (compacting && (refused || !(picked.mode === 'continue' && picked.catchUp === undefined))) throw new Refused(last && (refused || picked.mode === 'fresh') ? STARTS_ANEW : NOTHING_TO_COMPACT);
+      // As for Claude Code: a new thread would see only a clipped history, and the summary would lack the rest.
+      if (handover && (refused || picked.mode === 'fresh')) throw new Refused(NOTHING_TO_HAND_OVER);
       const compactNotice = compactFocus(req) ? 'Codex decides itself what a summary keeps, so the words after /compact were not used.' : null;
       const { images, notices } = await attachmentsOf(req);
       if (compactNotice !== null) notices.push(compactNotice);
@@ -152,6 +160,7 @@ export class CodexChatEngine implements ChatEngine {
           const told = req.messages.findLast((m) => m.engineMeta?.engine === 'codex' && m.engineMeta.sessionId === (picked as { sessionId: string }).sessionId)?.engineMeta?.instructions;
           if (!(await this.leaveOthers(live, plan.sessionId)) || !(await answered(resumeThread(thread, plan.sessionId, told), this.answerMs, signal))) {
             if (compacting) throw new Refused(STARTS_ANEW);
+            if (handover) throw new Refused(NOTHING_TO_HAND_OVER);
             // Nothing is lost by it after another engine's reply: the new thread is given the whole history.
             if (plan.catchUp === undefined) notices.unshift("The earlier Codex thread couldn't be used, so OtherBench started a new one with this chat's history.");
             plan = { mode: 'fresh' };
@@ -174,7 +183,7 @@ export class CodexChatEngine implements ChatEngine {
         const reply = new CodexReply(replyInput);
         first = { reply, input: replyInput, effort };
         reply.events.push(...notices.map((text): EngineEvent => ({ type: 'notice', text })));
-        const input = userInput(req, plan, images);
+        const input = handover ? [asText(HANDOVER_PROMPT)] : userInput(req, plan, images);
         return { reply, begin: compacting ? () => this.compact(live, id) : () => this.send(live, id, model, effort, input) };
       }, signal);
       if (first?.reply.goesOn) yield* this.carryOut(first.reply, first.input, wanted, { cwd, model, instructions }, first.effort, words);
@@ -237,12 +246,12 @@ export class CodexChatEngine implements ChatEngine {
       const told = first.forgot ? undefined : thread.instructions.hash;
       if (!(await this.leaveOthers(live, threadId)) || !(await answered(resumeThread({ ...thread, live }, threadId, told), this.answerMs, signal))) throw new Error('its Codex thread could not be opened again.');
       const reply = new CodexReply({ ...input, live, plansOnly: false, after: first });
-      return { reply, begin: () => this.send(live, threadId, thread.model, effort, [{ type: 'text', text: CARRY_OUT, text_elements: [] }]) };
+      return { reply, begin: () => this.send(live, threadId, thread.model, effort, [asText(CARRY_OUT)]) };
     };
     yield* this.using(taken, chatId, () => attempt(open), signal);
   }
 
-  /** A title or a summary: no tools, no folder, and Codex keeps nothing of it. */
+  /** A title or a summary: no tools, no folder, nobody to ask, and Codex keeps nothing of it. */
   private async *sideCall(req: EngineRequest, words: Words): AsyncGenerator<EngineEvent> {
     const { signal, profile } = req;
     await this.usable(profile.connection.id, signal);
@@ -255,7 +264,7 @@ export class CodexChatEngine implements ChatEngine {
       const effort = effortFor((await untilAborted(live.models(), signal)).find((one) => one.model === model), 'low');
       const meta: EngineMeta = { engine: 'codex', sessionId: threadId, backend: `codex:${profile.connection.id}`, cwd };
       const { setupWatch: _, ...deps } = this.deps;
-      const reply = new CodexReply({ life: replyLife(signal), req: { ...req, tools: [], workspaceRoot: null, folders: [], profile: { ...profile, toolPolicy: UTILITY_POLICY } }, live, meta, fresh: true, deps, secretFolders: this.deps.secretFolders, chatId: UTILITY });
+      const reply = new CodexReply({ life: replyLife(signal), req: { ...req, unattended: true, autoMode: false, tools: [], workspaceRoot: null, folders: [], profile: { ...profile, toolPolicy: UTILITY_POLICY } }, live, meta, fresh: true, deps, secretFolders: this.deps.secretFolders, chatId: UTILITY });
       const input = userInput({ ...req, messages: req.messages.slice(-1) }, { mode: 'fresh' }, []);
       return { reply, begin: () => this.send(live, threadId, model, effort, input) };
     }, signal);
@@ -358,8 +367,9 @@ export class CodexChatEngine implements ChatEngine {
     const { cwd, config } = this.settings(wanted);
     const { tools } = wanted;
     const env = deps.env?.() ?? {};
+    const account = deps.account(connectionId);
     // Only a hash comes of it: a proxy's address can hold a password.
-    const key = startKey({ folder: cwd, permissions: JSON.stringify([exe, config]), tools: [toolsSignature(tools)], connectionId: JSON.stringify([connectionId, deps.account(connectionId), Object.entries(env).sort()]) });
+    const key = startKey({ folder: cwd, permissions: JSON.stringify([exe, config]), tools: [toolsSignature(tools)], connectionId: JSON.stringify([connectionId, account, Object.entries(env).sort()]) });
     let started: LiveCodex | undefined;
     const process = await this.pool.take({
       chatId,
@@ -385,6 +395,11 @@ export class CodexChatEngine implements ChatEngine {
             console.error(`[engine-codex] Codex ${violation.why}; closed it.`);
             const { last } = started ?? {};
             if (last) auditViolation(deps.audit, last, violation);
+          },
+          onRateLimits: (limits) => {
+            const known = this.usage.get(connectionId);
+            const usage = mergeRateLimits(known?.account === account ? known.usage : null, limits, Date.now());
+            if (usage) this.usage.set(connectionId, { account, usage });
           },
         });
         const live = started;
@@ -430,6 +445,12 @@ export class CodexChatEngine implements ChatEngine {
 
   private words(): Words {
     return { redact: redactor(secretValues(this.deps.env?.() ?? {})) };
+  }
+
+  /** What Codex last told in a reply. No process is started to ask, and on a ChatGPT-plan sign-in it never tells. */
+  async planUsage(conn: Connection): Promise<PlanUsage | null> {
+    const known = this.usage.get(conn.id);
+    return known?.account === this.deps.account(conn.id) ? stillOpen(known.usage, Date.now()) : null;
   }
 
   async listModels(conn: Connection, _apiKey: string | null): Promise<DiscoveredModel[]> {

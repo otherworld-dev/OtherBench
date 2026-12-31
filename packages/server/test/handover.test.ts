@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
-import { HANDOVER_NO_REGENERATE, HANDOVER_NOT_CLAUDE_CODE } from '@otherbench/core/domain/handover.js';
+import { HANDOVER_NO_REGENERATE, HANDOVER_NO_SESSION_ENGINE } from '@otherbench/core/domain/handover.js';
 import { TurnRunner } from '@otherbench/core/domain/turn.js';
 import type { EngineEvent, EngineRequest } from '@otherbench/core/ports/chat-engine.js';
 import { FakeChatEngine, FakeSecretStore, InMemoryStore } from '@otherbench/core/testing/fakes.js';
@@ -245,10 +245,29 @@ describe('POST /api/chats/:id/handover', () => {
     expect((await post('chat-1', { messageId: 'a1' })).status).toBe(400);
   });
 
-  it('refuses a reply that is not the latest, and one that is not a Claude Code reply', async () => {
+  it('refuses a reply that is not the latest, and one that is not a reply', async () => {
     container.store.messages.create({ id: 'u2', chatId: 'chat-1', parentId: 'a1', role: 'user', parts: [{ type: 'text', text: 'next' }], status: 'complete', error: null, producedBy: null });
     expect((await post('chat-1', { messageId: 'a1' })).status).toBe(409);
     expect((await post('chat-1', { messageId: 'u2' })).status).toBe(400);
+  });
+
+  it('hands a finished Codex reply to a fresh chat, which starts on Codex', async () => {
+    const { store } = container;
+    store.connections.create({ id: 'cx', name: 'Codex', kind: 'codex', baseUrl: null, secretRef: null, extraHeaders: {}, status: 'unknown', statusMessage: null, checkedAt: null });
+    store.profiles.create({ ...store.profiles.get('p1')!, id: 'p-cx', name: 'Codex', connectionId: 'cx', modelId: 'gpt-codex', isDefault: false });
+    const codex = { profileId: 'p-cx', profileName: 'Codex', connectionId: 'cx', modelId: 'gpt-codex' };
+    store.messages.create({ id: 'u2', chatId: 'chat-1', parentId: 'a1', role: 'user', parts: [{ type: 'text', text: 'Go on' }], status: 'complete', error: null, producedBy: null });
+    store.messages.create({
+      id: 'a2', chatId: 'chat-1', parentId: 'u2', role: 'assistant', parts: [{ type: 'text', text: 'Done.' }], status: 'complete', error: null, producedBy: codex,
+      engineMeta: { engine: 'codex', sessionId: 't-1', backend: 'codex:cx', cwd: '/ws' },
+    });
+    store.chats.update('chat-1', { headMessageId: 'a2' });
+
+    expect((await post('chat-1', { messageId: 'a2' })).status).toBe(202);
+    const fresh = store.chats.get((await handedOver()).toChatId)!;
+    expect(requests[0]).toMatchObject({ handover: true, profile: { id: 'p-cx' } });
+    expect(fresh.profileId).toBe('p-cx');
+    expect(store.messages.get(fresh.headMessageId!)).toMatchObject({ producedBy: codex, parts: [{ type: 'handover', direction: 'from' }, { type: 'text', text: SUMMARY }] });
   });
 
   it('refuses when the reply\'s profile now runs on a model API, which has no no-tools gate', async () => {
@@ -260,7 +279,7 @@ describe('POST /api/chats/:id/handover', () => {
     expect(container.handover!.isRunning('chat-1')).toBe(false);
   });
 
-  it("retries a failed summary only while its profile still runs on Claude Code", async () => {
+  it("retries a failed summary only while its profile still runs on an engine that writes one", async () => {
     summaryEnd = { kind: 'unknown', message: 'cut off', retryable: true };
     const res = await post('chat-1', { messageId: 'a1' });
     const { assistantMessageIds } = (await res.json()) as { assistantMessageIds: [string] };
@@ -273,7 +292,7 @@ describe('POST /api/chats/:id/handover', () => {
 
     const refused = await retry();
     expect(refused.status).toBe(400);
-    expect(await refused.json()).toEqual({ error: HANDOVER_NOT_CLAUDE_CODE });
+    expect(await refused.json()).toEqual({ error: HANDOVER_NO_SESSION_ENGINE });
     expect(requests).toHaveLength(1);
     expect(container.store.messages.get(summary)?.status).toBe('error');
 

@@ -203,6 +203,19 @@ describe('Inspector Claude Code session', () => {
     expect(screen.queryByRole('heading', { name: /^Claude Code session/ })).toBeNull();
     act(() => useOtherBenchStore.setState({ messages: { m: reply('claude_code') } }));
     expect(screen.getByRole('heading', { name: /^Claude Code session/ })).toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: /^Codex/ })).toBeNull();
+  });
+
+  it('lets a chat with Codex replies have the fresh chat card back after "Don\'t ask again"', async () => {
+    vi.mocked(api.chats.patch).mockResolvedValue({ ...makeChat(), handoverSuggest: true });
+    useOtherBenchStore.setState({ chats: [{ ...makeChat(), handoverSuggest: false }], messages: { m: makeMessage('m', { engineMeta: { engine: 'codex', sessionId: 's1', backend: 'b', cwd: 'E:/ws' } }) } });
+    render(<Inspector chat={makeChat()} profile={makeProfile()} collapsed={false} onToggleCollapsed={vi.fn()} />);
+    expect(screen.getByRole('heading', { name: /^Codex/ })).toBeInTheDocument();
+    const box = screen.getByLabelText('Suggest a fresh chat when this gets big');
+    expect(box).not.toBeChecked();
+    await userEvent.setup().click(box);
+    expect(api.chats.patch).toHaveBeenCalledWith('chat-1', { handoverSuggest: true });
+    await waitFor(() => expect(box).toBeChecked());
   });
 });
 

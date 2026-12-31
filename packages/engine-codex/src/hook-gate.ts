@@ -70,6 +70,8 @@ export interface RunningReply {
   secretFolders: readonly string[];
   /** Whether the plan it made here is approved, so that it goes on in another process and nothing more may run in this one. */
   held?(): boolean;
+  /** Why the reply may use no tool at all. */
+  noTools?: string;
   /** Ends when that begins, for the cards that wait. */
   planOver?: AbortSignal;
   /** Every call answered so far, by its tool use id; a refusal is never replaced. Start each reply with an empty one. */
@@ -237,6 +239,7 @@ async function decide(call: HookCall, reply: RunningReply, signal: AbortSignal, 
   if (turnId !== call.turnId) return { deny: 'This call is not for the reply that is running, so it was refused.' };
   if (ctx.job === true || ctx.guided !== undefined) return { deny: "Codex can't be used in this chat." };
   if (isHeld(call, reply)) return { deny: PLAN_HELD };
+  if (reply.noTools !== undefined && !isMessage(call, reply)) return { deny: reply.noTools };
   // By exact name, from the list OtherBench gave Codex: any server can call itself something like it.
   if (reply.ownTools.has(call.toolName)) return { allow: true };
 

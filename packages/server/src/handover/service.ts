@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { chatLockOf } from '@otherbench/core/domain/chat-lock.js';
-import { continuedTitle, HANDOVER_NOT_CLAUDE_CODE, isHandoverRequest, summaryOf } from '@otherbench/core/domain/handover.js';
+import { continuedTitle, HANDOVER_NO_SESSION_ENGINE, isHandoverRequest, summaryOf } from '@otherbench/core/domain/handover.js';
 import { isCompareSet } from '@otherbench/core/domain/tree.js';
 import type { NewChat } from '@otherbench/core/ports/store.js';
 import type { CanonMessage, MessageStatus } from '@otherbench/core/types/messages.js';
@@ -28,7 +28,7 @@ export const HANDOVER_BUSY = "Wait for this chat to finish what it's doing first
 export const HANDOVER_RUNNING = 'This chat is already being handed over.';
 
 /**
- * Hands a big Claude Code chat over to a fresh chat (spec
+ * Hands a big Claude Code or Codex chat over to a fresh chat (spec
  * 2026-11-06-fresh-chat-handover-design). `start` checks the reply and starts
  * the summary turn in the old chat, then returns; the rest runs here whether
  * or not any window is open: once the summary is complete the new chat is
@@ -63,7 +63,7 @@ export class HandoverService {
     if (chatLockOf(chat.locked)?.kind === 'incognito') throw new HandoverError(409, "An incognito chat can't be handed over.", 'incognito_chat');
     const message = store.messages.get(messageId);
     if (!message || message.chatId !== chatId) throw new HandoverError(404, `Message "${messageId}" not found in this chat.`, 'not_found');
-    if (!isWholeClaudeCodeReply(message)) throw new HandoverError(400, 'Only a finished Claude Code reply can be handed over.', 'not_a_reply');
+    if (!isWholeSessionReply(message)) throw new HandoverError(400, 'Only a finished Claude Code or Codex reply can be handed over.', 'not_a_reply');
     if (message.parentId !== null && isCompareSet(store.messages.children(message.parentId))) {
       throw new HandoverError(400, "A compare turn's reply can't be handed over.", 'not_a_reply');
     }
@@ -83,8 +83,8 @@ export class HandoverService {
     try {
       // The profile that wrote the reply: its session is the one that holds the chat.
       const profile = await resolveProfile(this.container, message.producedBy.profileId);
-      // Only Claude Code's engine runs a handover with every tool refused; a profile moved to a model API since would not.
-      if (engineTraits(profile.connection).engine !== 'claude_code') throw new HandoverError(400, HANDOVER_NOT_CLAUDE_CODE, 'not_a_reply');
+      // A profile moved to a model API since would write it with its tools on.
+      if (!engineTraits(profile.connection).writesHandovers) throw new HandoverError(400, HANDOVER_NO_SESSION_ENGINE, 'not_a_reply');
       result = await startTurn(this.container, { chatId, parentId: messageId, userParts: [{ type: 'handover-request' }], profiles: [profile] }, claim ?? undefined);
     } catch (err) {
       this.running.delete(chatId);
@@ -177,6 +177,6 @@ export class HandoverService {
   }
 }
 
-function isWholeClaudeCodeReply(m: CanonMessage): m is CanonMessage & { producedBy: NonNullable<CanonMessage['producedBy']> } {
-  return m.role === 'assistant' && m.status === 'complete' && m.producedBy !== null && m.engineMeta?.engine === 'claude_code';
+function isWholeSessionReply(m: CanonMessage): m is CanonMessage & { producedBy: NonNullable<CanonMessage['producedBy']> } {
+  return m.role === 'assistant' && m.status === 'complete' && m.producedBy !== null && m.engineMeta !== undefined && engineTraits({ kind: m.engineMeta.engine }).writesHandovers;
 }
