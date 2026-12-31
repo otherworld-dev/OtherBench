@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { TurnRunner } from '@otherbench/core/domain/turn.js';
 import type { ResolvedProfile, ToolPolicy } from '@otherbench/core/types/config.js';
+import { TOOLS_SERVER_NAME } from '../src/start-config.js';
 import { EngineChat } from './engine-chat.js';
 import { policy, windows } from './hook-helpers.js';
 import type { Script, ScriptedTurn } from './scripted-codex.js';
@@ -63,8 +64,10 @@ describe.runIf(windows)('the tools a Codex reply has', () => {
     chat.hooks.skill('tidy');
     let listed: string[] = [];
     const { prompt } = await reply(over, async (turn) => void (listed = (await turn.server.listedTools()).map((tool) => tool.name)), { skills: ['tidy'] });
-    const named = /The tools you can use right now: ([^.]*)\./.exec(prompt)?.[1]?.split(', ');
-    expect(named?.sort()).toEqual(listed.sort());
+    const named = /OtherBench gives you these tools: ([^.]*)\./.exec(prompt)?.[1]?.split(', ');
+    expect(named).toEqual(listed.map((name) => `mcp__${TOOLS_SERVER_NAME}__${name}`).sort());
+    // Core's own list, by names Codex can't call.
+    expect(prompt).not.toContain('The tools you can use right now');
     expect(listed).toEqual(expect.arrayContaining(has));
     for (const name of lacks) expect(listed).not.toContain(name);
   });

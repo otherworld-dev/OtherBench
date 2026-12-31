@@ -7,7 +7,7 @@ import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/
 import { CallToolRequestSchema, ListToolsRequestSchema, type CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import { errorAnswer, hashedRelayName, isToolError, relayedAnswer, relayName, type RelayedAnswer } from '@otherbench/core/domain/relayed-tools.js';
 import type { ToolContext, ToolSpec } from '@otherbench/core/ports/tool-provider.js';
-import { TOOLS_SERVER_NAME } from './start-config.js';
+import { TOOLS_NAMESPACE, TOOLS_SERVER_NAME } from './start-config.js';
 
 /**
  * OtherBench's own tools for one Codex process, on an MCP server that only this machine reaches and only with its token.
@@ -204,7 +204,10 @@ export async function startToolsServer(tools: readonly ToolSpec[], current: () =
   };
 }
 
-const fullName = (name: string): string => `mcp__${TOOLS_SERVER_NAME}__${name}`;
+const fullName = (name: string): string => `${TOOLS_NAMESPACE}__${name}`;
+
+/** Each tool's full name in Codex, with OtherBench's own. */
+export const fullNames = (tools: readonly ToolSpec[]): [full: string, own: string][] => [...codexNames(tools)].map(([name, tool]) => [fullName(name), tool.name]);
 
 const digest = (text: string): Buffer => createHash('sha256').update(text).digest();
 

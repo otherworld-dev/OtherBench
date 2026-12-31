@@ -839,6 +839,16 @@ describe('TurnRunner names the tools a turn can use', () => {
     expect(system).toContain('The tools you can use right now: read_file, write_file.');
   });
 
+  it('leaves it to Codex, which has tools of its own too and other names for these', async () => {
+    const store = new InMemoryStore();
+    store.chats.create({ id: 'chat-1', title: 'T', profileId: 'profile-1', headMessageId: null, workspaceRoot: null, pinned: false, archivedAt: null });
+    const engine = new FakeChatEngine([finish]);
+    const profile = makeResolvedProfile({ systemPrompt: 'Be brief.', toolPolicy: fs('read') });
+    await turn(new TurnRunner(store, engine, { toolProvider: new FakeToolProvider() }), store, null, { ...profile, connection: { ...profile.connection, kind: 'codex' } });
+    expect(engine.requests[0]!.tools.map((t) => t.name)).toEqual(['read_file']);
+    expect(engine.requests[0]!.profile.systemPrompt).toBe('Be brief.');
+  });
+
   it("tells the model about artifacts in a system prompt that stays the same, and lists this branch's with the user's message", async () => {
     const store = new InMemoryStore();
     store.chats.create({ id: 'chat-1', title: 'T', profileId: 'profile-1', headMessageId: null, workspaceRoot: null, pinned: false, archivedAt: null });

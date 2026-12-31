@@ -12,7 +12,11 @@ export function availableToolsPrompt(names: readonly string[]): string {
   return `# Your tools\nThe tools you can use right now: ${names.join(', ')}. This list is current: if an earlier message in this chat says one of these wasn't available, your tools have changed since, so use it.`;
 }
 
-/** Whether a turn's system prompt names its tools: only where the engine is given OtherBench's list (not Claude Code). */
+/**
+ * Whether a turn's system prompt names its tools: only where the engine is given OtherBench's list (not Claude Code),
+ * and has no tools beside it. One that has says itself what it can use, and by which names (Codex).
+ */
 export function namesItsTools(kind: ConnectionKind): boolean {
-  return engineTraits({ kind }).takesListedTools;
+  const { takesListedTools, runsOwnTools } = engineTraits({ kind });
+  return takesListedTools && !runsOwnTools;
 }

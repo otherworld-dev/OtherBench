@@ -61,6 +61,8 @@ export const TOOLS_TOKEN_ENV = 'OTHERBENCH_TOOLS_TOKEN';
  * as a tool's name is part of what OpenAI caches of a chat.
  */
 export const TOOLS_SERVER_NAME = `otherbench_${randomBytes(8).toString('hex')}`;
+/** What each of those tools' names begins with, and Codex's name for them together. */
+export const TOOLS_NAMESPACE = `mcp__${TOOLS_SERVER_NAME}`;
 
 /** The only address a sign-in or key is sent to. Never a connection's own: a paired machine can change that. */
 const OPENAI_URL = 'https://api.openai.com/v1';
@@ -117,6 +119,10 @@ export function startConfig(input: StartConfigInput): StartConfig {
     // On, a changed effort goes in the history as an item, which a ChatGPT plan refuses: the thread would fail for good. Each
     // resume counts as such a change. Off, the effort is in each request, and items a thread already has are left out.
     ['features.reasoning_effort_override', false],
+    // For a model that calls its tools from a script ("code mode"). OtherBench's stay out of that, so that it is told what
+    // they do. And the script waits as long as a card may: once it hands back "still running", the model soon ends its
+    // reply, and the card goes. No `enabled`: that would put every model in code mode, or none.
+    ['features.code_mode', { direct_only_tool_namespaces: [TOOLS_NAMESPACE], default_exec_yield_time_ms: HOOK_TIMEOUT_S * 1000 }],
     ['agents.enabled', false],
     ['web_search', 'disabled'],
     ['analytics.enabled', false],

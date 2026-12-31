@@ -104,7 +104,7 @@ export class CodexChatEngine implements ChatEngine {
 
     const context = toolContextFor(req);
     const wanted: Wanted = { connectionId: profile.connection.id, chatId, lane: `${chatId} ${profile.id}`, policy: profile.toolPolicy, workspaceRoot: req.workspaceRoot, folders: context.folders ?? [], tools: req.tools, signal };
-    const { cwd } = this.settings(wanted);
+    const { cwd, shell } = this.settings(wanted);
     const backend = `codex:${profile.connection.id}`;
     const sessionInput = this.sessionInput(req, backend, cwd);
     const picked = pickSession({ ...sessionInput, claims: this.claims });
@@ -116,7 +116,7 @@ export class CodexChatEngine implements ChatEngine {
       const { images, omitted } = await newImages(req);
       const skipped = skippedFiles(req.messages.at(-1));
       const notices = [...(skipped.length > 0 ? [`Not sent to Codex (only images are): ${skipped.join(', ')}.`] : []), omittedImagesNotice(omitted, 'Codex'), compactNotice].filter((text) => text !== null);
-      const instructions = instructionsFor(profile.systemPrompt);
+      const instructions = instructionsFor(profile.systemPrompt, { shell, patches: shell && profile.toolPolicy.fs === 'readwrite', tools: req.tools });
       const model = profile.modelId;
 
       const taken = await this.take(wanted);

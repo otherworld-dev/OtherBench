@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -7,6 +8,7 @@ import type { ToolSpec } from '@otherbench/core/ports/tool-provider.js';
 import { CodexRequestError } from '../src/app-server.js';
 import { HELPER_FILE_ENV } from '../src/hook-server.js';
 import { TOOLS_SERVER_NAME, TOOLS_TOKEN_ENV } from '../src/start-config.js';
+import { instructionsFor } from '../src/user-input.js';
 import { EngineChat, outcome, type Outcome } from './engine-chat.js';
 import { policy, windows } from './hook-helpers.js';
 import type { Script } from './scripted-codex.js';
@@ -627,6 +629,25 @@ describe.runIf(windows)('switching', () => {
     const injected = chat.codex.asked('thread/inject_items');
     expect(injected).toHaveLength(1);
     expect(injected[0]).toMatchObject({ threadId: 'th-1', items: [{ role: 'developer', content: [{ text: expect.stringContaining('Speak Dutch.') }] }] });
+  });
+
+  it("tell of the tools by their names now after OtherBench restarted, once", async () => {
+    chat.tools = [cardTool(async () => 'ok', 'mcp__deck__add'), cardTool(async () => 'ok', 'recall')];
+    await chat.send('one');
+    const full = `mcp__${TOOLS_SERVER_NAME}__recall`;
+    expect(chat.codex.asked('thread/start')[0].developerInstructions).toContain(full);
+    // Each start of OtherBench has another name for its tools server, so the last one told of others.
+    const told = instructionsFor('Be brief.', { shell: true, patches: true, tools: chat.tools });
+    expect(chat.messages.at(-1)?.engineMeta?.instructions).toBe(told.hash);
+    chat.messages = chat.messages.map((m) => (m.engineMeta ? { ...m, engineMeta: { ...m.engineMeta, instructions: createHash('sha256').update(told.text.replaceAll(TOOLS_SERVER_NAME, 'otherbench_0000000000000000')).digest('hex').slice(0, 32) } } : m));
+    await chat.codex.last.close();
+    await chat.send('two');
+    // The same tools in another order are no change.
+    chat.tools = [...chat.tools].reverse();
+    await chat.send('three');
+    const injected = chat.codex.asked('thread/inject_items');
+    expect(injected).toHaveLength(1);
+    expect(injected[0].items[0].content[0].text).toContain(full);
   });
 
   it('are given again after Codex summarised the thread', async () => {

@@ -289,8 +289,8 @@ export class TurnPromptBuilder {
   /**
    * The profile with a note naming the tools this turn offers appended to its
    * system prompt, so a change to them mid-chat reaches the model even when
-   * its own earlier replies say otherwise. Claude Code runs its own tools and
-   * gets no note; neither does a turn with no tools.
+   * its own earlier replies say otherwise. Claude Code and Codex run their own
+   * tools and get no note here; neither does a turn with no tools.
    */
   withTools(profile: ResolvedProfile, tools: readonly ToolSpec[]): ResolvedProfile {
     if (tools.length === 0 || !namesItsTools(profile.connection.kind)) return profile;

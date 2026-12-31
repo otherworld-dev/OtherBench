@@ -468,6 +468,13 @@ describe('the other settings', () => {
     each(({ settings }) => expect(feature(settings, 'reasoning_effort_override')).toBe(false));
   });
 
+  it("gives a model in code mode OtherBench's tools as they are, and lets a script wait as long as a card can", () => {
+    each(({ settings, config }) => {
+      expect(feature(settings, 'code_mode')).toEqual({ direct_only_tool_namespaces: [`mcp__${TOOLS_SERVER_NAME}`], default_exec_yield_time_ms: 3_600_000 });
+      expect(config.filter((entry) => entry.startsWith('features.code_mode'))).toHaveLength(1);
+    });
+  });
+
   it('everything OtherBench does itself, or does not check, is off', () => {
     each(({ settings }) => {
       for (const name of ['plugins', 'remote_plugin', 'apps', 'memories', 'multi_agent', 'multi_agent_v2', 'goals', 'sleep_tool', 'image_generation', 'browser_use', 'computer_use', 'daemon_auto_start', 'daemon_updates']) {

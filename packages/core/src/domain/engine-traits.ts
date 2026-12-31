@@ -29,7 +29,7 @@ export interface EngineTraits {
   takesMidReplyMessages: boolean;
   offersAuto: boolean;
   offersEffort: boolean;
-  /** Is given OtherBench's list of tools for the turn (`EngineRequest.tools`), and told their names. */
+  /** Is given OtherBench's list of tools for the turn (`EngineRequest.tools`). */
   takesListedTools: boolean;
   /** Reads the folder's own instruction files (CLAUDE.md) itself. */
   readsProjectFiles: boolean;
