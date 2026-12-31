@@ -80,12 +80,13 @@ Haiku, the user's settings (`settingSources: ['user','project','local']`), `disa
 - With the rules: both ordinary files found; none of the four secrets in any Grep result, and no `.env`, `.env.local` or `k.pem` in any Glob listing, in the chat's folder and in the folder outside it alike. The unanchored rules apply wherever a search starts.
 - Control, no rules: all four secrets in the Grep results and all three names in the Glob listings. So the hook's allow doesn't override the flag-settings deny rules inside these tools.
 
-## OtherBench's own folders (probe-own-folders.mjs, the pinned SDK, 2026-12-31)
+## OtherBench's own folders (probe-own-folders.mjs, SDK 0.3.358, 2026-12-31)
 
-- Setup: the pinned Claude Code against a fake Messages API on this machine, which asked for a Grep and a Glob over a home folder and a Read in its data folder. The hook allowed every call. The home folder's `CLAUDE.md` and a `.claude/commands` file named the data folder's files with `@`.
-- No rules: the Grep and the Glob gave every secret, and the first request already held `secrets.json`, its key and `login.json`, through the `@` imports.
-- With `Read(**/<folder>/<name>)` rules (`ownDenyRules`): none of them in the searches, the first request or a Read. The library, a job's folder and `<database>.imported` were still found. The folder's name matches in any case, and `[ ] ( ) { }` in it need a backslash.
-- A data folder at a drive's root: `Read(//q/<name>)` holds for a process on that drive.
+- Setup: the pinned Claude Code against a fake Messages API on this machine, which asked for a Grep and a Glob over a home folder and a Read in its data folder. The hook allowed every call. The home folder's `CLAUDE.md` and a `.claude/commands` file named the data folder's files with `@`; each was run once without and once with the command.
+- No rules: the Grep and the Glob gave every secret, and the `@` imports put `secrets.json`, its key and `login.json` in the request.
+- With `Read(**/<folder>/<name>)` rules (`ownDenyRules`): none of them in the searches, the imports or a Read. The library, a job's folder and `<database>.imported` were still found. The folder's name matches in any case, and `[ ] ( ) { }` in it need a backslash.
+- A data folder at a drive's root: `Read(//q/<name>)` holds for a process on that drive (tried once on a substituted drive; not in the script).
+- A home folder on a network path (`\\localhost\E$\...`): Claude Code refused Grep, Glob and Read there itself, whatever the hook answered, but an `@` file in a command was read with no rules, with `//host/share/...` rules and with `**/<folder>/<name>` rules alike. No form of rule was found that stops it (`///`, `////` and `//?/UNC/` were tried once too).
 
 ## Token cost of a turn, and relayed tools left to tool search (probe-token-cost.mjs, probe-deferred-relay.mjs, SDK 0.3.287, 2026-10-19)
 

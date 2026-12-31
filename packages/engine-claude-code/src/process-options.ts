@@ -30,11 +30,13 @@ export const SECRET_DENY_RULES: readonly string[] = ['Read', 'Edit'].flatMap((to
  * One rule for the whole folder would close the library and the jobs' folders too, and a negated rule doesn't open them
  * again. A drive's root has no name, so there the rule is anchored: only a process on that drive could look in it.
  */
-function ownDenyRules(own: OwnFolders | undefined): string[] {
+export function ownDenyRules(own: OwnFolders | undefined): string[] {
   const plain = (text: string, special: RegExp): string => text.replace(special, '\\$&');
   return (own?.secrets ?? []).flatMap(({ folder, names }) => {
     const { root } = parse(folder);
-    const at = folder === root ? `//${root.replace(/^(\w):/, (_, drive: string) => drive.toLowerCase()).replaceAll('\\', '/').replace(/^\/+/, '')}` : `**/${plain(basename(folder), /[\\*?!#()[\]{}]/g)}/`;
+    // Exactly one `/` before the name: `parse` gives a network share's root without one.
+    const top = `/${root.replace(/^(\w):/, (_, drive: string) => drive.toLowerCase()).replaceAll('\\', '/')}/`.replace(/\/{2,}/g, '/');
+    const at = folder === root ? `/${top}` : `**/${plain(basename(folder), /[\\*?!#()[\]{}]/g)}/`;
     return names.flatMap((name) => {
       const path = at + plain(name, /[\\?!#()[\]{}]/g).replace(/\/$/, '/**');
       return [`Read(${path})`, `Edit(${path})`];

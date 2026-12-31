@@ -547,7 +547,9 @@ then the database, its attachments, the Codex homes, the secrets, the sign-in
 files and the HTTPS and paired machines' keys stay closed, wherever a link has
 put them. If one of these can't be found, every file tool call is refused and
 the log says so once. A project's `AGENTS.md` or `CLAUDE.md` can't import a file
-from there, and its settings can't keep the notes there. The file tools and `save_note` ask as they open a path; Claude Code's own file tools
+from there, and OtherBench's own loader takes no notes folder from there that a
+project's settings or links name (Claude Code reads its settings itself; see
+Known gaps). The file tools and `save_note` ask as they open a path; Claude Code's own file tools
 are asked about in its gate (`engine-claude-code/src/approval.ts`), where its own
 skills, project folder and global CLAUDE.md stay open if its config folder is in
 the data folder. Deny rules for the secrets' names (`ownDenyRules` in
@@ -882,7 +884,13 @@ this on startup.
   (add-ons' data, jobs' folders, imported documents). Those rules know the
   folder by its last name only, so a folder of the same name elsewhere has the
   same files left out (`attachments`, say, when `--db` is in a project's
-  folder). A chat folder given as a
+  folder), and there they can't be read, edited or found by Claude Code.
+  Claude Code also reads `autoMemoryDirectory` from a project's
+  `.claude/settings.local.json` by itself, past those rules: a `MEMORY.md` in a
+  folder it names there (an add-on's data, say) goes into the prompt, unless it
+  is one of the secrets. Where the chat's folder is a network path, no rule was
+  found that stops an `@` file in a command, so the secrets' rules don't hold
+  there (that includes a data folder at a share's root). A chat folder given as a
   network path to this same machine (`\\localhost\C$\...`) isn't recognised as
   the same place. Only the running server's folders are closed: one started
   with `--db` elsewhere doesn't close `~/.otherbench`.

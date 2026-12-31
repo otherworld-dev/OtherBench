@@ -1366,6 +1366,18 @@ describe('ClaudeCodeChatEngine artifacts', () => {
     e.dispose();
   });
 
+  it("ends an anchored rule's folder with one slash, for a drive or a network share at its root", async () => {
+    const { query, calls } = fakeQuery(async function* () { yield init(); yield success(); });
+    // `parse` gives a share's root without an ending slash, and a drive's with one.
+    const roots = process.platform === 'win32' ? ['\\\\nas\\share', '\\\\nas\\share\\', 'Q:\\'] : ['/'];
+    const e = new ClaudeCodeChatEngine({ query, approvals, listEndpointModels: async () => [], baseEnv: {}, ownFolders: { folders: [], always: [], secrets: roots.map((folder) => ({ folder, names: ['login.json'] })) } });
+    await collect(e.stream(req()));
+    const { deny } = (calls[0]!.options.settings as { permissions: { deny: string[] } }).permissions;
+    const paths = process.platform === 'win32' ? ['//nas/share/login.json', '//nas/share/login.json', '//q/login.json'] : ['//login.json'];
+    expect(deny).toEqual([...SECRET_DENY_RULES, ...paths.flatMap((p) => [`Read(${p})`, `Edit(${p})`])]);
+    e.dispose();
+  });
+
   it("refuses a file in OtherBench's own folders, but not in an account's config folder kept there", async () => {
     const root = mkdtempSync(join(realpathSync.native(tmpdir()), 'otherbench-own-'));
     try {
