@@ -181,8 +181,8 @@ Elsewhere:
 - A global "Always" for a command covers every project.
 - An "Always" for a command is saved under the name `PowerShell`, as Claude Code's are. If the profile later moves to Claude Code, it covers the same command there, where nothing runs in Codex's sandbox. Look through the profile's grants when you change its AI.
 - If a sign-in can't be removed from disk, it is back after a restart. The message says to sign out again.
-- Tried live on 2026-12-31, on a test copy with a ChatGPT plan (`gpt-6.1-terra`): install, sign-in, the connection test, reading, editing and committing, refused and blocked commands, a read-only profile and one with the shell off, Stop, resume after a restart, changes of effort, switching between Claude and Codex, a comparison, MCP tools, Auto, and Plan mode with changes asked for, the approval and Stop during the card.
-- Not tried live: a title, a memory update and a handover on Codex, plan usage figures, a scheduled run, an API key and with it web search, a proxy, the installed desktop app and signing out.
+- Tried live on 2026-12-31, on a test copy with a ChatGPT plan (`gpt-6.1-terra`): install, sign-in, the connection test, reading, editing and committing, refused and blocked commands, a read-only profile and one with the shell off, Stop, resume after a restart, changes of effort, switching between Claude and Codex, a comparison, MCP tools, Auto, Plan mode with changes asked for, the approval and Stop during the card, a title, project memory, a handover, a scheduled run with and without Auto, a message sent into a reply, and `/compact`.
+- Not tried live: usage figures, an API key and with it web search, a proxy, the installed desktop app, signing out, global memory and app facts.
 
 ## When Codex is updated
 
