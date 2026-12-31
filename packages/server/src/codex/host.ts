@@ -13,7 +13,7 @@ const WHERE = 'in Settings, Connections';
 /** The scratch folder of what no chat asked for: titles, notes and lists of models. */
 const UTILITY = 'utility';
 
-export interface CodexHostDeps extends Pick<CodexEngineDeps, 'approvals' | 'audit' | 'sessions' | 'setupWatch' | 'version'> {
+export interface CodexHostDeps extends Pick<CodexEngineDeps, 'approvals' | 'audit' | 'chatSettings' | 'sessions' | 'setupWatch' | 'version'> {
   /** The database's own path, or null for one in memory (tests). Codex's folders are named after it, as two databases can share a folder. */
   dbPath: string | null;
   /** OtherBench's data folder, which is there. */
@@ -91,12 +91,14 @@ export class CodexHost {
       home: (connectionId) => this.folder('homes', connectionId),
       account: (connectionId) => tokens.account(connectionId),
       tokens,
+      usesKey: (connectionId) => tokens.usesKey(connectionId),
       // Looked for when Codex is used, so that a missing one stops Codex and not OtherBench.
       get hookProgram() {
         return hookProgramPath();
       },
       approvals: deps.approvals,
       audit: deps.audit,
+      ...(deps.chatSettings ? { chatSettings: deps.chatSettings } : {}),
       ...(deps.sessions ? { sessions: deps.sessions } : {}),
       ...(deps.setupWatch ? { setupWatch: deps.setupWatch } : {}),
       secretFolders: [...new Set([dataDir, realPath(deps.secretsDir)])],

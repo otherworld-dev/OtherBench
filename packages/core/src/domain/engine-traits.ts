@@ -35,6 +35,8 @@ export interface EngineTraits {
   readsProjectFiles: boolean;
   mayRunJobs: boolean;
   mayRunGuidedChats: boolean;
+  /** Can sum its own chat up for a fresh one with every tool refused (`EngineRequest.handover`). */
+  writesHandovers: boolean;
 }
 
 const API: EngineTraits = {
@@ -49,6 +51,7 @@ const API: EngineTraits = {
   readsProjectFiles: false,
   mayRunJobs: true,
   mayRunGuidedChats: true,
+  writesHandovers: false,
 };
 
 /** Generation connections (images and video) are never a chat model, so nothing is on. */
@@ -67,19 +70,21 @@ const TRAITS: Record<ConnectionKind, EngineTraits> = {
     readsProjectFiles: true,
     mayRunJobs: true,
     mayRunGuidedChats: true,
+    writesHandovers: true,
   },
   codex: {
     engine: 'codex',
     runsOwnTools: true,
     keepsSessions: true,
     compactsItself: true,
-    takesMidReplyMessages: false,
-    offersAuto: false,
+    takesMidReplyMessages: true,
+    offersAuto: true,
     offersEffort: true,
     takesListedTools: true,
     readsProjectFiles: false,
     mayRunJobs: false,
     mayRunGuidedChats: false,
+    writesHandovers: true,
   },
   anthropic: API,
   openai: API,
@@ -108,9 +113,6 @@ export function engineRefusal(c: Pick<Connection, 'kind'>, what: 'jobs' | 'guide
   if (what === 'jobs' ? traits.mayRunJobs : traits.mayRunGuidedChats) return null;
   return `${c.kind === 'codex' ? 'Codex' : 'This profile'} can't run ${what} yet. Choose another profile.`;
 }
-
-export const CODEX_NO_SCHEDULES = "Codex can't run schedules yet. Choose another profile.";
-export const CODEX_NO_PLAN_MODE = 'Codex has no Plan mode yet. Turn Plan mode off, or choose another profile.';
 
 /** True for Claude Code on the Claude login: a `claude_code` connection with no endpoint. */
 export function usesClaudeLogin(c: Pick<Connection, 'kind' | 'baseUrl'>): boolean {

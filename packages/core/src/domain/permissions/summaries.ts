@@ -5,7 +5,7 @@
  * thing its grant would be pinned to (the command, the host, the app's key)
  * from validated values only, and never typed text.
  */
-import { codexCallPaths, OUTSIDE_SANDBOX_TOOL } from '../agent-tools.js';
+import { classifyAgentTool, codexCallPaths, OUTSIDE_SANDBOX_TOOL } from '../agent-tools.js';
 import { cardLine, revealHidden } from '../card-text.js';
 import { actionSummary, describeApp } from '../computer-apps.js';
 import { canonicalHost } from '../network-hosts.js';
@@ -138,6 +138,10 @@ function summarize(tool: ToolSpec, args: unknown): string {
   if (tool.source === 'agent' && tool.name === OUTSIDE_SANDBOX_TOOL) {
     const reason = cardLine(stringField(args, 'reason') ?? '', 300);
     return `Outside Codex's sandbox${workdir === null ? '' : ','}${where}: ${revealHidden(stringField(args, 'command') ?? '')}${reason === '' ? '' : ` (Codex's reason: ${reason})`}`;
+  }
+  if (tool.source === 'agent' && classifyAgentTool(tool.name).category === 'web') {
+    const sought = stringField(args, 'url') ?? stringField(args, 'query');
+    return sought === null ? tool.name : `${tool.name}: ${revealHidden(sought)}`;
   }
   // A Codex read is a command, and its patch can change several files: the card shows all of it.
   const named = tool.source === 'agent' ? codexCallPaths(tool.name, args) : null;

@@ -19,7 +19,7 @@ describe('FreshChatSection', () => {
   it('switches the card off', async () => {
     const patch = vi.spyOn(api.settings, 'patch').mockResolvedValue({ ...settings, handoverEnabled: false });
     render(<FreshChatSection />);
-    await userEvent.click(screen.getByLabelText('Suggest a fresh chat when a Claude Code chat gets big'));
+    await userEvent.click(screen.getByLabelText('Suggest a fresh chat when a Claude Code or Codex chat gets big'));
     expect(patch).toHaveBeenCalledWith({ handoverEnabled: false });
     expect(useFeatures.getState().handoverEnabled).toBe(false);
   });

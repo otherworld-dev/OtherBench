@@ -20,10 +20,11 @@ export interface Schedule {
   enabled: boolean;
   nextRunAt: number | null;
   /**
-   * Runs use Claude Code's auto mode (a Claude Code profile only): its
+   * Runs use auto mode, on a profile that has it. On Claude Code its
    * classifier decides the calls a card would have been needed for, and
    * OtherBench's own tools are approved, instead of all of them being
-   * refused. Off by default: nobody watches what the classifier allows.
+   * refused. On Codex what stays in its sandbox is approved
+   * (`codexAutoGrant`). Off by default: nobody watches what is allowed.
    */
   autoMode: boolean;
   /**

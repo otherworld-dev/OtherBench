@@ -749,6 +749,7 @@ async function openContainer(options: ContainerOptions, onStoreClosed: () => voi
     chatExists: (chatId) => store.chats.get(chatId) !== null,
     approvals: toolProvider,
     audit: store.audit,
+    chatSettings: (chatId) => store.chats.get(chatId),
     sessions: store.engineSessions,
     // The same one the turn runner settles, so what a Codex command changed is told of when its reply is over.
     setupWatch: setupReplies,

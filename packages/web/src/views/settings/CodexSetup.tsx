@@ -98,10 +98,8 @@ export function CodexCantYet(): JSX.Element {
     <Section title="What Codex can't do yet">
       <p>These need another profile for now:</p>
       <ul className={`${HINT} list-disc space-y-0.5 pl-5`}>
-        <li>Auto mode: nothing checks what Codex does but you, so it asks.</li>
-        <li>Plan mode: Codex can&rsquo;t yet be made to wait for a plan to be approved.</li>
-        <li>Schedules: nobody is there to answer what Codex asks.</li>
         <li>Jobs and Guided chats: OtherBench can&rsquo;t yet hold Codex to the limits they need.</li>
+        <li>Sub-agents: Codex does all of the work itself.</li>
       </ul>
       <p>Some folders it can&rsquo;t be kept to, and a chat there says so instead of starting:</p>
       <ul className={`${HINT} list-disc space-y-0.5 pl-5`}>

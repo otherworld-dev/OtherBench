@@ -9,7 +9,7 @@ import { CommandMenu, commandOptionId, filterCommands } from './CommandMenu.js';
 import { useChatCommands } from '../state/useChatCommands.js';
 import type { CommandRow } from '@otherbench/core/domain/context-lines.js';
 import { AttachmentChip } from './AttachmentChip.js';
-import { PlanUsageMeter } from './PlanUsageMeter.js';
+import { CodexUsageMeter, PlanUsageMeter } from './PlanUsageMeter.js';
 import { remoteUnreachable } from '../state/machines.js';
 import { useUnsentText } from '../state/unsent.js';
 import { factFromMessage } from '@otherbench/core/domain/app-notes.js';
@@ -138,17 +138,17 @@ export function Composer({ chat, parentId, continuesFrom = null, onPrimaryProfil
   const machines = useOtherBenchStore((s) => s.machines);
   const elsewhereUnreachable = remoteUnreachable(machines, storedChat ?? chat);
   // Auto mode (spec 2026-10-03-claude-code-auto-mode-design section 2): offered
-  // when any selected profile runs through Claude Code. On an endpoint backend
+  // when any selected profile runs through Claude Code or Codex. On an endpoint backend
   // (LM Studio, Ollama) Claude Code can't run its own auto mode, so OtherBench
   // approves what the profile allows instead; `endpointOnly` says so on the button.
   const claudeCodeProfiles = selectedProfiles.filter((p) => isClaudeCodeProfile(p, connections));
-  const showAutoToggle = claudeCodeProfiles.length > 0;
+  const codexConnection = selectedProfiles.map((p) => connections.find((c) => c.id === p.connectionId)).find((c) => c?.kind === 'codex');
   const slashTyped = /^\/\S*$/.test(text);
   const chatCommands = useChatCommands(chat.id, claudeCodeProfiles[0]?.id ?? primaryId, slashTyped && !menuDismissed, claudeCodeProfiles.length > 0);
   const menuRows = slashTyped && primaryId !== null ? filterCommands(chatCommands.commands, text.slice(1)) : [];
   const menuOpen = menuRows.length > 0 && !menuDismissed;
   const activeRow = menuRows[Math.min(menuIndex, menuRows.length - 1)];
-  const endpointOnly = showAutoToggle && claudeCodeProfiles.every((p) => !!connections.find((c) => c.id === p.connectionId)?.baseUrl);
+  const endpointOnly = claudeCodeProfiles.length > 0 && claudeCodeProfiles.every((p) => !!connections.find((c) => c.id === p.connectionId)?.baseUrl);
   const autoMode = (storedChat ?? chat).autoMode;
   const autoActive = autoMode;
   const planMode = (storedChat ?? chat).planMode === true;
@@ -446,8 +446,8 @@ export function Composer({ chat, parentId, continuesFrom = null, onPrimaryProfil
             <ChatSettingsControls
               settings={settings}
               planMode={planMode}
-              noPlanMode={selectedProfiles.some((p) => connections.find((c) => c.id === p.connectionId)?.kind === 'codex')}
-              showAutoToggle={showAutoToggle}
+              codex={codexConnection !== undefined}
+              claudeCode={claudeCodeProfiles.length > 0}
               autoActive={autoActive}
               endpointOnly={endpointOnly}
               effort={effort}
@@ -469,7 +469,11 @@ export function Composer({ chat, parentId, continuesFrom = null, onPrimaryProfil
 
           <div className="ml-auto flex shrink-0 items-center gap-1.5">
             {/* Plan limits belong to the Claude login, so not to a Claude Code profile on an endpoint (Deck #825). */}
-            {showAutoToggle && !endpointOnly && <PlanUsageMeter busy={isStreaming} account={(storedChat ?? chat).claudeAccount ?? null} />}
+            {claudeCodeProfiles.length > 0 && !endpointOnly ? (
+              <PlanUsageMeter busy={isStreaming} account={(storedChat ?? chat).claudeAccount ?? null} />
+            ) : (
+              codexConnection && <CodexUsageMeter busy={isStreaming} connectionId={codexConnection.id} />
+            )}
             {/* While a reply runs, Send stays beside Stop: what's sent then waits for the reply or goes into it. */}
             {canStop && (
               <button

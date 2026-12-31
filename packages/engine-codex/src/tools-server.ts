@@ -43,6 +43,8 @@ export interface ToolsReply {
   pair?(fullName: string, args: unknown, signal: AbortSignal): Promise<string | undefined>;
   /** Given what a call gave before it is made ready for Codex: images and videos are for the user to see. */
   keep?(toolCallId: string, result: unknown): void;
+  /** What Codex is told in place of a tool's answer. */
+  answer?(tool: string, result: unknown): unknown;
 }
 
 interface Session {
@@ -97,11 +99,12 @@ export async function startToolsServer(tools: readonly ToolSpec[], current: () =
     if (!reply) return errorAnswer('No reply is running in OtherBench for this call, so it was not run.');
     const tool = reply.tools.find((own) => own.name === known.name);
     if (!tool || tool.source !== known.source || tool.risk !== known.risk || tool.serverId !== known.serverId) return errorAnswer(`"${name}" isn't one of this reply's tools, so it was not run.`);
-    // Codex giving up on the call, or its connection going, ends this call and only while it runs: a tool may hold on
-    // to the signal (the browser keeps its page by it), which afterwards ends with the reply.
+    // Codex giving up on the call, its connection going or its process ending ends this call and only while it runs: a
+    // tool may hold on to the signal (the browser keeps its page by it), which afterwards ends with the reply. The reply
+    // can go on in another process.
     const abandoned = new AbortController();
     const abandon = (): void => abandoned.abort();
-    const signal = AbortSignal.any([reply.ctx.signal, closing.signal, abandoned.signal]);
+    const signal = AbortSignal.any([reply.ctx.signal, abandoned.signal]);
     const run = async (): Promise<unknown> => {
       for (const one of given) one.addEventListener('abort', abandon);
       if (given.some((one) => one.aborted)) abandon();
@@ -110,7 +113,7 @@ export async function startToolsServer(tools: readonly ToolSpec[], current: () =
         const out = (await untilEnded(async () => tool.execute(args, { ...reply.ctx, signal, ...(id === undefined ? {} : { toolCallId: id }) }), signal)) ?? null;
         const plain = isToolError(out) ? { ...out, message: plainWords(out.message, token) } : out;
         if (id !== undefined) reply.keep?.(id, plain);
-        return plain;
+        return reply.answer ? reply.answer(tool.name, plain) : plain;
       } catch (err) {
         throw new Error(plainWords(err, token), { cause: err });
       } finally {
@@ -129,7 +132,7 @@ export async function startToolsServer(tools: readonly ToolSpec[], current: () =
       const connected = connection.getStore();
       session.running++;
       try {
-        return (await call(params.name, params.arguments ?? {}, connected ? [signal, connected] : [signal])) as CallToolResult;
+        return (await call(params.name, params.arguments ?? {}, [signal, closing.signal, ...(connected ? [connected] : [])])) as CallToolResult;
       } finally {
         session.running--;
       }

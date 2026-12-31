@@ -5,7 +5,7 @@ import type { ReplyNote } from '../types/notes.js';
 export const COMMAND_MID_REPLY = 'Wait for the reply to finish, or stop it, before sending a command.';
 
 /** Notes as the parts of one user message: their texts joined in order (left out when all are empty), then each attachment. */
-export function notesToParts(notes: ReplyNote[]): Part[] {
+export function notesToParts(notes: readonly Pick<ReplyNote, 'text' | 'attachments'>[]): Part[] {
   const parts: Part[] = [];
   const text = notes.map((n) => n.text).filter((t) => t.length > 0).join('\n\n');
   if (text.length > 0) parts.push({ type: 'text', text });

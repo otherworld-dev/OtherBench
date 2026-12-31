@@ -14,9 +14,8 @@
  * variants independent (decision #2's explicit requirement): resolving one
  * variant's request touches only that request's waiter.
  */
-import { OUTSIDE_SANDBOX_TOOL } from '@otherbench/core/domain/agent-tools.js';
-import { COMPUTER_UNATTENDED_REASON, isUnattendedRun } from '@otherbench/core/domain/computer-apps.js';
-import { auditGrantedBy, OUTSIDE_SANDBOX_UNATTENDED_REASON, SETUP_UNATTENDED_REASON, UNATTENDED_REASON, type Decision, type PermissionBroker } from '@otherbench/core/domain/permissions.js';
+import { isUnattendedRun } from '@otherbench/core/domain/computer-apps.js';
+import { auditGrantedBy, unattendedReason, type Decision, type PermissionBroker } from '@otherbench/core/domain/permissions.js';
 import type { ApprovalChoice, ApprovalRequest, ToolApprovalEvent, ToolContext, ToolSpec } from '@otherbench/core/ports/tool-provider.js';
 import { ANSWER_REFUSED_REASON, cancelledAuth, deniedAuth, DROPPED_REASON, guidedDeniedAuth, jobDeniedAuth, messageOf, quoting, type Authorization, type SettleCause } from './outcomes.js';
 
@@ -89,7 +88,7 @@ export class ApprovalRoundTrip {
       return {
         ok: false,
         code: 'approval_unavailable',
-        reason: tool.source === 'computer' ? COMPUTER_UNATTENDED_REASON : tool.source === 'agent' && tool.name === OUTSIDE_SANDBOX_TOOL ? OUTSIDE_SANDBOX_UNATTENDED_REASON : request.onceOnly === true ? SETUP_UNATTENDED_REASON : UNATTENDED_REASON,
+        reason: unattendedReason(request, ctx),
         grantedBy: 'deny:unattended',
       };
     }

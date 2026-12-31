@@ -109,13 +109,19 @@ export interface ToolContext {
    */
   unattended?: boolean;
   /**
-   * With `unattended`: the schedule allows Claude Code's auto mode, so a
+   * With `unattended`: the schedule allows auto mode, so a
    * `deferAsk` call is handed to the classifier (or, for OtherBench's own
    * tools, approved) as it would be with someone there. Anything that still
    * asks is refused as unattended. Set only by `toolContextFor`, from
    * `TurnInput.unattendedAuto` by way of the request's `autoMode`.
    */
   unattendedAuto?: boolean;
+  /**
+   * Whether Auto is on, asked as each call is decided, so that the chat's switch holds from the next call. What it
+   * lets by is `codexAutoGrant` (permissions/modes.ts). Set only by the Codex engine, for its own calls and for
+   * OtherBench's tools alike: an API model has no Auto, and Claude Code's gate says it with `ApprovalOptions.deferAsk`.
+   */
+  codexAuto?: () => boolean;
   /**
    * The call is in a job chat (docs/features/jobs.md): the
    * broker's job rules apply (`permissions/job.ts`), nothing is handed to

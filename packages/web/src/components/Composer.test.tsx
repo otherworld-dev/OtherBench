@@ -26,6 +26,7 @@ vi.mock('../state/api.js', () => ({
     notes: { send: vi.fn(), withdraw: vi.fn() },
     appNotes: { addFact: vi.fn() },
     claude: { planUsage: vi.fn(async () => ({ usage: null })), accounts: { list: vi.fn(async () => ({ accounts: [] })) } },
+    codex: { usage: vi.fn(async () => ({ usage: null, seeAt: null })) },
     attachments: {
       upload: vi.fn(),
       list: vi.fn(),
@@ -967,11 +968,12 @@ describe('Composer auto mode toggle', () => {
 
   beforeEach(() => {
     reset();
-    useOtherBenchStore.getState().setConnections([conn('cc', 'claude_code'), conn('cc-endpoint', 'claude_code', 'http://localhost:11434'), conn('oll', 'ollama')]);
+    useOtherBenchStore.getState().setConnections([conn('cc', 'claude_code'), conn('cc-endpoint', 'claude_code', 'http://localhost:11434'), conn('oll', 'ollama'), conn('cx', 'codex')]);
     useOtherBenchStore.getState().setProfiles([
       makeProfile({ id: 'sonnet', name: 'Sonnet', connectionId: 'cc', modelId: 'sonnet' }),
       makeProfile({ id: 'local-cc', name: 'Local CC', connectionId: 'cc-endpoint', modelId: 'qwen3', isDefault: false }),
       makeProfile({ id: 'qwen', name: 'Qwen', connectionId: 'oll', modelId: 'qwen3', isDefault: false }),
+      makeProfile({ id: 'gpt', name: 'GPT', connectionId: 'cx', modelId: 'gpt-x', isDefault: false }),
     ]);
   });
   afterEach(cleanup);
@@ -984,7 +986,18 @@ describe('Composer auto mode toggle', () => {
   }
   const toggle = () => screen.getByRole('button', { name: 'Auto mode' });
 
-  it('is hidden when no selected profile uses Claude Code', () => {
+  it('shows for Codex, saying what runs in its sandbox and what still asks, without what is only for Claude Code', async () => {
+    renderWith({ profileId: 'gpt', autoMode: true });
+    expect(toggle()).toHaveAttribute('aria-pressed', 'true');
+    expect(toggle()).toHaveAttribute('title', expect.stringMatching(/^Auto mode is on: Codex works in this chat.s folders without asking\. It still asks before/));
+    expect(screen.queryByRole('combobox', { name: 'Claude account' })).not.toBeInTheDocument();
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: 'Compare' }));
+    await user.click(screen.getByRole('checkbox', { name: 'Sonnet' }));
+    expect(toggle()).toHaveAttribute('title', expect.stringMatching(/Claude Code decides routine tool calls.*Codex works in this chat.s folders/));
+  });
+
+  it('is hidden when no selected profile has it', () => {
     renderWith({ profileId: 'qwen' });
     expect(screen.queryByRole('button', { name: 'Auto mode' })).not.toBeInTheDocument();
   });
@@ -1102,6 +1115,19 @@ describe('Composer auto mode toggle', () => {
       await waitFor(() => expect(effort()).toHaveValue(''));
     });
 
+    it('shows for Codex too, with what its levels mean there', async () => {
+      const user = userEvent.setup();
+      const chat = renderWith({ profileId: 'gpt' });
+      mockedChatsPatch.mockResolvedValue({ ...chat, effort: 'max' });
+      expect(effort().getAttribute('title')).toBe("Effort: how much Codex thinks before it answers, from the next message. Default is the model's own, and a level the model doesn't have becomes the nearest it has.");
+      await user.selectOptions(effort(), 'max');
+      expect(mockedChatsPatch).toHaveBeenCalledWith('chat-1', { effort: 'max' });
+
+      await user.click(screen.getByRole('button', { name: 'Compare' }));
+      await user.click(screen.getByRole('checkbox', { name: 'Sonnet' }));
+      expect(effort().getAttribute('title')).toMatch(/^Effort: how much Claude Code and Codex think .*your Claude Code settings.*the Codex model's own/);
+    });
+
     it('goes back to what it was and says why when saving fails', async () => {
       mockedChatsPatch.mockRejectedValue(new ApiError(500, 'Database is locked.'));
       renderWith({ profileId: 'sonnet', effort: 'medium' });
@@ -1195,6 +1221,19 @@ describe('Composer auto mode toggle', () => {
     });
   });
 
+  it("links to ChatGPT's usage page beside Effort for a Codex profile, and leaves Claude's meter to a Claude login", async () => {
+    vi.mocked(api.codex.usage).mockResolvedValue({ usage: null, seeAt: 'https://chatgpt.com/settings/usage' });
+    vi.mocked(api.claude.planUsage).mockClear();
+    renderWith({ profileId: 'gpt' });
+    expect(await screen.findByRole('link', { name: 'Plan usage' })).toBeInTheDocument();
+    expect(api.codex.usage).toHaveBeenCalledWith('cx');
+    expect(api.claude.planUsage).not.toHaveBeenCalled();
+    cleanup();
+    renderWith({ profileId: 'sonnet' });
+    await waitFor(() => expect(api.claude.planUsage).toHaveBeenCalled());
+    expect(screen.queryByRole('link', { name: 'Plan usage' })).toBeNull();
+  });
+
   it('shows the Claude plan usage beside Effort for a profile on the Claude login, and not on an endpoint or another engine', async () => {
     vi.mocked(api.claude.planUsage).mockResolvedValue({ usage: { fetchedAt: 0, windows: [{ id: 'five_hour', label: '5-hour', percent: 7, resetsAt: null }, { id: 'seven_day', label: 'Weekly', percent: 80, resetsAt: null }] } });
     renderWith({ profileId: 'sonnet' });
@@ -1224,20 +1263,13 @@ describe('Composer plan mode pill', () => {
     expect(pill()).toHaveAttribute('title', 'Plan first: the model sets out a plan and waits for your approval before it changes anything (from the next message)');
   });
 
-  it('is not offered for Codex, but can be turned off where it was on', async () => {
+  it('is offered for Codex as for the others', () => {
     useOtherBenchStore.getState().setConnections([{ id: 'cx', name: 'ChatGPT', kind: 'codex', baseUrl: null, secretRef: null, extraHeaders: {}, status: 'ok', statusMessage: null, checkedAt: null }]);
     useOtherBenchStore.getState().setProfiles([makeProfile({ connectionId: 'cx' })]);
     const chat = makeChat();
     useOtherBenchStore.getState().setChats([chat]);
     render(<Composer chat={chat} />);
-    expect(screen.queryByRole('button', { name: 'Plan mode' })).toBeNull();
-    expect(screen.queryByRole('button', { name: 'Auto mode' })).toBeNull();
-    act(() => useOtherBenchStore.getState().setChats([{ ...chat, planMode: true }]));
-    expect(pill()).toHaveAttribute('title', 'Codex has no Plan mode yet. Turn Plan mode off, or choose another profile.');
-    mockedChatsPatch.mockResolvedValue({ ...chat, planMode: false });
-    await userEvent.setup().click(pill());
-    expect(mockedChatsPatch).toHaveBeenCalledWith('chat-1', { planMode: false });
-    await waitFor(() => expect(screen.queryByRole('button', { name: 'Plan mode' })).toBeNull());
+    expect(pill()).toHaveAttribute('title', expect.stringMatching(/^Plan first/));
   });
 
   it('turns on optimistically and saves', async () => {

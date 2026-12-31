@@ -6,8 +6,11 @@ import { patchPaths } from '@otherbench/core/domain/codex-patch.js';
 import { containPath, containPathIn } from '@otherbench/core/domain/paths.js';
 import type { ToolContext, ToolProvider } from '@otherbench/core/ports/tool-provider.js';
 import type { ToolPolicy } from '@otherbench/core/types/config.js';
+import { isSetupName, reachesOut } from './command-reach.js';
 import { gitRunsNothing } from './git-settings.js';
+import { PLAN_HELD } from './plan-switch.js';
 import { holdsNoSecret, isInside } from './secret-search.js';
+import { WEB_TOOL, webCall } from './web-call.js';
 
 /**
  * Decides each call Codex makes, before it runs: the Codex side of what engine-claude-code/src/approval.ts does for
@@ -25,7 +28,7 @@ export interface HookCall {
   turnId: string;
   /** Also the id of the item Codex reports once the call has run. */
   toolUseId: string;
-  /** `Bash` for a command in any shell, `apply_patch`, `view_image`, `mcp__<server>__<tool>`, or another of Codex's own. */
+  /** `Bash` for a command in any shell, `apply_patch`, `view_image`, `webrun`, `mcp__<server>__<tool>`, or another of Codex's own. */
   toolName: string;
   toolInput: unknown;
   /** Where it runs: the folder the model asked for, not always the chat's (checked with 0.180.0). */
@@ -60,11 +63,17 @@ export interface RunningReply {
   ctx: ToolContext;
   /**
    * The exact names of the tools that pass without a check here: OtherBench's own (`mcp__otherbench__read_file`), each
-   * checked when it is called, and Codex's three for a message or a question on the side, which only make text.
+   * checked when it is called, and Codex's for a message, a question or its checklist, which only make text.
    */
   ownTools: ReadonlySet<string>;
   /** Folders no command may name: the Codex home and OtherBench's data folder. Through a link will do: where they really are is looked up here. */
   secretFolders: readonly string[];
+  /** Whether the plan it made here is approved, so that it goes on in another process and nothing more may run in this one. */
+  held?(): boolean;
+  /** Why the reply may use no tool at all. */
+  noTools?: string;
+  /** Ends when that begins, for the cards that wait. */
+  planOver?: AbortSignal;
   /** Every call answered so far, by its tool use id; a refusal is never replaced. Start each reply with an empty one. */
   checks: Map<string, CheckedCall>;
 }
@@ -99,10 +108,11 @@ export async function decideHook(call: HookCall, reply: RunningReply, options: D
   let answer: HookAnswer;
   let patched: string[] | null = null;
   try {
-    const signal = AbortSignal.any([reply.ctx.signal, endOf(reply).signal, late.signal, ...(options.signal ? [options.signal] : [])]);
+    const signal = AbortSignal.any([reply.ctx.signal, endOf(reply).signal, late.signal, ...planEnd(call, reply), ...(options.signal ? [options.signal] : [])]);
     answer = await decide(call, withRealSecrets(reply), signal, options.turnIdWithinMs ?? TURN_ID_WITHIN_MS, (paths) => (patched = paths));
-    // Whatever it was about to say: stopped is stopped.
-    if (signal.aborted) answer = { deny: late.signal.aborted ? 'Nobody answered in time, so this call was refused.' : endOf(reply).signal.aborted ? ENDED : 'The turn was stopped.' };
+    // Whatever it was about to say: stopped is stopped, and what was allowed for the plan isn't allowed after it.
+    if (isHeld(call, reply)) answer = { deny: PLAN_HELD };
+    else if (signal.aborted) answer = { deny: late.signal.aborted ? 'Nobody answered in time, so this call was refused.' : endOf(reply).signal.aborted ? ENDED : 'The turn was stopped.' };
   } catch (err) {
     answer = { deny: `OtherBench could not check this call: ${err instanceof Error ? err.message : String(err)}` };
   } finally {
@@ -122,6 +132,11 @@ export async function decideHook(call: HookCall, reply: RunningReply, options: D
   if (call.parentToolUseId !== undefined) record(reply, call.parentToolUseId, checked);
   return answer;
 }
+
+/** Codex's tools for a message or its checklist only make text, so what it says with one isn't lost. */
+const isMessage = (call: HookCall, reply: RunningReply): boolean => reply.ownTools.has(call.toolName) && !call.toolName.startsWith('mcp__');
+const isHeld = (call: HookCall, reply: RunningReply): boolean => reply.held?.() === true && !isMessage(call, reply);
+const planEnd = (call: HookCall, reply: RunningReply): AbortSignal[] => (reply.planOver && !isMessage(call, reply) ? [reply.planOver] : []);
 
 /** A no for any part of a call stands for the whole of it: a patch in a command has the command's id as well as its own. */
 function record({ checks }: RunningReply, id: string, checked: CheckedCall): void {
@@ -162,9 +177,9 @@ export async function decideEscalation(request: EscalationRequest, reply: Runnin
   try {
     const { ctx, policy } = reply;
     const over = endOf(reply).signal;
-    const signal = AbortSignal.any([ctx.signal, over]);
-    const stopped = (): HookAnswer => ({ deny: over.aborted ? ENDED : 'The turn was stopped.' });
-    if (signal.aborted) return stopped();
+    const signal = AbortSignal.any([ctx.signal, over, ...(reply.planOver ? [reply.planOver] : [])]);
+    const stopped = (): HookAnswer => ({ deny: reply.held?.() === true ? PLAN_HELD : over.aborted ? ENDED : 'The turn was stopped.' });
+    if (signal.aborted || reply.held?.() === true) return stopped();
     const checked = reply.checks.get(request.itemId);
     if (checked === undefined || checked.refused !== null || checked.command === null) return { deny: 'OtherBench has not allowed this command, so it may not run outside the sandbox.' };
     const run = shellRun(request.command ?? '');
@@ -178,7 +193,7 @@ export async function decideEscalation(request: EscalationRequest, reply: Runnin
     const spec = { name: OUTSIDE_SANDBOX_TOOL, description: 'Codex command outside its sandbox', parameters: {}, risk: 'execute' as const, source: 'agent' as const, execute: async () => undefined };
     const args = { command: checked.command, ...(request.reason ? { reason: request.reason } : {}), ...(isSamePath(checked.cwd, ctx.workspaceRoot) ? {} : { workdir: checked.cwd }) };
     const outcome = await reply.approvals.requestApproval(spec, args, policy, { ...ctx, signal, toolCallId: request.itemId, shellCwd: checked.cwd }, { runBy: 'Codex, outside its sandbox' });
-    if (signal.aborted) return stopped();
+    if (signal.aborted || reply.held?.() === true) return stopped();
     if ('allowed' in outcome && outcome.allowed === true) return { allow: true };
     return { deny: 'allowed' in outcome ? outcome.reason : 'OtherBench could not check this command.' };
   } catch (err) {
@@ -223,12 +238,14 @@ async function decide(call: HookCall, reply: RunningReply, signal: AbortSignal, 
   if (signal.aborted) return { deny: 'The turn was stopped.' };
   if (turnId !== call.turnId) return { deny: 'This call is not for the reply that is running, so it was refused.' };
   if (ctx.job === true || ctx.guided !== undefined) return { deny: "Codex can't be used in this chat." };
+  if (isHeld(call, reply)) return { deny: PLAN_HELD };
+  if (reply.noTools !== undefined && !isMessage(call, reply)) return { deny: reply.noTools };
   // By exact name, from the list OtherBench gave Codex: any server can call itself something like it.
   if (reply.ownTools.has(call.toolName)) return { allow: true };
 
-  const ask = async (name: string, args: Record<string, unknown>): Promise<HookAnswer> => {
+  const ask: Ask = async (name, args, outside = false) => {
     const spec = { name, description: 'Codex tool', parameters: {}, risk: classifyAgentTool(name).risk, source: 'agent' as const, execute: async () => undefined };
-    const outcome = await reply.approvals.requestApproval(spec, args, policy, { ...ctx, signal, toolCallId: call.toolUseId, shellCwd: call.cwd }, { runBy: 'Codex' });
+    const outcome = await reply.approvals.requestApproval(spec, args, policy, { ...ctx, signal, toolCallId: call.toolUseId, shellCwd: call.cwd, ...(outside ? { codexAuto: () => false } : {}) }, { runBy: 'Codex' });
     if ('allowed' in outcome && outcome.allowed === true) return { allow: true };
     if ('allowed' in outcome && outcome.allowed === false) return { deny: outcome.about ? `${outcome.about}\n\n${outcome.reason}` : outcome.reason };
     return { deny: 'OtherBench could not check this call.' };
@@ -252,6 +269,10 @@ async function decide(call: HookCall, reply: RunningReply, signal: AbortSignal, 
     case 'view_image':
       if (typeof input.path !== 'string') break;
       return decideFiles([input.path], false);
+    case WEB_TOOL: {
+      const web = webCall(call.toolInput);
+      return 'refused' in web ? { deny: web.refused } : ask(web.name, web.args);
+    }
     default:
       return { deny: call.toolName.startsWith('mcp__') ? `"${call.toolName}" isn't one of OtherBench's tools, so it was refused.` : `OtherBench doesn't know Codex's "${call.toolName}" tool, so it was refused.` };
   }
@@ -296,7 +317,8 @@ async function firstOf(id: Promise<string>, signal: AbortSignal, ms: number): Pr
   }
 }
 
-type Ask = (name: string, args: Record<string, unknown>) => Promise<HookAnswer>;
+/** `outside`: the call reaches past the chat's folders or names a setup file, so Auto doesn't answer it. */
+type Ask = (name: string, args: Record<string, unknown>, outside?: boolean) => Promise<HookAnswer>;
 
 async function decideCommand(command: string, cwd: string, reply: RunningReply, ask: Ask): Promise<HookAnswer> {
   const { policy } = reply;
@@ -314,7 +336,26 @@ async function decideCommand(command: string, cwd: string, reply: RunningReply, 
     if (paths !== null) return ask('CodexRead', { command, path: paths[0], paths, ...elsewhere });
   }
   // Codex calls every shell Bash. The git rules and the grants have to know which it is.
-  return ask(windows ? 'PowerShell' : 'Bash', { command, ...elsewhere });
+  return ask(windows ? 'PowerShell' : 'Bash', { command, ...elsewhere }, leadsOutside(command, read, cwd, reply));
+}
+
+/**
+ * Whether Auto leaves this command to the person: it runs outside the chat's folders, is a plain read of a file there,
+ * or is any other command that names a place outside them, or a setup file to do more than look at it. A secret place counts as outside.
+ */
+function leadsOutside(command: string, read: ReadCommand | null, cwd: string, reply: RunningReply): boolean {
+  const isOutside = (path: string): boolean => {
+    const place = findPlace(path, cwd, reply);
+    return place === null || 'deny' in place;
+  };
+  if (isOutside('.')) return true;
+  if (read !== null) return [...read.paths, ...read.searches].some(isOutside) || read.loose.some((word) => fullPath(word, cwd) !== null && existsSync(resolve(cwd, word)) && isOutside(word));
+  const kindOf = (path: string) => {
+    const place = findPlace(path, cwd, reply);
+    if (place === null || 'deny' in place) return 'outside';
+    return isSetupName(place.shown) ? 'setup' : 'plain';
+  };
+  return reachesOut(command, { cwd, folders: chatFolders(reply).flatMap((folder) => [folder, realFolder(folder)]), kindOf });
 }
 
 /** What a read-only command reads, as a file read's paths; a refusal; or null when it is to be treated as any other command. */

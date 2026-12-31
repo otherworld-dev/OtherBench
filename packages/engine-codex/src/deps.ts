@@ -13,10 +13,14 @@ export interface CodexEngineDeps {
   /** Which account a connection is signed in to. A process is never used for another. */
   account(connectionId: string): string;
   tokens: TokenSource;
+  /** Whether a connection runs on an API key, not a ChatGPT plan. Only then may Codex search the web. Without it, never. */
+  usesKey?(connectionId: string): boolean;
   /** hook-program.js, by full path. */
   hookProgram: string;
   approvals: Pick<ToolProvider, 'requestApproval'>;
   audit: Pick<AuditRepo, 'create'>;
+  /** The chat's own switches as they are now, or null when it is gone. Without it, Auto stays as the request has it. */
+  chatSettings?(chatId: string): { autoMode: boolean } | null;
   /** Which replies each thread holds. Without it, a chat that comes back from another engine always starts a fresh thread. */
   sessions?: EngineSessionStore;
   /** Looks at the files that set up AIs before and after a reply that runs a command. */
@@ -37,10 +41,16 @@ export interface CodexEngineDeps {
 }
 
 export interface Waits {
+  /** For Codex to say whether its sandbox works, to open a new thread, and to begin a turn. After that the process is closed. */
+  answerMs: number;
+  /** For Codex to open an earlier thread again, which takes longer the longer it is. After that the process is closed. */
+  resumeMs: number;
   /** For everything a stopped reply left to end, and for the terminals of one that ended by itself. After that the process is closed. */
   cleanMs: number;
   /** For the results of calls still running when a reply ends by itself. */
   resultsMs: number;
+  /** For Codex to end the turn it planned in by itself once its plan is approved. */
+  planMs: number;
 }
 
-export const WAITS: Waits = { cleanMs: 5_000, resultsMs: 2_000 };
+export const WAITS: Waits = { answerMs: 60_000, resumeMs: 180_000, cleanMs: 5_000, resultsMs: 2_000, planMs: 20_000 };

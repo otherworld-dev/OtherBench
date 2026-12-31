@@ -4,7 +4,7 @@ import { api } from '../../state/api.js';
 import { applyFeatures, useFeatures } from '../../state/features.js';
 
 /**
- * The fresh chat card's switch and threshold (spec 2026-11-06-fresh-chat-handover-design): when a Claude Code
+ * The fresh chat card's switch and threshold (spec 2026-11-06-fresh-chat-handover-design): when a Claude Code or Codex
  * chat's calls read more than this, the card under its latest reply offers to carry on in a fresh chat. The
  * threshold is typed in thousands of tokens and stored in tokens; the server says what it won't take.
  */
@@ -33,7 +33,7 @@ export function FreshChatSection(): JSX.Element {
       </p>
       <label className="flex items-center gap-2">
         <input type="checkbox" checked={enabled} onChange={(e) => void save({ handoverEnabled: e.target.checked })} />
-        Suggest a fresh chat when a Claude Code chat gets big
+        Suggest a fresh chat when a Claude Code or Codex chat gets big
       </label>
       <div className="flex items-center gap-2">
         <label htmlFor="handover-threshold" className="text-[var(--text-muted)]">

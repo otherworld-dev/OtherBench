@@ -17,7 +17,7 @@ import { isCompareSet } from './tree.js';
 import { translateForNode } from './path-translate.js';
 import { PROPOSE_COMMAND_TOOL } from './propose-command.js';
 import { PLAN_MODE_NOTE, PLAN_TOOL, createPlanGate } from './thread-tools.js';
-import { isHandoverRequest } from './handover.js';
+import { isHandoverRequest, unfinishedHandovers } from './handover.js';
 import { AGENDA_TOOL, chatOriginOf } from './chat-agenda-tool.js';
 import { mergeFolders, resolveFolders, resolveWorkspace } from './workspace.js';
 import { withNotesFolder } from './notes-folder.js';
@@ -37,7 +37,7 @@ import { openHistoryView, retryOnOverflow, sessionHistory } from './turn-history
 import type { HistorySummaryPart } from './history-summary.js';
 import type { GuidedTurn, ProjectFiles, TurnEvent, TurnInput, TurnResult, TurnRunnerOptions } from './turn-types.js';
 import { toolsForEngine, usesCodexShell } from './engine-tools.js';
-import { CODEX_NO_PLAN_MODE, engineOfMessage, engineRefusal, engineTraits, usesClaudeLogin } from './engine-traits.js';
+import { engineOfMessage, engineRefusal, engineTraits, usesClaudeLogin } from './engine-traits.js';
 import { foreignToolsAsNotes, withOthersWorkedHere } from './engine-switch.js';
 
 // `appendDelta` lives in parts.ts now (the web folds with it too); kept exported here for peer/forward.ts.
@@ -752,8 +752,7 @@ export class TurnRunner {
       const { engine: reader, keepsSessions } = engineTraits(profile.connection);
       const refused =
         (job ? engineRefusal(profile.connection, 'jobs') : null) ??
-        (isGuided ? engineRefusal(profile.connection, 'guided chats') : null) ??
-        (planMode && reader === 'codex' ? CODEX_NO_PLAN_MODE : null);
+        (isGuided ? engineRefusal(profile.connection, 'guided chats') : null);
       if (refused !== null) {
         await new Promise((resolve) => setTimeout(resolve, 0));
         throw new Error(refused);
@@ -979,15 +978,14 @@ export class TurnRunner {
         // Nobody can catch what auto mode's classifier allows in a scheduled
         // run (the classifier isn't a security boundary), so it is used there
         // only when the schedule says so, never because of the chat's Auto.
-        // Codex has no Auto: the chat's switch, on for every new chat, says nothing to it.
-        autoMode: job || isGuided || reader === 'codex' ? false : unattended ? variant.unattendedAuto === true : autoMode,
+        autoMode: job || isGuided ? false : unattended ? variant.unattendedAuto === true : autoMode,
         ...(unattended ? { unattended: true } : {}),
         ...(job ? { job: true } : {}),
         // The names the broker's guided rule allows, and the same tools ungated for Claude Code's relay (its gate decides each call first).
         ...(guided !== null ? { guided: { tools: tools.map((t) => t.name), relay: guided.tools.filter((t) => t.source === 'addon' && tools.some((o) => o.name === t.name)) } } : {}),
         ...(effort ? { effort } : {}),
         ...(plan ? { plan } : {}),
-        ...(handover ? { handover: true } : {}),
+        ...(handover ? { handover: true, unfinishedHandovers: () => unfinishedHandovers(this.store.messages, userMessageId, messageId) } : {}),
         ...(agenda ? { agenda: true } : {}),
         latestMessageForSession: (sessionId: string) => this.store.messages.latestBySession(chatId, sessionId)?.id ?? null,
         engineOf,

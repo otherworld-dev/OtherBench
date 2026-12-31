@@ -146,6 +146,19 @@ describe.runIf(windows)('a reply', () => {
     expect(notices(reply)).toEqual([expect.stringContaining('Red or blue?')]);
   });
 
+  it("Codex's own checklist tool draws one checklist card, and nothing is refused", async () => {
+    chat.codex.scripts = [async (turn) => {
+      const steps = [{ step: 'Read', status: 'in_progress' }];
+      expect(await turn.check('q', 'update_plan', { plan: steps })).toEqual({ allow: true });
+      turn.say('turn/plan/updated', { explanation: null, plan: [{ step: 'Read', status: 'inProgress' }] });
+      turn.done();
+    }];
+    const reply = await chat.send('x');
+    expect(reply.error).toBeUndefined();
+    expect(reply.events.filter((e) => e.type === 'tool-call')).toMatchObject([{ name: 'update_todos', args: { todos: [{ content: 'Read', status: 'in_progress' }] } }]);
+    expect(results(reply)).toMatchObject([{ name: 'update_todos', isError: false }]);
+  });
+
   it('side calls use no tools or folder, and Codex keeps nothing of them', async () => {
     chat.codex.scripts = [(turn) => { turn.text('A title'); turn.done(); }];
     const reply = await chat.send('name this', { purpose: 'utility' });
@@ -339,6 +352,53 @@ describe.runIf(windows)('when it goes wrong', () => {
     expect(chat.codex.asked('thread/resume')).toHaveLength(1);
   });
 
+  describe('a Codex that stops answering', () => {
+    const never = () => new Promise(() => {});
+    const silent = async (method: string, first?: string): Promise<EngineChat> => {
+      const codex = new EngineChat({ waits: { cleanMs: 300, resultsMs: 200, answerMs: 100, resumeMs: 100 } });
+      if (first) await codex.send(first);
+      if (method === 'thread/resume') await codex.codex.last.close();
+      codex.codex.answers[method] = never;
+      return codex;
+    };
+
+    it.each([['windowsSandbox/readiness'], ['hooks/list'], ['thread/start'], ['thread/resume', 'x'], ['turn/start'], ['thread/compact/start', 'x']])('to %s is ended, and the reply fails in words', async (method, first?: string) => {
+      const codex = await silent(method, first);
+      const reply = await codex.send(method.includes('compact') ? '/compact' : 'y');
+      expect(reply.error).toMatchObject({ kind: 'transient', message: expect.stringMatching(/^Codex did not answer within/) });
+      expect(codex.codex.last.alive).toBe(false);
+      delete codex.codex.answers[method];
+      expect((await codex.send('again')).error).toBeUndefined();
+      await codex.clean();
+    });
+
+    it('has longer to open a long thread again than for anything else', async () => {
+      const codex = new EngineChat({ waits: { cleanMs: 300, resultsMs: 200, answerMs: 100, resumeMs: 5_000 } });
+      await codex.send('x');
+      await codex.codex.last.close();
+      codex.codex.answers['thread/resume'] = async ({ threadId, cwd }) => {
+        await new Promise((resolve) => setTimeout(resolve, 250));
+        return { thread: { id: threadId }, cwd, activePermissionProfile: { id: 'otherbench', extends: ':read-only' }, approvalPolicy: 'on-request', approvalsReviewer: 'user', instructionSources: [] };
+      };
+      expect((await codex.send('y')).error).toBeUndefined();
+      await codex.codex.last.close();
+      codex.codex.answers['hooks/list'] = never;
+      expect((await codex.send('z')).error?.message).toMatch(/^Codex did not answer within/);
+      await codex.clean();
+    });
+
+    it('while it starts holds up no later start once its reply was stopped', async () => {
+      chat.codex.answers['windowsSandbox/readiness'] = never;
+      const stop = new AbortController();
+      const stopped = chat.send('x', { signal: stop.signal });
+      await vi.waitFor(() => expect(chat.codex.asked('windowsSandbox/readiness')).toHaveLength(1));
+      stop.abort();
+      await stopped;
+      delete chat.codex.answers['windowsSandbox/readiness'];
+      expect((await chat.send('y')).error).toBeUndefined();
+    });
+  });
+
   describe('a thread the ChatGPT plan refuses', () => {
     const REFUSED = JSON.stringify({ error: { message: 'Remove unsupported input items.', type: 'invalid_request_error', param: 'input', code: 'subscription_sharing_unsupported_capability' } });
     const refuse: Script = (turn) => turn.complete('failed', { message: REFUSED, codexErrorInfo: 'other', additionalDetails: null });
@@ -391,7 +451,7 @@ describe.runIf(windows)('when it goes wrong', () => {
     });
 
     it('can not be compacted', async () => {
-      expect((await chat.send('/compact')).error?.message).toContain('no Codex thread');
+      expect((await chat.send('/compact')).error?.message).toContain('starts a new Codex thread');
     });
 
     it('asks once for each message, and promises nothing more when the fresh one is refused too', async () => {
@@ -604,7 +664,7 @@ describe.runIf(windows)('when it goes wrong', () => {
   });
 
   it('a chat it can not be used in is refused in words, and starts nothing', async () => {
-    for (const over of [{ job: true }, { guided: { tools: [], relay: [] } }, { handover: true }, { workspaceRoot: 'E:\\nowhere-at-all' }]) expect((await chat.send('x', over)).error?.kind).toBe('unknown');
+    for (const over of [{ job: true }, { guided: { tools: [], relay: [] } }, { workspaceRoot: 'E:\\nowhere-at-all' }]) expect((await chat.send('x', over)).error?.kind).toBe('unknown');
     expect((await chat.send('/clear now')).error?.message).toContain('/clear');
     expect(chat.codex.servers).toHaveLength(0);
   });
@@ -714,15 +774,41 @@ describe.runIf(windows)('switching', () => {
     expect((await chat.send('/compact')).error?.message).toContain('no Codex thread');
     chat.messages = [];
     await chat.send('one');
-    chat.codex.answers['thread/compact/start'] = ({ threadId }, server) => {
-      const say = (method: string, params: object): void => server.say(method, { threadId, turnId: 'k1', ...params });
-      setTimeout(() => { say('turn/started', { turn: { id: 'k1' } }); say('item/completed', { item: { type: 'contextCompaction', id: 'i' } }); say('turn/completed', { turn: { id: 'k1', status: 'completed', error: null } }); });
-      return {};
-    };
     const compacted = await chat.send('/compact');
     expect(compacted.error).toBeUndefined();
     expect(notices(compacted)).toEqual([expect.stringContaining('summarised')]);
     expect(chat.codex.asked('turn/start')).toHaveLength(1);
+    expect(chat.codex.asked('thread/compact/start')).toEqual([{ threadId: 'th-1' }]);
+    // The same thread goes on.
+    await chat.send('two');
+    expect(chat.codex.asked('turn/start')[1]).toMatchObject({ threadId: 'th-1', input: [{ text: 'two' }] });
+  });
+
+  it('/compact fails when Codex ends without having compacted', async () => {
+    await chat.send('one');
+    chat.codex.answers['thread/compact/start'] = ({ threadId }, server) => {
+      setTimeout(() => { server.say('turn/started', { threadId, turn: { id: 'k1' } }); server.say('turn/completed', { threadId, turn: { id: 'k1', status: 'completed', error: null } }); });
+      return {};
+    };
+    expect((await chat.send('/compact')).error?.message).toBe('Codex finished without compacting.');
+  });
+
+  it('automatic compaction shows the same line, and the reply goes on', async () => {
+    chat.codex.scripts = [(turn) => { turn.text('Before.'); turn.compacted(); turn.text('After.'); turn.done(); }];
+    const reply = await chat.send('one');
+    expect(reply.events.map((e) => e.type)).toEqual(['engine-meta', 'text-delta', 'notice', 'engine-meta', 'text-delta', 'finish']);
+    const byItself = notices(reply);
+    expect(notices(await chat.send('/compact'))).toEqual(byItself);
+  });
+
+  it('/clear starts a fresh thread that is told nothing of the old one', async () => {
+    await chat.send('one');
+    // The runner gives the engine only what comes after the line.
+    chat.messages = [];
+    const reply = await chat.send('two');
+    expect(reply.meta?.sessionId).toBe('th-2');
+    expect(inputOf(1)).toBe('two');
+    expect(notices(reply)).toEqual([]);
   });
 });
 
@@ -800,5 +886,103 @@ describe.runIf(windows)('the watch on files that set up AIs', () => {
     await chat.send('y', { signal: stop.signal }, (e) => e.type === 'tool-call' && stop.abort());
     expect(running).toBe(1);
     await vi.waitFor(() => expect(running).toBe(0));
+  });
+});
+
+describe.runIf(windows)('Auto', () => {
+  let on: boolean;
+  beforeEach(async () => {
+    on = true;
+    await chat.clean();
+    chat = new EngineChat({ chatSettings: (chatId) => (chatId === 'c1' ? { autoMode: on } : null) });
+  });
+  const auditOf = () => chat.hooks.audit().map((row) => [row.tool, row.grantedBy]);
+
+  it('turned off mid-reply asks about the next call, and turned on again does not', async () => {
+    chat.codex.scripts = [async (turn) => {
+      await turn.command('a', 'npm test');
+      on = false;
+      await turn.command('b', 'npm test');
+      on = true;
+      await turn.command('c', 'npm test');
+      turn.done();
+    }];
+    expect((await chat.send('x', { autoMode: true })).error).toBeUndefined();
+    expect(chat.hooks.cards).toHaveLength(1);
+    expect(auditOf()).toEqual([['PowerShell', 'auto:codex'], ['PowerShell', 'ask:once'], ['PowerShell', 'auto:codex']]);
+  });
+
+  it("approves OtherBench's own tools, but asks about an MCP server's, a setup file and a message to another chat", async () => {
+    chat.hooks.mcp = [{ id: 's', name: 'deck', tools: [{ name: 'add', description: 'd', inputSchema: { type: 'object' } }] }];
+    chat.policy = policy({ mcpServerIds: ['s'] });
+    chat.tools = await chat.hooks.provider.listTools(chat.policy);
+    chat.codex.scripts = [async (turn) => {
+      await turn.ownTool('1', 'write_file', { path: 'a.txt', content: 'x' });
+      await turn.ownTool('2', 'write_file', { path: 'AGENTS.md', content: 'x' });
+      await turn.ownTool('3', 'deck__add', {});
+      await turn.ownTool('4', 'message_chats', { command: 'send', messages: [{ chatId: 'c1', text: 'x' }] });
+      turn.done();
+    }];
+    expect((await chat.send('x')).error).toBeUndefined();
+    expect(chat.hooks.cards.map((one) => one.toolName)).toEqual(['write_file', 'mcp__deck__add', 'message_chats']);
+    expect(auditOf()[0]).toEqual(['write_file', 'auto']);
+    expect(chat.hooks.ran).toEqual(['add', 'message_chats']);
+  });
+
+  it("an unattended run goes by its own Auto, never the chat's", async () => {
+    chat.codex.scripts = [async (turn) => { await turn.command('a', 'npm test'); turn.done(); }];
+    await chat.send('x', { unattended: true, autoMode: false });
+    on = false;
+    await chat.send('x', { unattended: true, autoMode: true });
+    expect(chat.hooks.cards).toEqual([]);
+    expect(auditOf()).toEqual([['PowerShell', 'deny:unattended'], ['PowerShell', 'auto:codex']]);
+  });
+});
+
+describe.runIf(windows)('searching the web', () => {
+  const setting = (n: number) => chat.codex.servers[n]!.input.config.find((entry) => entry.startsWith('web_search='));
+  const onKey = async (usesKey: boolean): Promise<void> => {
+    await chat.clean();
+    chat = new EngineChat({ usesKey: () => usesKey });
+  };
+
+  it("follows the profile's web switch and, when off, is off in Codex too", async () => {
+    await onKey(true);
+    await chat.send('one');
+    chat.policy = policy({ agentWeb: false });
+    await chat.send('two');
+    expect([setting(0), setting(1)]).toEqual(['web_search="live"', 'web_search="disabled"']);
+    // One process can't be used for both.
+    expect(chat.codex.servers.map((server) => server.alive)).toEqual([false, true]);
+  });
+
+  it('is off on a ChatGPT plan, whatever the switch says', async () => {
+    await chat.send('one');
+    expect(setting(0)).toBe('web_search="disabled"');
+    await onKey(false);
+    await chat.send('one');
+    expect(setting(0)).toBe('web_search="disabled"');
+  });
+
+  it('is off for a title', async () => {
+    await onKey(true);
+    await chat.send('one', { purpose: 'utility' });
+    expect(setting(0)).toBe('web_search="disabled"');
+  });
+
+  it('a search that was allowed is shown, and one nobody checked ends the reply', async () => {
+    await onKey(true);
+    const item = (id: string) => ({ type: 'webSearch', id, query: 'herons', action: { type: 'search', query: 'herons', queries: null }, results: [] });
+    chat.codex.scripts = [async (turn) => {
+      await turn.check('w', 'webrun', { search_query: [{ q: 'herons' }] });
+      turn.item('started', { ...item('w'), query: '', action: null, results: null });
+      turn.item('completed', item('w'));
+      turn.done();
+    }, (turn) => { turn.item('started', item('z')); turn.done(); }];
+    const fine = await chat.send('x');
+    expect(fine.error).toBeUndefined();
+    expect(fine.events).toContainEqual({ type: 'tool-call', id: 'w', name: 'WebSearch', args: { query: 'herons' } });
+    expect((await chat.send('y')).error?.message).toContain('had not checked');
+    expect(unchecked()).toHaveLength(1);
   });
 });

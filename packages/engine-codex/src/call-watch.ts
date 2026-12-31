@@ -2,6 +2,7 @@ import { parse, resolve } from 'node:path';
 import { containPath } from '@otherbench/core/domain/paths.js';
 import type { CheckedCall } from './hook-gate.js';
 import { hookCallId } from './events.js';
+import { WEB_TOOL } from './web-call.js';
 import type { ServerNotification } from './protocol/ServerNotification.js';
 import type { HookRunSummary } from './protocol/v2/HookRunSummary.js';
 import type { ThreadItem } from './protocol/v2/ThreadItem.js';
@@ -60,6 +61,8 @@ export function callIn(item: ThreadItem): { tool: string; args: unknown } | null
       return { tool: 'view_image', args: { path: item.path } };
     case 'mcpToolCall':
       return { tool: `mcp__${item.server}__${item.tool}`, args: item.arguments };
+    case 'webSearch':
+      return { tool: WEB_TOOL, args: { query: item.query } };
     default:
       return NOT_CALLS.includes(item.type) ? null : { tool: item.type, args: {} };
   }
@@ -68,7 +71,7 @@ export function callIn(item: ThreadItem): { tool: string; args: unknown } | null
 /** What Codex sends to end a command of its own that hangs. Alone it can only stop the program, so it needs no check. */
 const CTRL_C = '\u0003';
 
-const KNOWN = /^(Bash|apply_patch|view_image|mcp__.+)$/;
+const KNOWN = /^(Bash|apply_patch|view_image|webrun|mcp__.+)$/;
 
 /**
  * Holds everything Codex says it ran against what OtherBench allowed. Codex runs a call unchecked when its hook is

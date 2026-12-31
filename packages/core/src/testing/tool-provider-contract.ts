@@ -1,10 +1,12 @@
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import type { ApprovalChoice, AskInput, ToolApprovalEvent, ToolContext, ToolProvider, ToolSpec } from '../ports/tool-provider.js';
 import type { ToolPolicy } from '../types/config.js';
+import { OUTSIDE_SANDBOX_TOOL } from '../domain/agent-tools.js';
 import { SETUP_UNATTENDED_REASON, UNATTENDED_REASON } from '../domain/permissions.js';
+import { createPlanGate, PLAN_REFUSAL } from '../domain/thread-tools.js';
 
 /** An MCP server the contract needs the provider under test to expose as connected. */
 export interface ContractMcpServer {
@@ -532,6 +534,77 @@ export function runToolProviderContract(
       for (const path of ['.claude/memory/a.md', '.claude/scratch/x.mjs', 'src/a.ts']) {
         expect(await provider.requestApproval(write, { path, content: 'x' }, readwrite, ctx(), { deferAsk: true }), path).toMatchObject({ allowed: true, grantedBy: 'auto' });
       }
+    });
+
+    // ---- Codex's Auto (docs/features/codex.md): said by the context, for calls that come either way ----
+
+    it("Codex's Auto approves what would ask, on both paths, and is asked afresh for each call", async () => {
+      const w = watch({ choice: 'once' });
+      let on = true;
+      const auto = ctx({ codexAuto: () => on });
+      const command = () => provider.requestApproval(agent('PowerShell', 'execute'), { command: 'npm test' }, policy({ shell: true }), auto);
+      expect(await command()).toMatchObject({ allowed: true, grantedBy: 'auto:codex' });
+      const write = await tool(policy({ fs: 'readwrite' }), 'write_file');
+      expect(isToolError(await write.execute(WRITE_ARGS, auto))).toBe(false);
+      expect(w.requests).toHaveLength(0);
+      on = false;
+      expect(await command()).toMatchObject({ allowed: true, grantedBy: 'ask:once' });
+      expect(isToolError(await write.execute(WRITE_ARGS, auto))).toBe(false);
+      expect(w.requests).toHaveLength(2);
+    });
+
+    it("Codex's Auto never softens a denial, and changes nothing about an allow", async () => {
+      const auto = ctx({ codexAuto: () => true });
+      expect(await provider.requestApproval(agent('PowerShell', 'execute'), { command: 'ls' }, policy({ shell: false }), auto)).toMatchObject({ allowed: false });
+      expect(await provider.requestApproval(agent('PowerShell', 'execute'), { command: 'ls' }, policy({ shell: true }), { ...auto, plan: createPlanGate() })).toEqual({ allowed: false, reason: PLAN_REFUSAL });
+      const read = await provider.requestApproval(agent('CodexRead', 'read'), { path: 'a.txt', paths: ['a.txt'] }, policy({ fs: 'read' }), auto);
+      expect(read).toMatchObject({ allowed: true, grantedBy: 'auto_read' });
+    });
+
+    it("Codex's Auto still asks about an MCP server's tool, a setup file and leaving the sandbox", async () => {
+      const w = watch({ choice: 'once' });
+      const auto = ctx({ codexAuto: () => true });
+      const readwrite = policy({ fs: 'readwrite', shell: true, mcpServerIds: ['srv-a'] });
+      expect(isToolError(await (await tool(readwrite, 'mcp__alpha__change')).execute({}, auto))).toBe(false);
+      expect(isToolError(await (await tool(readwrite, 'write_file')).execute({ path: 'AGENTS.md', content: 'x' }, auto))).toBe(false);
+      for (const [name, args] of [['apply_patch', { path: 'AGENTS.md', paths: ['AGENTS.md'] }], [OUTSIDE_SANDBOX_TOOL, { command: 'git commit' }]] as const) {
+        expect(await provider.requestApproval(agent(name, 'mutate'), args, readwrite, auto), name).toMatchObject({ allowed: true, grantedBy: 'ask:once' });
+      }
+      expect(w.requests.map((r) => [r.request.toolName, r.request.onceOnly === true])).toEqual([['mcp__alpha__change', false], ['write_file', true], ['apply_patch', true], [OUTSIDE_SANDBOX_TOOL, true]]);
+    });
+
+    it("Codex's Auto asks about a file tool's write among git's own files, and refuses it unattended", async () => {
+      const w = watch({ choice: 'once' });
+      const readwrite = policy({ fs: 'readwrite' });
+      await mkdir(join(ws, 'sub', '.git', 'hooks'), { recursive: true });
+      await writeFile(join(ws, 'sub', '.git', 'config'), 'old');
+      await symlink(join(ws, 'sub', '.git'), join(ws, 'plain'), 'junction');
+      const writes = [
+        ['write_file', { path: '.git/hooks/x', content: 'x' }],
+        ['write_file', { path: 'sub/.git/hooks/x', content: 'x' }],
+        ['edit_file', { path: 'sub/.git/config', oldString: 'old', newString: 'new' }],
+        ['write_file', { path: 'plain/hooks/y', content: 'x' }],
+        ['edit_file', { path: 'plain/config', oldString: 'new', newString: 'old' }],
+      ] as const;
+      const offered = names(await listed(readwrite));
+      for (const [name, args] of writes) {
+        if (!offered.includes(name)) continue;
+        w.requests.length = 0;
+        await (await tool(readwrite, name)).execute(args, ctx({ codexAuto: () => true }));
+        expect(w.requests.map((r) => r.request.toolName), `${name} ${args.path}`).toEqual([name]);
+        expect(isToolError(await (await tool(readwrite, name)).execute(args, ctx({ codexAuto: () => true, unattended: true, unattendedAuto: true }))), args.path).toBe(true);
+        expect(w.requests).toHaveLength(1);
+        // Claude Code's Auto is as it was.
+        expect(await provider.requestApproval(await tool(readwrite, name), args, readwrite, ctx(), { deferAsk: true }), args.path).toMatchObject({ allowed: true, grantedBy: 'auto' });
+      }
+    });
+
+    it("Codex's Auto in an unattended run holds only when the run itself has it", async () => {
+      const w = watch({ choice: 'once' });
+      const command = (over: Partial<ToolContext>) => provider.requestApproval(agent('PowerShell', 'execute'), { command: 'npm test' }, policy({ shell: true }), ctx({ codexAuto: () => true, unattended: true, ...over }));
+      expect(await command({})).toEqual({ allowed: false, reason: expect.stringMatching(/turn on the schedule's auto mode/) });
+      expect(await command({ unattendedAuto: true })).toMatchObject({ allowed: true, grantedBy: 'auto:codex' });
+      expect(w.requests).toHaveLength(0);
     });
 
     // ---- The sandboxed shell (spec 2026-10-12-sandbox-design) ----

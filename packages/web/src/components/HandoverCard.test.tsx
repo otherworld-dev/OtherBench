@@ -75,6 +75,19 @@ describe('the fresh chat card', () => {
     expect(screen.queryByTestId('handover-card')).toBeNull();
   });
 
+  it('shows under a Codex reply, and not under a model API\'s', () => {
+    const codex = reply({ engineMeta: { ...meta, engine: 'codex', backend: 'codex:k1' } });
+    setup({}, [userMsg('u1', null, []), codex]);
+    const { unmount } = render(<Message message={codex} offerHandover />);
+    expect(screen.getByTestId('handover-card')).toBeInTheDocument();
+    unmount();
+
+    const { engineMeta: _none, ...api } = reply();
+    setup({}, [userMsg('u1', null, []), api]);
+    render(<Message message={api} offerHandover />);
+    expect(screen.queryByTestId('handover-card')).toBeNull();
+  });
+
   it('never shows in an incognito chat, which is never handed over', () => {
     setup({ locked: 'incognito' });
     render(<Message message={reply()} offerHandover />);

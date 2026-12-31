@@ -4,6 +4,11 @@ export class EventQueue<T> implements AsyncIterable<T> {
   private ended = false;
   private wake: () => void = () => {};
 
+  /** Whether what is pushed is still read. */
+  get open(): boolean {
+    return !this.ended;
+  }
+
   push(...events: T[]): void {
     if (this.ended) return;
     this.waiting.push(...events);
@@ -16,10 +21,10 @@ export class EventQueue<T> implements AsyncIterable<T> {
     this.wake();
   }
 
-  /** Ends it with nothing more to read. */
-  drop(): void {
-    this.waiting.length = 0;
+  /** Ends it with nothing more to read, and gives what was still to be. */
+  drop(): T[] {
     this.end();
+    return this.waiting.splice(0);
   }
 
   async *[Symbol.asyncIterator](): AsyncGenerator<T, void, undefined> {

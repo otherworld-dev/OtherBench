@@ -376,7 +376,7 @@ describe('SchedulesView', () => {
     expect(uploadAttachment).toHaveBeenCalledTimes(2);
   });
 
-  it("says that Codex can't run a schedule as soon as it is chosen", async () => {
+  it("offers Auto for a Codex profile, in words about its sandbox", async () => {
     list.mockResolvedValue([]);
     useOtherBenchStore.setState({ connections: [{ ...connection, kind: 'codex' }] });
     render(<SchedulesView onClose={vi.fn()} />);
@@ -384,8 +384,12 @@ describe('SchedulesView', () => {
     await user.click(await screen.findByRole('button', { name: 'New schedule' }));
     const dialog = await screen.findByRole('dialog', { name: 'New schedule' });
     await user.selectOptions(within(dialog).getByLabelText('Profile'), profile.id);
-    expect(within(dialog).getByText("Codex can't run schedules yet. Choose another profile.")).toBeInTheDocument();
-    expect(within(dialog).queryByText('Use auto mode')).toBeNull();
+    expect(dialog).not.toHaveTextContent('Auto mode lets Codex work on its own');
+    await user.click(within(dialog).getByRole('checkbox', { name: /auto mode/i }));
+    expect(dialog).toHaveTextContent('Auto mode lets Codex work on its own');
+    expect(dialog).toHaveTextContent('Whatever Codex may do in its own sandbox goes ahead without your approval');
+    expect(dialog).toHaveTextContent("So do OtherBench's own file, note and past-chat tools.");
+    expect(dialog).not.toHaveTextContent('classifier');
   });
 
   it("offers Auto for a Claude Code profile: ticking it changes the warnings and is saved with the schedule", async () => {

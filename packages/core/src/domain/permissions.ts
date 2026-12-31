@@ -41,7 +41,7 @@ import { cardSummary } from './permissions/summaries.js';
 export type { ApprovalChoice, ApprovalRequest } from '../ports/tool-provider.js';
 export { auditGrantedBy, type Decision } from './permissions/decision.js';
 export { SUBAGENT_COMPUTER_REFUSAL } from './permissions/computer.js';
-export { allowedWhilePlanning, asksInAutoMode, isDeferrableInAutoMode, openNeedsStandingGrant, OUTSIDE_SANDBOX_UNATTENDED_REASON, PLAN_BROWSER_OPEN_REFUSAL, SETUP_UNATTENDED_REASON, UNATTENDED_REASON } from './permissions/modes.js';
+export { allowedWhilePlanning, asksInAutoMode, codexAutoGrant, isDeferrableInAutoMode, openNeedsStandingGrant, OUTSIDE_SANDBOX_UNATTENDED_REASON, PLAN_BROWSER_OPEN_REFUSAL, SETUP_UNATTENDED_REASON, UNATTENDED_REASON, unattendedReason } from './permissions/modes.js';
 export { MEDIA_OFF_REASON } from './permissions/policy.js';
 export { isSetupPlace, SUBAGENT_MEDIA_REFUSAL, SUBAGENT_THREAD_REFUSAL } from './permissions/sources.js';
 

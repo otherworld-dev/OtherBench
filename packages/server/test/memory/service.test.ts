@@ -597,6 +597,24 @@ describe('which model runs it', () => {
   });
 });
 
+describe('a Codex profile as the Memory model', () => {
+  it('writes the note, and when it fails no other profile is asked and the failure shows', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    store.connections.create({ id: 'cx', name: 'Codex', kind: 'codex', baseUrl: null, secretRef: null, extraHeaders: {}, status: 'unknown', statusMessage: null, checkedAt: null });
+    store.profiles.create(profileRow('p-codex', { connectionId: 'cx' }));
+    store.settings.update({ memoryProfileId: 'p-codex' });
+    exchange('chat', 'One', 'ok');
+    expect((await service.updateNow('chat')).status).toBe('updated');
+
+    exchange('chat', 'Two', 'ok');
+    respond = () => [{ type: 'error', error: { kind: 'rate_limit', message: "Your plan's Codex usage is used up.", retryable: true } }];
+    const error = "Memory update failed: Your plan's Codex usage is used up.";
+    expect(await service.updateNow('chat')).toEqual({ status: 'failed', error });
+    expect(requests.map((r) => r.profile.id)).toEqual(['p-codex', 'p-codex']);
+    expect(service.lastError('proj')?.message).toBe(error);
+  });
+});
+
 describe('a model that never answers', () => {
   it('gives up after 120 s, records why, and frees the queue (review focus 2)', async () => {
     exchange('chat', 'Plan', 'ok');

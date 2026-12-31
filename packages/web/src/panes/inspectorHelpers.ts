@@ -64,6 +64,7 @@ export function grantedByLabel(grantedBy: string): string {
     case 'deny:user': return 'denied by you';
     case 'auto': return 'auto mode';
     case 'auto:endpoint': return 'auto mode (no classifier)';
+    case 'auto:codex': return "auto mode (in Codex's sandbox)";
     case 'deny:cancelled': return 'stopped (not denied)';
     case 'deny:auto': return 'blocked by auto mode';
     case 'deny:unchecked': return 'reply stopped: ran without a check';

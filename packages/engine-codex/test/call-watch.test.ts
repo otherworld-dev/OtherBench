@@ -12,6 +12,7 @@ const ITEMS: Record<string, object> = {
   Bash: { type: 'commandExecution', command: 'go' },
   apply_patch: { type: 'fileChange', changes: [] },
   view_image: { type: 'imageView', path: 'a.png' },
+  webrun: { type: 'webSearch', query: 'x', action: null, results: null },
   mcp__s__t: { type: 'mcpToolCall', server: 's', tool: 't', arguments: { a: 1 } },
 };
 const item = (id: string, it: object, method = 'item/completed') => ({ method, params: { threadId: 't', turnId: 'u', item: { id, ...it } } }) as unknown as ServerNotification;
@@ -37,7 +38,7 @@ describe('what Codex says it ran', () => {
     expect(watched(['a', allowed('mcp__s__t')]).look(item('a', { ...ITEMS.mcp__s__t, server: 'other' }))).not.toBeNull();
   });
 
-  it.each(['webSearch', 'dynamicToolCall', 'collabAgentToolCall', 'subAgentActivity', 'imageGeneration', 'somethingNew'])('%s never passes', (type) => {
+  it.each(['dynamicToolCall', 'collabAgentToolCall', 'subAgentActivity', 'imageGeneration', 'somethingNew'])('%s never passes', (type) => {
     expect(watched(['a', allowed('Bash')]).look(item('a', { type }))).not.toBeNull();
   });
 

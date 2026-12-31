@@ -41,7 +41,7 @@ function isRepository(own: string, common: string): boolean {
  */
 const LFS_OR_NONE = /^(|git-lfs clean -- %f|git-lfs filter-process)$/;
 /** An extension as Git LFS reads one: it splits what git lists by line, so a line in some other setting's value counts too. */
-const LFS_EXTENSION = /^\s*lfs\.[^=]*\.clean\s*(=|$)/im;
+const LFS_EXTENSION = /^[^\S\n]*lfs\.[^=\n]*\.clean\s*(=|$)/im;
 
 /**
  * Of git's hooks, a command that only reads can run these two: `post-index-change`, since `status` and `diff` write the

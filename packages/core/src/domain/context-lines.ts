@@ -1,8 +1,8 @@
 import type { CanonMessage, Part } from '../types/messages.js';
 
-/** What Claude Code chats are told on `/compact` with nothing to compact. */
+/** What a chat is told on `/compact` with nothing to compact. */
 export const NOTHING_TO_COMPACT =
-  "There's no Claude Code session here to compact. Send a message first, or use /clear to start fresh.";
+  "There's nothing here to compact yet. Send a message first, or use /clear to start fresh.";
 
 /** What a Claude Code chat is told when /clear (or /reset, /new) comes with more text after it. */
 export const CLEAR_ON_ITS_OWN = 'Send /clear on its own.';
@@ -33,7 +33,7 @@ export type CommandRow = {
 
 /** OtherBench's own commands, shown beside the ones Claude Code reports. */
 export const OWN_COMMANDS: readonly CommandRow[] = [
-  { name: 'clear', description: 'Start fresh: Claude forgets everything above this line', argumentHint: '', aliases: ['reset', 'new'] },
+  { name: 'clear', description: 'Start fresh: everything above this line is forgotten', argumentHint: '', aliases: ['reset', 'new'] },
   { name: 'compact', description: 'Swap the conversation so far for a summary', argumentHint: '[focus]', aliases: [] },
 ];
 

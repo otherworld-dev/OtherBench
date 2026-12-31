@@ -404,7 +404,9 @@ because it's the entire defense, not one layer of several.
 a hook that Codex runs, and checks what Codex says it ran against what was
 allowed. That check notices after the fact; the firm limit is Codex's own
 Windows sandbox. A command you let out of it has your own rights, and one
-inside it can read outside the chat's folders. See
+inside it can read outside the chat's folders. With the chat's Auto on, a command
+inside it runs with no card, unless its text names a place outside the chat's
+folders or a file that sets up an AI or git; what a script does isn't seen. See
 [Codex engine](features/codex.md), with its known gaps.
 
 **The sandboxed shell has two walls, and a break-out of the inner one reaches more than its own chat.** With `shellRuns: 'sandbox'`, `run_command` runs in the `otherbench-sandbox` WSL2 distro (interop and automount off) under the sandbox runtime (bubblewrap, a filtering proxy). The runtime keeps a command to its chat's folders (none of them when the profile's file access is off), its home `/home/otherbench/chats/<chat>` and its own temp folder, and off the network except allowlisted hosts. A command that broke out of the runtime would reach everything in the distro, every folder mounted for any chat with a running agent (read-write where some chat has it writable), and the VM's network; with WSL's `networkingMode=mirrored` that includes services on this machine that only listen locally, OtherBench's own API among them, which is why Settings > Sandbox warns about it. In remote access's sign-in mode (`--public-url`) OtherBench listens on a non-loopback address, so even in WSL's default NAT mode a break-out could reach OtherBench's port over the VM's virtual network; there it would find only the password-protected HTTPS sign-in (and the OAuth callback, which needs a pending flow's 256-bit `state`), and Settings > Sandbox doesn't warn about this case. A break-out of the VM reaches Windows (Hyper-V's boundary, as with Cowork). drvfs mounts carry the Windows user's own rights, so read-only is enforced by the runtime (`denyWrite`) and, when no running chat needs a folder writable, by a read-only mount as well. drvfs folders also ignore case while the runtime's binds and guards hold one spelling, so a read-only folder nested in a writable one is refused and the agent puts back the files that make code run on Windows (git hooks and config, `.vscode`, Claude Code's settings and hooks, ...) after every command; a planted file exists until the command ends (see "The sandbox" below). The runtime is beta (0.0.x) and pinned; setup's self-test runs again on every Repair and any surprise marks the sandbox failed. Antivirus can't see inside the VM.
@@ -799,15 +801,17 @@ injection in a scheduled run is limited to those, and a sandboxed command can
 still push data to a host on the allowlist (see the sandbox's known limits). The editor's warnings list what will be refused, not what will run.
 There's no spend cap; usage rows are written as normal.
 
-A schedule on a Claude Code profile can opt in to auto mode ("Use auto mode",
-`Schedule.autoMode`, off by default). Its runs then go further: Claude Code's
+A schedule on a Claude Code or Codex profile can opt in to auto mode ("Use auto mode",
+`Schedule.autoMode`, off by default). Its runs then go further. On Claude Code its
 classifier decides every Claude Code call that would have needed a card, and
 OtherBench's own tools (relayed MCP, sandboxed commands, the browser, recall)
 are approved as in a chat with Auto on, whatever the profile's approval mode.
 Nobody sees what the classifier allows, and the classifier isn't a security
 boundary, so a prompt injection in such a run (an issue's text, a web page)
 reaches whatever the profile has enabled. The editor says so next to the
-checkbox. Computer use, a generation that would need its ask, a sandbox host
+checkbox. On a Codex profile nothing decides in a person's place: Auto lets by
+only what stays in Codex's sandbox, the chat's folders and OtherBench's own
+records, and the rest is refused (see *Codex engine*). Computer use, a generation that would need its ask, a sandbox host
 off the list, and anything Claude Code still asks about (`canUseTool`) stay
 refused.
 

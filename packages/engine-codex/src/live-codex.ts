@@ -1,10 +1,11 @@
 import type { ToolSpec } from '@otherbench/core/ports/tool-provider.js';
-import { startAppServer, type AppServer } from './app-server.js';
+import { CodexStartTimeout, startAppServer, type AppServer } from './app-server.js';
 import { callIn, type Violation } from './call-watch.js';
 import type { HookProcess, HookServer } from './hook-server.js';
 import { modelsOf } from './models.js';
 import type { ServerNotification } from './protocol/ServerNotification.js';
 import type { Model } from './protocol/v2/Model.js';
+import type { RateLimitSnapshot } from './protocol/v2/RateLimitSnapshot.js';
 import type { CodexReply } from './reply.js';
 import { redactor, secretValues, type Redact } from './stderr-tail.js';
 import { checkSandbox, startConfig, TOOLS_TOKEN_ENV, type StartConfigInput } from './start-config.js';
@@ -23,13 +24,28 @@ export interface StartLive {
   limits: Omit<StartConfigInput, 'token' | 'hook' | 'toolsUrl'>;
   tools: readonly ToolSpec[];
   signal: AbortSignal;
+  /** How long it has to say whether its sandbox works. */
+  answerMs: number;
   startServer?: typeof startAppServer;
   /** Something ran while no reply did. */
   onStray(violation: Violation): void;
+  /** Codex told how much of the plan is used. */
+  onRateLimits(limits: RateLimitSnapshot): void;
 }
 
 /** A reply only needs them to choose an effort. */
 const MODELS_MS = 10_000;
+
+/** What Codex answers, or a failure once `signal` ends or `ms` is up. Its process is then no use any more, and is the caller's to close. */
+export async function answered<T>(work: Promise<T>, ms: number, signal?: AbortSignal): Promise<T> {
+  const late = new AbortController();
+  const timer = setTimeout(() => late.abort(new CodexStartTimeout(ms)), ms);
+  try {
+    return await untilAborted(work, signal ? AbortSignal.any([signal, late.signal]) : late.signal);
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 /** A running Codex with OtherBench's hook and tools, and what is known of it from one reply to the next. */
 export class LiveCodex {
@@ -49,7 +65,8 @@ export class LiveCodex {
     readonly tools: ToolsServer,
     /** For everything Codex says that a person or the log gets to see. */
     readonly redact: Redact,
-    private readonly onStray: (violation: Violation) => void
+    private readonly onStray: StartLive['onStray'],
+    private readonly onRateLimits: StartLive['onRateLimits']
   ) {
     // Before anything is asked of Codex: a request nobody answers is declined, but one it makes must find this.
     server.onRequest(async (request) => this.reply?.onRequest(request));
@@ -68,8 +85,8 @@ export class LiveCodex {
       const env = { ...input.env, ...hook.env, [TOOLS_TOKEN_ENV]: tools.token };
       const redact = redactor([...secretValues(env), hook.secret]);
       server = await (input.startServer ?? startAppServer)({ exe: input.exe, home, cwd, config, env, version: input.version, signal: input.signal });
-      live = new LiveCodex(server, hook, tools, redact, input.onStray);
-      await checkSandbox(server);
+      live = new LiveCodex(server, hook, tools, redact, input.onStray, input.onRateLimits);
+      await answered(checkSandbox(server), input.answerMs, input.signal);
       const { close } = tools;
       const started = live;
       void server.exited
@@ -96,6 +113,7 @@ export class LiveCodex {
 
   private onNotification(n: ServerNotification): void {
     const { threadId } = n.params as { threadId?: string | null };
+    if (n.method === 'account/rateLimits/updated') return this.onRateLimits(n.params.rateLimits);
     if (n.method === 'thread/closed') this.loaded.delete(n.params.threadId);
     if (this.reply && threadId === this.reply.threadId) return this.reply.onNotification(n);
     const stray = this.strayCall(n);

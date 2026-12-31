@@ -117,15 +117,13 @@ describe('POST /api/schedules', () => {
     expect((await create({ target: { projectId: 'proj' }, enabled: false })).nextRunAt).toBeNull();
   });
 
-  it("refuses a Codex profile, which has no schedules yet", async () => {
+  it('takes a Codex profile, and says what a run on it may not do', async () => {
     setup();
     const made = await create();
     container.store.connections.create({ id: 'cx', name: 'Codex', kind: 'codex', baseUrl: null, secretRef: null, extraHeaders: {}, status: 'unknown', statusMessage: null, checkedAt: null });
     container.store.profiles.create({ id: 'p-codex', name: 'Codex', description: null, colour: null, connectionId: 'cx', modelId: 'm', systemPrompt: null, params: {}, toolPolicy: { fs: 'off', shell: false, mcpServerIds: [], approvalMode: 'always_ask' }, isDefault: false, archivedAt: null });
-    for (const res of [await send('POST', '', body({ profileId: 'p-codex' })), await send('PATCH', `/${made.id}`, { profileId: 'p-codex' })]) {
-      expect(res.status).toBe(400);
-      expect(await res.text()).toContain("Codex can't run schedules yet.");
-    }
+    expect((await send('PATCH', `/${made.id}`, { profileId: 'p-codex' })).status).toBe(200);
+    expect((await create({ profileId: 'p-codex', autoMode: true })).warnings[0]).toMatch(/^Auto mode lets Codex work on its own/);
   });
 
   it('refuses each bad field with a 400 naming it', async () => {

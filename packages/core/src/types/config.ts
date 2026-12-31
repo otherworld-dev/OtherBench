@@ -121,7 +121,7 @@ export interface ToolPolicy {
   shell: boolean;
   mcpServerIds: string[];
   approvalMode: 'always_ask' | 'ask_on_mutate';
-  /** Claude Code profiles only: WebFetch/WebSearch allowed. Absent = allowed. */
+  /** Claude Code and Codex profiles: their own web tools allowed. Absent = allowed. Codex has one only on an API key. */
   agentWeb?: boolean;
   /** Claude Code profiles only: MCP tools from the user's Claude config allowed. Absent = allowed. */
   agentMcp?: boolean;

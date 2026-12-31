@@ -6,9 +6,11 @@
  * through before the reply's plan is approved. `decide()` applies the plan
  * rule; the provider applies the other two around it.
  */
-import { classifyAgentTool, OUTSIDE_SANDBOX_TOOL } from '../agent-tools.js';
+import { classifyAgentTool, OUTSIDE_SANDBOX_TOOL, pathSegments } from '../agent-tools.js';
 import { BROWSER_READ_COMMANDS } from '../browser-hosts.js';
-import type { ApprovalRequest, ToolSpec } from '../../ports/tool-provider.js';
+import { COMPUTER_UNATTENDED_REASON } from '../computer-apps.js';
+import type { ApprovalRequest, ToolContext, ToolSpec } from '../../ports/tool-provider.js';
+import { containPathIn } from '../paths.js';
 import { PROPOSE_COMMAND_TOOL } from '../propose-command.js';
 import { PLAN_REFUSAL } from '../thread-tools.js';
 import { stringField } from './fields.js';
@@ -25,6 +27,15 @@ export const UNATTENDED_REASON =
   'The browser needs an Always grant for each website it opens, reads or acts on, or the website on the profile\'s site list.';
 
 /**
+ * The same for one of Codex's own calls, which has a sandbox already. `auto`: the schedule's auto mode is on, so it
+ * let by whatever it could.
+ */
+const codexUnattendedReason = (auto: boolean): string =>
+  'Nobody is watching this scheduled run, so this call needed an approval that nobody can give. It did not run. ' +
+  "Go on without it: keep to this chat's folders, look with plain commands such as rg, Get-Content and git status, and say in your reply what you left out. " +
+  `To let it run next time, the user can ${auto ? '' : "turn on the schedule's auto mode, or "}allow it ahead of time with an Always grant.`;
+
+/**
  * The same for a write to an AI's setup files (`ApprovalRequest.onceOnly`):
  * no grant ever covers one, so it must not suggest any.
  */
@@ -36,6 +47,15 @@ export const SETUP_UNATTENDED_REASON =
 export const OUTSIDE_SANDBOX_UNATTENDED_REASON =
   "Nobody is watching this scheduled run, and this command would run outside Codex's sandbox, so it can only run when someone is there to approve it. " +
   'It did not run, and nothing can allow it ahead of time. Say in your reply what you wanted to do.';
+
+/** What the model is told of a call that nobody is there to approve. */
+export function unattendedReason(request: ApprovalRequest, ctx: ToolContext): string {
+  if (request.source === 'computer') return COMPUTER_UNATTENDED_REASON;
+  if (request.source === 'agent' && request.toolName === OUTSIDE_SANDBOX_TOOL) return OUTSIDE_SANDBOX_UNATTENDED_REASON;
+  if (request.onceOnly === true) return SETUP_UNATTENDED_REASON;
+  // Only a Codex reply has `codexAuto`.
+  return request.source === 'agent' && ctx.codexAuto ? codexUnattendedReason(ctx.unattendedAuto === true) : UNATTENDED_REASON;
+}
 
 /**
  * Whether, in Claude Code auto mode, a call the broker would ask about may go
@@ -66,6 +86,47 @@ export function isDeferrableInAutoMode(tool: ToolSpec, _args: unknown): boolean 
  */
 export function asksInAutoMode(request: ApprovalRequest): boolean {
   return request.source === 'chats' || (request.source === 'agent' && request.toolName === OUTSIDE_SANDBOX_TOOL) || (request.onceOnly === true && request.source !== 'agent');
+}
+
+/**
+ * What Auto lets a call by as, in a Codex chat, when the broker would ask about it; null when it asks all the same.
+ * Codex's own calls run in its sandbox (`auto:codex`), bar its web tool. Of OtherBench's tools it approves those that keep to the chat's
+ * folders, OtherBench's own records or its sandbox (`auto`). Nothing checks a call in place of the person, so every
+ * other source asks, one added later included, and so does what may only be allowed once.
+ */
+export function codexAutoGrant(request: ApprovalRequest, ctx: ToolContext): 'auto' | 'auto:codex' | null {
+  if (ctx.codexAuto?.() !== true || ctx.job === true || (ctx.unattended === true && ctx.unattendedAuto !== true)) return null;
+  if (asksInAutoMode(request) || request.onceOnly === true) return null;
+  switch (request.source) {
+    case 'agent':
+      // OpenAI searches and opens pages for Codex, outside its sandbox.
+      return classifyAgentTool(request.toolName).category === 'web' ? null : 'auto:codex';
+    case 'fs':
+      return request.risk !== 'read' && isGitWrite(request.args, ctx) ? null : 'auto';
+    case 'sandbox':
+    case 'artifact':
+    case 'recall':
+    case 'thread':
+    case 'skill':
+    case 'note':
+      return 'auto';
+    default:
+      return null;
+  }
+}
+
+/**
+ * Whether a file tool's write is among git's own files, by how the path is written or by where it leads. The file tools
+ * run outside Codex's sandbox, and git later runs the programs its hooks and settings name. A path that can't be judged counts.
+ */
+function isGitWrite(args: unknown, ctx: ToolContext): boolean {
+  const raw = stringField(args, 'path');
+  if (raw === null) return true;
+  try {
+    return [raw, containPathIn(ctx.workspaceRoot, ctx.folders ?? [], raw).path].some((path) => pathSegments(path).includes('.git'));
+  } catch {
+    return true;
+  }
 }
 
 /**

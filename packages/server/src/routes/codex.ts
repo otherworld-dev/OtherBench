@@ -1,6 +1,7 @@
 import { Hono, type Context } from 'hono';
 import { HTTPException } from 'hono/http-exception';
-import type { CodexInstallView, CodexSignedOut, CodexSignInStarted, CodexSignInView } from '@otherbench/core/types/codex.js';
+import type { CodexInstallView, CodexSignedOut, CodexSignInStarted, CodexSignInView, CodexUsageView } from '@otherbench/core/types/codex.js';
+import { USAGE_URL } from '@otherbench/engine-codex/errors.js';
 import { CODEX, CodexInstallProblem, type CodexInstaller } from '../codex/install.js';
 import { fromTheDesktopApp } from '../computer/desktop-only.js';
 import { CodexSignInProblem, type CodexSignIn } from '../codex/sign-in.js';
@@ -23,6 +24,8 @@ const SIGN_IN_DESKTOP_ONLY = 'Signing in to Codex and out of it is done only in 
  *   POST   /api/codex/sign-in/:connectionId    starts one: { url } to open in the system's browser; GET follows it
  *   DELETE /api/codex/sign-in/:connectionId    gives it up
  *   POST   /api/codex/sign-out/:connectionId   { revoked }: whether OpenAI confirmed it
+ *
+ *   GET    /api/codex/usage/:connectionId      { usage, seeAt } for the composer's meter; starts nothing, and is answered anywhere the chats are
  *
  * As the skills library (routes/library.ts): installing puts a program on the disk, in a folder of the caller's
  * choice, so it is only for the desktop app's own window at this machine. Never on the peer listener (peer/forward.ts).
@@ -107,6 +110,13 @@ export function codexRoutes(container: Container, desktopOrigins: readonly strin
     const id = connectionOf(c);
     const account = await tokens.state(id);
     return c.json<CodexSignInView>({ account, ...signIn.progress(id), canChange: mayChange(c) });
+  });
+
+  app.get('/usage/:connectionId', async (c) => {
+    const id = connectionOf(c);
+    const connection = container.store.connections.get(id)!;
+    const [usage, account] = await Promise.all([container.engine.planUsage?.(connection) ?? null, signing().tokens.state(id)]);
+    return c.json<CodexUsageView>({ usage, seeAt: account.via === 'plan' ? USAGE_URL : null });
   });
 
   app.post('/sign-in/:connectionId', async (c) => {

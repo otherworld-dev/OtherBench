@@ -17,6 +17,7 @@ vi.mock('../../state/api.js', async (importOriginal) => {
       computer: { status: vi.fn() },
       connections: { mediaModels: vi.fn() },
       mediaWorkflows: { list: vi.fn() },
+      codex: { signIn: vi.fn() },
       schedules: { list: vi.fn() },
       library: { skills: async () => ({ skills: [{ name: 'tidy' }], canChange: true, problems: [], replacedFolder: '/replaced' }) },
     },
@@ -32,6 +33,7 @@ const mockedMcpList = vi.mocked(api.mcpServers.list);
 const mockedSandboxStatus = vi.mocked(api.sandbox.status);
 const mockedComputerStatus = vi.mocked(api.computer.status);
 const mockedMediaModels = vi.mocked(api.connections.mediaModels);
+const mockedSignIn = vi.mocked(api.codex.signIn);
 const mockedWorkflows = vi.mocked(api.mediaWorkflows.list);
 const mockedScheduleList = vi.mocked(api.schedules.list);
 type ScheduleRow = Awaited<ReturnType<typeof api.schedules.list>>[number];
@@ -270,16 +272,49 @@ describe('ProfilesPanel', () => {
     useOtherBenchStore.getState().setConnections([makeConnection({ id: 'cx', name: 'ChatGPT', kind: 'codex' })]);
     useOtherBenchStore.getState().setModels([makeModel({ connectionId: 'cx', modelId: 'gpt-5' })]);
     useOtherBenchStore.getState().setProfiles([makeProfile({ connectionId: 'cx', modelId: 'gpt-5' })]);
+    mockedSignIn.mockRejectedValue(new Error('no'));
     render(<ProfilesPanel />);
     await userEvent.setup().click(screen.getByTestId('profile-row-profile-1'));
     const note = screen.getByRole('note', { name: 'What these limits mean for Codex' });
     expect(note).toHaveTextContent(/With files off, Codex gets no folder and runs no commands/);
     expect(note).toHaveTextContent('With “Shell runs” set to “in the sandbox” it runs no commands either');
     expect(note).toHaveTextContent(/can change only the chat.s folders and can.t use the internet/);
-    for (const what of ['Auto mode', 'Plan mode', 'schedules', 'jobs', 'guided chats']) expect(note).toHaveTextContent(what);
+    expect(note).toHaveTextContent(/With Auto on, work in the chat.s folders isn.t asked about/);
+    expect(note).not.toHaveTextContent('Plan mode');
+    for (const what of ['Sub-agents', 'jobs', 'guided chats']) expect(note).toHaveTextContent(what);
     // Codex takes none of these, so they would only mislead.
-    for (const gone of ['Temperature', 'Top P', 'Max output tokens', 'Thinking budget tokens', 'Sub-agents', 'Web tools']) expect(screen.queryByLabelText(gone)).toBeNull();
-    for (const there of ['Filesystem access', 'Approval mode', 'Shell access', 'Browser', 'Your own CLAUDE.md']) expect(screen.getByLabelText(there)).toBeInTheDocument();
+    for (const gone of ['Temperature', 'Top P', 'Max output tokens', 'Thinking budget tokens', 'Sub-agents']) expect(screen.queryByLabelText(gone)).toBeNull();
+    for (const there of ['Filesystem access', 'Approval mode', 'Shell access', 'Browser', 'Web tools', 'Your own CLAUDE.md']) expect(screen.getByLabelText(there)).toBeInTheDocument();
+  });
+
+  it.each([
+    ['plan', true],
+    ['expired', true],
+    ['api_key', false],
+  ] as const)('says that searching the web needs an API key when Codex is signed in by %s: %s', async (via, said) => {
+    mockedSignIn.mockResolvedValue({ account: { via, email: null }, waiting: false, problem: null, canChange: true });
+    useOtherBenchStore.getState().setConnections([makeConnection({ id: 'cx', name: 'ChatGPT', kind: 'codex' })]);
+    useOtherBenchStore.getState().setModels([makeModel({ connectionId: 'cx', modelId: 'gpt-5' })]);
+    useOtherBenchStore.getState().setProfiles([makeProfile({ connectionId: 'cx', modelId: 'gpt-5' })]);
+    render(<ProfilesPanel />);
+    await userEvent.setup().click(screen.getByTestId('profile-row-profile-1'));
+    await waitFor(() => expect(mockedSignIn).toHaveBeenCalledWith('cx'));
+    if (said) expect(await screen.findByText(/Searching the web needs an API key/)).toBeInTheDocument();
+    else expect(screen.queryByText(/Searching the web needs an API key/)).toBeNull();
+  });
+
+  it("saves a Codex profile's web switch", async () => {
+    mockedSignIn.mockRejectedValue(new Error('no'));
+    mockedPatch.mockResolvedValue(makeProfile({ connectionId: 'cx', modelId: 'gpt-5' }));
+    useOtherBenchStore.getState().setConnections([makeConnection({ id: 'cx', name: 'ChatGPT', kind: 'codex' })]);
+    useOtherBenchStore.getState().setModels([makeModel({ connectionId: 'cx', modelId: 'gpt-5' })]);
+    useOtherBenchStore.getState().setProfiles([makeProfile({ connectionId: 'cx', modelId: 'gpt-5' })]);
+    const user = userEvent.setup();
+    render(<ProfilesPanel />);
+    await user.click(screen.getByTestId('profile-row-profile-1'));
+    await user.click(screen.getByLabelText('Web tools'));
+    await user.click(screen.getByRole('button', { name: /^Save/ }));
+    await waitFor(() => expect(mockedPatch).toHaveBeenCalledWith('profile-1', expect.objectContaining({ toolPolicy: expect.objectContaining({ agentWeb: false }) })));
   });
 
   it('can turn sub-agents off again for a profile that had them on', async () => {

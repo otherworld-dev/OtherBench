@@ -47,9 +47,27 @@ function CodexLimits(): JSX.Element {
     <div role="note" aria-label="What these limits mean for Codex" className="mb-3 space-y-1 rounded border border-[var(--border)] p-2 text-xs text-[var(--text-muted)]">
       <p>All the limits below apply to Codex. With files off, Codex gets no folder and runs no commands. With &ldquo;Shell runs&rdquo; set to &ldquo;in the sandbox&rdquo; it runs no commands either, even with Shell access on.</p>
       <p>Its commands can change only the chat&rsquo;s folders and can&rsquo;t use the internet. When one needs more than that, you are asked each time.</p>
-      <p>Auto mode, Plan mode, sub-agents, schedules, jobs and guided chats don&rsquo;t work with Codex yet. Use another profile for those.</p>
+      <p>With Auto on, work in the chat&rsquo;s folders isn&rsquo;t asked about. You are still asked when a command wants out of those limits or names a place outside the folders, when Codex changes a file that sets up an AI or git, and when it uses the web, the browser, the computer or an MCP tool that needs your approval. A script can still read files elsewhere without your being asked.</p>
+      <p>Sub-agents, jobs and guided chats don&rsquo;t work with Codex yet. Use another profile for those.</p>
     </div>
   );
+}
+
+/** Said unless Codex is known to run on an API key: on a ChatGPT plan it has no web tool, whatever the switch says. */
+function CodexWebNote({ connectionId }: { connectionId: string }): JSX.Element | null {
+  const [onKey, setOnKey] = useState(true);
+  useEffect(() => {
+    let gone = false;
+    const say = (key: boolean): void => {
+      if (!gone) setOnKey(key);
+    };
+    api.codex.signIn(connectionId).then(({ account }) => say(account.via === 'api_key'), () => say(false));
+    return () => {
+      gone = true;
+    };
+  }, [connectionId]);
+  if (onKey) return null;
+  return <p className="mt-1 text-xs text-[var(--text-muted)]">Searching the web needs an API key from OpenAI. Signed in with a ChatGPT plan, Codex can&rsquo;t search it.</p>;
 }
 
 interface ProfileFormProps {
@@ -298,6 +316,7 @@ function ProfileForm({ profile, mcpServers, mcpServersFailed, onSaved, onDeleted
             ...blocked,
             ...sandboxFields,
             ...mediaFields,
+            ...(isCodex ? { agentWeb } : {}),
             ...(subagents || profile?.toolPolicy.subagents !== undefined ? { subagents } : {}),
             ...(agentUserSettings || profile?.toolPolicy.agentUserSettings !== undefined ? { agentUserSettings } : {}),
           },
@@ -577,13 +596,14 @@ function ProfileForm({ profile, mcpServers, mcpServersFailed, onSaved, onDeleted
             <input type="checkbox" aria-label="Browser" checked={browser} onChange={(e) => setBrowser(e.target.checked)} />
             Browser
           </label>
-          {isClaudeCode && (
+          {(isClaudeCode || isCodex) && (
             <label className="flex items-center gap-1.5 text-xs text-[var(--text)]">
               <input type="checkbox" aria-label="Web tools" checked={agentWeb} onChange={(e) => setAgentWeb(e.target.checked)} />
               Web tools
             </label>
           )}
         </div>
+        {isCodex && agentWeb && <CodexWebNote key={connectionId} connectionId={connectionId} />}
         {computerUse && (
           <label className="mt-3 flex items-start gap-1.5 text-xs text-[var(--text)]">
             <input type="checkbox" className="mt-0.5" aria-label="Computer use" checked={computer} onChange={(e) => setComputer(e.target.checked)} />

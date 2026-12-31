@@ -7,6 +7,8 @@ import type { ToolSpec } from '@otherbench/core/ports/tool-provider.js';
 import type { UserInput } from './protocol/v2/UserInput.js';
 import { fullNames } from './tools-server.js';
 
+export const asText = (text: string): UserInput => ({ type: 'text', text, text_elements: [] });
+
 /** The new message for a thread: what the thread doesn't hold yet, the text, then its images. */
 export function userInput(req: EngineRequest, plan: SessionPlan, images: readonly NewImage[]): UserInput[] {
   const lead =
@@ -16,10 +18,9 @@ export function userInput(req: EngineRequest, plan: SessionPlan, images: readonl
   const last = req.messages.at(-1);
   const skipped = skippedFiles(last);
   const note = skipped.length > 0 ? `(Attached files not sent, because Codex in OtherBench only receives images: ${skipped.join(', ')}.)` : '';
-  const text = (value: string): UserInput => ({ type: 'text', text: value, text_elements: [] });
   return [
-    text([lead, textOf(last), note].filter(Boolean).join('\n\n')),
-    ...images.map((image): UserInput => ('note' in image ? text(image.note) : { type: 'image', url: `data:${image.mime};base64,${image.base64}` })),
+    asText([lead, textOf(last), note].filter(Boolean).join('\n\n')),
+    ...images.map((image): UserInput => ('note' in image ? asText(image.note) : { type: 'image', url: `data:${image.mime};base64,${image.base64}` })),
   ];
 }
 

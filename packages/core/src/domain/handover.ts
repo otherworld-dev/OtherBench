@@ -1,8 +1,8 @@
-import type { AppSettings, Chat } from '../ports/store.js';
+import type { AppSettings, Chat, MessageRepo } from '../ports/store.js';
 import type { CanonMessage } from '../types/messages.js';
 
 /**
- * Handing a big Claude Code chat over to a fresh one (spec
+ * Handing a big Claude Code or Codex chat over to a fresh one (spec
  * 2026-11-06-fresh-chat-handover-design): when the chat's latest reply read
  * more context per call than the threshold, a card offers a fresh chat that
  * starts from a summary the old chat's own session writes.
@@ -21,8 +21,8 @@ export const NOTHING_TO_HAND_OVER = "There's no Claude Code session here to hand
 /** Refused when a handover's summary is regenerated. */
 export const HANDOVER_NO_REGENERATE = "A handover can't be retried in place. Use Start fresh chat again.";
 
-/** Refused when the profile that would write a handover's summary has left Claude Code, whose engine alone runs one with every tool refused. */
-export const HANDOVER_NOT_CLAUDE_CODE = "That reply's profile no longer runs on Claude Code, so it can't write the handover.";
+/** Refused when the profile that would write a handover's summary has moved to an engine that can't (`EngineTraits.writesHandovers`). */
+export const HANDOVER_NO_SESSION_ENGINE = "That reply's profile no longer runs on Claude Code or Codex, so it can't write the handover.";
 
 export const DEFAULT_HANDOVER_THRESHOLD = 300_000;
 
@@ -56,6 +56,14 @@ export function continuedTitle(title: string): string {
 /** Whether `m` is the user message asking for a handover summary. */
 export function isHandoverRequest(m: CanonMessage): boolean {
   return m.role === 'user' && m.parts.some((p) => p.type === 'handover-request');
+}
+
+/** The summaries of the same reply that failed or were stopped, by id, and `summaryId`, the one being written for `requestId`. */
+export function unfinishedHandovers(messages: Pick<MessageRepo, 'get' | 'children'>, requestId: string, summaryId: string): Set<string> {
+  const replyId = messages.get(requestId)?.parentId;
+  const requests = replyId ? messages.children(replyId).filter(isHandoverRequest) : [];
+  const failed = requests.flatMap((request) => messages.children(request.id)).filter((m) => m.status === 'error' || m.status === 'cancelled');
+  return new Set([summaryId, ...failed.map((m) => m.id)]);
 }
 
 /** A summary reply's text, its tool calls left out. */

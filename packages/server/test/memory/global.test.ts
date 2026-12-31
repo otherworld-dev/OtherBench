@@ -275,6 +275,22 @@ describe('global memory: which model runs it', () => {
     expect(requests[1]!.profile.id).toBe('p-memory');
   });
 
+  it('sends the notes to nobody else when the Codex profile chosen fails', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    store.connections.create({ id: 'cx', name: 'Codex', kind: 'codex', baseUrl: null, secretRef: null, extraHeaders: {}, status: 'unknown', statusMessage: null, checkedAt: null });
+    store.profiles.create(profileRow('p-codex', { connectionId: 'cx' }));
+    store.settings.update({ memoryProfileId: 'p-codex' });
+    respond = () => [{ type: 'error', error: { kind: 'auth', message: 'Signed out.', retryable: false } }];
+    const service = makeService();
+    addChat('chat');
+    exchange('chat', 'hi', 'ok');
+    service.noteTurnCompleted('chat');
+    clock.advance(MEMORY_QUIET_MS);
+    await service.idle();
+    expect(requests.map((r) => r.profile.id)).toEqual(['p-codex']);
+    expect(service.lastError()?.message).toBe('Global memory update failed: Signed out.');
+  });
+
   it('records why and calls nothing when no profile is usable', async () => {
     for (const id of ['p-app', 'p-project', 'p-memory']) store.profiles.update(id, { archivedAt: 1 });
     const service = makeService();

@@ -1,7 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { Hono } from 'hono';
 import { HTTPException } from 'hono/http-exception';
-import { CODEX_NO_SCHEDULES, engineTraits } from '@otherbench/core/domain/engine-traits.js';
 import {
   DEFAULT_SCHEDULE_TIME_LIMIT_MINUTES,
   MAX_SCHEDULE_ATTACHMENTS,
@@ -77,8 +76,6 @@ function parseProfile(container: Container, value: unknown): string {
   const profile = id ? container.store.profiles.get(id) : null;
   if (!profile) throw new HTTPException(400, { message: `"profileId": profile "${id}" not found.` });
   if (profile.archivedAt !== null) throw new HTTPException(400, { message: `"profileId": profile "${profile.name}" is archived.` });
-  const connection = container.store.connections.get(profile.connectionId);
-  if (connection && engineTraits(connection).engine === 'codex') throw new HTTPException(400, { message: CODEX_NO_SCHEDULES });
   return profile.id;
 }
 

@@ -25,7 +25,7 @@ export class RoutingChatEngine implements ChatEngine {
     return this.engines[engineTraits({ kind }).engine];
   }
 
-  /** Every engine, Claude Code first: it is the one that takes notes and runs helpers. */
+  /** Every engine, Claude Code first: it is the one that runs helpers. */
   private all(): ChatEngine[] {
     const { claude_code, codex, api } = this.engines;
     return [claude_code, codex, api];

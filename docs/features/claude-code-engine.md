@@ -164,6 +164,8 @@
   paths are refused (Claude Code reads them as `C:\...`, `containPath` would
   not), and Glob/Grep patterns with absolute, `~` or `..` prefixes are
   contained.
+- The card for a web fetch or a web search shows the address or the words
+  searched for, not only the tool's name.
 - Writes to the files that set up an AI are asked about every time (R13; a card, or in Auto the classifier): anything under a
   `.claude`, `.codex` or `.agents` directory, `.mcp.json`, and
   `CLAUDE.md`/`CLAUDE.local.md`/`AGENTS.md`/`AGENTS.override.md` in any

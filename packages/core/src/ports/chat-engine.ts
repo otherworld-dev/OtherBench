@@ -117,7 +117,7 @@ export interface EngineRequest {
    * (`TurnInput.unattendedAuto`), never the chat's.
    */
   autoMode?: boolean;
-  /** The chat's effort (`Chat.effort`), read fresh for every turn. Only the Claude Code engine reads it; unset follows the user's Claude Code settings. */
+  /** The chat's effort (`Chat.effort`), read fresh for every turn. The Claude Code and Codex engines read it; unset follows the user's Claude Code settings, or the Codex model's own. */
   effort?: ClaudeEffort;
   /** The Claude account this turn runs on (`Chat.claudeAccount`, resolved). Only the Claude Code engine reads it; unset is main. */
   claudeAccount?: ClaudeAccountRef;
@@ -157,10 +157,16 @@ export interface EngineRequest {
   /** The skills this turn may load (`ToolContext.skills`). Set only by `TurnRunner`, never on a sub-agent's request. */
   skills?: ReplySkills;
   /**
-   * A handover summary (the message answered holds a `handover-request` part): the Claude Code engine sends its
-   * fixed prompt and refuses every tool call, so the reply can never stop on a card. Other engines ignore it.
+   * A handover summary (the message answered holds a `handover-request` part): an engine that writes
+   * handovers (`EngineTraits.writesHandovers`) sends its fixed prompt and refuses every tool call, so the reply can
+   * never stop on a card. The others ignore it.
    */
   handover?: boolean;
+  /**
+   * On a handover: this summary and the earlier ones of the same reply that failed or were stopped. A session that holds
+   * only these after that reply can still sum the chat up. Set by `TurnRunner`; only the Codex engine reads it.
+   */
+  unfinishedHandovers?: () => ReadonlySet<string>;
   /** The reply's sub-agent runner, handed to tools on `ToolContext.subagents`. Absent: the `subagent` tool says sub-agents aren't available. */
   subagents?: SubagentHost;
   /** Set on a sub-agent's own request: every tool call it makes carries it. */
@@ -191,7 +197,7 @@ export type EngineEvent =
    * started it. Folded into the reply's parts as a `subagent` part.
    */
   | { type: 'subagent'; callId: string; event: SubagentEvent }
-  /** Claude started reading a note the user sent mid-reply; the runner folds it into the reply at this point. */
+  /** The engine's agent started reading a note the user sent mid-reply; the runner folds it into the reply at this point. */
   | { type: 'note-picked'; noteId: string };
 
 export interface DiscoveredModel {
@@ -240,7 +246,7 @@ export type EngineBackgroundEvent =
   | { type: 'helpers'; chatId: string; helpers: BackgroundHelper[] }
   /** A change to a helper's card in an earlier reply `messageId`: it finished, or went back to work. */
   | { type: 'helper-event'; chatId: string; messageId: string; callId: string; event: SubagentEvent }
-  /** Notes the user sent mid-reply that Claude never read: the reply ended, so they are the user's to resend. */
+  /** Notes the user sent mid-reply that the agent never read: the reply ended, so they are the user's to resend. */
   | { type: 'notes-dropped'; chatId: string; noteIds: string[] };
 
 /** A background task that is running but can't be stopped from here; its message says why, for the person who asked. */
@@ -254,7 +260,7 @@ export interface ChatEngine {
   onBackground?(handler: (event: EngineBackgroundEvent) => void): void;
   /** Pushes a note into the running reply `messageId`. False when that reply isn't running here or can't take one. */
   sendToReply?(messageId: string, note: { id: string; text: string; attachments: NoteAttachment[] }): Promise<boolean>;
-  /** Takes back a note Claude hasn't started reading. True when it was removed. */
+  /** Takes back a note the agent hasn't started reading, where the engine still can. True when it was removed. */
   withdrawNote?(noteId: string): Promise<boolean>;
   /**
    * Whether the engine still has a note it took (queued, started or read).
@@ -275,7 +281,7 @@ export interface ChatEngine {
   /**
    * How much of the subscription's usage limits `conn`'s login has used, or
    * null when it has no plan limits (an API key or endpoint, or the engine
-   * can't tell). Only the Claude Code engine answers (Deck #825). Rejects
+   * can't tell). Only the Claude Code engine (Deck #825) and Codex's answer. Rejects
    * when the reading fails.
    */
   planUsage?(conn: Connection, account?: ClaudeAccountRef): Promise<PlanUsage | null>;

@@ -62,7 +62,7 @@ export function SchedulesView({ prefill, onClose }: SchedulesViewProps): JSX.Ele
   }, [reload]);
 
   const profileName = (id: string): string => profiles.find((p) => p.id === id)?.name ?? 'Unknown profile';
-  // As the run decides it: the schedule's Auto counts only on a Claude Code profile.
+  // As the run decides it: the schedule's Auto counts only where the profile's AI has one.
   const runsInAuto = (s: ScheduleView): boolean => {
     const connectionId = profiles.find((p) => p.id === s.profileId)?.connectionId;
     const connection = connections.find((c) => c.id === connectionId);

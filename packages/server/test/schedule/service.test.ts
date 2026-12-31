@@ -172,7 +172,7 @@ describe("ScheduleService: the schedule's Auto", () => {
     const req = engine.requests[0]!;
     expect(req.unattended).toBe(true);
     expect(req.autoMode).toBe(true);
-    expect(lastUserText(req)).toContain('Nobody is watching this run: auto mode decides tool calls, and any that would still need approval will be refused.');
+    expect(lastUserText(req)).toContain('Nobody is watching this run: auto mode is on, and any call that would still need approval will be refused.');
   });
 
   it('stays out of auto mode when the schedule allows it but the profile is not Claude Code, or when the schedule leaves it off', async () => {
@@ -426,12 +426,6 @@ describe('ScheduleService: runs that cannot start are recorded as not started, w
   it("a chat whose folder doesn't resolve here", async () => {
     store.chats.update('chat-1', { workspace: { kind: 'machine', nodeId: 'node-other', root: '/srv/x' } });
     expect(await runNowDetail()).toContain('on another machine');
-  });
-
-  it('a Codex profile, which has no schedules yet', async () => {
-    store.connections.create({ id: 'cx', name: 'Codex', kind: 'codex', baseUrl: null, secretRef: null, extraHeaders: {}, status: 'unknown', statusMessage: null, checkedAt: null });
-    store.profiles.update('p1', { connectionId: 'cx' });
-    expect(await runNowDetail()).toBe("Codex can't run schedules yet. Choose another profile.");
   });
 
   it('an archived profile', async () => {
