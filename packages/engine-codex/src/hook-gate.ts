@@ -70,6 +70,8 @@ export interface RunningReply {
   secretFolders: readonly string[];
   /** Whether the plan it made here is approved, so that it goes on in another process and nothing more may run in this one. */
   held?(): boolean;
+  /** Ends when that begins, for the cards that wait. */
+  planOver?: AbortSignal;
   /** Every call answered so far, by its tool use id; a refusal is never replaced. Start each reply with an empty one. */
   checks: Map<string, CheckedCall>;
 }
@@ -104,12 +106,11 @@ export async function decideHook(call: HookCall, reply: RunningReply, options: D
   let answer: HookAnswer;
   let patched: string[] | null = null;
   try {
-    const signal = AbortSignal.any([reply.ctx.signal, endOf(reply).signal, late.signal, ...(options.signal ? [options.signal] : [])]);
+    const signal = AbortSignal.any([reply.ctx.signal, endOf(reply).signal, late.signal, ...planEnd(call, reply), ...(options.signal ? [options.signal] : [])]);
     answer = await decide(call, withRealSecrets(reply), signal, options.turnIdWithinMs ?? TURN_ID_WITHIN_MS, (paths) => (patched = paths));
-    // Allowed for the plan, while the plan was being approved.
-    if ('allow' in answer && isHeld(call, reply)) answer = { deny: PLAN_HELD };
-    // Whatever it was about to say: stopped is stopped.
-    if (signal.aborted) answer = { deny: late.signal.aborted ? 'Nobody answered in time, so this call was refused.' : endOf(reply).signal.aborted ? ENDED : 'The turn was stopped.' };
+    // Whatever it was about to say: stopped is stopped, and what was allowed for the plan isn't allowed after it.
+    if (isHeld(call, reply)) answer = { deny: PLAN_HELD };
+    else if (signal.aborted) answer = { deny: late.signal.aborted ? 'Nobody answered in time, so this call was refused.' : endOf(reply).signal.aborted ? ENDED : 'The turn was stopped.' };
   } catch (err) {
     answer = { deny: `OtherBench could not check this call: ${err instanceof Error ? err.message : String(err)}` };
   } finally {
@@ -131,7 +132,9 @@ export async function decideHook(call: HookCall, reply: RunningReply, options: D
 }
 
 /** Codex's tools for a message on the side only make text, so what it says with one isn't lost. */
-const isHeld = (call: HookCall, reply: RunningReply): boolean => reply.held?.() === true && (call.toolName.startsWith('mcp__') || !reply.ownTools.has(call.toolName));
+const isMessage = (call: HookCall, reply: RunningReply): boolean => reply.ownTools.has(call.toolName) && !call.toolName.startsWith('mcp__');
+const isHeld = (call: HookCall, reply: RunningReply): boolean => reply.held?.() === true && !isMessage(call, reply);
+const planEnd = (call: HookCall, reply: RunningReply): AbortSignal[] => (reply.planOver && !isMessage(call, reply) ? [reply.planOver] : []);
 
 /** A no for any part of a call stands for the whole of it: a patch in a command has the command's id as well as its own. */
 function record({ checks }: RunningReply, id: string, checked: CheckedCall): void {
@@ -172,10 +175,9 @@ export async function decideEscalation(request: EscalationRequest, reply: Runnin
   try {
     const { ctx, policy } = reply;
     const over = endOf(reply).signal;
-    const signal = AbortSignal.any([ctx.signal, over]);
-    const stopped = (): HookAnswer => ({ deny: over.aborted ? ENDED : 'The turn was stopped.' });
-    if (signal.aborted) return stopped();
-    if (reply.held?.() === true) return { deny: PLAN_HELD };
+    const signal = AbortSignal.any([ctx.signal, over, ...(reply.planOver ? [reply.planOver] : [])]);
+    const stopped = (): HookAnswer => ({ deny: reply.held?.() === true ? PLAN_HELD : over.aborted ? ENDED : 'The turn was stopped.' });
+    if (signal.aborted || reply.held?.() === true) return stopped();
     const checked = reply.checks.get(request.itemId);
     if (checked === undefined || checked.refused !== null || checked.command === null) return { deny: 'OtherBench has not allowed this command, so it may not run outside the sandbox.' };
     const run = shellRun(request.command ?? '');
@@ -189,8 +191,7 @@ export async function decideEscalation(request: EscalationRequest, reply: Runnin
     const spec = { name: OUTSIDE_SANDBOX_TOOL, description: 'Codex command outside its sandbox', parameters: {}, risk: 'execute' as const, source: 'agent' as const, execute: async () => undefined };
     const args = { command: checked.command, ...(request.reason ? { reason: request.reason } : {}), ...(isSamePath(checked.cwd, ctx.workspaceRoot) ? {} : { workdir: checked.cwd }) };
     const outcome = await reply.approvals.requestApproval(spec, args, policy, { ...ctx, signal, toolCallId: request.itemId, shellCwd: checked.cwd }, { runBy: 'Codex, outside its sandbox' });
-    if (signal.aborted) return stopped();
-    if (reply.held?.() === true) return { deny: PLAN_HELD };
+    if (signal.aborted || reply.held?.() === true) return stopped();
     if ('allowed' in outcome && outcome.allowed === true) return { allow: true };
     return { deny: 'allowed' in outcome ? outcome.reason : 'OtherBench could not check this command.' };
   } catch (err) {

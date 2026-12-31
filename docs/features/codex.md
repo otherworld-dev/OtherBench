@@ -60,12 +60,12 @@ The chat's Auto switch, on for every new chat, holds for Codex too. It never cha
 The broker holds Codex to a plan as it holds the others: until `propose_plan` is approved, everything that changes something is refused, Auto or not. Of Codex's commands only the [reads below](#commands-that-need-no-card) run, and leaving the sandbox is refused with no card. For Codex the sandbox holds it too, and that belongs to a process. So one reply can take two (`engine-codex/src/plan-switch.ts`, `carryOut` in `engine.ts`):
 
 1. It plans in a process with the profile's limits and nothing writable.
-2. Once the plan is approved, Codex is told to end its turn. Nothing more may run in that process. If it hasn't ended after 20 seconds, OtherBench ends it.
-3. That process is closed. The same thread is resumed in one with the profile's own limits, and Codex is told to carry the plan out. The chat shows one reply, with the tokens of both turns.
+2. Once the plan is approved, Codex is told to end its turn. Nothing more may run in that process, and a card that still waits there ends. If it hasn't ended after 20 seconds, OtherBench ends it.
+3. That process is closed before anything else starts. Something unchecked that ran in it until then fails the reply. The same thread is resumed in one with the profile's own limits, and Codex is told to carry the plan out. The chat shows one reply, with the tokens of both turns.
 
 - Asking for changes keeps it read-only, and Codex can propose again. Each new message in Plan mode starts closed.
 - A profile that can write nothing carries on in the same turn.
-- If the second process can't start, or the thread can't be opened in it, the reply fails and says so. The next message carries the thread on.
+- If the first process can't be ended for certain, or the second can't start, open the thread or begin its turn, the reply fails and says the plan was approved. The next message carries the thread on.
 
 ### Web search
 
@@ -73,6 +73,7 @@ The profile's "Web tools" switch, on unless you turn it off. It works only on an
 
 - Codex has two web tools. OpenAI runs the hosted one by itself, and the hook never hears of it. OtherBench turns on the other (`features.standalone_web_search`), which is a call like any other.
 - Each call goes through the hook (`webrun`, read in `web-call.ts`) and is judged as `WebSearch`. One that opens a page by its address is `WebFetch`, as an address can carry something out. Both ask, with "This chat" and "Always", and Auto doesn't answer them. They are allowed while planning.
+- Its card names all it asks for: the words, how recent, on which sites, the line of a page. An address may only be opened; following a link, searching or looking at a page goes by the id Codex has for it.
 - A call that does both, or holds anything OtherBench can't show on a card (weather, finance, sports), is refused.
 - A search Codex reports that had no check ends the reply.
 
@@ -155,8 +156,8 @@ Elsewhere:
 - A global "Always" for a command covers every project.
 - An "Always" for a command is saved under the name `PowerShell`, as Claude Code's are. If the profile later moves to Claude Code, it covers the same command there, where nothing runs in Codex's sandbox. Look through the profile's grants when you change its AI.
 - If a sign-in can't be removed from disk, it is back after a restart. The message says to sign out again.
-- Tried live on 2026-12-31, on a test copy with a ChatGPT plan (`gpt-6.1-terra`): install, sign-in, the connection test, reading, editing and committing, refused and blocked commands, a read-only profile and one with the shell off, Stop, resume after a restart, changes of effort, switching between Claude and Codex, a comparison and MCP tools.
-- Not tried live: Plan mode, an API key and with it web search, a proxy, the installed desktop app and signing out.
+- Tried live on 2026-12-31, on a test copy with a ChatGPT plan (`gpt-6.1-terra`): install, sign-in, the connection test, reading, editing and committing, refused and blocked commands, a read-only profile and one with the shell off, Stop, resume after a restart, changes of effort, switching between Claude and Codex, a comparison, MCP tools, Auto, and Plan mode with changes asked for, the approval and Stop during the card.
+- Not tried live: an API key and with it web search, a proxy, the installed desktop app and signing out.
 
 ## When Codex is updated
 

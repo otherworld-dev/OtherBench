@@ -188,7 +188,6 @@ export class CodexChatEngine implements ChatEngine {
       }
     };
     const taken = await attempt(async () => {
-      // Two processes would write in one thread. Idle, the one it planned in is ended by `take`.
       await this.cleared(chatId, signal);
       await this.usable(connectionId, signal);
       return this.take(wanted);

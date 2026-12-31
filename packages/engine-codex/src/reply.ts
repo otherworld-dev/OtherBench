@@ -14,7 +14,7 @@ import { EventQueue } from './event-queue.js';
 import { CodexEventMapper, type AskedCall } from './events.js';
 import { decideEscalation, type RunningReply } from './hook-gate.js';
 import type { LiveCodex } from './live-codex.js';
-import { planAnswer } from './plan-switch.js';
+import { notCarriedOut, planAnswer } from './plan-switch.js';
 import type { ServerNotification } from './protocol/ServerNotification.js';
 import type { ServerRequest } from './protocol/ServerRequest.js';
 import type { CommandExecutionRequestApprovalParams } from './protocol/v2/CommandExecutionRequestApprovalParams.js';
@@ -114,6 +114,8 @@ export class CodexReply {
   forgot = false;
   /** Its plan was approved, and its turn here is over: the reply goes on in another process. */
   goesOn = false;
+  /** Ends with the approval of the plan it made in this process. */
+  private readonly planOver = new AbortController();
   /** OtherBench ended the turn it planned in. */
   private cutShort = false;
   private planTimer: NodeJS.Timeout | undefined;
@@ -159,6 +161,7 @@ export class CodexReply {
       secretFolders: input.secretFolders,
       checks: this.checks,
       held: () => this.isHeld(),
+      planOver: this.planOver.signal,
     };
     this.mapper = new CodexEventMapper(this.threadId, {
       redact: live.redact,
@@ -178,6 +181,7 @@ export class CodexReply {
   /** Whether the reply is to go on in another process. If so, Codex gets a while to end this turn by itself. */
   private planApproved(): boolean {
     const held = this.isHeld();
+    if (held) this.planOver.abort();
     if (held && this.state === 'running') this.planTimer ??= setTimeout(() => void this.cutTurnShort(), this.waits.planMs);
     return held;
   }
@@ -213,7 +217,10 @@ export class CodexReply {
   private noTurn(err: unknown): void {
     this.turnId.reject(err);
     this.turnOver.resolve();
-    void this.finish(this.cutShort ? null : classifyThrown(err, this.input.live.redact));
+    if (this.cutShort) return void this.finish(null);
+    const failed = classifyThrown(err, this.input.live.redact);
+    // The turn that was to carry out the plan never began.
+    void this.finish(this.input.after && !this.taken ? { ...failed, message: notCarriedOut(failed.message) } : failed);
   }
 
   onNotification(n: ServerNotification): void {
@@ -326,8 +333,10 @@ export class CodexReply {
       if (!(await within(server.request('thread/backgroundTerminals/clean', { threadId: this.threadId }), this.waits.cleanMs))) await server.close();
       else await within(this.callsEnded(), this.waits.resultsMs);
     }
-    // A call that still runs must not run on into the next reply.
-    if (this.mapper.open.size > 0 || !server.alive) await server.close();
+    // A call that still runs must not run on into the next reply. One that goes on must have seen the last of the process
+    // it planned in: until then, anything unchecked that ran there fails it.
+    if (this.mapper.open.size > 0 || !server.alive || this.goesOn) await server.close();
+    if (this.goesOn && (await server.exited).leftRunning) error = { kind: 'unknown', retryable: false, message: notCarriedOut('something it started while planning may still be running.') };
     this.events.push(...this.mapper.closeOpen('This call was still running when the reply ended, so it was stopped.'));
     const failed = this.failure ?? error;
     if (failed) this.goesOn = false;

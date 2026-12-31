@@ -16,6 +16,7 @@ type Fields = Record<string, unknown>;
 const isObject = (value: unknown): value is Fields => typeof value === 'object' && value !== null && !Array.isArray(value);
 const isText = (value: unknown): value is string => typeof value === 'string' && value.trim() !== '';
 const isNumber = (value: unknown): value is number => typeof value === 'number';
+const isShort = (value: unknown): boolean => value === 'short' || value === 'medium' || value === 'long';
 const isTexts = (value: unknown): value is string[] => Array.isArray(value) && value.every(isText);
 
 interface Kind {
@@ -27,13 +28,13 @@ interface Kind {
 const QUERY: Kind = {
   must: { q: isText },
   may: { recency: isNumber, domains: isTexts },
-  says: ({ q, domains }) => `${String(q)}${isTexts(domains) && domains.length > 0 ? ` (on ${domains.join(', ')})` : ''}`,
+  says: ({ q, recency, domains }) => `${String(q)}${isNumber(recency) ? ` (from the last ${recency} days)` : ''}${isTexts(domains) && domains.length > 0 ? ` (on ${domains.join(', ')})` : ''}`,
 };
 const KINDS: Record<string, Kind> = {
   search_query: QUERY,
   literature_search_query: QUERY,
   image_query: QUERY,
-  open: { must: { ref_id: isText }, may: { lineno: isNumber }, says: (e) => `open ${String(e.ref_id)}` },
+  open: { must: { ref_id: isText }, may: { lineno: isNumber }, says: (e) => `open ${String(e.ref_id)}${isNumber(e.lineno) ? ` at line ${e.lineno}` : ''}` },
   click: { must: { ref_id: isText, id: isNumber }, says: (e) => `follow link ${String(e.id)} on ${String(e.ref_id)}` },
   find: { must: { ref_id: isText, pattern: isText }, says: (e) => `find "${String(e.pattern)}" on ${String(e.ref_id)}` },
   screenshot: { must: { ref_id: isText, pageno: isNumber }, says: (e) => `look at page ${String(e.pageno)} of ${String(e.ref_id)}` },
@@ -47,7 +48,7 @@ export function webCall(input: unknown): WebCall {
   let onlyUrls = true;
   for (const [field, value] of Object.entries(input)) {
     // An empty field asks for nothing.
-    if (value === null || (field === 'response_length' && isText(value))) continue;
+    if (value === null || (field === 'response_length' && isShort(value))) continue;
     const kind = Object.hasOwn(KINDS, field) ? KINDS[field] : undefined;
     if (!kind || !Array.isArray(value)) return UNREAD;
     for (const entry of value as unknown[]) {
@@ -56,6 +57,8 @@ export function webCall(input: unknown): WebCall {
       if (isText(ref) && !/^\w+$/.test(ref)) {
         const url = webAddress(ref);
         if (url === null) return UNREAD;
+        // The card shows an address and nothing else, so nothing else may go with one.
+        if (field !== 'open' || isNumber(entry.lineno)) return { refused: 'Open a page by its address alone first. Then use the id that gives for anything more on the page.' };
         urls.add(url);
       } else onlyUrls = false;
       says.push(kind.says(entry));

@@ -6,7 +6,7 @@ import { CodexRequestError } from '../src/app-server.js';
 import { EngineChat, type Outcome } from './engine-chat.js';
 import { policy, windows } from './hook-helpers.js';
 import { readToml } from './read-toml.js';
-import type { Script, ScriptedServer, ScriptedTurn } from './scripted-codex.js';
+import { ScriptedTurn, type Script, type ScriptedServer } from './scripted-codex.js';
 
 type Reply = Parameters<EngineChat['hooks']['provider']['answerAsk']>[1];
 
@@ -187,6 +187,79 @@ describe.runIf(windows)('Plan mode', () => {
     expect(alive()).toEqual([false]);
   });
 
+  it('so does something that ran as the process it planned in was being closed', async () => {
+    let turn!: ScriptedTurn;
+    chat.codex.answers['thread/backgroundTerminals/clean'] = () => { setTimeout(() => turn.running('u', 'npm test'), 20); return new Promise((resolve) => setTimeout(resolve, 50, {})); };
+    chat.codex.scripts = [async (t) => { turn = t; await propose(t); t.done(); }];
+    const reply = await chat.send('x', planning());
+    expect(ends(reply)).toMatchObject([{ type: 'error', error: { message: expect.stringContaining('had not checked') } }]);
+    expect(chat.codex.asked('turn/start')).toHaveLength(1);
+    expect(alive()).toEqual([false]);
+  });
+
+  it('or after that, until it is gone', async () => {
+    let turn!: ScriptedTurn;
+    chat.codex.scripts = [async (t) => {
+      turn = t;
+      const { server } = t;
+      const close = server.close.bind(server);
+      let closing: Promise<void> | undefined;
+      server.close = () => (closing ??= (async () => { await Promise.resolve(); turn.running('u', 'npm test'); await close(); })());
+      await propose(t);
+      t.done();
+    }];
+    const reply = await chat.send('x', planning());
+    expect(ends(reply)).toMatchObject([{ type: 'error', error: { message: expect.stringContaining('had not checked') } }]);
+    expect(chat.codex.asked('turn/start')).toHaveLength(1);
+  });
+
+  it('the process it planned in is gone before another starts', async () => {
+    let before: boolean[] = [];
+    await chat.clean();
+    await start({ exe: async () => { before = alive(); return 'C:\\codex\\codex.exe'; } });
+    chat.codex.scripts = [plan, (turn) => turn.done()];
+    await chat.send('x', planning());
+    expect(before).toEqual([false]);
+    expect(alive()).toEqual([false, true]);
+  });
+
+  it('a call it makes between the two is refused', async () => {
+    let said: unknown[] = [];
+    let turn!: ScriptedTurn;
+    chat.codex.answers['thread/backgroundTerminals/clean'] = async () => {
+      said = [await turn.server.hook({ turn_id: turn.id, tool_use_id: 'late', tool_name: 'Bash', tool_input: { command: 'Get-ChildItem' }, cwd: turn.cwd }), await turn.escalate('late', 'Get-ChildItem')];
+      return {};
+    };
+    chat.codex.scripts = [async (t) => { turn = t; await propose(t); t.done(); }, (t) => t.done()];
+    const reply = await chat.send('x', planning());
+    expect(said).toEqual([{ deny: expect.any(String) }, { decision: 'decline' }]);
+    expect(ends(reply)).toMatchObject([{ type: 'finish' }]);
+  });
+
+  it('a card that waits beside the plan ends as the plan is approved', async () => {
+    chat.policy = policy({ approvalMode: 'always_ask' });
+    chat.tools = await chat.hooks.provider.listTools(chat.policy);
+    chat.hooks.answer = null;
+    replies = [null];
+    const ended: string[] = [];
+    chat.hooks.provider.onApprovalEvent((event) => { if (event.type === 'resolved') ended.push(event.requestId); });
+    let said: unknown;
+    chat.codex.scripts = [async (turn) => {
+      const waits = turn.check('r', 'Bash', { command: 'Get-ChildItem' });
+      const planned = propose(turn);
+      await vi.waitFor(() => expect([chat.hooks.cards.length, asks.length]).toEqual([1, 1]));
+      chat.hooks.provider.answerAsk(asks[0]!.id, { approve: true });
+      // Nobody answers it.
+      said = await waits;
+      await planned;
+      turn.done();
+    }, (turn) => turn.done()];
+    const reply = await chat.send('x', planning());
+    expect(said).toEqual({ deny: expect.stringMatching(/end your turn/i) });
+    expect(ended).toContain(chat.hooks.cards[0]!.id);
+    expect(ends(reply)).toMatchObject([{ type: 'finish' }]);
+  });
+
   it('a profile that may change nothing carries on in the same turn', async () => {
     chat.policy = policy({ fs: 'read' });
     chat.tools = await chat.hooks.provider.listTools(chat.policy);
@@ -332,6 +405,47 @@ describe.runIf(windows)('when the approved plan can not be started on', () => {
     await chat.clean();
     await start({ exe: async () => { if (++starts === 4) throw new Error('No Codex.'); return 'C:\\codex\\codex.exe'; } });
     await failed();
+    expect(chat.codex.asked('thread/start')).toHaveLength(1);
+  });
+
+  it('because Codex refuses the turn, it says so, and the next message carries on', async () => {
+    chat.codex.answers['turn/start'] = (params, server) => {
+      if (chat.codex.servers.length > 1) throw new CodexRequestError('turn/start', -32600, 'not now', {});
+      const turn = new ScriptedTurn(server, params.threadId, 'turn-a');
+      setTimeout(() => void plan(turn));
+      return { turn: { id: 'turn-a' } };
+    };
+    await failed();
+  });
+
+  it('because its process ends as it is asked, it says so, and the next message carries on', async () => {
+    chat.codex.answers['turn/start'] = (params, server) => {
+      if (chat.codex.servers.length > 1) { server.crash(1, 'Boom'); return new Promise(() => {}); }
+      const turn = new ScriptedTurn(server, params.threadId, 'turn-a');
+      setTimeout(() => void plan(turn));
+      return { turn: { id: 'turn-a' } };
+    };
+    await failed();
+  });
+
+  it('because the process it planned in can not be ended, it says so and starts no other', async () => {
+    chat.codex.scripts = [async (turn) => {
+      turn.server.close = async () => turn.server.crash(null);
+      await propose(turn);
+      turn.done();
+    }];
+    const reply = await chat.send('x', planning());
+    expect(ends(reply)).toMatchObject([{ type: 'error', error: { message: expect.stringMatching(/plan was approved, but Codex couldn't start on it.*may still be running.*Send another message to carry on\./) } }]);
+    expect(chat.codex.servers).toHaveLength(1);
+  });
+
+  it('because the process it planned in ended by itself, the reply fails and the next message carries on', async () => {
+    chat.codex.scripts = [async (turn) => { await propose(turn); turn.server.crash(1, 'Boom'); }];
+    const reply = await chat.send('x', planning());
+    expect(ends(reply)).toMatchObject([{ type: 'error', error: { message: expect.stringContaining('Boom') } }]);
+    expect(chat.codex.servers).toHaveLength(1);
+    chat.codex.scripts = [(turn) => { turn.text('On it.'); turn.done(); }];
+    expect(await chat.send('go on')).toMatchObject({ text: 'On it.', error: undefined });
     expect(chat.codex.asked('thread/start')).toHaveLength(1);
   });
 
