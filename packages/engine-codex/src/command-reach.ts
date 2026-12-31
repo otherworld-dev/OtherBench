@@ -34,9 +34,7 @@ export function reachesOut(command: string, { cwd, folders, kindOf }: Reach): bo
     // `@{u}..` is git's, not a folder above.
     .replace(/@\{[\w-]+\}/g, 'x')
     // It ends where a shell could end it.
-    .replace(/\b(https?|wss?|ftp|ssh|git)(\+\w+)?:\/\/[^\s'"`<>,;&|(){}]*/gi, (url) => (/[\\/]\.\./.test(url) ? url : ' '))
-    // What is left out is not reached.
-    .replace(/-(notlike|notmatch|exclude)\s+('[^'\n]*'|"[^"$\n]*"|[\w.*\\/,-]+)/gi, ' ');
+    .replace(/\b(https?|wss?|ftp|ssh|git)(\+\w+)?:\/\/[^\s'"`<>,;&|(){}]*/gi, (url) => (/[\\/]\.\./.test(url) ? url : ' '));
   text = withoutPrograms(text);
   // The longest first: one folder can be in another.
   const roots = [...new Set(folders)].sort((a, b) => b.length - a.length);
@@ -64,7 +62,7 @@ export function reachesOut(command: string, { cwd, folders, kindOf }: Reach): bo
     return there;
   };
   const isOut = (word: string): boolean => {
-    // `!dist` leaves out, as `-Exclude` does.
+    // `!dist` leaves out.
     if (word === '' || word.startsWith('!')) return false;
     if (MARKS.test(word)) return isAmiss(full(word));
     const drive = /(?:^-\w*?|^|[^A-Za-z])([A-Za-z]:[\\/].*)/.exec(word)?.[1];

@@ -2,7 +2,7 @@
 const MAX_TEXTS = 50;
 
 /** A here-string, or whatever else could hold a quote that isn't one: text in quotes, an escaped character, a comment. */
-const PIECES = /(@'[ \t]*\r?\n[^]*?\n'@|@"[ \t]*\r?\n[^]*?\n"@)|'[^']*'|"(?:[^"`]|`[^])*"|`[^]|(?<![^\s;(){}|])#[^\n]*/g;
+const PIECES = /(@'[ \t]*\r?\n[^]*?\n'@|@"[ \t]*\r?\n[^]*?\n"@)|'[^']*'|"(?:[^"`]|`[^])*"|`[^]|(?<![^\s;()|])#[^\n]*/g;
 /** What makes it unclear where text begins and ends, in one shell or another: a comment not seen as one, `${name}`, a
  * heredoc, quotes that only PowerShell takes for quotes, an escaped quote, `@` or `>`, a `>&` that isn't a plain `2>&1`,
  * and a line that ends in `=`, `+`, `\` or `^`, which only some shells carry on. */

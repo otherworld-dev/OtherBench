@@ -64,7 +64,9 @@ describe.runIf(windows)('a handover to a fresh chat', () => {
   it("is refused on a thread that hasn't been told what another AI did since", async () => {
     await chat.send('Design it');
     chat.claude('Change the plate', 'Now 300 mm.');
-    expect((await handOver()).error?.message).toMatch(/^There's no Codex thread here to hand over\. Send a message first/);
+    expect((await chat.send('/compact')).error?.message).toMatch(/^Codex hasn't been told yet what another AI did/);
+    chat.messages = chat.messages.slice(0, -2);
+    expect((await handOver()).error?.message).toMatch(/^Codex hasn't been told yet what another AI did in this chat\. Send a message first/);
     expect(chat.codex.asked('turn/start')).toHaveLength(1);
     // The next message tells it, and then it can.
     chat.messages = chat.messages.slice(0, -2);

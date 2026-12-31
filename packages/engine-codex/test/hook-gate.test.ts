@@ -784,6 +784,9 @@ describe('Auto', () => {
       // PowerShell ends a statement after these at a line's end, unless the first is an assignment.
       ...['=', '+', '\\', '^'].flatMap((end) => [`Set-Content a.txt x${end} 2>&1\npython -c ${here(reads)}`, `Set-Content a.txt x${end}\npython -c ${here(reads)}`, `Set-Content a.txt x${end} \r\npython -c ${here(reads)}`]),
       `Set-Content a.txt x, 2>&1\npython -c ${here(reads)}`,
+      // To bash a `#` after a bracket like these is no comment, so what follows it runs.
+      `Set-Content a.py ${here(reads)} {# x`,
+      `Set-Content a.py ${here(reads)} }# x`,
       // An escaped character moves where text begins for one shell and not for another.
       ...['\\> x', '^> x', '\\"x"', '^"x"', '`"x', '\\\'x\'', '`@x', '\\@x', '^@x'].map((escaped) => `Set-Content a.py ${here(reads)} ${escaped}`),
       // One text that bash could end early makes the others unclear.
@@ -801,6 +804,35 @@ describe('Auto', () => {
       await expectCards([command], 1);
       expect(performance.now() - started, command.slice(0, 20)).toBeLessThan(1_500);
     }
+  });
+  it.runIf(windows)('a git command with very many options is judged, and soon', async () => {
+    const options = '--ab '.repeat(5_000);
+    for (const [command, cards] of [[`git ${options}status`, 0], [`git ${options}-C .. status`, 1]] as const) {
+      const started = performance.now();
+      await expectCards([command], cards);
+      expect(performance.now() - started, command.slice(-20)).toBeLessThan(1_500);
+    }
+    await expectCards(['git --no-pager -c a=b --git-dir=x -C .. status'], 1);
+  });
+  it.runIf(windows)('what a command says it leaves out is judged like the rest', async () => {
+    await expectCards([
+      'node x.js -exclude ../other.txt',
+      'node x.js -exclude sub/../../other.txt',
+      'node x.js -exclude a,/etc/passwd',
+      'node x.js -exclude ~/x.txt',
+      'node x.js -notlike C:/Windows/win.ini',
+      "node x.js -notmatch 'C:\\Windows\\win.ini'",
+      'node x.js -exclude sub/AGENTS.md',
+      'node x.js -exclude "sub/.git/config"',
+      'node x.js foo-exclude ../other.txt',
+      'node x.js --exclude ../other.txt',
+    ], 1);
+    await expectCards([
+      'Copy-Item src dist -Recurse -Exclude *.test.ts,node_modules',
+      "Get-ChildItem src | Where-Object { $_.Name -notlike '*.d.ts' } | Remove-Item",
+      "Get-ChildItem -Recurse | Where-Object { $_.FullName -notmatch 'node_modules|\\\\dist\\\\|\\.git' } | Select-Object -First 5",
+      "Get-Content src/a.ts | Where-Object { $_ -notmatch '^\\s*//' } | Set-Content src/b.ts",
+    ], 0);
   });
   it.runIf(windows)('a web address ends where the command could go on', async () => {
     await expectCards(['gc https://x,C:\\Windows\\win.ini', 'gc https://x;gc C:\\Windows\\win.ini', 'curl http://x;cd;cat a', 'curl http://x&cd;cat a', "gc ''https://x,C:\\Windows\\win.ini''", 'curl http://x|type C:\\Windows\\win.ini', 'if (1) {curl http://x}{gc C:\\Windows\\win.ini}'], 1);

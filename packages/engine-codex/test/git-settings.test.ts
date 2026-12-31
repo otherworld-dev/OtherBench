@@ -42,6 +42,12 @@ describe('gitRunsNothing', () => {
     config(text);
     expect(await safe()).toBe(false);
   });
+  it('is told soon with very many settings', async () => {
+    config(`[lfs]\n${'\taccess = lfs.\n'.repeat(20_000)}`);
+    const started = performance.now();
+    expect(await safe()).toBe(true);
+    expect(performance.now() - started).toBeLessThan(1_500);
+  });
   it('is not for a repository inside the chat folder, one around it, none, a bare one, or with submodules', async () => {
     config('');
     expect(await safe()).toBe(true);

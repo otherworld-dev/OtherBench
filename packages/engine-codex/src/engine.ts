@@ -31,6 +31,7 @@ export type { CodexEngineDeps } from './deps.js';
 
 const NOTHING_TO_COMPACT = "There's no Codex thread here to compact. Send a message first, or use /clear to start fresh.";
 const NOTHING_TO_HAND_OVER = "There's no Codex thread here to hand over. Send a message first, then start the fresh chat.";
+const NOT_UP_TO_DATE = "Codex hasn't been told yet what another AI did in this chat. Send a message first, then try again.";
 const STARTS_ANEW = "Your next message starts a new Codex thread with this chat's history, so there's nothing to compact yet.";
 /** What side calls and model lists run as: no chat's, so no chat's end closes it. */
 const UTILITY = 'utility';
@@ -137,10 +138,11 @@ export class CodexChatEngine implements ChatEngine {
     /** A new thread, held while a reply is between two processes. */
     let held: string | null = null;
     try {
-      if (compacting && (refused || !(picked.mode === 'continue' && picked.catchUp === undefined))) throw new Refused(last && (refused || picked.mode === 'fresh') ? STARTS_ANEW : NOTHING_TO_COMPACT);
+      if (compacting && (refused || !(picked.mode === 'continue' && picked.catchUp === undefined))) throw new Refused(!last ? NOTHING_TO_COMPACT : refused || picked.mode === 'fresh' ? STARTS_ANEW : NOT_UP_TO_DATE);
       // As for Claude Code: a new thread would see only a clipped history, and one that has yet to hear of another AI's work
       // knows nothing of that, so the summary would lack the rest.
-      if (handover && (refused || picked.mode === 'fresh' || picked.catchUp !== undefined)) throw new Refused(NOTHING_TO_HAND_OVER);
+      if (handover && (refused || picked.mode === 'fresh')) throw new Refused(NOTHING_TO_HAND_OVER);
+      if (handover && picked.mode === 'continue' && picked.catchUp !== undefined) throw new Refused(NOT_UP_TO_DATE);
       const compactNotice = compactFocus(req) ? 'Codex decides itself what a summary keeps, so the words after /compact were not used.' : null;
       const { images, notices } = await attachmentsOf(req);
       if (compactNotice !== null) notices.push(compactNotice);

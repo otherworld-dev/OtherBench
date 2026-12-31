@@ -1,7 +1,7 @@
 import { resolve } from 'node:path';
 
 const MOVE_COMMAND = /(?:^|[;&|\n({'"])[ \t]*(?:cd|chdir|pushd|sl|(?:set|push)-location)(?![\w"'=:-])([^;&|\n)}]*)/gi;
-const MOVE_OPTION = /(?:\bgit(?:\.exe)?(?:[ \t]+(?:-c[ \t]+[^\s-]\S*|--?[\w-]+(?:=\S*)?))*?[ \t]+-C|\s--prefix)(?![\w-])=?([^;&|\n)}]*)/g;
+const MOVE_OPTION = /(?:\bgit(?:\.exe)?(?:[ \t]+(?:-c[ \t]+[^\s-]\S*|--?\w[\w-]*(?:=\S*)?))*?[ \t]+-C|\s--prefix)(?![\w-])=?([^;&|\n)}]*)/g;
 const TARGET = /^[ \t]*(?:(?:-(?:literal)?path|\/d|--)[ \t]+)?(?:'([^'\n]+)'|"([^"\n]+)"|([^\s'"]+))/i;
 const MAX_FOLDERS = 8;
 
