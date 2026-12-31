@@ -20,7 +20,11 @@ describe('what Codex is told of its tools', () => {
   });
 
   it('says how the short names used elsewhere belong to them, and which name OtherBench has for one that was cut', () => {
-    expect(told()).toContain(`nextcloud__deck_add is mcp__${TOOLS_SERVER_NAME}__nextcloud__deck_add.`);
+    const full = `mcp__${TOOLS_SERVER_NAME}__`;
+    // One of OtherBench's own, and one of an MCP server as rules write it.
+    expect(told()).toContain(`read_file is ${full}read_file, and mcp__nextcloud__deck_add is ${full}nextcloud__deck_add.`);
+    expect(told({ tools: [tool('recall')] })).toContain(`: recall is ${full}recall.`);
+    expect(told({ tools: [tool('mcp__nextcloud__deck_add')] })).toContain(`: mcp__nextcloud__deck_add is ${full}nextcloud__deck_add.`);
     // The example is a tool the reply has.
     expect(told({ tools: [tool('recall')] })).not.toContain('read_file');
     expect(told()).toMatch(/harbour_weather__get_ha_\w{6} \(mcp__harbour-weather__get-harbour_wind\)/);
@@ -44,5 +48,9 @@ describe('what Codex is told of its tools', () => {
 
   it('says to wait for a call that may be waiting for the user', () => {
     expect(told({ tools: [], shell: false, patches: false })).toMatch(/still running may be waiting for the user's answer: keep waiting for it/);
+  });
+
+  it('does not ask it to wait for a program that is meant to keep running', () => {
+    expect(told()).toMatch(/don't end your reply, unless it is a program meant to keep running, such as a dev server\./);
   });
 });

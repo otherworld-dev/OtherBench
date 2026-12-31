@@ -24,7 +24,9 @@ function inWords(message: string): string {
   if (at === -1) return message;
   try {
     const { error, detail, message: plain } = JSON.parse(message.slice(at, end)) as { error?: { message?: unknown } | null; detail?: unknown; message?: unknown };
-    const said = [error?.message, detail, plain].find((words) => typeof words === 'string');
+    const found = [error?.message, detail, plain].filter((words) => typeof words === 'string');
+    // An empty one doesn't hide a filled one.
+    const said = found.find((words) => words.trim() !== '') ?? found[0];
     return said === undefined ? message : message.slice(0, at) + said + message.slice(end);
   } catch {
     return message;
@@ -71,7 +73,7 @@ export function classifyThrown(err: unknown, redact: Redact): SerializedError {
   const exited = err instanceof CodexExitError;
   // Of what a process wrote before it ended, the last lines say why.
   const words = exited && err.exit.stderr ? `${err.message.split(':')[0]}: ${err.exit.stderr.split('\n').slice(-3).join('\n')}` : err instanceof Error ? err.message : String(err);
-  const message = clipped(redact(inWords(words))) || 'Codex failed without an error message.';
+  const message = clipped(redact(inWords(words))).trim() || 'Codex failed without an error message.';
   // By name: the class is the server's.
   if (err instanceof Error && err.name === 'CodexSignedOut') return { kind: 'auth', retryable: false, message };
   if (exited || err instanceof CodexStartTimeout || err instanceof SignInUnavailable) return { kind: 'transient', retryable: true, message };

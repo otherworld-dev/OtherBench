@@ -69,6 +69,21 @@ describe('a failed Codex turn', () => {
     expect(classifyThrown(new CodexRequestError('turn/start', -32600, words), withoutTokens).message).toBe(`Codex refused turn/start: ${said}`);
   });
 
+  it.each([
+    ['{"error":{"message":""},"detail":"Real."}', 'Real.'],
+    ['{"error":{"message":"  "},"message":"Real."}', 'Real.'],
+    ['{"detail":" ","message":"Real."}', 'Real.'],
+  ])('takes the words that are filled in %s', (words, said) => {
+    expect(turn('other', words).message).toBe(said);
+    expect(classifyThrown(new Error(words), withoutTokens).message).toBe(said);
+  });
+
+  it.each(['', '  \n ', '{"message":" "}', '{"error":{"message":""}}'])('never shows a blank message for %j', (words) => {
+    const none = 'Codex failed without an error message.';
+    expect(turn('other', words).message).toBe(none);
+    expect(classifyThrown(new Error(words), withoutTokens).message).toBe(none);
+  });
+
   it.each(['{"error":{"message":7}}', '{"error":null}', '{"other":1}', '{not json', 'null', 'a {b} c'])('shows %s as it is', (words) => {
     expect(turn('other', words).message).toBe(words);
   });

@@ -105,7 +105,8 @@ Elsewhere:
 - A global "Always" for a command covers every project.
 - An "Always" for a command is saved under the name `PowerShell`, as Claude Code's are. If the profile later moves to Claude Code, it covers the same command there, where nothing runs in Codex's sandbox. Look through the profile's grants when you change its AI.
 - If a sign-in can't be removed from disk, it is back after a restart. The message says to sign out again.
-- Not tried live as of 2026-12-30: a whole reply from OpenAI in the app with the downloaded Codex.
+- Tried live on 2026-12-31, on a test copy with a ChatGPT plan (`gpt-6.1-terra`): install, sign-in, the connection test, reading, editing and committing, refused and blocked commands, a read-only profile and one with the shell off, Stop, resume after a restart, changes of effort, switching between Claude and Codex, a comparison and MCP tools.
+- Not tried live: an API key, a proxy, the installed desktop app and signing out.
 
 ## When Codex is updated
 
