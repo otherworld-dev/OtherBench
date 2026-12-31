@@ -122,6 +122,7 @@ export class CodexEventMapper {
     this.last = before.last;
     for (const text of before.noticed) this.noticed.add(text);
     this.ownList = before.ownList;
+    this.lists = before.lists;
     this.earlier = before.usage();
   }
 
@@ -150,7 +151,8 @@ export class CodexEventMapper {
 
   /** Codex's own checklist, as a call of OtherBench's tool: the chat draws the last one of a reply. */
   private checklist({ turnId, plan }: TurnPlanUpdatedNotification): EngineEvent[] {
-    if (this.ownList || plan.length === 0) return [];
+    // An emptied one is passed on too, or the old steps would stay.
+    if (this.ownList || (plan.length === 0 && this.lists === 0)) return [];
     this.last = null;
     const id = `plan ${turnId} ${++this.lists}`;
     const todos = plan.map(({ step, status }): TodoItem => ({ content: step, status: status === 'inProgress' ? 'in_progress' : status, activeForm: step }));

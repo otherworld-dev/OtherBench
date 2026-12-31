@@ -128,6 +128,36 @@ describe.runIf(windows)('a message sent while Codex works', () => {
     expect(dropped).toEqual([]);
   });
 
+  it('that Codex never answers for is refused soon after the reply is over, and may be in the thread', async () => {
+    let sent: Promise<boolean> | undefined;
+    chat.codex.answers['turn/steer'] = () => new Promise(() => {});
+    chat.codex.scripts = [async (turn) => { sent = add('n1'); await waitFor(() => expect(steers()).toHaveLength(1)); turn.done(); }];
+    await chat.send('x');
+    const given = await Promise.race([sent, new Promise((resolve) => setTimeout(resolve, 2_000, 'still waiting'))]);
+    expect(given).toBe(false);
+    expect(dropped).toEqual([]);
+    await startsAfresh();
+  });
+
+  it('says to a /compact after one was given back that the next message starts a new thread', async () => {
+    chat.codex.scripts = [async (turn) => { await add('n1'); turn.done(); }];
+    await chat.send('x');
+    expect((await chat.send('/compact')).error?.message).toBe("Your next message starts a new Codex thread with this chat's history, so there's nothing to compact yet.");
+    await startsAfresh();
+  });
+
+  it('whose image can not be loaded does not have the next one refused', async () => {
+    const said: unknown[] = [];
+    chat.codex.scripts = [async (turn) => {
+      said.push(await add('n1', 'look', [{ attachmentId: 'a', mime: 'image/png', filename: 'a.png' }]).catch(() => 'failed'), await add('n2'));
+      if (said[1] === true) await turn.read();
+      turn.done();
+    }];
+    const out = await chat.send('x', { loadAttachment: async () => { throw new Error('gone'); } });
+    expect(said).toEqual(['failed', true]);
+    expect(shown(out)).toEqual(['note n2', 'finish']);
+  });
+
   it.each(['unread', 'read, but not shown'])('is given back at Stop (%s), and the next message starts a thread of its own', async (how) => {
     const stop = new AbortController();
     chat.codex.scripts = [async (turn) => {
@@ -215,7 +245,7 @@ describe.runIf(windows)('a message sent while Codex works', () => {
 
   it('is refused when no turn comes for it in good time', async () => {
     chat.messages = [chat.message('user', 'x')];
-    expect(await new ReplyNotes(chat.request(), 20).send(note('n1'))).toBe(false);
+    expect(await new ReplyNotes(chat.request(), 20, 20).send(note('n1'))).toBe(false);
   });
 
   it("carries its images, and names what isn't sent, as a message does", async () => {

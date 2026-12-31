@@ -30,10 +30,10 @@ import { deferred, within } from './within.js';
 const PAIR_WITHIN_MS = 2_000;
 
 /**
- * Codex's own tools for a message or a question on the side. They only make text, so they pass the hook like
- * OtherBench's own: refused, what the model said with one would be lost.
+ * Codex's own tools for a message or a question on the side, and for its checklist. They only make text, so they pass
+ * the hook like OtherBench's own: refused, what the model said with one would be lost.
  */
-const MESSAGE_TOOLS = ['send_message_to_user_async', 'request_user_input_async', 'request_user_input'];
+const MESSAGE_TOOLS = ['send_message_to_user_async', 'request_user_input_async', 'request_user_input', 'update_plan'];
 
 const SETUP_WATCHED = ['PowerShell', 'Bash'];
 

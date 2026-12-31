@@ -146,6 +146,19 @@ describe.runIf(windows)('a reply', () => {
     expect(notices(reply)).toEqual([expect.stringContaining('Red or blue?')]);
   });
 
+  it("Codex's own checklist tool draws one checklist card, and nothing is refused", async () => {
+    chat.codex.scripts = [async (turn) => {
+      const steps = [{ step: 'Read', status: 'in_progress' }];
+      expect(await turn.check('q', 'update_plan', { plan: steps })).toEqual({ allow: true });
+      turn.say('turn/plan/updated', { explanation: null, plan: [{ step: 'Read', status: 'inProgress' }] });
+      turn.done();
+    }];
+    const reply = await chat.send('x');
+    expect(reply.error).toBeUndefined();
+    expect(reply.events.filter((e) => e.type === 'tool-call')).toMatchObject([{ name: 'update_todos', args: { todos: [{ content: 'Read', status: 'in_progress' }] } }]);
+    expect(results(reply)).toMatchObject([{ name: 'update_todos', isError: false }]);
+  });
+
   it('side calls use no tools or folder, and Codex keeps nothing of them', async () => {
     chat.codex.scripts = [(turn) => { turn.text('A title'); turn.done(); }];
     const reply = await chat.send('name this', { purpose: 'utility' });
@@ -391,7 +404,7 @@ describe.runIf(windows)('when it goes wrong', () => {
     });
 
     it('can not be compacted', async () => {
-      expect((await chat.send('/compact')).error?.message).toContain('no Codex thread');
+      expect((await chat.send('/compact')).error?.message).toContain('starts a new Codex thread');
     });
 
     it('asks once for each message, and promises nothing more when the fresh one is refused too', async () => {

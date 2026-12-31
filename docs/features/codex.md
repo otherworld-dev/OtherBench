@@ -192,6 +192,6 @@ Much of this rests on how 0.180.0 behaves. Check again:
 - **Messages while it works:** that `clientUserMessageId` still comes back as the `clientId` of a `userMessage` item, and what becomes of one that is unread when its turn ends.
 - **Code mode:** that OtherBench's tools are in the request as direct tools, and that a script waits for a card (`features.code_mode`).
 - **Web search:** that `features.standalone_web_search` still brings the tool the hook hears of and takes away the hosted one, and the fields in `web-call.ts`.
-- **Tool names:** `Bash`, `apply_patch`, `view_image`, `webrun`, `MESSAGE_TOOLS` in `reply.ts`, and how MCP tool names are rewritten (`tools-server.ts`).
+- **Tool names:** `Bash`, `apply_patch`, `view_image`, `webrun`, `update_plan` and the rest of `MESSAGE_TOOLS` in `reply.ts`, and how MCP tool names are rewritten (`tools-server.ts`).
 
 Tests: `npm test` (`engine-codex/test`, `core/test/codex-*`, `server/test/codex-*`), `npm run bundle:smoke -w @otherbench/server` after `npm run bundle -w @otherbench/server`, and `web/e2e/codex.spec.ts`. All of them use stand-ins that act as 0.180.0 did. None runs the real Codex, so a new version needs a check by hand.

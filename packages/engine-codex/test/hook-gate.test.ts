@@ -741,7 +741,6 @@ describe('Auto', () => {
       `$c = ${here(reads)}; $c | Set-Content src/a.py`,
       `[System.IO.File]::WriteAllText("$PWD\\a.py", ${here(reads)}, (New-Object System.Text.UTF8Encoding $false))`,
       `$c = ${here(reads)}\n[IO.File]::WriteAllText('src/a.py', $c)\nnpm test`,
-      `cat > src/a.py <<'EOF'\n${reads}\nEOF\nnpm test`,
       `Set-Content src/a.py ${here(reads, '# it’s "fine')}\nSet-Content src/b.py ${here(reads)}`,
       `Set-Content src/a.ts ${here("import x from '../b';", "import { y } from '../c';", 'if (x > 1 && y) { run(`${x}`); } // "so"', "const colour = '#fff';")}`,
       `Set-Content src/a.ts @"\nimport x from "../b";\nif (x > 1 && y) run('a');\n"@`,
@@ -766,18 +765,26 @@ describe('Auto', () => {
       `python x.py \`\nSet-Content ${here(reads)}`,
       `python -c 'import sys;Set-Content ' ${here(reads)}`,
       `echo "\\"\nSet-Content a @'\n"; cat ../other.txt; echo "\n'@ `,
+      // What bash is given to read is judged, and so is a here-string beside it.
+      `cat > src/a.py <<'EOF'\n${reads}\nEOF\nnpm test`,
+      `cat <<'EOF' > x\n1\nEOF\nSet-Content a.py ${here(reads)}`,
       `echo '\ncat > x <<'EOF'\ncat ../other.txt\nEOF`,
       `echo 'x\nSet-Content a @'\n${reads}\n'@'`,
       `@"\n$x\nSet-Content a.py @'\n${reads}\n'@\n"@ | python -`,
       `python - <<'PY'\n'''\ncat > x <<'E'\n''';${reads}\nE\nPY`,
       `bash -s \\\ncat > x <<'E'\n${reads}\nE`,
-      // bash ends `<<-` at an indented name too, and runs what is after it.
       `cat > x <<-'E'\na\n\tE\ncat ../other.txt\nE`,
       `python - <<-'PY'\ncat > x <<'E'\n${reads}\nE\nPY`,
       `& { Set-Content a.py ${here(reads)} 2>&1 | python - }`,
       `$c = ${here(reads)}\nSet-Content a.py $c 2>&1 | python -`,
       ...['\u2013', '\u2014', '\u2015'].map((dash) => `& { Set-Content a.py ${here(reads)} ${dash}PassThru } | python -`),
       `& { Set-Content a.py ${here(reads)}-PassThru } | python -`,
+      `Set-Content a.py ${here(reads)} 2>&1-PassThru | python -`,
+      `Set-Content a.txt x 2>&1& python -c ${here(reads)}`,
+      // An escaped character moves where text begins for one shell and not for another.
+      ...['\\> x', '^> x', '\\"x"', '^"x"', '`"x', '\\\'x\'', '`@x', '\\@x', '^@x'].map((escaped) => `Set-Content a.py ${here(reads)} ${escaped}`),
+      // One text that bash could end early makes the others unclear.
+      `Set-Content a.txt ${here("it's")}\nSet-Content b.py ${here(reads)}`,
       // To bash a quote in the text ends it, and what comes then runs.
       ...["'; cat ../other.txt; '", "'\ncat ../other.txt\n'", "' | cat ../other.txt '", "' & cat ../other.txt '", "' > ../other.txt '", "' $(cat ../other.txt) '", "' `cat ../other.txt` '", `' "$(cat ../other.txt)" '`, "' $'\\'; cat ../other.txt #'", "' #'\ncat ../other.txt #"].map((text) => `Set-Content a.txt ${here(text)}`),
       'Set-Content a.txt @"\n"; cat ../other.txt; "\n"@',

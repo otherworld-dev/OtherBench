@@ -43,11 +43,14 @@ export class ReplyNotes {
   private steer: Steer | null = null;
   private changed = deferred<void>();
   private over = false;
+  private readonly ended = deferred<void>();
   /** The note before, so that they arrive in order. */
   private last: Promise<'sent' | 'refused' | 'withdrawn'> = Promise.resolve('sent');
 
   constructor(
     private readonly req: EngineRequest,
+    /** How long Codex's answer to a note is still waited for once the reply is over. */
+    private readonly answerMs: number,
     private readonly holdMs = HOLD_MS
   ) {}
 
@@ -57,10 +60,12 @@ export class ReplyNotes {
     this.held.add(note.id);
     const pass = this.pass(note, this.last).finally(() => this.held.delete(note.id));
     const mine = (this.last = pass.catch(() => 'refused' as const));
-    const outcome = await pass;
-    // Only those that already waited behind a refused one are refused with it: they would overtake it.
-    if (this.last === mine) this.last = Promise.resolve('sent');
-    return outcome === 'sent';
+    try {
+      return (await pass) === 'sent';
+    } finally {
+      // Only those that already waited behind a refused one are refused with it: they would overtake it.
+      if (this.last === mine) this.last = Promise.resolve('sent');
+    }
   }
 
   private async pass(note: Note, before: Promise<unknown>): Promise<'sent' | 'refused' | 'withdrawn'> {
@@ -74,7 +79,8 @@ export class ReplyNotes {
     if (refused || !this.steer) return 'refused';
     const given: Given = { taken: false, notices };
     this.given.set(note.id, given);
-    const asked = this.steer(note.id, userInput(message, { mode: 'continue', sessionId: '' }, images));
+    const answer = this.steer(note.id, userInput(message, { mode: 'continue', sessionId: '' }, images));
+    const asked = Promise.race([answer, this.ended.promise.then(() => within(answer, this.answerMs))]);
     this.asking.add(asked);
     try {
       await asked;
@@ -85,7 +91,7 @@ export class ReplyNotes {
     } finally {
       this.asking.delete(asked);
     }
-    // The reply ended meanwhile, so nobody would give it back.
+    // The reply ended meanwhile, answered or not, so nobody would give it back.
     if (this.over && !this.read.has(note.id)) return 'refused';
     given.taken = true;
     return 'sent';
@@ -126,11 +132,12 @@ export class ReplyNotes {
   /** The reply is over. Gives the notes it took that no reply shows. */
   end(): string[] {
     this.over = true;
+    this.ended.resolve();
     this.into(null);
     return [...this.given].filter(([, { taken }]) => taken).map(([id]) => id);
   }
 
-  /** The notes the thread may hold though no reply shows them, once Codex has answered for each. */
+  /** The notes the thread may hold though no reply shows them, once Codex has answered for each or the wait is over. */
   async leftOver(): Promise<string[]> {
     await Promise.allSettled(this.asking);
     return [...this.given.keys()];

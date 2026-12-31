@@ -205,6 +205,16 @@ describe('a checklist of Codex\'s own', () => {
     expect(mapper.open.size).toBe(0);
   });
 
+  it('one that is emptied empties the card, in a later process too, and one that was never there draws none', () => {
+    const mapper = new CodexEventMapper('t', none);
+    expect(mapper.map(plan())).toEqual([]);
+    const first = mapper.map(plan(['Read', 'pending']));
+    expect(list([...first, ...mapper.map(plan())])).toEqual([]);
+    const next = new CodexEventMapper('t', none);
+    next.follow(mapper);
+    expect(list([...first, ...next.map(plan())])).toEqual([]);
+  });
+
   it("gives way to one kept with OtherBench's tool, in a later process too", () => {
     const mapper = new CodexEventMapper('t', { ...none, toolName: () => TODO_TOOL });
     const own = { method: 'item/started', params: { threadId: 't', turnId: 'u', item: { type: 'mcpToolCall', id: 'c', server: 's', tool: 'update_todos', arguments: { todos: [{ content: 'Own', status: 'pending', activeForm: 'Own' }] } } } } as unknown as ServerNotification;

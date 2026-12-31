@@ -1,31 +1,30 @@
 /** Each is looked for in the whole command, so with more of them than this they are all judged. */
 const MAX_TEXTS = 50;
 
+/** A here-string, or whatever else could hold a quote that isn't one: text in quotes, an escaped character, a comment. */
+const PIECES = /(@'[ \t]*\r?\n[^]*?\n'@|@"[ \t]*\r?\n[^]*?\n"@)|'[^']*'|"(?:[^"`]|`[^])*"|`[^]|(?<![^\s;(){}|])#[^\n]*/g;
+/** What makes it unclear where text begins and ends, in one shell or another: a comment not seen as one, `${name}`, a
+ * heredoc, quotes that only PowerShell takes for quotes, an escaped quote, `@` or `>`, and a `>&` that isn't `2>&1`. */
+const UNCLEAR = /#|\$\{|<<|>&|[\u2018-\u201f]|[`\\^][>@'"\u0001\u0002]/;
+/** Where a statement ends. One goes on after some characters at a line's end, and with a `|` at the next one's start. */
+const STATEMENT_END = /(?<![`\\^,=+|(] ?)\n(?!\|)|[;{}&]/;
+
 /**
- * A command without the blocks (`@'…'@`, `<<'EOF'`) that it only writes to a file: code is full of `'../x'`. One that a
+ * A command without the here-strings (`@'…'@`) that it only writes to a file: code is full of `'../x'`. One that a
  * program could run as a script stays, as does any that can't be told.
  */
 export function withoutWrittenText(command: string): string {
-  if (/[\u0001\u0002]/.test(command) || (command.match(/@['"]|<</g)?.length ?? 0) > MAX_TEXTS) return command;
-  return /@['"][ \t]*\r?\n/.test(command) ? withoutHereStrings(command) : withoutHeredocs(command);
-}
-
-/** A here-string, or whatever else could hold a quote that isn't one: text in quotes, an escaped character, a comment. */
-const PIECES = /(@'[ \t]*\r?\n[^]*?\n'@|@"[ \t]*\r?\n[^]*?\n"@)|'[^']*'|"(?:[^"`]|`[^])*"|`[^]|(?<![^\s;(){}|])#[^\n]*/g;
-/** What makes it unclear where text begins and ends: a comment not seen as one, `${name}`, and quotes that only
- * PowerShell takes for quotes, or that bash doesn't (`\"`). */
-const UNCLEAR = /#|\$\{|[\u2018-\u201f]|\\\u0002/;
-/** Where a statement ends. One goes on after some characters at a line's end, and with a `|` at the next one's start. */
-const STATEMENT_END = /(?<![`\\^,=+|(] ?)\n(?!\|)|[;{}]|(?<!>)&/;
-
-function withoutHereStrings(command: string): string {
+  if (/[\u0001\u0002]/.test(command) || (command.match(/@['"]/g)?.length ?? 0) > MAX_TEXTS) return command;
   const texts: string[] = [];
   const others: string[] = [];
-  const marked = command.replace(PIECES, (all, text?: string) => {
-    if (all.startsWith('`')) return all;
-    // With a `$` in it the text is put together as it runs.
-    return text !== undefined && !/^@"[^]*\$/.test(text) ? `\u0001${texts.push(text) - 1}\u0001` : `\u0002${others.push(all) - 1}\u0002`;
-  });
+  const marked = command
+    .replace(PIECES, (all, text?: string) => {
+      if (all.startsWith('`')) return all;
+      return text !== undefined ? `\u0001${texts.push(text) - 1}\u0001` : `\u0002${others.push(all) - 1}\u0002`;
+    })
+    .replace(/(?<=\s)[1-6*]?>&[12](?=[\s;|)}]|$)/g, ' ');
+  // With a `$` in it the text is put together as it runs.
+  if (texts.length === 0 || texts.some((text) => /^@"[^]*\$/.test(text) || runsInBash(text))) return command;
   if (UNCLEAR.test(marked) || others.some((one) => /[\u2018-\u201f]|\\["']$/.test(one))) return command;
   const statements = marked.replace(/[ \t\r]+/g, ' ').replace(/\n[ \n]*/g, '\n').split(STATEMENT_END);
   const restore = (part: string, textOf: (i: number) => string): string => part.replace(/([\u0001\u0002])(\d+)\1/g, (_, mark: string, i: string) => (mark === '\u0001' ? textOf(Number(i)) : (others[Number(i)] ?? '')));
@@ -41,7 +40,7 @@ function withoutHereStrings(command: string): string {
     const uses = statements.filter((one) => one !== own).map((one) => ({ one, times: restore(one, (n) => texts[n] ?? '').match(mention)?.length ?? 0 })).filter(({ times }) => times > 0);
     return uses.length > 0 && uses.every(({ one, times }) => times === 1 && writes(one, `\\$${name}(?![\\w.:])`));
   };
-  const written = new Set([...texts.keys()].filter((i) => !runsInBash(texts[i] ?? '') && isWritten(i)));
+  const written = new Set([...texts.keys()].filter(isWritten));
   return restore(marked, (i) => (written.has(i) ? ' x ' : (texts[i] ?? '')));
 }
 
@@ -61,18 +60,4 @@ function writes(statement: string, text: string): boolean {
   const asArgument = new RegExp(`^\\s*(?:${WRITER}|${WRITE_ALL})(?:[^|()\`@]|\\([^|()\`@]*\\))*${text}[^|\`@]*$`, 'i');
   const piped = new RegExp(`^\\s*${text}\\s*\\|\\s*${WRITER}[^|\`@]*$`, 'i');
   return asArgument.test(statement) || piped.test(statement);
-}
-
-/** bash's: `cat > file <<'EOF'`. */
-function withoutHeredocs(command: string): string {
-  // It ends at an indented name too.
-  if (command.includes('<<-')) return command;
-  let end = 0;
-  let isClear = true;
-  return command.replace(/^([^\n]*)<<[ \t]*(['"]?)(\w+)\2[ \t]*\r?\n(?:[^]*?\n)?\3(?=\r?\n|$)/gm, (all, head: string, quote: string, _name: string, at: number) => {
-    // A quote or a `\` before it could make its first line part of something else.
-    isClear &&= !/['"\\]/.test(command.slice(end, at) + head);
-    end = at + all.length;
-    return isClear && quote === "'" && /^[ \t]*cat[ \t]*>>?[ \t]*[^\s|;&<>()]+[ \t]*$/.test(head) ? `${head}\n` : all;
-  });
 }

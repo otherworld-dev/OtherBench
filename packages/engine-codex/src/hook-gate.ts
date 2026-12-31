@@ -63,7 +63,7 @@ export interface RunningReply {
   ctx: ToolContext;
   /**
    * The exact names of the tools that pass without a check here: OtherBench's own (`mcp__otherbench__read_file`), each
-   * checked when it is called, and Codex's three for a message or a question on the side, which only make text.
+   * checked when it is called, and Codex's for a message, a question or its checklist, which only make text.
    */
   ownTools: ReadonlySet<string>;
   /** Folders no command may name: the Codex home and OtherBench's data folder. Through a link will do: where they really are is looked up here. */
@@ -131,7 +131,7 @@ export async function decideHook(call: HookCall, reply: RunningReply, options: D
   return answer;
 }
 
-/** Codex's tools for a message on the side only make text, so what it says with one isn't lost. */
+/** Codex's tools for a message or its checklist only make text, so what it says with one isn't lost. */
 const isMessage = (call: HookCall, reply: RunningReply): boolean => reply.ownTools.has(call.toolName) && !call.toolName.startsWith('mcp__');
 const isHeld = (call: HookCall, reply: RunningReply): boolean => reply.held?.() === true && !isMessage(call, reply);
 const planEnd = (call: HookCall, reply: RunningReply): AbortSignal[] => (reply.planOver && !isMessage(call, reply) ? [reply.planOver] : []);

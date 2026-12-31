@@ -22,11 +22,12 @@ import { redactor, secretValues, type Redact } from './stderr-tail.js';
 import { resumeThread, startThread, type ThreadInput } from './threads.js';
 import { toolsSignature } from './tools-server.js';
 import { instructionsFor, userInput } from './user-input.js';
-import { untilAborted, within } from './within.js';
+import { untilAborted } from './within.js';
 
 export type { CodexEngineDeps } from './deps.js';
 
 const NOTHING_TO_COMPACT = "There's no Codex thread here to compact. Send a message first, or use /clear to start fresh.";
+const STARTS_ANEW = "Your next message starts a new Codex thread with this chat's history, so there's nothing to compact yet.";
 /** What side calls and model lists run as: no chat's, so no chat's end closes it. */
 const UTILITY = 'utility';
 const UTILITY_POLICY: ToolPolicy = { fs: 'off', shell: false, mcpServerIds: [], approvalMode: 'always_ask', agentWeb: false };
@@ -124,13 +125,13 @@ export class CodexChatEngine implements ChatEngine {
     const refused = isRefusedThread(last?.error) || this.refused.has(last?.engineMeta?.sessionId ?? '');
     const life = replyLife(signal);
     // One sent while Codex summarises would have nowhere to land.
-    const notes = compacting ? null : new ReplyNotes(req);
+    const notes = compacting ? null : new ReplyNotes(req, this.deps.waits?.resultsMs ?? WAITS.resultsMs);
     if (notes) this.notes.set(messageId, notes);
     let threadId: string | null = null;
     /** A new thread, held while a reply is between two processes. */
     let held: string | null = null;
     try {
-      if (compacting && (refused || !(picked.mode === 'continue' && picked.catchUp === undefined))) throw new Refused(NOTHING_TO_COMPACT);
+      if (compacting && (refused || !(picked.mode === 'continue' && picked.catchUp === undefined))) throw new Refused(last && (refused || picked.mode === 'fresh') ? STARTS_ANEW : NOTHING_TO_COMPACT);
       const compactNotice = compactFocus(req) ? 'Codex decides itself what a summary keeps, so the words after /compact were not used.' : null;
       const { images, notices } = await attachmentsOf(req);
       if (compactNotice !== null) notices.push(compactNotice);
@@ -150,7 +151,7 @@ export class CodexChatEngine implements ChatEngine {
         if (plan.mode === 'continue') {
           const told = req.messages.findLast((m) => m.engineMeta?.engine === 'codex' && m.engineMeta.sessionId === (picked as { sessionId: string }).sessionId)?.engineMeta?.instructions;
           if (!(await this.leaveOthers(live, plan.sessionId)) || !(await untilAborted(resumeThread(thread, plan.sessionId, told), signal))) {
-            if (compacting) throw new Refused(NOTHING_TO_COMPACT);
+            if (compacting) throw new Refused(STARTS_ANEW);
             // Nothing is lost by it after another engine's reply: the new thread is given the whole history.
             if (plan.catchUp === undefined) notices.unshift("The earlier Codex thread couldn't be used, so OtherBench started a new one with this chat's history.");
             plan = { mode: 'fresh' };
@@ -195,7 +196,7 @@ export class CodexChatEngine implements ChatEngine {
       // Held as a reply is, so that the thread's last one is none of the chat's (`pickSession`).
       for (const id of await notes.leftOver()) this.record.continued(threadId, { chatId, messageId: id });
     };
-    this.clearUp(chatId, within(record(), this.deps.waits?.cleanMs ?? WAITS.cleanMs).then(() => {}));
+    this.clearUp(chatId, record());
   }
 
   onBackground(handler: (event: EngineBackgroundEvent) => void): void {
