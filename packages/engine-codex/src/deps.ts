@@ -13,6 +13,8 @@ export interface CodexEngineDeps {
   /** Which account a connection is signed in to. A process is never used for another. */
   account(connectionId: string): string;
   tokens: TokenSource;
+  /** Whether a connection runs on an API key, not a ChatGPT plan. Only then may Codex search the web. Without it, never. */
+  usesKey?(connectionId: string): boolean;
   /** hook-program.js, by full path. */
   hookProgram: string;
   approvals: Pick<ToolProvider, 'requestApproval'>;
@@ -43,6 +45,8 @@ export interface Waits {
   cleanMs: number;
   /** For the results of calls still running when a reply ends by itself. */
   resultsMs: number;
+  /** For Codex to end the turn it planned in by itself once its plan is approved. */
+  planMs: number;
 }
 
-export const WAITS: Waits = { cleanMs: 5_000, resultsMs: 2_000 };
+export const WAITS: Waits = { cleanMs: 5_000, resultsMs: 2_000, planMs: 20_000 };

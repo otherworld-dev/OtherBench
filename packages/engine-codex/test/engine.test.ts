@@ -852,3 +852,51 @@ describe.runIf(windows)('Auto', () => {
     expect(auditOf()).toEqual([['PowerShell', 'deny:unattended'], ['PowerShell', 'auto:codex']]);
   });
 });
+
+describe.runIf(windows)('searching the web', () => {
+  const setting = (n: number) => chat.codex.servers[n]!.input.config.find((entry) => entry.startsWith('web_search='));
+  const onKey = async (usesKey: boolean): Promise<void> => {
+    await chat.clean();
+    chat = new EngineChat({ usesKey: () => usesKey });
+  };
+
+  it("follows the profile's web switch and, when off, is off in Codex too", async () => {
+    await onKey(true);
+    await chat.send('one');
+    chat.policy = policy({ agentWeb: false });
+    await chat.send('two');
+    expect([setting(0), setting(1)]).toEqual(['web_search="live"', 'web_search="disabled"']);
+    // One process can't be used for both.
+    expect(chat.codex.servers.map((server) => server.alive)).toEqual([false, true]);
+  });
+
+  it('is off on a ChatGPT plan, whatever the switch says', async () => {
+    await chat.send('one');
+    expect(setting(0)).toBe('web_search="disabled"');
+    await onKey(false);
+    await chat.send('one');
+    expect(setting(0)).toBe('web_search="disabled"');
+  });
+
+  it('is off for a title', async () => {
+    await onKey(true);
+    await chat.send('one', { purpose: 'utility' });
+    expect(setting(0)).toBe('web_search="disabled"');
+  });
+
+  it('a search that was allowed is shown, and one nobody checked ends the reply', async () => {
+    await onKey(true);
+    const item = (id: string) => ({ type: 'webSearch', id, query: 'herons', action: { type: 'search', query: 'herons', queries: null }, results: [] });
+    chat.codex.scripts = [async (turn) => {
+      await turn.check('w', 'webrun', { search_query: [{ q: 'herons' }] });
+      turn.item('started', { ...item('w'), query: '', action: null, results: null });
+      turn.item('completed', item('w'));
+      turn.done();
+    }, (turn) => { turn.item('started', item('z')); turn.done(); }];
+    const fine = await chat.send('x');
+    expect(fine.error).toBeUndefined();
+    expect(fine.events).toContainEqual({ type: 'tool-call', id: 'w', name: 'WebSearch', args: { query: 'herons' } });
+    expect((await chat.send('y')).error?.message).toContain('had not checked');
+    expect(unchecked()).toHaveLength(1);
+  });
+});

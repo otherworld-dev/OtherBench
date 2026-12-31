@@ -41,6 +41,8 @@ export interface StartConfigInput {
   hook: HelperCommand;
   /** OtherBench's own tools; their token goes in Codex's environment as TOOLS_TOKEN_ENV. */
   toolsUrl: string;
+  /** Whether Codex may search the web. */
+  web: boolean;
 }
 
 export interface StartConfig {
@@ -124,7 +126,9 @@ export function startConfig(input: StartConfigInput): StartConfig {
     // reply, and the card goes. No `enabled`: that would put every model in code mode, or none.
     ['features.code_mode', { direct_only_tool_namespaces: [TOOLS_NAMESPACE], default_exec_yield_time_ms: HOOK_TIMEOUT_S * 1000 }],
     ['agents.enabled', false],
-    ['web_search', 'disabled'],
+    ['web_search', input.web ? 'live' : 'disabled'],
+    // Codex has two web tools. This one is a call like any other, so the hook hears of it; the other OpenAI runs by itself.
+    ['features.standalone_web_search', input.web],
     ['analytics.enabled', false],
     ['feedback.enabled', false],
     ['check_for_update_on_startup', false],

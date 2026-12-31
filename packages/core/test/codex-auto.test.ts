@@ -22,6 +22,9 @@ describe('codexAutoGrant', () => {
     expect(grant('fs', 'write_file', { path: 'src/a.ts' })).toBe('auto');
     for (const source of ['sandbox', 'artifact', 'recall', 'thread', 'skill', 'note'] as const) expect(grant(source, 'x'), source).toBe('auto');
   });
+  it('asks about searching the web and opening a page: neither is in the sandbox', () => {
+    for (const name of ['WebSearch', 'WebFetch']) expect(grant('agent', name, { query: 'x' })).toBeNull();
+  });
   it('asks about opening a website', () => expect(grant('browser', 'browser', { command: 'open', url: 'https://example.com' })).toBeNull());
   it('asks about using the computer', () => expect(grant('computer', 'computer', { action: 'left_click', coordinate: [1, 1] })).toBeNull());
   it('asks about every other source, one added later included', () => {

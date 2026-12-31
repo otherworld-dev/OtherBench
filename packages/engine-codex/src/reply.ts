@@ -14,6 +14,7 @@ import { EventQueue } from './event-queue.js';
 import { CodexEventMapper, type AskedCall } from './events.js';
 import { decideEscalation, type RunningReply } from './hook-gate.js';
 import type { LiveCodex } from './live-codex.js';
+import { planAnswer } from './plan-switch.js';
 import type { ServerNotification } from './protocol/ServerNotification.js';
 import type { ServerRequest } from './protocol/ServerRequest.js';
 import type { CommandExecutionRequestApprovalParams } from './protocol/v2/CommandExecutionRequestApprovalParams.js';
@@ -44,6 +45,23 @@ export interface ReplyInput {
   deps: Pick<CodexEngineDeps, 'approvals' | 'audit' | 'chatSettings' | 'setupWatch' | 'waits'>;
   /** The chat the process is registered for, when that isn't the request's. */
   chatId?: string;
+  life: ReplyLife;
+  /** It plans in this process, which can write nothing: once its plan is approved it goes on in another. */
+  plansOnly?: boolean;
+  /** The reply's turn before this one, in the process it planned in. */
+  after?: CodexReply;
+}
+
+/** How long a reply lasts, whichever processes it runs in. */
+export interface ReplyLife {
+  /** One object for the whole reply: its images are counted by it, and its browser page is kept by it. */
+  signal: AbortSignal;
+  end(): void;
+}
+
+export function replyLife(stop: AbortSignal): ReplyLife {
+  const end = new AbortController();
+  return { signal: AbortSignal.any([stop, end.signal]), end: () => end.abort() };
 }
 
 /** The row that says a reply was stopped for something nobody had allowed. Never throws. */
@@ -61,7 +79,8 @@ function auditDenial(audit: CodexEngineDeps['audit'], { chatId, messageId }: { c
 
 /**
  * One reply on one thread: what Codex asks and says of it, held against what was allowed, until it has ended and
- * nothing of it runs any more. However it ends, its signal is aborted.
+ * nothing of it runs any more. However it ends, its signal is aborted. One whose plan was approved can take two of
+ * these, one after the other: the first then ends with `goesOn`, and leaves the signal and the last word to the second.
  */
 export class CodexReply {
   readonly threadId: string;
@@ -75,7 +94,6 @@ export class CodexReply {
   private readonly watch = new CallWatch(this.checks);
   private readonly mapper: CodexEventMapper;
   private readonly waits: Waits;
-  private readonly end = new AbortController();
   private readonly asked = new Map<string, AskedCall>();
   private readonly refusals = new Map<string, string>();
   private readonly results = new Map<string, unknown>();
@@ -92,7 +110,13 @@ export class CodexReply {
   /** `ending`: Codex is done and is being cleared up after. `stopping`: nobody reads the events any more. */
   private state: 'running' | 'ending' | 'stopping' = 'running';
   private failure: SerializedError | null = null;
-  private forgot = false;
+  /** Codex summarised the thread, so it may lack the instructions it was given. */
+  forgot = false;
+  /** Its plan was approved, and its turn here is over: the reply goes on in another process. */
+  goesOn = false;
+  /** OtherBench ended the turn it planned in. */
+  private cutShort = false;
+  private planTimer: NodeJS.Timeout | undefined;
   /** Codex ended by itself, so nobody ended its commands. */
   private leftRunning: true | undefined;
   /** Codex has the message, so the thread may be named as this reply's. */
@@ -110,8 +134,7 @@ export class CodexReply {
       },
       () => {}
     );
-    // One object for the whole reply: its images are counted by it.
-    const signal = AbortSignal.any([req.signal, this.end.signal]);
+    const { signal } = input.life;
     // The chat's switch as it is when a call is decided. A run nobody watches goes by its own, never the chat's.
     const codexAuto = (): boolean => (req.unattended === true ? undefined : deps.chatSettings?.(req.chatId)?.autoMode) ?? req.autoMode === true;
     // Read anew each time: loading a skill adds its folder.
@@ -123,6 +146,7 @@ export class CodexReply {
       },
       pair: (name, args, given) => this.pair(name, args, given),
       keep: (id, result) => void this.results.set(id, result),
+      answer: (tool, result) => (this.planApproved() ? planAnswer(tool, result) : result),
     };
     this.running = {
       turnId: this.turnId.promise,
@@ -134,6 +158,7 @@ export class CodexReply {
       ownTools: new Set([...live.tools.toolNames, ...MESSAGE_TOOLS]),
       secretFolders: input.secretFolders,
       checks: this.checks,
+      held: () => this.isHeld(),
     };
     this.mapper = new CodexEventMapper(this.threadId, {
       redact: live.redact,
@@ -143,6 +168,24 @@ export class CodexReply {
       result: (id) => this.results.get(id),
       refusal: (id) => this.refusals.get(id),
     });
+    if (input.after) this.mapper.follow(input.after.mapper);
+  }
+
+  private isHeld(): boolean {
+    return this.input.plansOnly === true && this.input.req.plan?.approved === true;
+  }
+
+  /** Whether the reply is to go on in another process. If so, Codex gets a while to end this turn by itself. */
+  private planApproved(): boolean {
+    const held = this.isHeld();
+    if (held && this.state === 'running') this.planTimer ??= setTimeout(() => void this.cutTurnShort(), this.waits.planMs);
+    return held;
+  }
+
+  private async cutTurnShort(): Promise<void> {
+    if (this.state !== 'running') return;
+    this.cutShort = true;
+    if (!(await within(this.endTurn(), this.waits.cleanMs))) await this.input.live.server.close();
   }
 
   /** Starts it with `start`, which gives the turn's id, or null when Codex only tells of that. Its events are on `events`. */
@@ -170,7 +213,7 @@ export class CodexReply {
   private noTurn(err: unknown): void {
     this.turnId.reject(err);
     this.turnOver.resolve();
-    void this.finish(classifyThrown(err, this.input.live.redact));
+    void this.finish(this.cutShort ? null : classifyThrown(err, this.input.live.redact));
   }
 
   onNotification(n: ServerNotification): void {
@@ -256,12 +299,7 @@ export class CodexReply {
   private async interrupt(): Promise<void> {
     const { server } = this.input.live;
     const ended = async (): Promise<void> => {
-      const turnId = await this.turnId.promise.catch(() => null);
-      if (turnId !== null) {
-        // Refused when it has just ended by itself.
-        await server.request('turn/interrupt', { threadId: this.threadId, turnId }).catch(() => {});
-        await this.turnOver.promise;
-      }
+      await this.endTurn();
       // The interrupt alone leaves its commands running.
       await server.request('thread/backgroundTerminals/clean', { threadId: this.threadId });
       await this.callsEnded();
@@ -269,10 +307,19 @@ export class CodexReply {
     if (!(await within(ended(), this.waits.cleanMs))) await server.close();
   }
 
+  private async endTurn(): Promise<void> {
+    const turnId = await this.turnId.promise.catch(() => null);
+    if (turnId === null) return;
+    // Refused when it has just ended by itself.
+    await this.input.live.server.request('turn/interrupt', { threadId: this.threadId, turnId }).catch(() => {});
+    await this.turnOver.promise;
+  }
+
   /** Codex is done with it, well or not: clears up, then says how it went. */
   private async finish(error: SerializedError | null): Promise<void> {
     if (this.state !== 'running') return;
     this.state = 'ending';
+    this.goesOn = error === null && this.failure === null && this.isHeld();
     this.letGo();
     const { server } = this.input.live;
     if (server.alive) {
@@ -283,14 +330,17 @@ export class CodexReply {
     if (this.mapper.open.size > 0 || !server.alive) await server.close();
     this.events.push(...this.mapper.closeOpen('This call was still running when the reply ended, so it was stopped.'));
     const failed = this.failure ?? error;
-    this.events.push(failed ? { type: 'error', error: failed } : { type: 'finish', usage: this.mapper.usage(), finishReason: 'stop' });
+    if (failed) this.goesOn = false;
+    if (failed) this.events.push({ type: 'error', error: failed });
+    else if (!this.goesOn) this.events.push({ type: 'finish', usage: this.mapper.usage(), finishReason: 'stop' });
     this.settle();
     this.events.end();
   }
 
-  /** Refuses everything that is still asked, and ends OtherBench's own tools. */
+  /** Refuses everything that is still asked, and ends OtherBench's own tools, bar what a reply that goes on still holds. */
   private letGo(): void {
-    this.end.abort();
+    clearTimeout(this.planTimer);
+    if (!this.goesOn) this.input.life.end();
     const { hook } = this.input.live;
     if (hook.reply === this.running) hook.reply = null;
   }
@@ -309,7 +359,7 @@ export class CodexReply {
   }
 
   private outcome({ status, error }: Turn): SerializedError | null {
-    if (status === 'completed') return null;
+    if (status === 'completed' || (status === 'interrupted' && this.cutShort)) return null;
     if (error) {
       const { req, live, fresh, onRefusedThread } = this.input;
       const failed = classifyTurnError(error, req.profile.modelId, live.redact, fresh);

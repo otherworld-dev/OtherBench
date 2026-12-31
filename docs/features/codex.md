@@ -20,7 +20,7 @@ Codex's own folders are in `<database name>.codex` in OtherBench's data folder: 
 - **OtherBench's tools** (`tools-server.ts`) reach it over an MCP server on 127.0.0.1, with a token. They are the same tools an API model gets, through the same broker, without the host's `run_command` and `subagent`. With Codex's shell on, `list_dir` and `search_files` are left out too, and `read_file` unless the reply can load skills. `toolsForEngine` (`core/src/domain/engine-tools.ts`) decides this once, before the prompt is made, so what Codex is told names exactly the tools it has. Codex is told their full names (`mcp__otherbench_<hex>__read_file`), and of its own shell and patches where it has them (`toolsNote` in `user-input.ts`). The hex is new each time OtherBench starts, so a resumed thread is given its instructions again once.
 - **Code mode.** Newer models call their tools from a script (`exec`). `features.code_mode` in `start-config.ts` keeps OtherBench's tools out of it, so the model gets each with its description. It also lets a script wait an hour, as long as the hook does: after Codex's own 30 seconds the model is told the script is still running, and soon ends its reply with the card unanswered.
 - **Skills.** `load_skill` gives a skill's instructions. This machine's skills are in OtherBench's data folder, which Codex's commands can't open. So `read_file` reads a loaded skill's other files, and its scripts can't be run from there. A project's own skill is in the project, where commands can read it and run its scripts. For Codex the file tools open nothing else in the data folder, even in a chat whose folder it is in.
-- **Turned off in Codex** (`start-config.ts`): web search, plugins, apps, memories, sub-agents, its browser and computer use, image generation and more.
+- **Turned off in Codex** (`start-config.ts`): plugins, apps, memories, sub-agents, its browser and computer use, image generation and more.
 - **Stop** interrupts the turn and ends its commands. A process that doesn't comply is closed.
 
 ## How a call reaches PermissionBroker
@@ -42,6 +42,7 @@ The chat's Auto switch, on for every new chat, holds for Codex too. It never cha
 | OtherBench's file tools, sandboxed `run_command`, artifacts, recall, thread tools, skills and notes | Approved (`auto`) |
 | Any other of OtherBench's tools: the browser, computer use, image and video, an add-on's | Still a card, as without Auto |
 | An MCP server's tool | Still a card, with "Always" |
+| Searching the web, or opening a page by its address | Still a card, with "Always" |
 | Leaving the sandbox | Still a card, each time |
 | A patch or a file tool's write to an AI's setup files | Still a card, each time |
 | A file tool's write into any `.git`, by its name or through a link | Still a card. A patch there is refused. |
@@ -50,9 +51,30 @@ The chat's Auto switch, on for every new chat, holds for Codex too. It never cha
 | `message_chats` | Still a card, once per chat |
 
 - **Why leaving the sandbox still asks.** Codex has a reviewer of its own for that (`approvalsReviewer: "auto_review"`). Tried live on 2026-12-31, it approved a write outside the folder that only the repository's `AGENTS.md` had asked for. So OtherBench doesn't use it, and `approvalsReviewer` stays `user`.
-- **Why the browser, MCP tools and the like still ask.** They act outside the sandbox, and nothing checks them as Claude Code's classifier does.
+- **Why the browser, the web, MCP tools and the like still ask.** They act outside the sandbox, and nothing checks them as Claude Code's classifier does.
 - **What a command names** is judged by its text (`reachesOut` in `engine-codex/src/command-reach.ts`): `..` that climbs out, a drive, a network path, `~`, `$HOME`, `$env:TEMP`, `file://`, a link. A program started by its full path doesn't count, nor do web addresses or text that is only written to a file (`Set-Content a.ts @'…'@`). When it isn't clear, it asks.
 - **An unattended run** goes by its own Auto, never the chat's. What still asks is refused there.
+
+### Plan mode
+
+The broker holds Codex to a plan as it holds the others: until `propose_plan` is approved, everything that changes something is refused, Auto or not. Of Codex's commands only the [reads below](#commands-that-need-no-card) run, and leaving the sandbox is refused with no card. For Codex the sandbox holds it too, and that belongs to a process. So one reply can take two (`engine-codex/src/plan-switch.ts`, `carryOut` in `engine.ts`):
+
+1. It plans in a process with the profile's limits and nothing writable.
+2. Once the plan is approved, Codex is told to end its turn. Nothing more may run in that process. If it hasn't ended after 20 seconds, OtherBench ends it.
+3. That process is closed. The same thread is resumed in one with the profile's own limits, and Codex is told to carry the plan out. The chat shows one reply, with the tokens of both turns.
+
+- Asking for changes keeps it read-only, and Codex can propose again. Each new message in Plan mode starts closed.
+- A profile that can write nothing carries on in the same turn.
+- If the second process can't start, or the thread can't be opened in it, the reply fails and says so. The next message carries the thread on.
+
+### Web search
+
+The profile's "Web tools" switch, on unless you turn it off. It works only on an API key. In the trial Codex had no web tool on a ChatGPT plan, so OtherBench keeps it off there, and the profile's form says so. Which one holds is part of what a process is started with.
+
+- Codex has two web tools. OpenAI runs the hosted one by itself, and the hook never hears of it. OtherBench turns on the other (`features.standalone_web_search`), which is a call like any other.
+- Each call goes through the hook (`webrun`, read in `web-call.ts`) and is judged as `WebSearch`. One that opens a page by its address is `WebFetch`, as an address can carry something out. Both ask, with "This chat" and "Always", and Auto doesn't answer them. They are allowed while planning.
+- A call that does both, or holds anything OtherBench can't show on a card (weather, finance, sports), is refused.
+- A search Codex reports that had no check ends the reply.
 
 A shell grant also keeps to the folder the command ran in, when that isn't the chat's. The [git safety rules](git-rules.md) apply to Codex's commands.
 
@@ -97,8 +119,8 @@ Under "Ask on changes", with Codex's shell on. Every path must be in the chat's 
 
 Not built:
 
-- No Plan mode, schedules, jobs or guided chats. OtherBench can't yet make Codex wait for a plan or hold it to the limits unattended work needs.
-- No web search (off, with a key too) and no plan usage figures. Each reply still records its tokens.
+- No schedules, jobs or guided chats. OtherBench can't yet hold Codex to the limits unattended work needs.
+- No web search on a ChatGPT plan, and no plan usage figures. Each reply still records its tokens.
 - No handover to a fresh chat, no sub-agents, and no messages into a running reply.
 - A question Codex asks gets no card. It is shown in the thread; answer in your next message.
 - A used-up plan can show as a general rate limit: Codex 0.180.0 drops OpenAI's code from some errors.
@@ -134,7 +156,7 @@ Elsewhere:
 - An "Always" for a command is saved under the name `PowerShell`, as Claude Code's are. If the profile later moves to Claude Code, it covers the same command there, where nothing runs in Codex's sandbox. Look through the profile's grants when you change its AI.
 - If a sign-in can't be removed from disk, it is back after a restart. The message says to sign out again.
 - Tried live on 2026-12-31, on a test copy with a ChatGPT plan (`gpt-6.1-terra`): install, sign-in, the connection test, reading, editing and committing, refused and blocked commands, a read-only profile and one with the shell off, Stop, resume after a restart, changes of effort, switching between Claude and Codex, a comparison and MCP tools.
-- Not tried live: an API key, a proxy, the installed desktop app and signing out.
+- Not tried live: Plan mode, an API key and with it web search, a proxy, the installed desktop app and signing out.
 
 ## When Codex is updated
 
@@ -147,6 +169,7 @@ Much of this rests on how 0.180.0 behaves. Check again:
 - **The sandbox:** `mxc`, the permission profile, every setting and feature name in `start-config.ts`.
 - **What is in a request:** the ChatGPT-plan route refuses kinds of input items it doesn't know, and the thread then fails for good. `features.reasoning_effort_override=false` keeps a changed effort out of the history as a `configuration_update` item. Look at the item types in the requests after a resume, a changed effort, a changed model and `/compact`.
 - **Code mode:** that OtherBench's tools are in the request as direct tools, and that a script waits for a card (`features.code_mode`).
-- **Tool names:** `Bash`, `apply_patch`, `view_image`, `MESSAGE_TOOLS` in `reply.ts`, and how MCP tool names are rewritten (`tools-server.ts`).
+- **Web search:** that `features.standalone_web_search` still brings the tool the hook hears of and takes away the hosted one, and the fields in `web-call.ts`.
+- **Tool names:** `Bash`, `apply_patch`, `view_image`, `webrun`, `MESSAGE_TOOLS` in `reply.ts`, and how MCP tool names are rewritten (`tools-server.ts`).
 
 Tests: `npm test` (`engine-codex/test`, `core/test/codex-*`, `server/test/codex-*`), `npm run bundle:smoke -w @otherbench/server` after `npm run bundle -w @otherbench/server`, and `web/e2e/codex.spec.ts`. All of them use stand-ins that act as 0.180.0 did. None runs the real Codex, so a new version needs a check by hand.

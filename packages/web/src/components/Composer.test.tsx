@@ -1237,19 +1237,13 @@ describe('Composer plan mode pill', () => {
     expect(pill()).toHaveAttribute('title', 'Plan first: the model sets out a plan and waits for your approval before it changes anything (from the next message)');
   });
 
-  it('is not offered for Codex, but can be turned off where it was on', async () => {
+  it('is offered for Codex as for the others', () => {
     useOtherBenchStore.getState().setConnections([{ id: 'cx', name: 'ChatGPT', kind: 'codex', baseUrl: null, secretRef: null, extraHeaders: {}, status: 'ok', statusMessage: null, checkedAt: null }]);
     useOtherBenchStore.getState().setProfiles([makeProfile({ connectionId: 'cx' })]);
     const chat = makeChat();
     useOtherBenchStore.getState().setChats([chat]);
     render(<Composer chat={chat} />);
-    expect(screen.queryByRole('button', { name: 'Plan mode' })).toBeNull();
-    act(() => useOtherBenchStore.getState().setChats([{ ...chat, planMode: true }]));
-    expect(pill()).toHaveAttribute('title', 'Codex has no Plan mode yet. Turn Plan mode off, or choose another profile.');
-    mockedChatsPatch.mockResolvedValue({ ...chat, planMode: false });
-    await userEvent.setup().click(pill());
-    expect(mockedChatsPatch).toHaveBeenCalledWith('chat-1', { planMode: false });
-    await waitFor(() => expect(screen.queryByRole('button', { name: 'Plan mode' })).toBeNull());
+    expect(pill()).toHaveAttribute('title', expect.stringMatching(/^Plan first/));
   });
 
   it('turns on optimistically and saves', async () => {

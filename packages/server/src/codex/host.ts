@@ -91,6 +91,7 @@ export class CodexHost {
       home: (connectionId) => this.folder('homes', connectionId),
       account: (connectionId) => tokens.account(connectionId),
       tokens,
+      usesKey: (connectionId) => tokens.usesKey(connectionId),
       // Looked for when Codex is used, so that a missing one stops Codex and not OtherBench.
       get hookProgram() {
         return hookProgramPath();

@@ -8,7 +8,9 @@ import type { ToolContext, ToolProvider } from '@otherbench/core/ports/tool-prov
 import type { ToolPolicy } from '@otherbench/core/types/config.js';
 import { isSetupName, reachesOut } from './command-reach.js';
 import { gitRunsNothing } from './git-settings.js';
+import { PLAN_HELD } from './plan-switch.js';
 import { holdsNoSecret, isInside } from './secret-search.js';
+import { WEB_TOOL, webCall } from './web-call.js';
 
 /**
  * Decides each call Codex makes, before it runs: the Codex side of what engine-claude-code/src/approval.ts does for
@@ -26,7 +28,7 @@ export interface HookCall {
   turnId: string;
   /** Also the id of the item Codex reports once the call has run. */
   toolUseId: string;
-  /** `Bash` for a command in any shell, `apply_patch`, `view_image`, `mcp__<server>__<tool>`, or another of Codex's own. */
+  /** `Bash` for a command in any shell, `apply_patch`, `view_image`, `webrun`, `mcp__<server>__<tool>`, or another of Codex's own. */
   toolName: string;
   toolInput: unknown;
   /** Where it runs: the folder the model asked for, not always the chat's (checked with 0.180.0). */
@@ -66,6 +68,8 @@ export interface RunningReply {
   ownTools: ReadonlySet<string>;
   /** Folders no command may name: the Codex home and OtherBench's data folder. Through a link will do: where they really are is looked up here. */
   secretFolders: readonly string[];
+  /** Whether the plan it made here is approved, so that it goes on in another process and nothing more may run in this one. */
+  held?(): boolean;
   /** Every call answered so far, by its tool use id; a refusal is never replaced. Start each reply with an empty one. */
   checks: Map<string, CheckedCall>;
 }
@@ -102,6 +106,8 @@ export async function decideHook(call: HookCall, reply: RunningReply, options: D
   try {
     const signal = AbortSignal.any([reply.ctx.signal, endOf(reply).signal, late.signal, ...(options.signal ? [options.signal] : [])]);
     answer = await decide(call, withRealSecrets(reply), signal, options.turnIdWithinMs ?? TURN_ID_WITHIN_MS, (paths) => (patched = paths));
+    // Allowed for the plan, while the plan was being approved.
+    if ('allow' in answer && isHeld(call, reply)) answer = { deny: PLAN_HELD };
     // Whatever it was about to say: stopped is stopped.
     if (signal.aborted) answer = { deny: late.signal.aborted ? 'Nobody answered in time, so this call was refused.' : endOf(reply).signal.aborted ? ENDED : 'The turn was stopped.' };
   } catch (err) {
@@ -123,6 +129,9 @@ export async function decideHook(call: HookCall, reply: RunningReply, options: D
   if (call.parentToolUseId !== undefined) record(reply, call.parentToolUseId, checked);
   return answer;
 }
+
+/** Codex's tools for a message on the side only make text, so what it says with one isn't lost. */
+const isHeld = (call: HookCall, reply: RunningReply): boolean => reply.held?.() === true && (call.toolName.startsWith('mcp__') || !reply.ownTools.has(call.toolName));
 
 /** A no for any part of a call stands for the whole of it: a patch in a command has the command's id as well as its own. */
 function record({ checks }: RunningReply, id: string, checked: CheckedCall): void {
@@ -166,6 +175,7 @@ export async function decideEscalation(request: EscalationRequest, reply: Runnin
     const signal = AbortSignal.any([ctx.signal, over]);
     const stopped = (): HookAnswer => ({ deny: over.aborted ? ENDED : 'The turn was stopped.' });
     if (signal.aborted) return stopped();
+    if (reply.held?.() === true) return { deny: PLAN_HELD };
     const checked = reply.checks.get(request.itemId);
     if (checked === undefined || checked.refused !== null || checked.command === null) return { deny: 'OtherBench has not allowed this command, so it may not run outside the sandbox.' };
     const run = shellRun(request.command ?? '');
@@ -180,6 +190,7 @@ export async function decideEscalation(request: EscalationRequest, reply: Runnin
     const args = { command: checked.command, ...(request.reason ? { reason: request.reason } : {}), ...(isSamePath(checked.cwd, ctx.workspaceRoot) ? {} : { workdir: checked.cwd }) };
     const outcome = await reply.approvals.requestApproval(spec, args, policy, { ...ctx, signal, toolCallId: request.itemId, shellCwd: checked.cwd }, { runBy: 'Codex, outside its sandbox' });
     if (signal.aborted) return stopped();
+    if (reply.held?.() === true) return { deny: PLAN_HELD };
     if ('allowed' in outcome && outcome.allowed === true) return { allow: true };
     return { deny: 'allowed' in outcome ? outcome.reason : 'OtherBench could not check this command.' };
   } catch (err) {
@@ -224,6 +235,7 @@ async function decide(call: HookCall, reply: RunningReply, signal: AbortSignal, 
   if (signal.aborted) return { deny: 'The turn was stopped.' };
   if (turnId !== call.turnId) return { deny: 'This call is not for the reply that is running, so it was refused.' };
   if (ctx.job === true || ctx.guided !== undefined) return { deny: "Codex can't be used in this chat." };
+  if (isHeld(call, reply)) return { deny: PLAN_HELD };
   // By exact name, from the list OtherBench gave Codex: any server can call itself something like it.
   if (reply.ownTools.has(call.toolName)) return { allow: true };
 
@@ -253,6 +265,10 @@ async function decide(call: HookCall, reply: RunningReply, signal: AbortSignal, 
     case 'view_image':
       if (typeof input.path !== 'string') break;
       return decideFiles([input.path], false);
+    case WEB_TOOL: {
+      const web = webCall(call.toolInput);
+      return 'refused' in web ? { deny: web.refused } : ask(web.name, web.args);
+    }
     default:
       return { deny: call.toolName.startsWith('mcp__') ? `"${call.toolName}" isn't one of OtherBench's tools, so it was refused.` : `OtherBench doesn't know Codex's "${call.toolName}" tool, so it was refused.` };
   }

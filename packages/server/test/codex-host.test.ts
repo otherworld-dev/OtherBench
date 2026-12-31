@@ -186,6 +186,8 @@ describe.runIf(windows)('Codex in the server', () => {
     expect(started!.home).toBe(join(codexRoot(), 'homes', connectionId));
     expect(started!.env).toEqual(expect.arrayContaining(['HTTPS_PROXY', 'NO_PROXY', 'CODEX_HOME']));
     expect(started!.env.map((name) => name.toUpperCase())).not.toContain('RIPGREP_CONFIG_PATH');
+    // On an API key.
+    expect(started!.settings).toContain('web_search="live"');
     const permissions = started!.settings.find((entry) => entry.startsWith('permissions.'))!;
     expect(permissions).toContain(`${JSON.stringify(join(realpathSync.native(dir), 'data'))}="deny"`);
     expect(notes.find((n) => n.request?.method === 'initialize')!.request!.params).toMatchObject({ clientInfo: { version: '9.8.7' } });
@@ -283,6 +285,7 @@ describe.runIf(windows)('Codex in the server', () => {
     await signedInByPlan();
     const replyId = await ask(await chat(), '#wait');
     await waiting();
+    expect(readFakeCodex(log).find((n) => n.started)!.started!.settings).toContain('web_search="disabled"');
     await call('PATCH', `/connections/${connectionId}`, { apiKey });
     expect(pids().filter(isUp)).toHaveLength(1);
     expect(message(replyId).status).toBe('streaming');

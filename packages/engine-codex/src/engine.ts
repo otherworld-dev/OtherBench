@@ -12,12 +12,13 @@ import { classifyThrown, isRefusedThread, SignInUnavailable } from './errors.js'
 import { HookServer } from './hook-server.js';
 import { LiveCodex } from './live-codex.js';
 import { discovered, effortFor, modelsOf } from './models.js';
+import { CARRY_OUT, NotCarriedOut, notCarriedOut, whilePlanning } from './plan-switch.js';
 import { ProcessPool, startKey, type PooledProcess } from './process-pool.js';
 import type { UserInput } from './protocol/v2/UserInput.js';
-import { auditViolation, CodexReply } from './reply.js';
+import { auditViolation, CodexReply, replyLife, type ReplyInput } from './reply.js';
 import { startConfig } from './start-config.js';
 import { redactor, secretValues, type Redact } from './stderr-tail.js';
-import { resumeThread, startThread } from './threads.js';
+import { resumeThread, startThread, type ThreadInput } from './threads.js';
 import { toolsSignature } from './tools-server.js';
 import { instructionsFor, userInput } from './user-input.js';
 import { untilAborted } from './within.js';
@@ -27,7 +28,7 @@ export type { CodexEngineDeps } from './deps.js';
 const NOTHING_TO_COMPACT = "There's no Codex thread here to compact. Send a message first, or use /clear to start fresh.";
 /** What side calls and model lists run as: no chat's, so no chat's end closes it. */
 const UTILITY = 'utility';
-const UTILITY_POLICY: ToolPolicy = { fs: 'off', shell: false, mcpServerIds: [], approvalMode: 'always_ask' };
+const UTILITY_POLICY: ToolPolicy = { fs: 'off', shell: false, mcpServerIds: [], approvalMode: 'always_ask', agentWeb: false };
 const PROBE_MS = 60_000;
 
 /** What decides which process a reply can use. */
@@ -86,7 +87,11 @@ export class CodexChatEngine implements ChatEngine {
     } catch (err) {
       // TurnRunner marks a stopped reply itself.
       if (req.signal.aborted) return;
-      yield { type: 'error', error: err instanceof Refused ? { kind: 'unknown', retryable: false, message: err.message } : classifyThrown(err, words.redact) };
+      if (err instanceof Refused) yield { type: 'error', error: { kind: 'unknown', retryable: false, message: err.message } };
+      else if (err instanceof NotCarriedOut) {
+        const why = classifyThrown(err.cause, words.redact);
+        yield { type: 'error', error: { ...why, message: notCarriedOut(why.message) } };
+      } else yield { type: 'error', error: classifyThrown(err, words.redact) };
     }
   }
 
@@ -100,16 +105,22 @@ export class CodexChatEngine implements ChatEngine {
     // First of all, so that a missing install or sign-in says so and starts nothing.
     await this.usable(profile.connection.id, signal);
     // What a stopped reply left running could still write in the chat's folder.
-    await untilAborted(Promise.all([...(this.clearing.get(chatId) ?? [])]), signal);
+    await this.cleared(chatId, signal);
 
     const context = toolContextFor(req);
     const wanted: Wanted = { connectionId: profile.connection.id, chatId, lane: `${chatId} ${profile.id}`, policy: profile.toolPolicy, workspaceRoot: req.workspaceRoot, folders: context.folders ?? [], tools: req.tools, signal };
-    const { cwd, shell } = this.settings(wanted);
+    // With a plan to make too: a folder Codex can't be held to is said before it, not after.
+    const { cwd, shell, config } = this.settings(wanted);
+    const plansIn: Wanted = { ...wanted, policy: whilePlanning(wanted.policy) };
+    const plansOnly = req.plan?.approved === false && this.settings(plansIn).config.join() !== config.join();
     const backend = `codex:${profile.connection.id}`;
     const sessionInput = this.sessionInput(req, backend, cwd);
     const picked = pickSession({ ...sessionInput, claims: this.claims });
     const last = req.messages.findLast((m) => m.engineMeta?.engine === 'codex');
     const refused = isRefusedThread(last?.error) || this.refused.has(last?.engineMeta?.sessionId ?? '');
+    const life = replyLife(signal);
+    /** A new thread, held while a reply is between two processes. */
+    let held: string | null = null;
     try {
       if (compacting && (refused || !(picked.mode === 'continue' && picked.catchUp === undefined))) throw new Refused(NOTHING_TO_COMPACT);
       const compactNotice = compactFocus(req) ? 'Codex decides itself what a summary keeps, so the words after /compact were not used.' : null;
@@ -119,9 +130,10 @@ export class CodexChatEngine implements ChatEngine {
       const instructions = instructionsFor(profile.systemPrompt, { shell, patches: shell && profile.toolPolicy.fs === 'readwrite', tools: req.tools });
       const model = profile.modelId;
 
-      const taken = await this.take(wanted);
+      const taken = await this.take(plansOnly ? plansIn : wanted);
       const { live } = taken;
       words.redact = live.redact;
+      let first: { reply: CodexReply; input: ReplyInput; effort: string | null } | undefined;
       yield* this.using(taken, chatId, async () => {
         const thread = { live, cwd, model, instructions };
         let plan: SessionPlan = refused ? { mode: 'fresh' } : picked;
@@ -145,17 +157,51 @@ export class CodexChatEngine implements ChatEngine {
         if (plan.mode === 'fresh') this.record.began(threadId, { chatId, messageId, ...told });
         else this.record.continued(threadId, { chatId, messageId, ...(plan.catchUp !== undefined ? told : {}) });
         const meta: EngineMeta = { engine: 'codex', sessionId: threadId, backend, cwd, instructions: instructions.hash };
-        const reply = new CodexReply({ req, live, meta, fresh: plan.mode === 'fresh', deps: this.deps, secretFolders: this.secretFolders(wanted), onRefusedThread: () => {
+        if (plansOnly && plan.mode === 'fresh' && this.claims.tryClaim(threadId)) held = threadId;
+        const replyInput: ReplyInput = { req, live, life, plansOnly, meta, fresh: plan.mode === 'fresh', deps: this.deps, secretFolders: this.secretFolders(wanted), onRefusedThread: () => {
           this.refused.add(threadId);
           this.record.unsafe(threadId);
-        } });
+        } };
+        const reply = new CodexReply(replyInput);
+        first = { reply, input: replyInput, effort };
         reply.events.push(...notices.map((text): EngineEvent => ({ type: 'notice', text })));
         const input = userInput(req, plan, images);
         return { reply, begin: compacting ? () => this.compact(live, threadId) : () => this.send(live, threadId, model, effort, input) };
       }, signal);
+      if (first?.reply.goesOn) yield* this.carryOut(first.reply, first.input, wanted, { cwd, model, instructions }, first.effort, words);
     } finally {
+      life.end();
+      if (held !== null) this.claims.release(held);
       if (picked.mode === 'continue') this.claims.release(picked.sessionId);
     }
+  }
+
+  /** The rest of a reply whose plan was approved: the same thread, in a process with the profile's own limits. */
+  private async *carryOut(first: CodexReply, input: ReplyInput, wanted: Wanted, thread: Omit<ThreadInput, 'live'>, effort: string | null, words: Words): AsyncGenerator<EngineEvent> {
+    const { chatId, connectionId, signal } = wanted;
+    const { threadId } = first;
+    const attempt = async <T>(work: () => Promise<T>): Promise<T> => {
+      try {
+        return await work();
+      } catch (err) {
+        throw new NotCarriedOut(err);
+      }
+    };
+    const taken = await attempt(async () => {
+      // Two processes would write in one thread. Idle, the one it planned in is ended by `take`.
+      await this.cleared(chatId, signal);
+      await this.usable(connectionId, signal);
+      return this.take(wanted);
+    });
+    const { live } = taken;
+    words.redact = live.redact;
+    const open = async () => {
+      const told = first.forgot ? undefined : thread.instructions.hash;
+      if (!(await this.leaveOthers(live, threadId)) || !(await untilAborted(resumeThread({ ...thread, live }, threadId, told), signal))) throw new Error('its Codex thread could not be opened again.');
+      const reply = new CodexReply({ ...input, live, plansOnly: false, after: first });
+      return { reply, begin: () => this.send(live, threadId, thread.model, effort, [{ type: 'text', text: CARRY_OUT, text_elements: [] }]) };
+    };
+    yield* this.using(taken, chatId, () => attempt(open), signal);
   }
 
   /** A title or a summary: no tools, no folder, and Codex keeps nothing of it. */
@@ -171,7 +217,7 @@ export class CodexChatEngine implements ChatEngine {
       const effort = effortFor((await untilAborted(live.models(), signal)).find((one) => one.model === model), 'low');
       const meta: EngineMeta = { engine: 'codex', sessionId: threadId, backend: `codex:${profile.connection.id}`, cwd };
       const { setupWatch: _, ...deps } = this.deps;
-      const reply = new CodexReply({ req: { ...req, tools: [], workspaceRoot: null, folders: [], profile: { ...profile, toolPolicy: UTILITY_POLICY } }, live, meta, fresh: true, deps, secretFolders: this.deps.secretFolders, chatId: UTILITY });
+      const reply = new CodexReply({ life: replyLife(signal), req: { ...req, tools: [], workspaceRoot: null, folders: [], profile: { ...profile, toolPolicy: UTILITY_POLICY } }, live, meta, fresh: true, deps, secretFolders: this.deps.secretFolders, chatId: UTILITY });
       const input = userInput({ ...req, messages: req.messages.slice(-1) }, { mode: 'fresh' }, []);
       return { reply, begin: () => this.send(live, threadId, model, effort, input) };
     }, signal);
@@ -201,6 +247,10 @@ export class CodexChatEngine implements ChatEngine {
     } finally {
       this.clearUp(chatId, (over ?? live.server.close()).then(() => this.pool.release(process)));
     }
+  }
+
+  private async cleared(chatId: string, signal: AbortSignal): Promise<void> {
+    await untilAborted(Promise.all([...(this.clearing.get(chatId) ?? [])]), signal);
   }
 
   private clearUp(chatId: string, work: Promise<void>): void {
@@ -309,7 +359,7 @@ export class CodexChatEngine implements ChatEngine {
   }
 
   private limits({ policy, workspaceRoot, folders, chatId, connectionId }: Wanted) {
-    return { policy, workspaceRoot, folders, scratch: this.deps.scratchFolder(chatId), secretFolders: this.secretFolders({ connectionId }) };
+    return { policy, workspaceRoot, folders, scratch: this.deps.scratchFolder(chatId), secretFolders: this.secretFolders({ connectionId }), web: policy.agentWeb !== false && this.deps.usesKey?.(connectionId) === true };
   }
 
   private secretFolders({ connectionId }: Pick<Wanted, 'connectionId'>): string[] {

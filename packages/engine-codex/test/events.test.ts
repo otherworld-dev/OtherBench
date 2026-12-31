@@ -190,3 +190,20 @@ describe('the parts a recording lacks', () => {
     expect(hookCallId('pre-tool-use:0:C:\\<session-flags>\\config.toml:exec-1')).toBe('exec-1');
   });
 });
+
+describe('a web search', () => {
+  const say = (method: string, item: object) => ({ method, params: { threadId: 't', turnId: 'u', item: { type: 'webSearch', id: 'w', ...item } } }) as unknown as ServerNotification;
+
+  it('shows what was asked, then what it found', () => {
+    const mapper = new CodexEventMapper('t', { ...none, asked: () => ({ name: 'WebSearch', args: { query: 'herons; otters' } }) });
+    expect(mapper.map(say('item/started', { query: '', action: null, results: null }))).toEqual([{ type: 'tool-call', id: 'w', name: 'WebSearch', args: { query: 'herons; otters' } }]);
+    const results = [{ title: 'Herons', url: 'https://example.com/h', extra: 1 }, { odd: true }];
+    expect(mapper.map(say('item/completed', { query: 'herons', action: { type: 'search', query: 'herons', queries: null }, results }))).toEqual([{ type: 'tool-result', id: 'w', name: 'WebSearch', result: 'Herons\nhttps://example.com/h', isError: false }]);
+  });
+
+  it('says so when Codex tells of no results', () => {
+    const mapper = new CodexEventMapper('t', none);
+    const [, result] = mapper.map(say('item/completed', { query: 'x', action: { type: 'openPage', url: 'https://example.com' }, results: null }));
+    expect(result).toMatchObject({ result: 'Opened https://example.com' });
+  });
+});

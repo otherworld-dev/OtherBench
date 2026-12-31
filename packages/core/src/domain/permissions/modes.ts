@@ -71,7 +71,7 @@ export function asksInAutoMode(request: ApprovalRequest): boolean {
 
 /**
  * What Auto lets a call by as, in a Codex chat, when the broker would ask about it; null when it asks all the same.
- * Codex's own calls run in its sandbox (`auto:codex`). Of OtherBench's tools it approves those that keep to the chat's
+ * Codex's own calls run in its sandbox (`auto:codex`), bar its web tool. Of OtherBench's tools it approves those that keep to the chat's
  * folders, OtherBench's own records or its sandbox (`auto`). Nothing checks a call in place of the person, so every
  * other source asks, one added later included, and so does what may only be allowed once.
  */
@@ -80,7 +80,8 @@ export function codexAutoGrant(request: ApprovalRequest, ctx: ToolContext): 'aut
   if (asksInAutoMode(request) || request.onceOnly === true) return null;
   switch (request.source) {
     case 'agent':
-      return 'auto:codex';
+      // OpenAI searches and opens pages for Codex, outside its sandbox.
+      return classifyAgentTool(request.toolName).category === 'web' ? null : 'auto:codex';
     case 'fs':
       return request.risk !== 'read' && isGitWrite(request.args, ctx) ? null : 'auto';
     case 'sandbox':

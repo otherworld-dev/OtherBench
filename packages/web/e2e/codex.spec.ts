@@ -202,7 +202,7 @@ test('one chat goes from Claude to Codex and back, each told what the other did'
   await expect(page.getByRole('button', { name: 'Plan mode' })).toBeVisible();
 
   await choose(page, 'Claude', 'Codex');
-  await expect(page.getByRole('button', { name: 'Plan mode' })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Plan mode' })).toBeVisible();
   await send(page, 'Say otter');
   await expect(thread.getByText('Codex answered: Say otter')).toBeVisible({ timeout: 30_000 });
   await expect(page.getByLabel('streaming')).toHaveCount(0);

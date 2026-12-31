@@ -446,7 +446,6 @@ export function Composer({ chat, parentId, continuesFrom = null, onPrimaryProfil
             <ChatSettingsControls
               settings={settings}
               planMode={planMode}
-              noPlanMode={codexSelected}
               codex={codexSelected}
               claudeCode={claudeCodeProfiles.length > 0}
               autoActive={autoActive}

@@ -37,7 +37,7 @@ import { openHistoryView, retryOnOverflow, sessionHistory } from './turn-history
 import type { HistorySummaryPart } from './history-summary.js';
 import type { GuidedTurn, ProjectFiles, TurnEvent, TurnInput, TurnResult, TurnRunnerOptions } from './turn-types.js';
 import { toolsForEngine, usesCodexShell } from './engine-tools.js';
-import { CODEX_NO_PLAN_MODE, engineOfMessage, engineRefusal, engineTraits, usesClaudeLogin } from './engine-traits.js';
+import { engineOfMessage, engineRefusal, engineTraits, usesClaudeLogin } from './engine-traits.js';
 import { foreignToolsAsNotes, withOthersWorkedHere } from './engine-switch.js';
 
 // `appendDelta` lives in parts.ts now (the web folds with it too); kept exported here for peer/forward.ts.
@@ -752,8 +752,7 @@ export class TurnRunner {
       const { engine: reader, keepsSessions } = engineTraits(profile.connection);
       const refused =
         (job ? engineRefusal(profile.connection, 'jobs') : null) ??
-        (isGuided ? engineRefusal(profile.connection, 'guided chats') : null) ??
-        (planMode && reader === 'codex' ? CODEX_NO_PLAN_MODE : null);
+        (isGuided ? engineRefusal(profile.connection, 'guided chats') : null);
       if (refused !== null) {
         await new Promise((resolve) => setTimeout(resolve, 0));
         throw new Error(refused);

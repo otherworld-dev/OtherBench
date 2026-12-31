@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { guidedPolicy, type GuidedChat } from '../src/domain/guided.js';
+import { PLAN_TOOL } from '../src/domain/thread-tools.js';
 import { toolContextFor } from '../src/domain/tool-context.js';
 import { TurnRunner } from '../src/domain/turn.js';
 import type { GuidedTurn } from '../src/domain/turn-types.js';
@@ -97,11 +98,16 @@ describe('TurnRunner with a Codex profile', () => {
     expect(await failure(store, engine, runner)).toBe("Codex can't run guided chats yet. Choose another profile.");
   });
 
-  it('refuses a chat with Plan mode on', async () => {
+  it('sends a closed plan with propose_plan and its note when Plan mode is on', async () => {
     const store = new InMemoryStore();
     makeChat(store, { autoMode: false });
     const engine = new FakeChatEngine([finish]);
-    expect(await failure(store, engine, new TurnRunner(store, engine))).toBe('Codex has no Plan mode yet. Turn Plan mode off, or choose another profile.');
+    await send(new TurnRunner(store, engine, { toolProvider: new FakeToolProvider({ store, tools: [{ name: PLAN_TOOL, description: 'd', parameters: { type: 'object', properties: {} }, risk: 'read', source: 'thread', execute: async () => 'ok' }] }) }));
+    await vi.waitFor(() => expect(engine.requests).toHaveLength(1));
+    const [request] = engine.requests;
+    expect(request!.plan?.approved).toBe(false);
+    expect(request!.tools.map((tool) => tool.name)).toEqual([PLAN_TOOL]);
+    expect(JSON.stringify(request!.messages.at(-1)!.parts)).toContain('Plan mode is on for this message');
   });
 
   it("sends the chat's Auto", async () => {

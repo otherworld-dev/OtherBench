@@ -110,7 +110,6 @@ export function engineRefusal(c: Pick<Connection, 'kind'>, what: 'jobs' | 'guide
 }
 
 export const CODEX_NO_SCHEDULES = "Codex can't run schedules yet. Choose another profile.";
-export const CODEX_NO_PLAN_MODE = 'Codex has no Plan mode yet. Turn Plan mode off, or choose another profile.';
 
 /** True for Claude Code on the Claude login: a `claude_code` connection with no endpoint. */
 export function usesClaudeLogin(c: Pick<Connection, 'kind' | 'baseUrl'>): boolean {

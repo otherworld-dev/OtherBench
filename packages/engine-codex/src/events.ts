@@ -54,6 +54,8 @@ export class CodexEventMapper {
   private readonly noticed = new Set<string>();
   private turnId: string | null = null;
   private before: TokenUsageBreakdown | null = null;
+  /** What the reply used before, in another process. */
+  private earlier: Usage | null = null;
   private counted: { total: TokenUsageBreakdown; last: TokenUsageBreakdown } | null = null;
 
   constructor(
@@ -104,17 +106,26 @@ export class CodexEventMapper {
     return events;
   }
 
+  /** Goes on from the reply's turn in another process. */
+  follow(before: CodexEventMapper): void {
+    this.last = before.last;
+    for (const text of before.noticed) this.noticed.add(text);
+    this.earlier = before.usage();
+  }
+
   /** The whole reply's, however many calls of the model it took. Codex counts cached tokens in the input and thinking in the output. */
   usage(): Usage {
     const { total, last } = this.counted ?? {};
     const spent = (key: keyof TokenUsageBreakdown): number => Math.max(0, (total?.[key] ?? 0) - (this.before?.[key] ?? 0));
+    const { earlier } = this;
+    const contextTokens = last?.inputTokens ?? earlier?.contextTokens;
     return {
-      tokensIn: spent('inputTokens'),
-      tokensOut: Math.max(0, spent('outputTokens') - spent('reasoningOutputTokens')),
-      tokensCached: spent('cachedInputTokens'),
-      tokensCacheWrite: spent('cacheWriteInputTokens'),
-      tokensReasoning: spent('reasoningOutputTokens'),
-      ...(last ? { contextTokens: last.inputTokens } : {}),
+      tokensIn: spent('inputTokens') + (earlier?.tokensIn ?? 0),
+      tokensOut: Math.max(0, spent('outputTokens') - spent('reasoningOutputTokens')) + (earlier?.tokensOut ?? 0),
+      tokensCached: spent('cachedInputTokens') + (earlier?.tokensCached ?? 0),
+      tokensCacheWrite: spent('cacheWriteInputTokens') + (earlier?.tokensCacheWrite ?? 0),
+      tokensReasoning: spent('reasoningOutputTokens') + (earlier?.tokensReasoning ?? 0),
+      ...(contextTokens === undefined ? {} : { contextTokens }),
     };
   }
 
@@ -196,6 +207,8 @@ export class CodexEventMapper {
       }
       case 'imageView':
         return asked ?? { name: 'view_image', args: { path: item.path } };
+      case 'webSearch':
+        return asked ?? { name: 'WebSearch', args: { query: item.query } };
       case 'mcpToolCall': {
         const full = `mcp__${item.server}__${item.tool}`;
         return { name: this.sources.toolName(full) ?? full, args: (item.arguments ?? {}) as Record<string, unknown> };
@@ -215,6 +228,8 @@ export class CodexEventMapper {
       }
       case 'imageView':
         return { result: `Looked at ${item.path}`, isError: false };
+      case 'webSearch':
+        return { result: this.sources.redact(clipped(webResult(item))), isError: false };
       case 'mcpToolCall': {
         const raw = this.sources.result(item.id);
         if (raw !== undefined) return { result: raw, isError: isToolError(raw) };
@@ -255,6 +270,16 @@ export class CodexEventMapper {
     this.noticed.add(clean);
     return [{ type: 'notice', text: clean }];
   }
+}
+
+/** The pages a search found, by title and address; what else Codex tells of them isn't fixed. */
+function webResult({ action, results }: Item<'webSearch'>): string {
+  const pages = (results ?? []).flatMap((result) => {
+    const { title, url } = (result ?? {}) as { title?: unknown; url?: unknown };
+    return typeof url === 'string' ? [typeof title === 'string' ? `${title}\n${url}` : url] : [];
+  });
+  if (pages.length > 0) return pages.join('\n\n');
+  return action?.type === 'openPage' && action.url ? `Opened ${action.url}` : 'Done.';
 }
 
 function clipped(output: string): string {

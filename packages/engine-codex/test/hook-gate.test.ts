@@ -697,3 +697,48 @@ describe('Auto', () => {
     expect(chat.cards).toHaveLength(1);
   });
 });
+
+describe("Codex's web tool", () => {
+  const web = (input: unknown) => chat.call('webrun', input);
+
+  it('each search goes through the hook as WebSearch, and its card says what for', async () => {
+    expect(await decideHook(web({ search_query: [{ q: 'herons', recency: 7 }, { q: 'otters', domains: ['example.com'] }], response_length: 'short' }), chat.reply())).toEqual(ALLOW);
+    expect(chat.cards).toMatchObject([{ source: 'agent', toolName: 'WebSearch', args: { query: 'herons; otters (on example.com)' }, summary: 'WebSearch: herons; otters (on example.com)' }]);
+  });
+
+  it('what it does with a page it found counts as the search', async () => {
+    await decideHook(web({ open: [{ ref_id: 'turn0search0', lineno: 4 }], click: [{ ref_id: 'turn0fetch1', id: 3 }], find: [{ ref_id: 'turn0search0', pattern: 'nest' }], screenshot: [{ ref_id: 'turn0view0', pageno: 1 }] }), chat.reply());
+    expect(chat.cards).toMatchObject([{ toolName: 'WebSearch', args: { query: 'open turn0search0; follow link 3 on turn0fetch1; find "nest" on turn0search0; look at page 1 of turn0view0' } }]);
+  });
+
+  it('a page by its address is WebFetch, which a grant for searching does not cover', async () => {
+    chat.grant('WebSearch');
+    await decideHook(web({ search_query: [{ q: 'herons' }] }), chat.reply());
+    expect(chat.cards).toEqual([]);
+    await decideHook(web({ open: [{ ref_id: 'https://example.com/a?b=1' }] }), chat.reply());
+    expect(chat.cards).toMatchObject([{ toolName: 'WebFetch', args: { url: 'https://example.com/a?b=1' }, summary: 'WebFetch: https://example.com/a?b=1' }]);
+    // Together, one card would have to answer for both.
+    expect(denied(await decideHook(web({ search_query: [{ q: 'x' }], open: [{ ref_id: 'https://example.com' }] }), chat.reply()))).toContain('separate calls');
+  });
+
+  it.each([
+    ['nothing', {}],
+    ['no object', 'x'],
+    ['another field', { search_query: [{ q: 'x' }], upload: 'secret' }],
+    ['another field in a query', { search_query: [{ q: 'x', body: 'secret' }] }],
+    ['no list', { search_query: { q: 'x' } }],
+    ['a query that is no text', { search_query: [{ q: 1 }] }],
+    ['an address that is none', { open: [{ ref_id: 'file:///C:/a.txt' }] }],
+    ['a kind OtherBench has no card for', { weather: [{ location: 'Leeds' }] }],
+  ])('%s is refused with no card', async (_what, input) => {
+    expect(denied(await decideHook(web(input), chat.reply()))).not.toBe('(allowed)');
+    expect(chat.cards).toEqual([]);
+  });
+
+  it('is refused with the switch off, and Auto still asks', async () => {
+    expect(denied(await decideHook(web({ search_query: [{ q: 'x' }] }), chat.reply({ policy: policy({ agentWeb: false }) })))).toContain('disabled by policy');
+    expect(chat.cards).toEqual([]);
+    await decideHook(web({ search_query: [{ q: 'x' }] }), chat.reply({ ctx: { codexAuto: () => true } }));
+    expect(chat.cards).toHaveLength(1);
+  });
+});

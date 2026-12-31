@@ -38,6 +38,7 @@ function start(over: Partial<StartConfigInput> = {}) {
     token: { command: 'C:\\node\\node.exe', args: ['C:\\ob\\helper.js', 'token'] },
     hook: { command: 'C:\\node\\node.exe', args: ['C:\\ob\\helper.js', 'hook'] },
     toolsUrl: 'http://127.0.0.1:5123/mcp',
+    web: false,
     ...over,
   });
   const settings = readToml(made.config);
@@ -482,6 +483,15 @@ describe('the other settings', () => {
       }
       expect(settings).toMatchObject({ web_search: 'disabled', project_doc_max_bytes: 0, check_for_update_on_startup: false, analytics: { enabled: false }, feedback: { enabled: false }, agents: { enabled: false } });
     });
+  });
+
+  it("Codex searches the web only where it may, with the tool that asks OtherBench's hook", () => {
+    each(({ settings }) => expect(feature(settings, 'standalone_web_search')).toBe(false));
+    const { settings } = start({ web: true });
+    expect(settings).toMatchObject({ web_search: 'live' });
+    // Without it OpenAI searches by itself, and the hook never hears of it.
+    expect(feature(settings, 'standalone_web_search')).toBe(true);
+    expect((settings['permissions'] as any).otherbench.network).toEqual({ enabled: false });
   });
 
   it("the folder's own .codex settings are never loaded", () => {
