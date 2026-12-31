@@ -2,7 +2,7 @@
 // dist-bundle/server/cli.js the way the desktop app does (`--port 0
 // --announce`, token in OTHERBENCH_TOKEN) against a scratch database, then
 // checks health, that terminals are available, a mock-provider turn, search, a .docx, an .xlsx and a .pptx
-// made by the bundled writers, a claude.ai export read by the bundled reader, and that the packages left
+// made by the bundled writers, a claude.ai export read by the bundled reader, the program Codex runs before each call, and that the packages left
 // out of the bundle load.
 // Exits non-zero on any failure.
 //
@@ -13,9 +13,11 @@
 import { spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { createInterface } from 'node:readline';
+import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
 
 const serverDir = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -134,6 +136,59 @@ const refused = await fetch(`${base}/import/claude/preview`, { method: 'POST', h
 const refusal = await refused.text();
 if (refused.status !== 400 || !refusal.includes("isn't valid JSON")) fail(`a broken export answered ${refused.status} ${refusal}`);
 console.log('[smoke] the bundled export reader read an export and refused a broken one');
+
+// The program Codex runs before each call, started as Codex starts it: only a clear yes lets a call through, and
+// with nobody to ask it blocks (exit code 2). Beside cli.js, where the bundled server looks for it.
+const hookProgram = join(dirname(bundle), 'codex-hook-program.js');
+if (!existsSync(hookProgram)) fail('codex-hook-program.js is missing beside cli.js');
+let hookAnswer = { allow: true };
+const hookServer = createServer((req, res) => {
+  req.resume();
+  res.end(req.url === '/token' ? 'smoke-token' : JSON.stringify(hookAnswer));
+});
+await new Promise((r) => hookServer.listen(0, '127.0.0.1', r));
+const helperFile = join(dir, 'helper.json');
+writeFileSync(helperFile, JSON.stringify({ port: hookServer.address().port, secret: 'smoke', hookMs: 10_000, tokenMs: 10_000 }));
+const runHook = (mode, file) =>
+  new Promise((resolve) => {
+    const program = spawn(process.execPath, [hookProgram, mode], { env: { ...process.env, OTHERBENCH_HELPER_FILE: file }, stdio: ['pipe', 'pipe', 'ignore'] });
+    let printed = '';
+    program.stdout.on('data', (chunk) => (printed += chunk));
+    program.stdin.on('error', () => {});
+    program.stdin.end('{}');
+    program.once('close', (code) => resolve({ code, printed }));
+  });
+const allowed = await runHook('hook', helperFile);
+if (allowed.code !== 0 || allowed.printed !== '') fail(`the hook program answered a yes with ${JSON.stringify(allowed)}`);
+hookAnswer = { deny: 'Not this one.' };
+const denied = await runHook('hook', helperFile);
+if (denied.code !== 0 || !denied.printed.includes('"permissionDecision":"deny"')) fail(`the hook program answered a no with ${JSON.stringify(denied)}`);
+const given = await runHook('token', helperFile);
+if (given.code !== 0 || given.printed !== 'smoke-token') fail(`the hook program gave ${JSON.stringify(given)} for the sign-in`);
+hookServer.close();
+const alone = await runHook('hook', join(dir, 'not-there.json'));
+if (alone.code !== 2) fail(`the hook program ended with ${alone.code} when it could not ask, and Codex would run the call`);
+console.log('[smoke] the bundled hook program says yes, says no, gives the sign-in, and blocks when it cannot ask');
+
+// And the bundled server starts a Codex with it: a stand-in for Codex, with no OpenAI behind it.
+if (process.platform === 'win32') {
+  const { fakeCodexStartsIn, installFakeCodex, readFakeCodex } = await import('../../web/e2e/fixtures/codex/install.mjs');
+  const { integrity, version } = await api('GET', '/codex/install').then(async (codex) => ({ ...codex, integrity: (await import('../dist/codex/install.js')).CODEX.integrity }));
+  installFakeCodex(join(dir, 'codex'), { version, integrity });
+  const db = new DatabaseSync(join(dir, 'otherbench.db'));
+  db.prepare('INSERT INTO app_setting (key, value) VALUES (?, ?)').run('codexFolder', JSON.stringify(join(dir, 'codex')));
+  db.close();
+  const log = join(dir, 'codex.log');
+  fakeCodexStartsIn(join(dir, 'otherbench.db.codex', 'scratch', 'utility'), log);
+  const codex = await api('POST', '/connections', { name: 'Codex', kind: 'codex', apiKey: 'smoke-key' });
+  const tested = await api('POST', `/connections/${codex.id}/test`);
+  if (!tested.ok) fail(`Codex can't be used from the bundle: ${tested.message}`);
+  // However often its backslashes were escaped on the way.
+  const plain = (text) => text.replace(/\\+/g, '/');
+  const { started } = readFakeCodex(log).find((said) => said.started);
+  if (!started.settings.some((entry) => entry.startsWith('hooks.') && plain(entry).includes(plain(hookProgram)))) fail("the bundled server doesn't give Codex the hook program beside it");
+  console.log('[smoke] the bundled server started a Codex, with the hook program beside it');
+}
 
 // The packages left out of the bundle, loaded from beside it.
 for (const pkg of ['unpdf', '@anthropic-ai/claude-agent-sdk']) {

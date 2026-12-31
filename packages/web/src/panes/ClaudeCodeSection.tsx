@@ -80,7 +80,7 @@ export function ClaudeCodeSection({ chatId }: { chatId: string }): JSX.Element |
   const meta = useOtherBenchStore(
     (s) =>
       chatMessagesOf(s.messages, chatId)
-        .filter((m) => m.engineMeta)
+        .filter((m) => m.engineMeta?.engine === 'claude_code')
         // The newest; of two made in the same millisecond, the one first in the pool.
         .reduce<CanonMessage | null>((latest, m) => (latest === null || m.createdAt > latest.createdAt ? m : latest), null)?.engineMeta ?? null
   );

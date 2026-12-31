@@ -325,6 +325,10 @@ hello`);
 });
 
 describe('unattendedWarnings', () => {
+  it('says only that Codex has no schedules yet', () => {
+    expect(unattendedWarnings(policy({ approvalMode: 'always_ask' }), 'codex', true, true)).toEqual(["Codex can't run schedules yet. Choose another profile."]);
+  });
+
   const policy = (over: Partial<ToolPolicy> = {}): ToolPolicy => ({ fs: 'off', shell: false, mcpServerIds: [], approvalMode: 'ask_on_mutate', recall: false, ...over });
 
   it('says everything is refused under "Ask before every call", and nothing when nothing asks', () => {

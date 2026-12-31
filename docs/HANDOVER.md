@@ -33,6 +33,7 @@ setup have their own pages (see Where to look).
 - [Projects](features/projects.md)
 - [Project memory](features/project-memory.md)
 - [Claude Code engine](features/claude-code-engine.md)
+- [Codex engine](features/codex.md)
 - [Switching a chat between AIs](features/switching-engines.md)
 - [Clean chats, relayed MCP and the Claude Desktop import](features/clean-chats-relayed-mcp.md)
 - [The sandbox (spec 2026-10-12-sandbox-design)](features/sandbox.md)
@@ -399,6 +400,13 @@ The *only* control on it is the approval gate — every call needs a human
 decision unless a grant already covers it — so the gate has to be right,
 because it's the entire defense, not one layer of several.
 
+**Codex runs its own shell and patches.** OtherBench decides each call through
+a hook that Codex runs, and checks what Codex says it ran against what was
+allowed. That check notices after the fact; the firm limit is Codex's own
+Windows sandbox. A command you let out of it has your own rights, and one
+inside it can read outside the chat's folders. See
+[Codex engine](features/codex.md), with its known gaps.
+
 **The sandboxed shell has two walls, and a break-out of the inner one reaches more than its own chat.** With `shellRuns: 'sandbox'`, `run_command` runs in the `otherbench-sandbox` WSL2 distro (interop and automount off) under the sandbox runtime (bubblewrap, a filtering proxy). The runtime keeps a command to its chat's folders (none of them when the profile's file access is off), its home `/home/otherbench/chats/<chat>` and its own temp folder, and off the network except allowlisted hosts. A command that broke out of the runtime would reach everything in the distro, every folder mounted for any chat with a running agent (read-write where some chat has it writable), and the VM's network; with WSL's `networkingMode=mirrored` that includes services on this machine that only listen locally, OtherBench's own API among them, which is why Settings > Sandbox warns about it. In remote access's sign-in mode (`--public-url`) OtherBench listens on a non-loopback address, so even in WSL's default NAT mode a break-out could reach OtherBench's port over the VM's virtual network; there it would find only the password-protected HTTPS sign-in (and the OAuth callback, which needs a pending flow's 256-bit `state`), and Settings > Sandbox doesn't warn about this case. A break-out of the VM reaches Windows (Hyper-V's boundary, as with Cowork). drvfs mounts carry the Windows user's own rights, so read-only is enforced by the runtime (`denyWrite`) and, when no running chat needs a folder writable, by a read-only mount as well. drvfs folders also ignore case while the runtime's binds and guards hold one spelling, so a read-only folder nested in a writable one is refused and the agent puts back the files that make code run on Windows (git hooks and config, `.vscode`, Claude Code's settings and hooks, ...) after every command; a planted file exists until the command ends (see "The sandbox" below). The runtime is beta (0.0.x) and pinned; setup's self-test runs again on every Repair and any surprise marks the sandbox failed. Antivirus can't see inside the VM.
 
 The temp folders are part of the inner wall. `/tmp` is unreadable inside a command, so each run gets its own folder under `/tmp/otherbench-chats/<chat>/<run>`, and the runtime's sockets live in `/tmp/otherbench-chats/<chat>/rt`. The runtime sets `TMPDIR` itself inside bubblewrap from `CLAUDE_CODE_TMPDIR`, which is why the agent points that at the per-run folder before each wrap (a `TMPDIR` in the spawn environment is ignored, and with `/tmp` denied and the sockets left in it every connection fails).
@@ -564,8 +572,8 @@ refused on every platform, not only on Windows. None of it is on the peer
 listener.
 
 **Artifacts run through one executor and the viewer's sandbox** (Deck #896).
-The model makes them with the `artifact` tool. For API engines it's an OtherBench
-tool with source `artifact`. For Claude Code it comes from an in-process SDK
+The model makes them with the `artifact` tool. For API engines and Codex it's an
+OtherBench tool with source `artifact`. For Claude Code it comes from an in-process SDK
 MCP server bound to the running reply, named `otherbench_<16 hex>` afresh for each
 process: the gate passes only that exact tool name, as source `artifact`. A
 fixed name could be taken by a repo's `.mcp.json`, and its tool would get the
@@ -669,7 +677,7 @@ next row.
 
 **Recall asks once per chat before it reads other chats** (spec
 2026-10-09-recall-design). The `recall` tool searches past chats and projects
-and reads one, through `runRecallCommand` in core for both engines. It has
+and reads one, through `runRecallCommand` in core for every engine. It has
 source `recall`; Claude Code gets it on the same per-process `otherbench_<16 hex>`
 server as artifacts, matched only by that exact name. It gets no shortcut in
 the broker, not even "ask on mutate"'s read pass, and auto mode never hands

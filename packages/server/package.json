@@ -20,6 +20,7 @@
     "@otherbench/core": "*",
     "@otherbench/engine-aisdk": "*",
     "@otherbench/engine-claude-code": "*",
+    "@otherbench/engine-codex": "*",
     "@otherbench/sandbox": "*",
     "@otherbench/store-sqlite": "*",
     "@otherbench/tools": "*",

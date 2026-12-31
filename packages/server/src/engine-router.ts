@@ -5,17 +5,16 @@ import type { ClaudeAccountRef } from '@otherbench/core/types/claude-accounts.js
 import type { Connection } from '@otherbench/core/types/config.js';
 import type { PlanUsage } from '@otherbench/core/types/usage.js';
 import { SETUP_HELD_MESSAGE } from './shared/setup-watch.js';
-import { engineTraits, usesClaudeLogin } from '@otherbench/core/domain/engine-traits.js';
+import { engineTraits, usesClaudeLogin, type EngineId } from '@otherbench/core/domain/engine-traits.js';
 
 /**
- * Sends `claude_code` connections to the Claude Code engine and everything else to the AI SDK engine.
+ * Sends each connection to the engine its kind runs on (`engineTraits`): Claude Code, Codex or the AI SDK.
  * A Claude-login request that names no account (a title or memory call, which has no chat turn to
  * resolve one) runs on `defaultClaudeAccount()`, so a maxed main doesn't stop it either.
  */
 export class RoutingChatEngine implements ChatEngine {
   constructor(
-    private readonly aisdk: ChatEngine,
-    private readonly claudeCode: ChatEngine,
+    private readonly engines: Record<EngineId, ChatEngine>,
     private readonly defaultClaudeAccount?: () => ClaudeAccountRef,
     /** Whether a setup change in this folder holds Claude Code back; null when nothing is watched or waiting near it. */
     private readonly setupHeld?: (folder: string) => Promise<boolean> | null
@@ -23,7 +22,13 @@ export class RoutingChatEngine implements ChatEngine {
 
   private pick(kind: Connection['kind']): ChatEngine {
     if (isGenerationKind(kind)) throw new Error(`"${kind}" is a generation connection, not a chat model.`);
-    return engineTraits({ kind }).engine === 'claude_code' ? this.claudeCode : this.aisdk;
+    return this.engines[engineTraits({ kind }).engine];
+  }
+
+  /** Every engine, Claude Code first: it is the one that takes notes and runs helpers. */
+  private all(): ChatEngine[] {
+    const { claude_code, codex, api } = this.engines;
+    return [claude_code, codex, api];
   }
 
   stream(req: EngineRequest): AsyncIterable<EngineEvent> {
@@ -32,11 +37,11 @@ export class RoutingChatEngine implements ChatEngine {
       return this.startClaude({ ...req, claudeAccount: this.defaultClaudeAccount() });
     }
     const engine = this.pick(connection.kind);
-    return engine === this.claudeCode ? this.startClaude(req) : engine.stream(req);
+    return engine === this.engines.claude_code ? this.startClaude(req) : engine.stream(req);
   }
 
   private startClaude(req: EngineRequest): AsyncIterable<EngineEvent> {
-    return this.unlessHeld(req, () => this.claudeCode.stream(req));
+    return this.unlessHeld(req, () => this.engines.claude_code.stream(req));
   }
 
   /**
@@ -50,7 +55,8 @@ export class RoutingChatEngine implements ChatEngine {
   }
 
   async listCommands(input: Parameters<NonNullable<ChatEngine['listCommands']>>[0]): Promise<CommandRow[]> {
-    return engineTraits(input.profile.connection).runsOwnTools && this.claudeCode.listCommands ? this.claudeCode.listCommands(input) : [];
+    const claude = this.engines.claude_code;
+    return engineTraits(input.profile.connection).engine === 'claude_code' && claude.listCommands ? claude.listCommands(input) : [];
   }
 
   listModels(conn: Connection, apiKey: string | null): Promise<DiscoveredModel[]> {
@@ -62,43 +68,48 @@ export class RoutingChatEngine implements ChatEngine {
   }
 
   onBackground(handler: Parameters<NonNullable<ChatEngine['onBackground']>>[0]): void {
-    this.aisdk.onBackground?.(handler);
-    this.claudeCode.onBackground?.((event) => {
+    this.engines.api.onBackground?.(handler);
+    this.engines.codex.onBackground?.(handler);
+    this.engines.claude_code.onBackground?.((event) => {
       if (event.type !== 'self-start') return handler(event);
       const { start } = event;
       handler({ ...event, start: { ...start, run: (req) => this.unlessHeld(req, () => start.run(req), () => start.decline()), decline: () => start.decline() } });
     });
   }
 
-  /** Notes go into a running Claude Code reply; no other engine takes one, so the first that does is asked. */
+  /** Notes go into a running reply; the engines are asked in turn until one takes it. */
   async sendToReply(messageId: string, note: Parameters<NonNullable<ChatEngine['sendToReply']>>[1]): Promise<boolean> {
-    if (this.claudeCode.sendToReply && (await this.claudeCode.sendToReply(messageId, note))) return true;
-    return this.aisdk.sendToReply ? this.aisdk.sendToReply(messageId, note) : false;
+    for (const engine of this.all()) {
+      if (engine.sendToReply && (await engine.sendToReply(messageId, note))) return true;
+    }
+    return false;
   }
 
   async withdrawNote(noteId: string): Promise<boolean> {
-    if (this.claudeCode.withdrawNote && (await this.claudeCode.withdrawNote(noteId))) return true;
-    return this.aisdk.withdrawNote ? this.aisdk.withdrawNote(noteId) : false;
+    for (const engine of this.all()) {
+      if (engine.withdrawNote && (await engine.withdrawNote(noteId))) return true;
+    }
+    return false;
   }
 
   /** An engine that takes notes but can't say which it has is taken to have them. */
   knowsNote(noteId: string): boolean {
-    return [this.claudeCode, this.aisdk].some((e) => (e.knowsNote ? e.knowsNote(noteId) : e.withdrawNote !== undefined));
+    return this.all().some((e) => (e.knowsNote ? e.knowsNote(noteId) : e.withdrawNote !== undefined));
   }
 
   async stopHelper(chatId: string, taskId: string): Promise<boolean> {
-    if (this.claudeCode.stopHelper && (await this.claudeCode.stopHelper(chatId, taskId))) return true;
-    return this.aisdk.stopHelper ? this.aisdk.stopHelper(chatId, taskId) : false;
+    for (const engine of this.all()) {
+      if (engine.stopHelper && (await engine.stopHelper(chatId, taskId))) return true;
+    }
+    return false;
   }
 
   refreshChatSettings(chatId?: string): void {
-    this.aisdk.refreshChatSettings?.(chatId);
-    this.claudeCode.refreshChatSettings?.(chatId);
+    for (const engine of this.all()) engine.refreshChatSettings?.(chatId);
   }
 
   closeChats(gone: (chatId: string) => boolean): void {
-    this.aisdk.closeChats?.(gone);
-    this.claudeCode.closeChats?.(gone);
+    for (const engine of this.all()) engine.closeChats?.(gone);
   }
 
   async planUsage(conn: Connection, account?: ClaudeAccountRef): Promise<PlanUsage | null> {
@@ -107,8 +118,7 @@ export class RoutingChatEngine implements ChatEngine {
   }
 
   dispose(): void {
-    this.aisdk.dispose?.();
-    this.claudeCode.dispose?.();
+    for (const engine of this.all()) engine.dispose?.();
   }
 }
 

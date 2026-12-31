@@ -100,6 +100,19 @@ describe('TurnRunner in a job chat', () => {
     expect(store.messages.get(assistantMessageIds[0]!)!.error?.message).toMatch(/isn't its job folder/);
   });
 
+  it("refuses a Codex profile, which can't run jobs yet", async () => {
+    const store = new InMemoryStore();
+    jobChat(store, jobDir);
+    const engine = new FakeChatEngine([finish]);
+    const runner = new TurnRunner(store, engine, { jobFolderFor: () => jobDir });
+    const codex = wideProfile();
+    codex.connection = { ...codex.connection, kind: 'codex' };
+    const { assistantMessageIds } = await runner.run({ chatId: 'job-chat', parentId: null, userParts: [{ type: 'text', text: 'go' }], profiles: [codex] });
+    await vi.waitFor(() => expect(store.messages.get(assistantMessageIds[0]!)!.status).toBe('error'));
+    expect(engine.requests).toHaveLength(0);
+    expect(store.messages.get(assistantMessageIds[0]!)!.error?.message).toBe("Codex can't run jobs yet. Choose another profile.");
+  });
+
   it('fails closed when the job lookup throws', async () => {
     const store = new InMemoryStore();
     jobChat(store, jobDir);

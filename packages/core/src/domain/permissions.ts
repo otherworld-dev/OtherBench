@@ -23,6 +23,7 @@ import { randomUUID } from 'node:crypto';
 import type { ApprovalChoice, ApprovalRequest, LiveCallRef, ToolContext, ToolSpec } from '../ports/tool-provider.js';
 import type { Grant, Store } from '../ports/store.js';
 import type { ToolPolicy } from '../types/config.js';
+import { OUTSIDE_SANDBOX_TOOL } from './agent-tools.js';
 import { PLAN_REFUSAL } from './thread-tools.js';
 import { isHighRiskComputerCall } from './permissions/computer.js';
 import type { Decision } from './permissions/decision.js';
@@ -40,7 +41,7 @@ import { cardSummary } from './permissions/summaries.js';
 export type { ApprovalChoice, ApprovalRequest } from '../ports/tool-provider.js';
 export { auditGrantedBy, type Decision } from './permissions/decision.js';
 export { SUBAGENT_COMPUTER_REFUSAL } from './permissions/computer.js';
-export { allowedWhilePlanning, asksInAutoMode, isDeferrableInAutoMode, openNeedsStandingGrant, PLAN_BROWSER_OPEN_REFUSAL, SETUP_UNATTENDED_REASON, UNATTENDED_REASON } from './permissions/modes.js';
+export { allowedWhilePlanning, asksInAutoMode, isDeferrableInAutoMode, openNeedsStandingGrant, OUTSIDE_SANDBOX_UNATTENDED_REASON, PLAN_BROWSER_OPEN_REFUSAL, SETUP_UNATTENDED_REASON, UNATTENDED_REASON } from './permissions/modes.js';
 export { MEDIA_OFF_REASON } from './permissions/policy.js';
 export { isSetupPlace, SUBAGENT_MEDIA_REFUSAL, SUBAGENT_THREAD_REFUSAL } from './permissions/sources.js';
 
@@ -262,7 +263,9 @@ export class PermissionBroker {
     // classifier): no stored grant, however scoped, may cover it. Nor may one
     // cover computer use of a high-risk app.
     const setupWrite = isProtectedAgentWrite(tool, args, ctx, this.library);
-    const grant = setupWrite || isHighRiskComputerCall(tool, args) ? null : findMatchingGrant(this.store, tool, args, ctx);
+    // Nor one that leaves Codex's sandbox, the firm limit under every other card.
+    const onceOnly = setupWrite || (tool.source === 'agent' && tool.name === OUTSIDE_SANDBOX_TOOL);
+    const grant = onceOnly || isHighRiskComputerCall(tool, args) ? null : findMatchingGrant(this.store, tool, args, ctx);
     if (grant) {
       // A 'once' grant authorises exactly one call; consume it immediately
       // so a second identical call is asked about again rather than reusing
@@ -289,10 +292,10 @@ export class PermissionBroker {
       source: tool.source,
       args,
       summary: cardSummary(this.store, tool, args, ctx),
-      ...(setupWrite ? { onceOnly: true as const } : {}),
+      ...(onceOnly ? { onceOnly: true as const } : {}),
       ...(ctx.subagent ? { subagent: ctx.subagent } : ctx.shownSubagent ? { subagent: ctx.shownSubagent } : {}),
     };
-    this.pending.add(request.id, { tool, ctx, args, ...(setupWrite ? { onceOnly: true as const } : {}) });
+    this.pending.add(request.id, { tool, ctx, args, ...(onceOnly ? { onceOnly: true as const } : {}) });
     return { kind: 'ask', request };
   }
 

@@ -1,10 +1,29 @@
-import { act, cleanup, renderHook } from '@testing-library/react';
+import { act, cleanup, render, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { createElement, StrictMode, type ReactNode } from 'react';
 import { useBackCloses } from './useBackCloses.js';
 
 const originalMatchMedia = window.matchMedia;
+let narrow = true;
+const watching = new Set<() => void>();
 function phone(matches: boolean): void {
-  window.matchMedia = vi.fn().mockImplementation((media: string) => ({ matches, media, addEventListener: vi.fn(), removeEventListener: vi.fn() }));
+  narrow = matches;
+  window.matchMedia = vi.fn().mockImplementation((media: string) => ({
+    get matches() {
+      return narrow;
+    },
+    media,
+    addEventListener: (_: string, onChange: () => void) => watching.add(onChange),
+    removeEventListener: (_: string, onChange: () => void) => watching.delete(onChange),
+  }));
+}
+/** The window changes width under what is already open, as a phone turned sideways and back does. */
+async function turn(toPhone: boolean): Promise<void> {
+  act(() => {
+    narrow = toPhone;
+    for (const onChange of [...watching]) onChange();
+  });
+  await settle();
 }
 /** Lets the deferred history changes, and jsdom's own deferred popstate, land. */
 const settle = (): Promise<void> => act(() => new Promise<void>((r) => setTimeout(r, 40)));
@@ -66,5 +85,73 @@ describe('useBackCloses', () => {
     renderHook(() => useBackCloses(true, vi.fn()));
     await settle();
     expect(window.history.length).toBe(length);
+  });
+  describe.each([
+    { mode: 'as built', wrapper: ({ children }: { children: ReactNode }) => children },
+    { mode: 'in Strict Mode', wrapper: StrictMode },
+  ])('across a turn of the phone, $mode', ({ wrapper }) => {
+    const closed: string[] = [];
+    function Layer({ name, open, children }: { name: string; open: boolean; children?: ReactNode }): ReactNode {
+      useBackCloses(open, () => closed.push(name));
+      return children;
+    }
+    beforeEach(() => closed.splice(0));
+
+    /** A form in a panel in Settings, each inside the one it opened from, as React runs the innermost's effects first. */
+    const nested = (open: { settings?: boolean; panel?: boolean; form?: boolean }): ReactNode =>
+      createElement(Layer, { name: 'settings', open: open.settings ?? false }, createElement(Layer, { name: 'panel', open: open.panel ?? false }, createElement(Layer, { name: 'form', open: open.form ?? false })));
+
+    async function backCloses(name: string): Promise<void> {
+      closed.splice(0);
+      await back();
+      expect(closed).toEqual([name]);
+    }
+
+    it('still closes the newest layer first', async () => {
+      const view = render(nested({ settings: true }), { wrapper });
+      view.rerender(nested({ settings: true, form: true }));
+      await settle();
+      await turn(false);
+      expect(depth()).toBe(0);
+      await turn(true);
+      expect(depth()).toBe(2);
+      await backCloses('form');
+      view.rerender(nested({ settings: true }));
+      await settle();
+      await backCloses('settings');
+      view.rerender(nested({}));
+    });
+
+    it('keeps the others in order when one closes while the screen is wide', async () => {
+      const view = render(nested({ settings: true }), { wrapper });
+      view.rerender(nested({ settings: true, panel: true }));
+      view.rerender(nested({ settings: true, panel: true, form: true }));
+      await settle();
+      await turn(false);
+      view.rerender(nested({ settings: true, form: true }));
+      await turn(true);
+      expect(depth()).toBe(2);
+      await backCloses('form');
+      view.rerender(nested({ settings: true }));
+      await settle();
+      await backCloses('settings');
+      view.rerender(nested({}));
+    });
+
+    it('puts a layer opened while the screen is wide over those already open', async () => {
+      const view = render(nested({ form: true }), { wrapper });
+      view.rerender(nested({ panel: true, form: true }));
+      await settle();
+      await turn(false);
+      view.rerender(nested({ panel: true }));
+      view.rerender(nested({ panel: true, form: true }));
+      view.rerender(nested({ settings: true, panel: true, form: true }));
+      await turn(true);
+      await backCloses('settings');
+      view.rerender(nested({ panel: true, form: true }));
+      await settle();
+      await backCloses('form');
+      view.rerender(nested({}));
+    });
   });
 });

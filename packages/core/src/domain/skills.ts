@@ -88,12 +88,13 @@ export function skillsPrompt(skills: Skill[], limit: number = SKILLS_PROMPT_LIMI
 
 /**
  * Which of a reply's tools do what a skill asks for: skills say "run a command", "ask the user" and "start a helper",
- * or name another AI's tools. `offered` are the reply's tools by name.
+ * or name another AI's tools. `offered` are the reply's tools by name; `ownShell` is for an engine that runs commands
+ * with a shell of its own.
  */
-export function engineSkillNote(offered: ReadonlySet<string>): string {
+export function engineSkillNote(offered: ReadonlySet<string>, ownShell = false): string {
   return [
     'The skill may name tools you know under other names.',
-    offered.has('run_command') ? 'To run a command, use run_command.' : "You can't run commands here: tell the user which ones to run.",
+    ownShell ? 'To run a command, use your own shell.' : offered.has('run_command') ? 'To run a command, use run_command.' : "You can't run commands here: tell the user which ones to run.",
     offered.has(ASK_TOOL) ? `To ask the user, use ${ASK_TOOL}.` : 'To ask the user, ask in your reply.',
     offered.has(SUBAGENT_TOOL_NAME) ? `To start a helper, use ${SUBAGENT_TOOL_NAME}.` : "You can't start helpers here: work through the steps in order yourself.",
   ].join(' ');

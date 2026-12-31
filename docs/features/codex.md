@@ -1,0 +1,124 @@
+# Codex engine
+
+A `codex` connection ("ChatGPT (Codex)") runs turns through OpenAI's Codex, as `codex app-server`. Codex owns the agent loop, its shell and its patches, in its own sandbox. OtherBench decides each call, holds what Codex says it ran against that, and keeps the transcript. Windows on x64 only.
+
+## Setting it up
+
+- **Install.** Settings, Connections. OtherBench downloads the one pinned version (0.180.0, Apache-2.0, 173 MB, 492 MB on disk), checks its SHA-512 and unpacks it to `codex-<version>` in a folder you choose. It is per machine. It unpacks with its own tar reader (`server/src/codex/unpack-tar.ts`).
+- **ChatGPT plan.** "Continue with ChatGPT" opens OpenAI's sign-in in the system's browser, which comes back to a listener on 127.0.0.1. The tokens stay on this machine and never sync.
+- **API key.** Or give the connection an OpenAI key, which is billed by use. A plan sign-in wins over the key. A sign-in that has ended doesn't fall back to it: sign in again, or sign out. The key doesn't sync unless you allow it.
+- Installing, removing, signing in and signing out are done only in the desktop app at that machine.
+- A plan token or a key only ever goes to `https://api.openai.com/v1`. A base URL or extra headers on the connection are not used. Proxy variables (`HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY`, `NO_PROXY`) are passed on to Codex, and hidden from its commands.
+
+Codex's own folders are in `<database name>.codex` in OtherBench's data folder: `homes`, one for each connection, with its threads, and `scratch`, one for each chat.
+
+## How a reply runs
+
+- **Processes** (`engine-codex/src/engine.ts`, `process-pool.ts`). One per chat and profile. It waits 30 minutes for the next message. Past 3 processes, the longest idle is closed. It is reused only when the folder, permissions, tools and account are unchanged.
+- **Threads** (`threads.ts`). The chat carries on its Codex thread when that is safe, else starts a new one with the history ([Switching a chat between AIs](switching-engines.md)). `/compact` and `/clear` work. When OpenAI answers that the plan doesn't take what a thread holds (`subscription_sharing_unsupported_capability`), the next message or retry starts a new thread with the history and says so. A thread that doesn't say it runs with OtherBench's permission profile, approval policy and folder is refused.
+- **What Codex is told** (`user-input.ts`). The profile's prompt, the project's rules, notes and skills ([Shared rules and notes](shared-rules.md)). Codex's own reading of them is off. Only images are sent as attachments.
+- **OtherBench's tools** (`tools-server.ts`) reach it over an MCP server on 127.0.0.1, with a token. They are the same tools an API model gets, through the same broker, without the host's `run_command` and `subagent`. With Codex's shell on, `list_dir` and `search_files` are left out too, and `read_file` unless the reply can load skills. `toolsForEngine` (`core/src/domain/engine-tools.ts`) decides this once, before the prompt is made, so what Codex is told names exactly the tools it has. Codex is told their full names (`mcp__otherbench_<hex>__read_file`), and of its own shell and patches where it has them (`toolsNote` in `user-input.ts`). The hex is new each time OtherBench starts, so a resumed thread is given its instructions again once.
+- **Code mode.** Newer models call their tools from a script (`exec`). `features.code_mode` in `start-config.ts` keeps OtherBench's tools out of it, so the model gets each with its description. It also lets a script wait an hour, as long as the hook does: after Codex's own 30 seconds the model is told the script is still running, and soon ends its reply with the card unanswered.
+- **Skills.** `load_skill` gives a skill's instructions. This machine's skills are in OtherBench's data folder, which Codex's commands can't open. So `read_file` reads a loaded skill's other files, and its scripts can't be run from there. A project's own skill is in the project, where commands can read it and run its scripts. For Codex the file tools open nothing else in the data folder, even in a chat whose folder it is in.
+- **Turned off in Codex** (`start-config.ts`): web search, plugins, apps, memories, sub-agents, its browser and computer use, image generation and more.
+- **Stop** interrupts the turn and ends its commands. A process that doesn't comply is closed.
+
+## How a call reaches PermissionBroker
+
+1. **The hook.** Codex runs `hook-program.ts` before each call. It asks OtherBench over 127.0.0.1 (`hook-server.ts`), with a secret from a file in the Codex home. `hook-gate.ts` turns the call into a name and arguments and calls `requestApproval`, which decides, raises any card and audits. An unknown tool, a path outside the chat's folders, a secret file or a patch to git's own files is refused with no card.
+2. **It fails closed.** Left to itself, Codex lets a call through when its hook fails in any way but exit code 2 or a printed deny. So the program exits 2 for everything but a clear yes, and gives up before Codex's one-hour limit. A program that crashes or isn't there exits 1 instead. What stops the call then is `onFailure: 'block'` in the hook's setting (`start-config.ts`).
+3. **Self-test.** Before any Codex starts, OtherBench runs the program with nowhere to ask. It must exit 2 within 10 seconds.
+4. **Trust.** Codex skips a hook it doesn't trust, and says nothing. Before every thread start and resume, OtherBench checks that its hook is the only one, is trusted and is on (`hook-trust.ts`).
+5. **Item matching** (`call-watch.ts`). Everything Codex reports it ran must have an allowed check. A patch must change exactly the files approved, and one check covers one patch. Otherwise the process is ended, the reply fails and the audit says `deny:unchecked`. This notices a call after it has run; the sandbox is what limits it. Text typed into a running program ends the reply too. Waiting for its output doesn't, nor does Ctrl+C alone, which is how Codex stops a command that hangs.
+6. **Leaving the sandbox** (`decideEscalation`). Codex may ask to run a command outside it. The hook must have allowed that very command. It then gets a second card every time: no grant answers it and none is kept from it. It must run in PowerShell, start in a chat folder, and come from a profile with shell and file access. Outside the sandbox it has your own rights. A request for network or extra permissions alone is refused.
+
+A shell grant also keeps to the folder the command ran in, when that isn't the chat's. The [git safety rules](git-rules.md) apply to Codex's commands.
+
+## The sandbox
+
+Codex's Windows sandbox (`mxc`) is the firm limit under the cards. OtherBench asks Codex whether it is ready, and runs nothing if it isn't: Codex would run commands without it. The rules are written in `start-config.ts`.
+
+- **Network:** off.
+- **Never readable:** OtherBench's data folder and secrets folder, the Codex home, and in the chat's folders any `.env`, `.env.*` and `.claude/certificates`.
+- **Writable:** the chat's read & write folders, when the profile has shell access and may write files.
+- **Read-only at the top of each of those:** `AGENTS.md`, `AGENTS.override.md`, `CLAUDE.md`, `CLAUDE.local.md`, `.claude`, `.codex`, `.agents`, `.mcp.json` and `.git`. Data folders such as `.claude/scratch` stay writable. So `git commit` needs to leave the sandbox, and shows two cards: one for the command, one to leave.
+- **Environment:** Codex gets a short list of variables. Its commands don't see the tools token, or names with `KEY`, `TOKEN`, `SECRET` and the like.
+- With the profile's shell off, or set to run in the sandbox (OtherBench's WSL one), Codex runs no commands. With files off it gets no folder.
+- A chat with a shell can read what you can outside its folders, bar the folders above.
+
+It refuses to start in a whole drive, a folder on another computer, a path with `[`, `]`, `*` or `?`, OtherBench's own folder, or a writable folder OtherBench runs from. See also Known gaps.
+
+## Commands that need no card
+
+Under "Ask on changes", with Codex's shell on. Every path must be in the chat's folders, no secret file may be named, and no program of the same name may lie in the folder the command runs in. The list is `core/src/domain/codex-commands.ts`; anything else gets a card.
+
+| Command | What may go with it |
+| --- | --- |
+| `git status` | `-s`, `--short`, `-b`, `--branch`, `--porcelain` |
+| `git log` | `--oneline`, `--stat`, `--name-only`, `-5`, `-n 5` |
+| `git diff` | at least one of `--stat`, `--name-only`, `--name-status`; also `--staged`, `--cached` |
+| `git branch` | `-a`, `--all`, `-r`, `--remotes`, `-v`, `-vv`, `--list`, `--show-current` |
+| `git rev-parse` | `HEAD`, `--short`, `--abbrev-ref`, `--show-toplevel`, `--git-dir`, `--is-inside-work-tree` |
+| `rg` | ordinary search and listing options, `-t ts`, `-g "*.ts"`, `-g "!dist"`. Not `--pre`, `--hostname-bin`, `-z`, `-L`, `-f`, `--hidden`, `--no-ignore`, `-u` |
+| `Get-Content`, `cat` | `-Raw`, `-Path`, `-LiteralPath`, `-TotalCount`, `-Head`, `-First`, `-Tail`, `-Last`, `-Encoding` |
+| `Get-ChildItem`, `ls` | `-Recurse`, `-File`, `-Directory`, `-Force`, `-Hidden`, `-Name`, `-Filter`, `-Include`, `-Exclude`, `-Depth`, paths |
+| `Get-Item`, `Test-Path`, `Resolve-Path`, `Get-Location`, `pwd` | paths and their simple options |
+| `Select-String` | `-Pattern`, `-Path`, `-Context`, `-SimpleMatch` and other match switches |
+| `Select-Object`, `Sort-Object`, `Measure-Object`, `Format-Table`, `Format-List`, `Out-String`, `Write-Output` | their simple options |
+
+- `--no-pager` may come before any of the git ones.
+- **git** only in a repository that is one of the chat's folders, reached through no link, with only known harmless settings of its own, no hook or monitor program that would run, and no other repository in it.
+- **rg** only when what it searches holds no `.env` and no certificates folder, has at most 20,000 entries and isn't a `.claude` folder.
+- The text must read the same in PowerShell, cmd and bash, since the model picks the shell. So `&`, `<`, `>` and backticks always get a card, as do `$`, brackets, `@` and `#` outside quotes.
+
+## Known gaps
+
+Not built:
+
+- No Auto, Plan mode, schedules, jobs or guided chats. Nothing but a person checks what Codex does, and OtherBench can't yet make it wait for a plan or hold it to the limits unattended work needs. The chat's Auto switch is ignored.
+- No web search (off, with a key too) and no plan usage figures. Each reply still records its tokens.
+- No handover to a fresh chat, no sub-agents, and no messages into a running reply.
+- A question Codex asks gets no card. It is shown in the thread; answer in your next message.
+- A used-up plan can show as a general rate limit: Codex 0.180.0 drops OpenAI's code from some errors.
+
+The sandbox:
+
+- A nested `sub/.claude/certificates` becomes readable if an approved command renames `sub/.claude`. The rule names both folders, and closing it would take a scan of every folder. The top-level one is safe.
+- A `.env` outside the chat's folders can be read by an approved command. The card's check refuses a command that names one; the sandbox doesn't cover it.
+- A `.env` more than 64 folders deep is past the sandbox's scan.
+- Setup files in subfolders are held by the [setup watch](setup-changes.md), not the sandbox: a rule for a name at any depth can only deny reading.
+- A folder is refused when something that must stay closed or read-only is more than one level below a writable folder, since renaming a parent would lose the rule.
+- A folder is refused when a setup file there, such as `CLAUDE.md`, is a link: Codex could replace the link.
+- A patch run inside an approved command (`apply_patch $p`) has no card of its own. It is part of the command, and stays in the sandbox.
+
+The commands without a card:
+
+- Names, not contents, behind a junction can show in `git status` and listings.
+- `rg` can print hidden files other than `.env` and certificates.
+- What `rg` searches is scanned just before it runs; a file added in between is not seen.
+- Extra cards: git filters other than git-lfs, git hooks, submodules, a repository setting with a line break, and any setting of its own that isn't on the list.
+
+Elsewhere:
+
+- A phone or a paired machine may delete the connection, change its kind or set its key, as with any connection. Deleting it, or changing its kind, ends the sign-in.
+- Deleting a chat leaves its Codex thread files until the connection is deleted.
+- A global "Always" for a command covers every project.
+- An "Always" for a command is saved under the name `PowerShell`, as Claude Code's are. If the profile later moves to Claude Code, it covers the same command there, where nothing runs in Codex's sandbox. Look through the profile's grants when you change its AI.
+- If a sign-in can't be removed from disk, it is back after a restart. The message says to sign out again.
+- Tried live on 2026-12-31, on a test copy with a ChatGPT plan (`gpt-6.1-terra`): install, sign-in, the connection test, reading, editing and committing, refused and blocked commands, a read-only profile and one with the shell off, Stop, resume after a restart, changes of effort, switching between Claude and Codex, a comparison and MCP tools.
+- Not tried live: an API key, a proxy, the installed desktop app and signing out.
+
+## When Codex is updated
+
+Much of this rests on how 0.180.0 behaves. Check again:
+
+- **The pin:** `CODEX` in `server/src/codex/install.ts` (version, address, integrity, sizes).
+- **The protocol:** `node packages/engine-codex/scripts/generate-protocol.mjs --codex <codex.exe>`, and the notifications listed in `requests.ts`.
+- **Item fields and kinds:** `callIn` and `NOT_CALLS` in `call-watch.ts`, `events.ts`.
+- **Hook fields and behaviour:** `parseCall` in `hook-server.ts`, `hook-trust.ts`, and that exit code 2 still blocks, and `onFailure: 'block'` any other failure.
+- **The sandbox:** `mxc`, the permission profile, every setting and feature name in `start-config.ts`.
+- **What is in a request:** the ChatGPT-plan route refuses kinds of input items it doesn't know, and the thread then fails for good. `features.reasoning_effort_override=false` keeps a changed effort out of the history as a `configuration_update` item. Look at the item types in the requests after a resume, a changed effort, a changed model and `/compact`.
+- **Code mode:** that OtherBench's tools are in the request as direct tools, and that a script waits for a card (`features.code_mode`).
+- **Tool names:** `Bash`, `apply_patch`, `view_image`, `MESSAGE_TOOLS` in `reply.ts`, and how MCP tool names are rewritten (`tools-server.ts`).
+
+Tests: `npm test` (`engine-codex/test`, `core/test/codex-*`, `server/test/codex-*`), `npm run bundle:smoke -w @otherbench/server` after `npm run bundle -w @otherbench/server`, and `web/e2e/codex.spec.ts`. All of them use stand-ins that act as 0.180.0 did. None runs the real Codex, so a new version needs a check by hand.

@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { isAbsolute, relative, resolve } from 'node:path';
+import { engineRefusal } from '@otherbench/core/domain/engine-traits.js';
 import { jobGitProblem } from '@otherbench/core/domain/job.js';
 import { JOB_LOCK } from '@otherbench/core/domain/chat-lock.js';
 import { agentStatusOf, type AgentStatus } from '@otherbench/core/domain/chat-status-tool.js';
@@ -122,6 +123,10 @@ export function createJobRunner(d: JobRunnerDeps): JobRunner {
       if (problem !== null) throw new Error(problem);
       if (appId !== null && !d.store.apps.get(appId)) throw new Error(`There is no app "${appId}" on this machine.`);
       if (appContext && appId === null) throw new Error("A job chat needs an app to be given the app's knowledge.");
+      const profile = d.store.profiles.get(profileId);
+      const connection = profile ? d.store.connections.get(profile.connectionId) : null;
+      const refused = connection ? engineRefusal(connection, 'jobs') : null;
+      if (refused !== null) throw new Error(refused);
       // One unit: the chat, its lock (synced, so every machine knows it is a job chat: core chat-lock.ts) and its row.
       return d.store.transaction(() => {
         const chat = d.store.chats.create({

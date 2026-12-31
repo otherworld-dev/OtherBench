@@ -18,7 +18,7 @@ import { backendOf, mediaConnectionOf } from '../media.js';
 import { optionalNullableString, optionalStringHeadersRecord, requireNonEmptyString, readJsonBody } from '../validation.js';
 import { movesEngine } from './profiles.js';
 
-const CONNECTION_KINDS: readonly ConnectionKind[] = ['anthropic', 'openai', 'openai_compatible', 'google', 'ollama', 'lmstudio', 'claude_code', 'mock', 'comfyui', 'a1111', 'openai_images'];
+const CONNECTION_KINDS: readonly ConnectionKind[] = ['anthropic', 'openai', 'openai_compatible', 'google', 'ollama', 'lmstudio', 'claude_code', 'codex', 'mock', 'comfyui', 'a1111', 'openai_images'];
 
 interface ConnectionBody {
   name?: unknown;
@@ -216,6 +216,20 @@ async function comfyConnectionOf(container: Container, conn: Connection, what: s
   }
 }
 
+/**
+ * Its ChatGPT sign-in goes with a connection, and is revoked; what runs on it ends, and its folder goes. One that couldn't
+ * be removed is tried again when OtherBench next starts.
+ */
+async function dropCodexSignIn(container: Container, connectionId: string): Promise<void> {
+  void container.codex?.tidy();
+  await container.codexSignIn?.connectionGone(connectionId).catch((err: unknown) => console.error(`[otherbench-server] couldn't remove the Codex sign-in of connection ${connectionId}:`, err));
+}
+
+/** Whether a connection's key goes to paired machines when nobody said. What signs in to Codex stays on this machine. */
+function syncsSecretByDefault(kind: ConnectionKind): boolean {
+  return kind !== 'codex';
+}
+
 export function connectionsRoutes(container: Container): Hono {
   const app = new Hono();
 
@@ -250,7 +264,7 @@ export function connectionsRoutes(container: Container): Hono {
       checkedAt: null,
       // A loopback address is only reachable on this machine (v2 spec §5), unless the caller says otherwise.
       availability: body.availability !== undefined ? parseAvailability(container, body.availability) : defaultAvailability(kind, baseUrl ?? null, container.store.nodes.self().id),
-      syncSecret: body.syncSecret !== undefined ? parseSyncSecret(body.syncSecret) : true,
+      syncSecret: body.syncSecret !== undefined ? parseSyncSecret(body.syncSecret) : syncsSecretByDefault(kind),
     });
     return c.json(created, 201);
   });
@@ -297,6 +311,8 @@ export function connectionsRoutes(container: Container): Hono {
       patch.availability = defaultAvailability(patch.kind ?? existing.kind, patch.baseUrl !== undefined ? patch.baseUrl : existing.baseUrl, container.store.nodes.self().id);
     }
     if (body.syncSecret !== undefined) patch.syncSecret = parseSyncSecret(body.syncSecret);
+    // Of another kind it follows that kind's default, but is never turned on by it: the user may have kept this key here.
+    else if (patch.kind !== undefined && patch.kind !== existing.kind && !syncsSecretByDefault(patch.kind)) patch.syncSecret = false;
 
     if ('apiKey' in body) {
       if (body.apiKey === null) {
@@ -322,6 +338,9 @@ export function connectionsRoutes(container: Container): Hono {
       }
       return saved;
     });
+    if (existing.kind === 'codex' && updated.kind !== 'codex') await dropCodexSignIn(container, id);
+    // Only what runs on the key: a reply on the ChatGPT plan has no part in it.
+    else if (existing.kind === 'codex' && existing.secretRef !== null && 'apiKey' in body) await container.codex?.endOnKey(id);
     return c.json(updated);
   });
 
@@ -333,6 +352,7 @@ export function connectionsRoutes(container: Container): Hono {
     const profileIds = new Set(container.store.profiles.list().filter((p) => p.connectionId === id).map((p) => p.id));
     const chatIds = container.store.chats.list().filter((chat) => profileIds.has(chat.profileId)).map((chat) => chat.id);
     container.store.connections.delete(id);
+    if (existing.kind === 'codex') await dropCodexSignIn(container, id);
     // Best effort, and before the sweep below, which can fail the request on purpose.
     for (const chatId of chatIds) {
       await container.sandbox?.release(chatId).catch((err: unknown) => console.error(`[otherbench-server] couldn't release the sandbox of chat ${chatId}:`, err));
@@ -343,6 +363,7 @@ export function connectionsRoutes(container: Container): Hono {
     // Nor do their Claude Code processes and background helpers keep running.
     const goneChats = new Set(chatIds);
     container.engine.closeChats?.((chatId) => goneChats.has(chatId));
+    void container.codex?.tidy();
     // Deleting a connection cascades away its models/profiles/chats and, in
     // turn, THEIR attachment rows (ON DELETE CASCADE) -- sweep for any blob
     // orphaned as a result. Filesystem-level failures are swallowed (see

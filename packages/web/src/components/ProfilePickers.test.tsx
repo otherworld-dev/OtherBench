@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { useState, type JSX } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Connection, Profile } from '@otherbench/core/types/config.js';
-import { ComparePicker, groupProfiles, ProfilePicker } from './ProfilePickers.js';
+import { ComparePicker, groupProfiles, isClaudeCodeProfile, ProfilePicker } from './ProfilePickers.js';
 
 const conn = (id: string, kind: Connection['kind'], baseUrl: string | null = null): Connection => ({ id, kind, baseUrl }) as Connection;
 const prof = (id: string, connectionId: string): Profile => ({ id, name: `Name ${id}`, modelId: `model-${id}`, connectionId, archivedAt: null }) as Profile;
@@ -28,6 +28,48 @@ const openCompare = (): Promise<void> => userEvent.click(screen.getByRole('butto
 const headings = (list: HTMLElement): string[] => within(list).queryAllByRole('group').map((g) => document.getElementById(g.getAttribute('aria-labelledby')!)!.textContent);
 
 afterEach(cleanup);
+
+describe('a Codex profile', () => {
+  const connections = [conn('cx', 'codex'), conn('cc', 'claude_code')];
+
+  it('is not taken for Claude Code, and says whose tools it has', async () => {
+    expect(isClaudeCodeProfile(prof('gpt', 'cx'), connections)).toBe(false);
+    expect(isClaudeCodeProfile(prof('opus', 'cc'), connections)).toBe(true);
+    render(<ProfilePicker profiles={[prof('gpt', 'cx')]} connections={connections} primaryProfile={null} selectedProfileIds={[]} pickerOpen setPickerOpen={vi.fn()} choosePrimaryProfile={vi.fn(async () => {})} />);
+    expect(screen.getByRole('option').textContent).toContain('Codex tools');
+  });
+});
+
+describe('a profile of a kind this version does not know, from a paired machine', () => {
+  const connections = [conn('new', 'gemini_cli' as Connection['kind']), conn('mock', 'mock'), conn('gone-soon', 'claude_code')];
+  const profiles = [prof('misc', 'mock'), prof('later', 'new')];
+
+  it("can't be chosen, and says why", async () => {
+    const choose = vi.fn(async () => {});
+    render(<ProfilePicker profiles={profiles} connections={connections} primaryProfile={profiles[0]!} selectedProfileIds={['misc']} pickerOpen setPickerOpen={vi.fn()} choosePrimaryProfile={choose} />);
+    const option = screen.getByRole('option', { name: /Name later/ });
+    expect(option).toHaveTextContent('Needs a newer OtherBench');
+    expect(option).toBeDisabled();
+    await userEvent.click(option);
+    expect(choose).not.toHaveBeenCalled();
+    expect(screen.getByRole('option', { name: /Name misc/ })).toBeEnabled();
+  });
+
+  it("can't be compared with either", async () => {
+    const toggle = vi.fn();
+    render(<ComparePicker profiles={profiles} connections={connections} comparedProfiles={[]} selectedProfileIds={['misc']} comparePickerOpen setComparePickerOpen={vi.fn()} togglePickerProfile={toggle} />);
+    const box = screen.getByRole('checkbox', { name: /Name later/ });
+    expect(box).toBeDisabled();
+    expect(screen.getByText('Needs a newer OtherBench')).toBeInTheDocument();
+    await userEvent.click(box);
+    expect(toggle).not.toHaveBeenCalled();
+  });
+
+  it('that was chosen for comparing already can still be taken off', () => {
+    render(<ComparePicker profiles={profiles} connections={connections} comparedProfiles={[profiles[1]!]} selectedProfileIds={['misc', 'later']} comparePickerOpen setComparePickerOpen={vi.fn()} togglePickerProfile={vi.fn()} />);
+    expect(screen.getByRole('checkbox', { name: /Name later/ })).toBeEnabled();
+  });
+});
 
 describe('groupProfiles', () => {
   it('groups by who runs the model, in a set order, keeps the order inside a group and leaves empty groups out', () => {

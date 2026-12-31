@@ -692,6 +692,19 @@ describe('running replies from app-wide events (#824)', () => {
       { type: 'text', text: 'Hello there' },
     ]);
   });
+
+  it('keeps a reply that finished before the answer to an older read came, and takes one that is written again', () => {
+    const s = () => useOtherBenchStore.getState();
+    const done = stubAssistant('quick', { parts: [{ type: 'text', text: 'Done.' }], status: 'complete' });
+    s().loadMessages('chat-1', [done], null);
+    // Read while it was still being written, and here only now: nothing more would come to finish it.
+    s().loadMessages('chat-1', [stubAssistant('quick', { parts: [] })], null);
+    expect(s().messages['quick']).toEqual(done);
+
+    s().applyAppEvent({ type: 'turn-started', chatId: 'chat-1', messageIds: ['quick'] });
+    s().loadMessages('chat-1', [stubAssistant('quick', { parts: [] })], null);
+    expect(s().messages['quick']!.status).toBe('streaming');
+  });
 });
 
 describe('inspector collapsed state', () => {

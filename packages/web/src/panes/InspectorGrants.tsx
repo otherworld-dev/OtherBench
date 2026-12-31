@@ -59,8 +59,8 @@ export function GrantsSection({ chat }: { chat: Chat }): JSX.Element {
     <div data-testid="grants-list" className="space-y-2">
       {shown.map((g) => (
         <div key={g.id} data-testid={`grant-${g.id}`} className="flex items-center gap-2 text-sm">
-          {/* A computer grant's app is shown whole (it wraps), so two grants for different programs can be told apart. */}
-          <span className={`min-w-0 flex-1 ${g.constraint?.app ? 'break-all' : 'truncate'}`}>
+          {/* A computer grant's app and a command's folder are shown whole (they wrap), so two grants that differ only there can be told apart. */}
+          <span className={`min-w-0 flex-1 ${g.constraint?.app || g.constraint?.workdir ? 'break-all' : 'truncate'}`}>
             <span className="font-medium">{g.toolName}</span>
             <span className="ml-1.5 text-xs text-[var(--text-muted)]">
               {g.scope === 'always' ? 'always' : 'this chat'}
@@ -68,6 +68,7 @@ export function GrantsSection({ chat }: { chat: Chat }): JSX.Element {
               {g.constraint?.host ? ` · ${g.constraint.host}` : ''}
               {g.constraint?.commandExact ? ` · ${g.constraint.commandExact}` : ''}
               {g.constraint?.commandPrefix ? ` · ${g.constraint.commandPrefix} (any arguments)` : ''}
+              {g.constraint?.workdir ? ` · in ${g.constraint.workdir}` : ''}
               {g.constraint?.live ? ` · live artifact call ${g.constraint.live.callId}` : ''}
               {g.constraint?.app ? (
                 <>

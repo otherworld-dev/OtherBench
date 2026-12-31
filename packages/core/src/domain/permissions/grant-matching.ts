@@ -8,7 +8,7 @@
  * half, what an answer may store, is `grant-minting.ts`.
  */
 import { sep } from 'node:path';
-import { classifyAgentTool } from '../agent-tools.js';
+import { classifyAgentTool, codexCallPaths } from '../agent-tools.js';
 import { normaliseHost } from '../browser-hosts.js';
 import { appKey } from '../computer-apps.js';
 import { canonicalHost } from '../network-hosts.js';
@@ -63,8 +63,8 @@ export function findMatchingGrant(store: Store, tool: ToolSpec, args: unknown, c
   return null;
 }
 
-export type ConstraintKey = 'pathPrefix' | 'commandPrefix' | 'commandExact' | 'host' | 'app';
-const CONSTRAINT_KEYS: readonly ConstraintKey[] = ['pathPrefix', 'commandPrefix', 'commandExact', 'host', 'app'];
+export type ConstraintKey = 'pathPrefix' | 'commandPrefix' | 'commandExact' | 'workdir' | 'host' | 'app';
+const CONSTRAINT_KEYS: readonly ConstraintKey[] = ['pathPrefix', 'commandPrefix', 'commandExact', 'workdir', 'host', 'app'];
 
 /**
  * The keys a constraint actually sets. A key holding `undefined` is absent
@@ -120,6 +120,8 @@ function grantConstraintMatches(grant: Grant, tool: ToolSpec, args: unknown, ctx
   // makes it no grant at all, whatever the first key says.
   if ((hostKeyed || computer) && keys.length !== 1) return false;
   if (shell && !keys.includes('commandExact') && !keys.includes('commandPrefix')) return false;
+  // The same command somewhere else is another command: what `npm test` runs is in the folder.
+  if (shell && rawField(args, 'workdir') !== undefined && !keys.includes('workdir')) return false;
   return keys.every((key) => constraintKeyMatches(key, constraint[key], tool, args, ctx));
 }
 
@@ -140,6 +142,7 @@ function constraintKeyMatches(key: ConstraintKey, wanted: unknown, tool: ToolSpe
     return granted !== null && granted === hostOfCall(tool.source, stringField(args, 'host'));
   }
   if (typeof wanted !== 'string') return false;
+  if (key === 'workdir') return rawField(args, 'workdir') === wanted;
   if (key === 'pathPrefix') {
     const path = stringField(args, 'path');
     if (path === null) return false;
@@ -148,9 +151,13 @@ function constraintKeyMatches(key: ConstraintKey, wanted: unknown, tool: ToolSpe
     // A resolution failure (escapes the workspace, no workspace configured,
     // unreadable ancestor) means "cannot confirm this is inside the grant"
     // and therefore no match -- fail closed, ask the human.
-    const candidate = resolveForGrantMatch(ctx, path);
     const prefix = resolveForGrantMatch(ctx, wanted);
-    return candidate !== null && prefix !== null && pathPrefixMatches(prefix, candidate);
+    if (prefix === null) return false;
+    // One Codex call can name several files, and the grant has to cover them all.
+    return [path, ...(codexCallPaths(tool.name, args) ?? [])].every((named) => {
+      const candidate = typeof named === 'string' ? resolveForGrantMatch(ctx, named) : null;
+      return candidate !== null && pathPrefixMatches(prefix, candidate);
+    });
   }
   const command = stringField(args, 'command');
   if (command === null) return false;

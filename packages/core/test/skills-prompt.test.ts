@@ -50,4 +50,16 @@ describe('engineSkillNote', () => {
     expect(none).not.toMatch(/run_command|ask_user|subagent/);
     expect(none).toContain(ALONE);
   });
+
+  it('is word for word what it was for an engine without a shell of its own', () => {
+    expect(engineSkillNote(new Set(['run_command', 'ask_user', 'subagent']))).toBe('The skill may name tools you know under other names. To run a command, use run_command. To ask the user, use ask_user. To start a helper, use subagent.');
+    expect(engineSkillNote(new Set())).toBe(`The skill may name tools you know under other names. You can't run commands here: tell the user which ones to run. To ask the user, ask in your reply. ${ALONE}`);
+  });
+
+  it("points an engine with a shell of its own at that, whatever it is offered", () => {
+    for (const offered of [new Set<string>(), new Set(['run_command'])]) {
+      expect(engineSkillNote(offered, true)).toContain('To run a command, use your own shell.');
+      expect(engineSkillNote(offered, true)).not.toMatch(/run_command|can't run commands/);
+    }
+  });
 });

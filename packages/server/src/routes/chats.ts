@@ -638,7 +638,7 @@ async function applyAutoTitle(container: Container, chatId: string, assistantMes
     // concept) keeps the fallback decision below correct by construction
     // even if this function ever grows another abort source.
     let timedOut = false;
-    const budgetMs = engineTraits(profile.connection).engine === 'claude_code' ? CLAUDE_CODE_TITLE_GENERATION_TIMEOUT_MS : TITLE_GENERATION_TIMEOUT_MS;
+    const budgetMs = engineTraits(profile.connection).engine !== 'api' ? CLAUDE_CODE_TITLE_GENERATION_TIMEOUT_MS : TITLE_GENERATION_TIMEOUT_MS;
     const timer = setTimeout(() => {
       timedOut = true;
       controller.abort();

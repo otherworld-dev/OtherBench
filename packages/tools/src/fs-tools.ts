@@ -1,9 +1,10 @@
-import { constants as fsConstants, lstatSync, statSync, type Dirent } from 'node:fs';
+import { constants as fsConstants, lstatSync, realpathSync, statSync, type Dirent } from 'node:fs';
 import { mkdir, open, readdir, unlink, type FileHandle } from 'node:fs/promises';
-import { dirname, isAbsolute, join, relative, resolve as resolvePath, sep } from 'node:path';
+import { basename, dirname, isAbsolute, join, relative, resolve as resolvePath, sep } from 'node:path';
 import { secretPathRefusal } from '@otherbench/core/domain/agent-tools.js';
 import { containPath, containPathIn, PathEscapeError } from '@otherbench/core/domain/paths.js';
 import { isSetupPlace } from '@otherbench/core/domain/permissions.js';
+import { relativeSegments } from '@otherbench/core/domain/workspace.js';
 import type { ToolContext, ToolSpec } from '@otherbench/core/ports/tool-provider.js';
 
 // ---------------------------------------------------------------------------
@@ -311,7 +312,8 @@ interface Located {
  *
  * A secret file is refused here, links resolved. The broker has refused it
  * already; this holds for what the path leads to by now, and the tools hand
- * `refuseSecret` on to the open, which judges the very path it opens.
+ * `refuseSecret` on to the open, which judges the very path it opens. The same goes
+ * for OtherBench's own folders, where the context closes them.
  */
 function locate(ctx: ToolContext, candidate: string): Located {
   const { root, writable, path } = containPathIn(ctx.workspaceRoot, ctx.folders ?? [], candidate);
@@ -319,10 +321,37 @@ function locate(ctx: ToolContext, candidate: string): Located {
   const refuseSecret = (resolved: string, as = candidate): void => {
     const refusal = secretPathRefusal(as, { root: realRoot, path: resolved });
     if (refusal !== null) throw new SecretFileError(refusal);
+    if (isClosed(ctx, resolved)) throw new SecretFileError(`"${as}" is in one of OtherBench's own folders, which it keeps from every AI.`);
   };
   refuseSecret(path);
   if (root === ctx.workspaceRoot) return { root, writable, candidate, refuseSecret };
   return { root, writable, refuseSecret, candidate: isAbsolute(candidate) ? candidate : resolvePath(ctx.workspaceRoot!, candidate) };
+}
+
+/** Whether a path is in one of `ToolContext.closedFolders`, or can't be told not to be. The library's files are only instructions, and a loaded skill's have to be readable. */
+function isClosed({ closedFolders = [], library }: ToolContext, resolved: string): boolean {
+  if (closedFolders.length === 0) return false;
+  try {
+    const real = finalPath(resolved);
+    if (!closedFolders.some((folder) => relativeSegments(finalPath(folder), real) !== null)) return false;
+    return !library || relativeSegments(finalPath(library), real) === null;
+  } catch {
+    return true;
+  }
+}
+
+/** Where a path really is, short names and substituted drives followed too (`containPath` leaves those). What isn't there yet is named in the nearest folder that is. */
+function finalPath(path: string): string {
+  const missing: string[] = [];
+  for (let at = resolvePath(path); ; at = dirname(at)) {
+    try {
+      return join(realpathSync.native(at), ...missing);
+    } catch (err) {
+      // A link that leads nowhere is there itself, so where it would lead isn't known.
+      if ((err as NodeJS.ErrnoException).code !== 'ENOENT' || presentSync(at) || dirname(at) === at) throw err;
+      missing.unshift(basename(at));
+    }
+  }
 }
 
 /**

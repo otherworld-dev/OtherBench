@@ -189,6 +189,9 @@ function buildProvider(connection: Connection, apiKey: string | null): ProviderH
         `Connection "${connection.name}" is a Claude Code connection; it is served by ClaudeCodeChatEngine, not the AI SDK registry.`
       );
 
+    case 'codex':
+      throw new ConfigError(`Connection "${connection.name}" is a Codex connection; it is served by the Codex engine, not the AI SDK registry.`);
+
     case 'mock':
       return { kind: 'mock' };
 

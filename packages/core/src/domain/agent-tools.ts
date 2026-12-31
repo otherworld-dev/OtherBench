@@ -2,8 +2,8 @@ import type { RiskClass } from '../ports/tool-provider.js';
 import type { ToolPolicy } from '../types/config.js';
 
 /**
- * How OtherBench treats each Claude Code built-in tool. Claude Code executes these
- * itself; OtherBench only decides whether each call may run (PermissionBroker,
+ * How OtherBench treats each Claude Code built-in tool, and Codex's file tools.
+ * Claude Code and Codex execute these themselves; OtherBench only decides whether each call may run (PermissionBroker,
  * `source: 'agent'`). Anything unrecognised is `other`/`mutate` so a new
  * Claude Code tool fails closed into an approval card.
  */
@@ -11,6 +11,11 @@ export type AgentToolCategory = 'file-read' | 'file-write' | 'shell' | 'web' | '
 
 const FILE_READ = ['Read', 'Glob', 'Grep', 'LS', 'NotebookRead'];
 const FILE_WRITE = ['Edit', 'Write', 'MultiEdit', 'NotebookEdit'];
+// Codex's file calls. `CodexRead` is the name OtherBench gives a shell command of Codex's that only reads (`codex-commands.ts`).
+const CODEX_READ = ['CodexRead', 'view_image'];
+const CODEX_WRITE = ['apply_patch'];
+/** The name OtherBench gives a Codex command that wants to run outside Codex's sandbox: a card each time, whatever was granted. */
+export const OUTSIDE_SANDBOX_TOOL = 'CodexOutsideSandbox';
 const SHELL = ['Bash', 'BashOutput', 'KillShell', 'PowerShell', 'Monitor'];
 const MCP_RESOURCE = ['ListMcpResourcesTool', 'ReadMcpResourceTool', 'ReadMcpResourceDirTool'];
 const WEB = ['WebFetch', 'WebSearch'];
@@ -37,6 +42,16 @@ const ALWAYS_DISALLOWED = ['EnterPlanMode', 'ExitPlanMode'];
  * the model looks one up, instead of sending every schema with every request.
  */
 export const CLEAN_CHAT_AGENT_TOOLS: readonly string[] = ['TodoWrite', 'AskUserQuestion', 'ToolSearch'];
+
+/**
+ * Every file a Codex file call names, for one call can name several: `path` is only the first. Null for any other
+ * tool, whose arguments say so in their own way. An entry that isn't text means the call can't be checked.
+ */
+export function codexCallPaths(name: string, args: unknown): readonly unknown[] | null {
+  if (!CODEX_READ.includes(name) && !CODEX_WRITE.includes(name)) return null;
+  const paths = typeof args === 'object' && args !== null ? (args as { paths?: unknown }).paths : undefined;
+  return Array.isArray(paths) && paths.length > 0 ? paths : [undefined];
+}
 
 /** Argument keys Claude Code tools use for a filesystem path. */
 export const AGENT_PATH_ARG_KEYS: readonly string[] = ['file_path', 'notebook_path', 'path'];
@@ -188,8 +203,8 @@ export function pathSegments(path: string): string[] {
 }
 
 export function classifyAgentTool(name: string): { category: AgentToolCategory; risk: RiskClass } {
-  if (FILE_READ.includes(name)) return { category: 'file-read', risk: 'read' };
-  if (FILE_WRITE.includes(name)) return { category: 'file-write', risk: 'mutate' };
+  if (FILE_READ.includes(name) || CODEX_READ.includes(name)) return { category: 'file-read', risk: 'read' };
+  if (FILE_WRITE.includes(name) || CODEX_WRITE.includes(name)) return { category: 'file-write', risk: 'mutate' };
   if (SHELL.includes(name)) return { category: 'shell', risk: 'execute' };
   if (WEB.includes(name)) return { category: 'web', risk: 'mutate' };
   if (name.startsWith('mcp__') || MCP_RESOURCE.includes(name)) return { category: 'mcp', risk: 'mutate' };

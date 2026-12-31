@@ -67,6 +67,21 @@ describe('ApprovalPrompt', () => {
     expect(screen.getByText(/set up an AI, so OtherBench asks each time/)).toBeInTheDocument();
   });
 
+  it("offers only Allow once for a command that would leave Codex's sandbox, and says so", () => {
+    render(<ApprovalPrompt request={request({ source: 'agent', toolName: 'CodexOutsideSandbox', risk: 'execute', args: { command: 'git commit' }, summary: "Outside Codex's sandbox: git commit", onceOnly: true })} onResolve={vi.fn()} />);
+    expect(screen.getAllByRole('button').map((b) => b.textContent)).toEqual(['Deny', 'Allow once']);
+    expect(screen.getByText(/sandbox won.t limit this command, so OtherBench asks each time/)).toBeInTheDocument();
+    expect(screen.queryByText(/set up an AI|doesn.t know this/)).not.toBeInTheDocument();
+  });
+
+  it.each([['shell', 'run_command'], ['agent', 'Bash'], ['agent', 'PowerShell']] as const)('says that Always for a command covers every project (%s %s)', (source, toolName) => {
+    const shell = (args: object) => <ApprovalPrompt request={request({ source, toolName, risk: 'execute', args, summary: 'x' })} onResolve={vi.fn()} />;
+    const { rerender } = render(shell({ command: 'npm test' }));
+    expect(screen.getByTestId('approval-always-scope')).toHaveTextContent('covers this command in every project under this profile, not just this one');
+    rerender(shell({ command: 'npm test', workdir: 'E:/a' }));
+    expect(screen.getByTestId('approval-always-scope')).toHaveTextContent('covers this command in the folder it names here, in every project');
+  });
+
   it('still offers every choice for a Claude Code tool it knows', () => {
     render(<ApprovalPrompt request={request({ source: 'agent', toolName: 'Edit', args: { file_path: 'a.ts' }, summary: 'Edit(a.ts)' })} onResolve={vi.fn()} />);
     expect(screen.getByTestId('approval-chat')).toBeInTheDocument();

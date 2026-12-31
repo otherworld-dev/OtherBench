@@ -24,6 +24,10 @@ vi.mock('../../state/api.js', async (importOriginal) => {
         comfyRecent: vi.fn(async () => []),
         comfyTemplates: vi.fn(async () => ({ templates: [] })),
       },
+      codex: {
+        install: vi.fn(async () => ({ version: '0.180.0', downloadMb: 173, unpackedMb: 492, licence: 'Apache-2.0', folder: null, triedFolder: null, install: { state: 'missing' }, lastFailure: null, canChange: true })),
+        signIn: vi.fn(async () => ({ account: { via: 'none' }, waiting: false, problem: null, canChange: true })),
+      },
       profiles: { list: vi.fn() },
       mediaWorkflows: { list: vi.fn(async () => []), detect: vi.fn(), create: vi.fn(), delete: vi.fn() },
     },
@@ -148,6 +152,7 @@ describe('ConnectionsPanel', () => {
     await user.click(screen.getByTestId('connection-row-conn-1'));
 
     expect(screen.getByTestId('api-key-status')).toHaveTextContent(/no key is currently set/i);
+    expect(screen.getByLabelText('Replace API key')).toHaveAttribute('placeholder', 'Optional');
     expect(screen.getByLabelText('Replace API key')).toHaveValue('');
   });
 
@@ -177,6 +182,49 @@ describe('ConnectionsPanel', () => {
     expect(screen.getByText(/Start LM Studio.s server first/)).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: /^save$/i }));
     await waitFor(() => expect(mockedCreate).toHaveBeenCalledWith(expect.objectContaining({ name: 'LM Studio', kind: 'lmstudio', baseUrl: null })));
+  });
+
+  it('offers Codex under a plain name, with nothing to do with Claude Code', async () => {
+    const user = userEvent.setup();
+    render(<ConnectionsPanel />);
+    await user.click(screen.getByRole('button', { name: '+ New connection' }));
+    await user.selectOptions(screen.getByLabelText('Connection kind'), 'codex');
+    expect(screen.getByRole('option', { name: 'ChatGPT (Codex)' })).toBeDefined();
+    expect(screen.queryByText(/local Claude Code/)).toBeNull();
+  });
+
+  it('sets Codex up in its own form: no address or headers, and its key kept on this machine unless told otherwise', async () => {
+    mockedCreate.mockResolvedValue(makeConnection({ id: 'cx', name: 'ChatGPT', kind: 'codex', secretRef: 'r', syncSecret: false }));
+    const user = userEvent.setup();
+    render(<ConnectionsPanel />);
+    await user.click(screen.getByRole('button', { name: '+ New connection' }));
+    await user.type(screen.getByLabelText('Connection name'), 'ChatGPT');
+    await user.selectOptions(screen.getByLabelText('Connection kind'), 'codex');
+    expect(await screen.findByRole('button', { name: 'Install Codex' })).toBeInTheDocument();
+    expect(screen.getByText(/Save this connection first/)).toBeInTheDocument();
+    expect(screen.queryByLabelText('Base URL')).toBeNull();
+    expect(screen.queryByText('Extra headers')).toBeNull();
+    expect(screen.getByRole('checkbox', { name: /Keep the API key on this machine/ })).toBeChecked();
+    await user.type(screen.getByLabelText('API key'), 'sk-1');
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+    expect(mockedCreate).toHaveBeenCalledWith({ name: 'ChatGPT', kind: 'codex', baseUrl: null, extraHeaders: {}, syncSecret: false, apiKey: 'sk-1' });
+    // Saved, the form goes on to the sign-in.
+    expect(await screen.findByRole('button', { name: 'Continue with ChatGPT' })).toBeInTheDocument();
+  });
+
+  it('keeps the key here for a connection changed to Codex, and shares it when the user says so', async () => {
+    useOtherBenchStore.getState().setConnections([makeConnection({ kind: 'openai', baseUrl: 'https://proxy.example/v1', extraHeaders: { 'X-A': 'b' } })]);
+    mockedPatch.mockResolvedValue(makeConnection({ kind: 'codex' }));
+    const user = userEvent.setup();
+    render(<ConnectionsPanel />);
+    await user.click(screen.getByText('My Ollama'));
+    const keep = (): HTMLElement => screen.getByRole('checkbox', { name: /Keep the API key on this machine/ });
+    expect(keep()).not.toBeChecked();
+    await user.selectOptions(screen.getByLabelText('Connection kind'), 'codex');
+    expect(keep()).toBeChecked();
+    await user.click(keep());
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+    expect(mockedPatch).toHaveBeenCalledWith('conn-1', { name: 'My Ollama', kind: 'codex', baseUrl: null, extraHeaders: {}, syncSecret: true });
   });
 
   it('lists ComfyUI first among the generation kinds', async () => {

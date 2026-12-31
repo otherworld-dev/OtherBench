@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type { AddonGuidedChats, AddonGuidedHandler } from '@otherbench/addon-api';
+import { engineRefusal } from '@otherbench/core/domain/engine-traits.js';
 import { fenceId, GUIDED_LIMITS, guidedInputProblem, type GuidedChat, type GuidedData } from '@otherbench/core/domain/guided.js';
 import type { GuidedTurn, TurnEvent, TurnInput, TurnResult } from '@otherbench/core/domain/turn-types.js';
 import type { Store } from '@otherbench/core/ports/store.js';
@@ -109,6 +110,9 @@ export function createGuidedRunner(d: GuidedRunnerDeps): GuidedRunner {
           if (problem !== null) throw new Error(problem);
           const profile = d.store.profiles.get(profileId);
           if (!profile || profile.archivedAt !== null) throw new Error(`There is no profile "${profileId}" on this machine.`);
+          const connection = d.store.connections.get(profile.connectionId);
+          const refused = connection ? engineRefusal(connection, 'guided chats') : null;
+          if (refused !== null) throw new Error(refused);
           const app = typeof appId === 'string' ? d.store.apps.get(appId) : null;
           if (appId !== null && !app) throw new Error(`There is no app "${String(appId)}" on this machine.`);
           const chatId = randomUUID();

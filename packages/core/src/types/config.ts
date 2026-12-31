@@ -1,5 +1,5 @@
 export type ConnectionKind =
-  | 'anthropic' | 'openai' | 'openai_compatible' | 'google' | 'ollama' | 'lmstudio' | 'claude_code' | 'mock'
+  | 'anthropic' | 'openai' | 'openai_compatible' | 'google' | 'ollama' | 'lmstudio' | 'claude_code' | 'codex' | 'mock'
   // Generation connections (images and video): never a chat model, see domain/media.ts.
   | 'comfyui' | 'a1111' | 'openai_images';
 

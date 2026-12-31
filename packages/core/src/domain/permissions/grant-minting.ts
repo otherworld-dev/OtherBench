@@ -71,7 +71,7 @@ export function persistAnswer(store: Store, pending: PendingRequest, choice: App
     // grant is instead pinned to the exact command string that was
     // approved; anything else asks again.
     const constraint = isShellTool(pending.tool)
-      ? { commandExact: exactCommandForGrant(pending) }
+      ? { commandExact: exactCommandForGrant(pending), ...workdirForGrant(pending) }
       : isHostKeyed(pending.tool.source)
         ? { host: hostForGrant(pending) }
         : pending.tool.source === 'computer'
@@ -142,7 +142,8 @@ function appForGrant(pending: PendingRequest): string {
  *     browser card's "always" covers the site the person was shown and no
  *     other;
  *   - a shell tool (`isShellTool`, which covers the sandboxed `run_command`):
- *     exactly one of `commandExact`/`commandPrefix`, non-empty, trimmed;
+ *     exactly one of `commandExact`/`commandPrefix`, non-empty, trimmed, and
+ *     the card's own `workdir` with it when the call named one;
  *   - computer use: exactly `{app}`, the card's own app key as it stands
  *     (ruling C4 of the computer-use track) -- never another app, never a
  *     second key, never blanket;
@@ -189,7 +190,7 @@ function alwaysConstraintFor(pending: PendingRequest, sent: Grant['constraint'])
         `Refusing to create an "always" grant for shell tool "${tool.name}": it may carry exactly one of commandExact or commandPrefix, and nothing else.`
       );
     }
-    return key === 'commandExact' ? { commandExact: value(key) } : { commandPrefix: value(key) };
+    return { ...(key === 'commandExact' ? { commandExact: value(key) } : { commandPrefix: value(key) }), ...workdirForGrant(pending) };
   }
 
   if (tool.source === 'computer') {
@@ -251,6 +252,14 @@ function exactCommandForGrant(pending: PendingRequest): string {
     );
   }
   return command.trim();
+}
+
+/** The folder a shell grant is limited to: the one the card named, taken from the call and never from the client. Throws for one that can't be recorded. */
+function workdirForGrant(pending: PendingRequest): { workdir?: string } {
+  const workdir = rawField(pending.args, 'workdir');
+  if (workdir === undefined) return {};
+  if (typeof workdir !== 'string' || workdir === '') throw new Error(`Refusing to create a grant for shell tool "${pending.tool.name}": the folder it ran in can't be recorded.`);
+  return { workdir };
 }
 
 /** The canonical host a network or browser grant is pinned to. Throws when the call named none, so no unpinned grant is ever stored. */

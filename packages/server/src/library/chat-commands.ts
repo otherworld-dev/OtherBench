@@ -33,7 +33,7 @@ export async function chatCommandRows(container: Container, chatId: string): Pro
  * has nothing to say (an empty list) before its first reply in a chat.
  */
 async function mayBeClaudes(container: Container, chatId: string, text: string, profiles: ResolvedProfile[]): Promise<boolean> {
-  const claudeCode = profiles.find((p) => engineTraits(p.connection).runsOwnTools);
+  const claudeCode = profiles.find((p) => engineTraits(p.connection).engine === 'claude_code');
   if (!claudeCode) return false;
   try {
     const rows = await engineCommands(container, chatId, claudeCode);

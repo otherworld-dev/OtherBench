@@ -1,4 +1,4 @@
-import { cleanup, render, screen } from '@testing-library/react';
+import { act, cleanup, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { CanonMessage } from '@otherbench/core/types/messages.js';
@@ -33,6 +33,15 @@ describe('ClaudeCodeSection', () => {
     expect(screen.getByText('nextcloud · connected')).toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: 'Copy resume command' }));
     expect(writeText).toHaveBeenCalledWith('cd "E:\\Git\\proj" && claude --resume new-session');
+  });
+  it("a newer Codex reply doesn't pass for a Claude Code session", () => {
+    const codex = { ...msg('b', 2), engineMeta: { engine: 'codex' as const, sessionId: 'thread-1', backend: 'codex:c1', cwd: 'E:\\Git\\proj' } };
+    useOtherBenchStore.setState({ messages: { a: msg('a', 1, 'claude-session'), b: codex } });
+    const { container, rerender } = render(<ClaudeCodeSection chatId="c1" />);
+    expect(screen.getByText('claude-session')).toBeInTheDocument();
+    act(() => useOtherBenchStore.setState({ messages: { b: codex } }));
+    rerender(<ClaudeCodeSection chatId="c1" />);
+    expect(container).toBeEmptyDOMElement();
   });
   it('switches the fresh chat card on and off for the chat', async () => {
     const patch = vi.mocked(api.chats.patch).mockReset().mockResolvedValue({ id: 'c1' } as never);

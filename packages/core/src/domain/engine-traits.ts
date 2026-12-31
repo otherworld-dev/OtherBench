@@ -12,8 +12,8 @@ import { isPublicAddress, normaliseHost } from './browser-hosts.js';
 import { isGenerationKind } from './media.js';
 import { isLocalOrPrivateHost } from './network-hosts.js';
 
-/** Which engine runs a connection's turns: the AI SDK ('api') or Claude Code. */
-export type EngineId = 'api' | 'claude_code';
+/** Which engine runs a connection's turns: the AI SDK ('api'), Claude Code or Codex. */
+export type EngineId = 'api' | 'claude_code' | 'codex';
 
 /** Who runs the model, for grouping in the UI. */
 export type EngineGroup = 'claude' | 'codex' | 'gemini' | 'openai' | 'local' | 'other';
@@ -29,6 +29,8 @@ export interface EngineTraits {
   takesMidReplyMessages: boolean;
   offersAuto: boolean;
   offersEffort: boolean;
+  /** Is given OtherBench's list of tools for the turn (`EngineRequest.tools`). */
+  takesListedTools: boolean;
   /** Reads the folder's own instruction files (CLAUDE.md) itself. */
   readsProjectFiles: boolean;
   mayRunJobs: boolean;
@@ -43,13 +45,14 @@ const API: EngineTraits = {
   takesMidReplyMessages: false,
   offersAuto: false,
   offersEffort: false,
+  takesListedTools: true,
   readsProjectFiles: false,
   mayRunJobs: true,
   mayRunGuidedChats: true,
 };
 
 /** Generation connections (images and video) are never a chat model, so nothing is on. */
-const GENERATION: EngineTraits = { ...API, mayRunJobs: false, mayRunGuidedChats: false };
+const GENERATION: EngineTraits = { ...API, takesListedTools: false, mayRunJobs: false, mayRunGuidedChats: false };
 
 const TRAITS: Record<ConnectionKind, EngineTraits> = {
   claude_code: {
@@ -60,9 +63,23 @@ const TRAITS: Record<ConnectionKind, EngineTraits> = {
     takesMidReplyMessages: true,
     offersAuto: true,
     offersEffort: true,
+    takesListedTools: false,
     readsProjectFiles: true,
     mayRunJobs: true,
     mayRunGuidedChats: true,
+  },
+  codex: {
+    engine: 'codex',
+    runsOwnTools: true,
+    keepsSessions: true,
+    compactsItself: true,
+    takesMidReplyMessages: false,
+    offersAuto: false,
+    offersEffort: true,
+    takesListedTools: true,
+    readsProjectFiles: false,
+    mayRunJobs: false,
+    mayRunGuidedChats: false,
   },
   anthropic: API,
   openai: API,
@@ -84,6 +101,16 @@ function isKnownKind(kind: ConnectionKind): boolean {
 export function engineTraits(c: Pick<Connection, 'kind'>): EngineTraits {
   return isKnownKind(c.kind) ? TRAITS[c.kind] : GENERATION;
 }
+
+/** Why a connection can't run a job or a guided chat, in words; null when it can. */
+export function engineRefusal(c: Pick<Connection, 'kind'>, what: 'jobs' | 'guided chats'): string | null {
+  const traits = engineTraits(c);
+  if (what === 'jobs' ? traits.mayRunJobs : traits.mayRunGuidedChats) return null;
+  return `${c.kind === 'codex' ? 'Codex' : 'This profile'} can't run ${what} yet. Choose another profile.`;
+}
+
+export const CODEX_NO_SCHEDULES = "Codex can't run schedules yet. Choose another profile.";
+export const CODEX_NO_PLAN_MODE = 'Codex has no Plan mode yet. Turn Plan mode off, or choose another profile.';
 
 /** True for Claude Code on the Claude login: a `claude_code` connection with no endpoint. */
 export function usesClaudeLogin(c: Pick<Connection, 'kind' | 'baseUrl'>): boolean {
@@ -113,6 +140,8 @@ export function engineGroup(c: Pick<Connection, 'kind' | 'baseUrl'>): EngineGrou
       return c.baseUrl ? 'other' : 'claude';
     case 'anthropic':
       return 'claude';
+    case 'codex':
+      return 'codex';
     case 'google':
       return 'gemini';
     case 'openai':

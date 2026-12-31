@@ -27,8 +27,8 @@ const FAILED = "OtherBench couldn't check the files that set up your AIs after t
 
 /**
  * Watches the folders of each reply that runs a command: from just before its
- * first one until the reply and its last command have ended. Used by the tool provider and the turn
- * runner, so it covers API models only; Claude Code's own shell isn't watched.
+ * first one until the reply and its last command have ended. Used by the tool provider, the Codex engine and the turn
+ * runner, so it covers API models and Codex; Claude Code's own shell isn't watched.
  */
 export class SetupReplies implements ReplySetupWatch {
   private readonly replies = new Map<string, Reply>();

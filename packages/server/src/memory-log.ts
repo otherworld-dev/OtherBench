@@ -67,15 +67,17 @@ export function startMemoryLog({ running, read = readMemory, log = (line) => con
 }
 
 /** Counts only, and the ids of the chats at work: the log never carries what a chat says. */
-export function whatIsRunning(container: Pick<Container, 'events' | 'streamRegistry' | 'terminals' | 'claudeCounts'>): string {
+export function whatIsRunning(container: Pick<Container, 'events' | 'streamRegistry' | 'terminals' | 'claudeCounts' | 'codexCounts'>): string {
   const turns = container.events?.runningTurns() ?? [];
   const background = container.events?.backgroundChats() ?? [];
   const chats = [...new Set([...turns, ...background].map((c) => c.chatId.slice(0, 8)))];
   const kept = container.streamRegistry.counts();
   const claude = container.claudeCounts?.();
+  const codex = container.codexCounts?.();
   return [
     `replies ${turns.length}`,
     ...(claude ? [`Claude processes ${claude.processes} (${claude.idle} idle)`, `background tasks ${claude.tasks}`] : []),
+    ...(codex ? [`Codex processes ${codex.processes} (${codex.idle} idle)`] : []),
     `kept for replay ${kept.replies} replies, ${kept.events} events`,
     `chat streams ${kept.watching}`,
     `event listeners ${container.events?.listenerCount ?? 0}`,

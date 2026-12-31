@@ -57,8 +57,8 @@ describe('whatIsRunning', () => {
     events.emit({ type: 'background-tasks', chatId: 'bbbbbbbb-2222', count: 3 });
     events.subscribe(() => {});
     const streamRegistry = { counts: () => ({ replies: 2, events: 41, watching: 1 }) } as StreamRegistry;
-    expect(whatIsRunning({ events, streamRegistry, claudeCounts: () => ({ processes: 4, idle: 3, tasks: 3 }) })).toBe(
-      'replies 2, Claude processes 4 (3 idle), background tasks 3, kept for replay 2 replies, 41 events, chat streams 1, event listeners 1, terminals 0, chats at work aaaaaaaa bbbbbbbb'
+    expect(whatIsRunning({ events, streamRegistry, claudeCounts: () => ({ processes: 4, idle: 3, tasks: 3 }), codexCounts: () => ({ processes: 2, idle: 1 }) })).toBe(
+      'replies 2, Claude processes 4 (3 idle), background tasks 3, Codex processes 2 (1 idle), kept for replay 2 replies, 41 events, chat streams 1, event listeners 1, terminals 0, chats at work aaaaaaaa bbbbbbbb'
     );
   });
 });

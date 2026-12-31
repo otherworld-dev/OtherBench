@@ -314,9 +314,10 @@ of work landed after that plan closed out:
   (`otherbench-sandbox`) where each command runs under `@anthropic-ai/sandbox-runtime`
   0.0.79, sees only its chat's folders (read-only ones read-only) and reaches
   only allowlisted hosts; any other host is a `sandbox_network` card. Under
-  "ask on mutate" sandboxed commands need no card. Both engines: API profiles
-  get the sandboxed `run_command`, Claude Code gets it through OtherBench's relay in
-  place of Bash. Settings > Sandbox sets it up, repairs and removes it; nothing
+  "ask on mutate" sandboxed commands need no card. API profiles get the
+  sandboxed `run_command`, and Claude Code gets it through OtherBench's relay in
+  place of Bash. [Codex](codex.md) doesn't: with this setting it runs no
+  commands. Settings > Sandbox sets it up, repairs and removes it; nothing
   is set up until you press Set up. `@otherbench/sandbox` holds the backend; the
   in-VM agent is `packages/sandbox/resources/agent.mjs`.
 - **Remote access** (Deck #936). `otherbench serve --public-url https://… --tls auto`
@@ -606,19 +607,20 @@ of work landed after that plan closed out:
     count of prompts so the title has the room.
 
 
-- **`/clear` and `/compact` in Claude Code chats.** A command is a user message
+- **`/clear` and `/compact` in Claude Code and Codex chats.** A command is a user message
   with a `context` part. Typed `/clear` (or `/reset`, `/new`) in a chat whose
-  selected profile is a Claude Code profile is written by the server as a line
-  of its own: no reply, no Claude Code process. Names match in any case; a
+  selected profile is a Claude Code or Codex profile is written by the server as
+  a line of its own: no reply, no agent process. Names match in any case; a
   clear name with text after it is refused (400), never sent on. A compact's
   reply can't be regenerated (409, "Send /compact again"), and the thread
   offers no Regenerate on it. `TurnPromptBuilder.buildRequestMessages` (`turn-prompt.ts`)
   cuts every engine's history at the latest line, so a reply after it (Claude
-  Code or an API profile) sees only what follows. `/compact` runs as a Claude
-  Code turn and its summary shows in the thread. The thread draws a line as a
+  Code, Codex or an API profile) sees only what follows. `/compact` runs as a turn of
+  that engine. Claude Code's summary shows in the thread; Codex gives only a notice,
+  and words after its `/compact` are not used. The thread draws a line as a
   separator reading `Context cleared` or `Context compacted`; earlier messages
-  stay above it. In the composer, typing `/` with a Claude Code profile selected
-  opens a menu of `/clear` and `/compact` at once, plus Claude Code's own commands
+  stay above it. In the composer, typing `/` with a Claude Code or Codex profile
+  selected opens a menu of `/clear` and `/compact` at once, plus Claude Code's own commands
   once known. ArrowDown/Enter or Tab fills the box without sending, and Enter
   again sends. OtherBench's own commands are in the menu on every AI
   ([Skills and commands](skills-and-commands.md)). Tests: `web/e2e/slash-commands.spec.ts` (the mock records no

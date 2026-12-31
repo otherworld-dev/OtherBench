@@ -22,7 +22,7 @@ import type { TurnClaim, TurnGate } from '../turn-gate.js';
 import { chatTip, collectMessageTree } from '../chat-read.js';
 import { BackgroundRunningError } from '../background-switch.js';
 import { runAttachmentParts } from './attachments.js';
-import { engineTraits } from '@otherbench/core/domain/engine-traits.js';
+import { CODEX_NO_SCHEDULES, engineTraits } from '@otherbench/core/domain/engine-traits.js';
 
 export interface ScheduleLimits {
   maxConcurrent: number;
@@ -384,6 +384,7 @@ export class ScheduleService {
   private async profileFor(schedule: Schedule): Promise<ResolvedProfile> {
     const profile = await this.resolveProfile(schedule.profileId);
     if (profile.archivedAt !== null) throw new Error(`The profile "${profile.name}" is archived. Choose another profile for this schedule.`);
+    if (engineTraits(profile.connection).engine === 'codex') throw new Error(CODEX_NO_SCHEDULES);
     return profile;
   }
 

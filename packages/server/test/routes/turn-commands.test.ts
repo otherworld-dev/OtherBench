@@ -121,6 +121,23 @@ describe('a command the user sends', () => {
     expect(await stored(chat(), [{ type: 'text', text: 'hello', command: { name: 'release', args: 'v1' } }])).toEqual([{ type: 'text', text: 'hello' }]);
   });
 
+  it('compacts a Codex chat on the profile that wrote the reply above', async () => {
+    profile('codex', 'codex');
+    const chatId = chat({ profileId: 'codex' });
+    container.store.messages.create({ id: 'u-x', chatId, parentId: null, role: 'user', parts: [{ type: 'text', text: 'q' }], status: 'complete', error: null, producedBy: null });
+    container.store.messages.create({
+      id: 'a-x', chatId, parentId: 'u-x', role: 'assistant', parts: [{ type: 'text', text: 'a' }], status: 'complete', error: null,
+      producedBy: { profileId: 'codex', profileName: 'codex', connectionId: 'conn-codex', modelId: 'm' },
+      engineMeta: { engine: 'codex', sessionId: 't1', backend: 'codex', cwd: join(tmp, 'project') },
+    });
+    const res = await createApp(container).request(`/api/chats/${chatId}/turns`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ parentId: 'a-x', parts: [{ type: 'text', text: '/compact' }], profileIds: ['codex'] }),
+    });
+    expect(res.status).toBe(202);
+    expect(await res.json()).toMatchObject({ profileIds: ['codex'], userParts: [{ type: 'context', kind: 'compact' }] });
+  });
+
   it('leaves /clear and /compact alone', async () => {
     mine('clear', 'Boo.');
     mine('compact', 'Boo.');

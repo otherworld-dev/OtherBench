@@ -138,23 +138,26 @@ export interface ProducedBy {
 }
 
 /**
- * Engine-owned state stored on an assistant message. Only Claude Code uses it:
- * the session id lets the next turn continue the Claude Code session
- * this message was produced in. See engine-claude-code/src/session.ts.
+ * State an engine that keeps sessions stores on an assistant message: the
+ * session id lets the chat's next turn continue the session this message was
+ * produced in (a Claude Code session, or a Codex thread). See
+ * domain/engine-session.ts.
  */
 export interface EngineMeta {
-  engine: 'claude_code';
+  engine: 'claude_code' | 'codex';
   sessionId: string;
-  /** `'claude'` for the Claude login, or the endpoint base URL. */
+  /** `'claude'` for the Claude login, the endpoint base URL, or `'codex:<connection id>'`. */
   backend: string;
   /** The Claude account slug the session ran on; set only for non-main accounts. */
   account?: string;
-  /** The workspace root the session ran in (Claude Code keys sessions by folder). */
+  /** The folder the session ran in: the workspace root, or a chat's own empty one (Claude Code keys sessions by folder). */
   cwd: string;
   /** Tools Claude Code reported at session start. */
   tools?: string[];
   /** MCP servers Claude Code reported at session start. */
   mcpServers?: { name: string; status: string }[];
+  /** Codex only: a hash of OtherBench's instructions as the session was last given them. Absent when it must be given them again. */
+  instructions?: string;
 }
 
 export interface CanonMessage {

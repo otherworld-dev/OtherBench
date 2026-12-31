@@ -155,20 +155,26 @@ function buildSpawnInvocation(command: string): { file: string; args: string[]; 
 // (demonstrated during review with a detached grandchild that outlived the
 // timeout kill). run_command's description says so rather than promising the
 // model something this function cannot deliver.
-async function terminate(child: ChildProcess, graceMs: number): Promise<void> {
+/**
+ * `graceMs` 0 goes straight to the forced kill (engine-codex, whose process has nothing to tidy up), sparing Windows a
+ * second taskkill, which takes about a second.
+ */
+export async function terminate(child: ChildProcess, graceMs: number): Promise<void> {
   if (!child.pid) return;
 
-  if (process.platform === 'win32') {
-    await execFileAsync(systemProgram('taskkill.exe'), ['/pid', String(child.pid), '/t']).catch(() => {});
-  } else {
-    try {
-      process.kill(-child.pid, 'SIGTERM');
-    } catch {
-      /* already gone */
+  if (graceMs > 0) {
+    if (process.platform === 'win32') {
+      await execFileAsync(systemProgram('taskkill.exe'), ['/pid', String(child.pid), '/t']).catch(() => {});
+    } else {
+      try {
+        process.kill(-child.pid, 'SIGTERM');
+      } catch {
+        /* already gone */
+      }
     }
-  }
 
-  await Promise.race([onceExit(child), delay(graceMs)]);
+    await Promise.race([onceExit(child), delay(graceMs)]);
+  }
   if (child.exitCode !== null || child.signalCode !== null) return;
 
   if (process.platform === 'win32') {

@@ -6,7 +6,7 @@
  * through before the reply's plan is approved. `decide()` applies the plan
  * rule; the provider applies the other two around it.
  */
-import { classifyAgentTool } from '../agent-tools.js';
+import { classifyAgentTool, OUTSIDE_SANDBOX_TOOL } from '../agent-tools.js';
 import { BROWSER_READ_COMMANDS } from '../browser-hosts.js';
 import type { ApprovalRequest, ToolSpec } from '../../ports/tool-provider.js';
 import { PROPOSE_COMMAND_TOOL } from '../propose-command.js';
@@ -32,6 +32,11 @@ export const SETUP_UNATTENDED_REASON =
   'Nobody is watching this scheduled run, and this call would change a file that sets up an AI, so it can only run when someone is there to approve it. ' +
   'It did not run, and nothing can allow it ahead of time. Say in your reply what you wanted to change.';
 
+/** The same for a Codex command that wants to leave its sandbox, which no grant covers either. */
+export const OUTSIDE_SANDBOX_UNATTENDED_REASON =
+  "Nobody is watching this scheduled run, and this command would run outside Codex's sandbox, so it can only run when someone is there to approve it. " +
+  'It did not run, and nothing can allow it ahead of time. Say in your reply what you wanted to do.';
+
 /**
  * Whether, in Claude Code auto mode, a call the broker would ask about may go
  * to Claude Code's own classifier instead of an OtherBench card (spec
@@ -56,10 +61,11 @@ export function isDeferrableInAutoMode(tool: ToolSpec, _args: unknown): boolean 
  * since text planted in this chat could otherwise set other chats working
  * unasked. A write to an AI's setup files asks every time: it could make an AI
  * run commands later. Claude Code's own edit of one still goes to its
- * classifier, as `isDeferrableInAutoMode` says.
+ * classifier, as `isDeferrableInAutoMode` says. A Codex command that would
+ * leave its sandbox asks every time, and Codex has no classifier.
  */
 export function asksInAutoMode(request: ApprovalRequest): boolean {
-  return request.source === 'chats' || (request.onceOnly === true && request.source !== 'agent');
+  return request.source === 'chats' || (request.source === 'agent' && request.toolName === OUTSIDE_SANDBOX_TOOL) || (request.onceOnly === true && request.source !== 'agent');
 }
 
 /**

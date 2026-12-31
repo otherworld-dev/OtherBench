@@ -35,6 +35,10 @@ export interface Grant {
    * - `commandExact`: the command must equal this string exactly (modulo
    *   surrounding whitespace). What a `'chat'`-scope shell approval is
    *   stored as.
+   * - `workdir`: with one of those two, the folder the approved command ran
+   *   in, when its card named one (a Codex command away from the chat's own
+   *   folder). Compared as written; a grant without it covers no call that
+   *   names a folder, and one with it no other call.
    * - `host`: one host, for a `sandbox_network` grant (`source: 'network'`)
    *   or a browser grant (`source: 'browser'`, spec
    *   2026-10-12-model-browser-design): exact on the canonical spelling (so
@@ -67,6 +71,7 @@ export interface Grant {
     pathPrefix?: string;
     commandPrefix?: string;
     commandExact?: string;
+    workdir?: string;
     host?: string;
     app?: string;
     live?: { artifactId: string; callId: string; hash: string; serverId: string };

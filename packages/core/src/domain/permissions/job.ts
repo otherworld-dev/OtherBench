@@ -17,7 +17,7 @@
  *     this holds whatever reaches here.
  */
 import { relative, resolve, sep } from 'node:path';
-import { AGENT_PATH_ARG_KEYS, classifyAgentTool } from '../agent-tools.js';
+import { AGENT_PATH_ARG_KEYS, classifyAgentTool, codexCallPaths } from '../agent-tools.js';
 import { isJobProtectedPath, JOB_NETWORK_REFUSAL, JOB_TOOL_REFUSAL, jobProtectedReason, plantedCommandIn } from '../job.js';
 import { containPath } from '../paths.js';
 import { PROPOSE_COMMAND_TOOL } from '../propose-command.js';
@@ -62,7 +62,7 @@ function deny(reason: string): Decision {
  */
 function writeDecision(tool: ToolSpec, args: unknown, ctx: ToolContext, library: string | null): Decision {
   const record = typeof args === 'object' && args !== null ? (args as Record<string, unknown>) : {};
-  const raws = WRITE_PATH_KEYS.map((key) => record[key]).filter((v) => v !== undefined);
+  const raws = [...WRITE_PATH_KEYS.map((key) => record[key]).filter((v) => v !== undefined), ...(codexCallPaths(tool.name, args) ?? [])];
   if (raws.length === 0) return deny(`"${tool.name}" names no file, so this job can't check where it writes.`);
   const root = ctx.workspaceRoot;
   if (!root) return deny(`"${tool.name}" needs the job's folder, and this chat has none.`);

@@ -189,6 +189,23 @@ describe('Inspector collapsed strip', () => {
   });
 });
 
+describe('Inspector Claude Code session', () => {
+  beforeEach(() => {
+    useOtherBenchStore.setState(useOtherBenchStore.getInitialState(), true);
+    mockedUsageGet.mockReset().mockResolvedValue(makeRollup());
+  });
+  afterEach(cleanup);
+
+  it('is there for a Claude Code reply, not for a Codex one', () => {
+    const reply = (engine: 'claude_code' | 'codex') => makeMessage('m', { engineMeta: { engine, sessionId: 's1', backend: 'b', cwd: 'E:/ws' } });
+    useOtherBenchStore.setState({ messages: { m: reply('codex') } });
+    render(<Inspector chat={makeChat()} profile={makeProfile()} collapsed={false} onToggleCollapsed={vi.fn()} />);
+    expect(screen.queryByRole('heading', { name: /^Claude Code session/ })).toBeNull();
+    act(() => useOtherBenchStore.setState({ messages: { m: reply('claude_code') } }));
+    expect(screen.getByRole('heading', { name: /^Claude Code session/ })).toBeInTheDocument();
+  });
+});
+
 describe('Inspector session spend', () => {
   beforeEach(() => {
     useOtherBenchStore.setState(useOtherBenchStore.getInitialState(), true);
@@ -704,6 +721,17 @@ describe('Inspector tool grants', () => {
     expect(within(grantsSection()).getByTestId('grant-g1')).toBeInTheDocument();
   });
 
+  it("shows the folder a command's grant is kept to", async () => {
+    mockedGrantsList.mockResolvedValue([
+      { id: 'g5', chatId: 'chat-1', profileId: null, toolName: 'PowerShell', source: 'agent', scope: 'chat', constraint: { commandExact: 'npm test', workdir: 'E:\\Work\\site' }, expiresAt: null },
+    ]);
+    render(<Inspector chat={makeChat()} profile={makeProfile()} collapsed={false} onToggleCollapsed={vi.fn()} />);
+    const grant = await within(grantsSection()).findByTestId('grant-g5');
+    expect(grant).toHaveTextContent('npm test · in E:\\Work\\site');
+    // Shown whole: two grants for the same command differ only in this.
+    expect(grant.querySelector('.truncate')).toBeNull();
+  });
+
   it('shows the site a browser grant is for', async () => {
     mockedGrantsList.mockResolvedValue([
       { id: 'g4', chatId: null, profileId: null, toolName: 'browser', source: 'browser', scope: 'always', constraint: { host: 'example.com' }, expiresAt: null },
@@ -844,14 +872,14 @@ describe('Inspector audit trail', () => {
   });
 
   it('shows short labels for how each call was authorised, keeping the raw value in a tooltip', async () => {
-    const raws = ['auto_read', 'policy', 'grant:3aa2d2fd-fccb-4d62-a505-86f4357ae984', 'ask:once', 'ask:chat', 'ask:always', 'deny:policy', 'deny:user', 'deny:cancelled', 'auto', 'deny:auto', 'deny:unattended', 'weird:thing'];
+    const raws = ['auto_read', 'policy', 'grant:3aa2d2fd-fccb-4d62-a505-86f4357ae984', 'ask:once', 'ask:chat', 'ask:always', 'deny:policy', 'deny:user', 'deny:cancelled', 'auto', 'deny:auto', 'deny:unattended', 'deny:unchecked', 'weird:thing'];
     mockedAuditList.mockResolvedValue(
       raws.map((grantedBy, i) => ({ id: `g${i}`, chatId: 'chat-1', messageId: 'm1', toolName: 't', argsRedacted: {}, resultSummary: 'ok', durationMs: 1, grantedBy, createdAt: 1000 + i })),
     );
     render(<Inspector chat={makeChat()} profile={makeProfile()} collapsed={false} onToggleCollapsed={vi.fn()} />);
     const list = await within(auditSection()).findByTestId('audit-trail');
-    await userEvent.setup().click(within(auditSection()).getByRole('button', { name: 'Show all (13)' }));
-    const labels = ['auto-read', 'policy', 'grant', 'asked: once', 'asked: this chat', 'asked: always', 'denied by policy', 'denied by you', 'stopped (not denied)', 'auto mode', 'blocked by auto mode', 'refused: nobody to approve (scheduled run)', 'weird:thing'];
+    await userEvent.setup().click(within(auditSection()).getByRole('button', { name: 'Show all (14)' }));
+    const labels = ['auto-read', 'policy', 'grant', 'asked: once', 'asked: this chat', 'asked: always', 'denied by policy', 'denied by you', 'stopped (not denied)', 'auto mode', 'blocked by auto mode', 'refused: nobody to approve (scheduled run)', 'reply stopped: ran without a check', 'weird:thing'];
     raws.forEach((raw, i) => {
       const label = within(within(list).getByTestId(`audit-g${i}`)).getByText(labels[i]!);
       expect(label).toHaveAttribute('title', raw);

@@ -475,7 +475,8 @@ export class AiSdkChatEngine implements ChatEngine {
       }
 
       case 'claude_code':
-        throw new Error('listRealModels() was called for a claude_code connection; RoutingChatEngine should have routed it elsewhere.');
+      case 'codex':
+        throw new Error(`listRealModels() was called for a ${conn.kind} connection; RoutingChatEngine should have routed it elsewhere.`);
 
       case 'mock':
         // Unreachable in practice: callers (listModels/testConnection above)

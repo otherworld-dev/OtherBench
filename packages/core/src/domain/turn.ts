@@ -36,7 +36,8 @@ import { cutAtContextLine } from './context-lines.js';
 import { openHistoryView, retryOnOverflow, sessionHistory } from './turn-history.js';
 import type { HistorySummaryPart } from './history-summary.js';
 import type { GuidedTurn, ProjectFiles, TurnEvent, TurnInput, TurnResult, TurnRunnerOptions } from './turn-types.js';
-import { engineOfMessage, engineTraits, usesClaudeLogin } from './engine-traits.js';
+import { toolsForEngine, usesCodexShell } from './engine-tools.js';
+import { CODEX_NO_PLAN_MODE, engineOfMessage, engineRefusal, engineTraits, usesClaudeLogin } from './engine-traits.js';
 import { foreignToolsAsNotes, withOthersWorkedHere } from './engine-switch.js';
 
 // `appendDelta` lives in parts.ts now (the web folds with it too); kept exported here for peer/forward.ts.
@@ -747,6 +748,16 @@ export class TurnRunner {
       // A self-started reply is held to the chat's plan mode like any other (a fresh, closed gate):
       // nothing changes before a plan is approved, however the turn began.
       const planMode = chat?.planMode === true && !handover && !job && !isGuided;
+      // What this engine can't do yet is refused in words, never run without it.
+      const { engine: reader, keepsSessions } = engineTraits(profile.connection);
+      const refused =
+        (job ? engineRefusal(profile.connection, 'jobs') : null) ??
+        (isGuided ? engineRefusal(profile.connection, 'guided chats') : null) ??
+        (planMode && reader === 'codex' ? CODEX_NO_PLAN_MODE : null);
+      if (refused !== null) {
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        throw new Error(refused);
+      }
       // Listed fresh per variant (not cached on the runner) so each variant's
       // request reflects THIS profile's own toolPolicy, and so a grant
       // revoked or an MCP server re-enabled between turns is picked up on
@@ -764,10 +775,8 @@ export class TurnRunner {
         profile.model?.supportsTools === false
           ? listed.filter((t) => t.source !== 'artifact' && t.source !== 'recall' && t.source !== 'thread' && t.source !== 'subagent' && t.source !== 'chats' && t.source !== 'note' && t.source !== 'skill' && t.source !== 'addon')
           : listed;
-      // Claude Code runs its own sub-agents (Task/Agent); OtherBench's tool is for API profiles only.
-      const ownAgents = engineTraits(profile.connection).runsOwnTools ? usable.filter((t) => t.source !== 'subagent') : usable;
       // And in case a tool provider lists them anyway (the profile above has both off).
-      const offered = incognito ? ownAgents.filter((t) => t.source !== 'recall' && t.source !== 'chats') : ownAgents;
+      const offered = incognito ? usable.filter((t) => t.source !== 'recall' && t.source !== 'chats') : usable;
       // propose_plan only while the chat's Plan mode is on (spec 2026-10-12-thread-cards-design §4).
       // set_chat_agenda (spec 2026-12-07-chat-agenda-design) only while Settings has it on, and never in a job, guided
       // or handover summary turn, or in a chat another chat's agent made (that chat's agenda is its sender's).
@@ -779,10 +788,12 @@ export class TurnRunner {
       // outlive the chat (incognito), nor in a job. A handover's summary keeps it: Claude Code's tools are part of what a
       // live process is known by, so without it a big chat would start another and lose its prompt cache; its gate
       // refuses every call there anyway.
-      const tools = offered.filter((t) => !(t.source === 'note' && notesRoot === undefined) && !(t.source === 'skill' && skillsBlock === '') && !(t.source === 'thread' && ((t.name === PLAN_TOOL && !planMode) || (t.name === AGENDA_TOOL && !agenda) || (t.name === PROPOSE_COMMAND_TOOL && (job || incognito)))));
+      // What the engine isn't given goes last, before anything is made from the list: the prompt, the skills and the request name the same tools.
+      const given = offered.filter((t) => !(t.source === 'note' && notesRoot === undefined) && !(t.source === 'skill' && skillsBlock === '') && !(t.source === 'thread' && ((t.name === PLAN_TOOL && !planMode) || (t.name === AGENDA_TOOL && !agenda) || (t.name === PROPOSE_COMMAND_TOOL && (job || incognito)))));
+      const tools = toolsForEngine(profile.connection, given, profile.toolPolicy, workspaceRoot);
       // One gate per reply: compare variants, retries and the next message each start closed.
       const plan = planMode && tools.some((t) => t.source === 'thread' && t.name === PLAN_TOOL) ? createPlanGate() : undefined;
-      const skills = offeredSkills && skillsBlock !== '' ? createReplySkills({ names: offeredSkills.names, projectNames: offeredSkills.projectNames, off: profile.skillsOff ?? [], tools, workspaceRoot, folders }) : undefined;
+      const skills = offeredSkills && skillsBlock !== '' ? createReplySkills({ names: offeredSkills.names, projectNames: offeredSkills.projectNames, off: profile.skillsOff ?? [], tools, workspaceRoot, folders, codexShell: usesCodexShell(profile.connection, profile.toolPolicy, workspaceRoot) }) : undefined;
       const canRecall = tools.some((t) => t.source === 'recall');
       const prompts = this.prompts;
       // A job chat can sit in an app (so the Code tab lists it there), but its prompt gets none of the app's notes or
@@ -799,7 +810,6 @@ export class TurnRunner {
       );
       // A model API is sent the real history, so it is told when another engine worked here, and that engine's
       // calls to tools it isn't offered go as text. An engine that keeps sessions gets the history block instead.
-      const { engine: reader, keepsSessions } = engineTraits(profile.connection);
       const engineOf = (m: CanonMessage) => engineOfMessage(m, (id) => this.store.connections.get(id)?.kind ?? null);
       // Read once for all that is made from it: in a long chat each read holds the server up for over 100 ms.
       const branch = cutAtContextLine(this.store.messages.pathToRoot(userMessageId));
@@ -969,7 +979,8 @@ export class TurnRunner {
         // Nobody can catch what auto mode's classifier allows in a scheduled
         // run (the classifier isn't a security boundary), so it is used there
         // only when the schedule says so, never because of the chat's Auto.
-        autoMode: job || isGuided ? false : unattended ? variant.unattendedAuto === true : autoMode,
+        // Codex has no Auto: the chat's switch, on for every new chat, says nothing to it.
+        autoMode: job || isGuided || reader === 'codex' ? false : unattended ? variant.unattendedAuto === true : autoMode,
         ...(unattended ? { unattended: true } : {}),
         ...(job ? { job: true } : {}),
         // The names the broker's guided rule allows, and the same tools ungated for Claude Code's relay (its gate decides each call first).

@@ -1,16 +1,19 @@
-import { useEffect, useState, type JSX } from 'react';
+import { useEffect, useState, type JSX, type Ref } from 'react';
 import type { Connection, ConnectionKind } from '@otherbench/core/types/config.js';
 import { ApiError, api, type CreateConnectionBody } from '../../state/api.js';
 import { useOtherBenchStore } from '../../state/store.js';
 import { isGenerationKind } from '@otherbench/core/domain/media.js';
+import { CodexCantYet, CodexSetup } from './CodexSetup.js';
+import { usePhoneForm, useBackToRow } from './phoneForm.js';
 import { WorkflowsSection } from './WorkflowsSection.js';
 import { engineTraits } from '@otherbench/core/domain/engine-traits.js';
 
-const CONNECTION_KINDS: readonly ConnectionKind[] = ['anthropic', 'openai', 'openai_compatible', 'google', 'ollama', 'lmstudio', 'claude_code', 'mock', 'comfyui', 'a1111', 'openai_images'];
+const CONNECTION_KINDS: readonly ConnectionKind[] = ['anthropic', 'openai', 'openai_compatible', 'google', 'ollama', 'lmstudio', 'claude_code', 'codex', 'mock', 'comfyui', 'a1111', 'openai_images'];
 
 /** Kinds shown under a name of their own (the rest show as their kind). */
 const KIND_LABELS: Partial<Record<ConnectionKind, string>> = {
   lmstudio: 'LM Studio',
+  codex: 'ChatGPT (Codex)',
   comfyui: 'ComfyUI (recommended)',
   a1111: 'Automatic1111',
   openai_images: 'OpenAI-compatible images',
@@ -98,7 +101,9 @@ function ConnectionForm({ connection, onSaved, onDeleted, onCancel }: Connection
   const [findMessage, setFindMessage] = useState<{ ok: boolean; text: string } | null>(null);
   // Where it works (v2 spec §5): left to the server (decided from the address) until changed here.
   const [availability, setAvailability] = useState<string | null>(connection?.availability ?? null);
-  const [keepKeyHere, setKeepKeyHere] = useState(connection?.syncSecret === false);
+  // Until the box is touched: as it was saved, but on for a connection that becomes Codex, as the server has it too.
+  const [keepChoice, setKeepChoice] = useState<boolean | null>(null);
+  const keepKeyHere = keepChoice ?? (connection?.syncSecret === false || (kind === 'codex' && connection?.kind !== 'codex'));
   const [selfId, setSelfId] = useState<string | null>(null);
   useEffect(() => {
     let cancelled = false;
@@ -117,6 +122,11 @@ function ConnectionForm({ connection, onSaved, onDeleted, onCancel }: Connection
   const models = useOtherBenchStore((s) => s.models);
   const profiles = useOtherBenchStore((s) => s.profiles);
   const chats = useOtherBenchStore((s) => s.chats);
+
+  const isCodex = kind === 'codex';
+  const fields = { name, kind, baseUrl, apiKeyDraft, clearApiKey, headerRows, availability, keepKeyHere };
+  const [workflowUnsaved, setWorkflowUnsaved] = useState(false);
+  const { heading, question, leave, leaveLabel, markSaved } = usePhoneForm({ title: connection?.name ?? 'New connection', fields, unsavedElsewhere: workflowUnsaved, onClose: onCancel });
 
   function validate(): string | null {
     if (name.trim().length === 0) return '"Name" is required.';
@@ -142,10 +152,11 @@ function ConnectionForm({ connection, onSaved, onDeleted, onCancel }: Connection
       const body: CreateConnectionBody = {
         name: name.trim(),
         kind,
-        baseUrl: baseUrl.trim().length > 0 ? baseUrl.trim() : null,
-        extraHeaders: rowsToHeaders(headerRows),
+        // Codex always talks to OpenAI itself, so it is asked for neither.
+        baseUrl: isCodex || baseUrl.trim().length === 0 ? null : baseUrl.trim(),
+        extraHeaders: isCodex ? {} : rowsToHeaders(headerRows),
       };
-      if (keepKeyHere !== (connection?.syncSecret === false)) body.syncSecret = !keepKeyHere;
+      if (isCodex || keepKeyHere !== (connection?.syncSecret === false)) body.syncSecret = !keepKeyHere;
       if (availability !== null && availability !== (connection?.availability ?? null)) body.availability = availability;
       if (clearApiKey) body.apiKey = null;
       else if (apiKeyDraft.trim().length > 0) body.apiKey = apiKeyDraft;
@@ -154,6 +165,7 @@ function ConnectionForm({ connection, onSaved, onDeleted, onCancel }: Connection
       const saved = connection ? await api.connections.patch(connection.id, body) : await api.connections.create(body);
       setApiKeyDraft('');
       setClearApiKey(false);
+      markSaved({ ...fields, apiKeyDraft: '', clearApiKey: false });
       onSaved(saved);
       // The server changes this connection's profiles with its kind ("Your own CLAUDE.md" goes off): an old copy here would send the setting back.
       if (connection && saved.kind !== connection.kind) await reloadProfiles();
@@ -262,6 +274,7 @@ function ConnectionForm({ connection, onSaved, onDeleted, onCancel }: Connection
 
   return (
     <div data-testid="connection-form" className="max-w-xl space-y-4">
+      {heading}
       <div>
         <label className="mb-1 block text-xs font-medium text-[var(--text-muted)]" htmlFor="connection-name">
           Name
@@ -294,43 +307,48 @@ function ConnectionForm({ connection, onSaved, onDeleted, onCancel }: Connection
         </select>
       </div>
 
-      <div>
-        <label className="mb-1 block text-xs font-medium text-[var(--text-muted)]" htmlFor="connection-base-url">
-          Base URL
-        </label>
-        <input
-          id="connection-base-url"
-          aria-label="Base URL"
-          value={baseUrl}
-          onChange={(e) => setBaseUrl(e.target.value)}
-          placeholder={BASE_URL_PLACEHOLDERS[kind] ?? 'https://api.example.com'}
-          className="w-full rounded border border-[var(--border)] bg-[var(--bg)] px-2 py-1.5 text-sm"
-        />
-        {kind === 'comfyui' && (
-          <div className="mt-1 flex flex-wrap items-center gap-2">
-            <button type="button" onClick={() => void handleFind()} disabled={finding} className="btn px-2 py-1 text-xs">
-              {finding ? 'Looking…' : 'Find ComfyUI'}
-            </button>
-            {findMessage && <span role="status" className={`text-xs ${findMessage.ok ? 'text-[var(--success)]' : 'text-[var(--danger)]'}`}>{findMessage.text}</span>}
-          </div>
-        )}
-        {kind === 'openai_compatible' && (
-          <p className="mt-1 text-xs text-[var(--text-muted)]">Required -- an OpenAI-compatible connection has no default host to talk to.</p>
-        )}
-        {kind === 'lmstudio' && (
-          <p className="mt-1 text-xs text-[var(--text-muted)]">
-            Start LM Studio&rsquo;s server first (Developer tab, or <code>lms server start</code>). For LM Studio on another machine, turn on
-            &ldquo;Serve on local network&rdquo; there and enter its address, such as http://192.168.1.20:1234. Discover models reads each
-            model&rsquo;s vision, tools and context from LM Studio.
-          </p>
-        )}
-        {engineTraits({ kind }).engine === 'claude_code' && (
-          <p className="mt-1 text-xs text-[var(--text-muted)]">
-            Runs turns through your local Claude Code. Empty uses your Claude login (no API key). An Anthropic-compatible endpoint such as
-            Ollama&rsquo;s (http://localhost:11434) or LM Studio&rsquo;s (http://localhost:1234) runs local models through Claude Code instead.
-          </p>
-        )}
-      </div>
+      {isCodex ? (
+        // The saved kind: until then there is no Codex connection to sign in.
+        <CodexSetup connectionId={connection?.kind === 'codex' ? connection.id : null} hasKey={!!connection?.secretRef} />
+      ) : (
+        <div>
+          <label className="mb-1 block text-xs font-medium text-[var(--text-muted)]" htmlFor="connection-base-url">
+            Base URL
+          </label>
+          <input
+            id="connection-base-url"
+            aria-label="Base URL"
+            value={baseUrl}
+            onChange={(e) => setBaseUrl(e.target.value)}
+            placeholder={BASE_URL_PLACEHOLDERS[kind] ?? 'https://api.example.com'}
+            className="w-full rounded border border-[var(--border)] bg-[var(--bg)] px-2 py-1.5 text-sm"
+          />
+          {kind === 'comfyui' && (
+            <div className="mt-1 flex flex-wrap items-center gap-2">
+              <button type="button" onClick={() => void handleFind()} disabled={finding} className="btn px-2 py-1 text-xs">
+                {finding ? 'Looking…' : 'Find ComfyUI'}
+              </button>
+              {findMessage && <span role="status" className={`text-xs ${findMessage.ok ? 'text-[var(--success)]' : 'text-[var(--danger)]'}`}>{findMessage.text}</span>}
+            </div>
+          )}
+          {kind === 'openai_compatible' && (
+            <p className="mt-1 text-xs text-[var(--text-muted)]">Required -- an OpenAI-compatible connection has no default host to talk to.</p>
+          )}
+          {kind === 'lmstudio' && (
+            <p className="mt-1 text-xs text-[var(--text-muted)]">
+              Start LM Studio&rsquo;s server first (Developer tab, or <code>lms server start</code>). For LM Studio on another machine, turn on
+              &ldquo;Serve on local network&rdquo; there and enter its address, such as http://192.168.1.20:1234. Discover models reads each
+              model&rsquo;s vision, tools and context from LM Studio.
+            </p>
+          )}
+          {engineTraits({ kind }).engine === 'claude_code' && (
+            <p className="mt-1 text-xs text-[var(--text-muted)]">
+              Runs turns through your local Claude Code. Empty uses your Claude login (no API key). An Anthropic-compatible endpoint such as
+              Ollama&rsquo;s (http://localhost:11434) or LM Studio&rsquo;s (http://localhost:1234) runs local models through Claude Code instead.
+            </p>
+          )}
+        </div>
+      )}
 
       <div>
         <span className="mb-1 block text-xs font-medium text-[var(--text-muted)]">API key</span>
@@ -345,7 +363,7 @@ function ConnectionForm({ connection, onSaved, onDeleted, onCancel }: Connection
           value={apiKeyDraft}
           disabled={clearApiKey}
           onChange={(e) => setApiKeyDraft(e.target.value)}
-          placeholder={connection ? 'Leave blank to keep the current key' : 'Optional'}
+          placeholder={connection?.secretRef ? 'Leave blank to keep the current key' : 'Optional'}
           autoComplete="new-password"
           className="w-full rounded border border-[var(--border)] bg-[var(--bg)] px-2 py-1.5 text-sm disabled:opacity-50"
         />
@@ -363,7 +381,7 @@ function ConnectionForm({ connection, onSaved, onDeleted, onCancel }: Connection
           </label>
         )}
         <label className="mt-1 flex items-center gap-1.5 text-xs text-[var(--text-muted)]">
-          <input type="checkbox" checked={keepKeyHere} onChange={(e) => setKeepKeyHere(e.target.checked)} />
+          <input type="checkbox" checked={keepKeyHere} onChange={(e) => setKeepChoice(e.target.checked)} />
           Keep the API key on this machine (paired machines get the connection without it)
         </label>
       </div>
@@ -388,50 +406,56 @@ function ConnectionForm({ connection, onSaved, onDeleted, onCancel }: Connection
           {availability !== null && availability !== 'anywhere' && availability !== selfId && <option value="other">Only another machine</option>}
         </select>
         <p className="mt-1 text-xs text-[var(--text-muted)]">
-          A local address (localhost) only works on the machine it runs on; chats on other machines can't use this connection.
+          {isCodex
+            ? 'Codex has to be installed and signed in to on each machine that uses it.'
+            : "A local address (localhost) only works on the machine it runs on; chats on other machines can't use this connection."}
         </p>
       </div>
 
-      <div>
-        <span className="mb-1 block text-xs font-medium text-[var(--text-muted)]">Extra headers</span>
-        <div className="space-y-1.5">
-          {headerRows.map((row, i) => (
-            <div key={i} className="flex items-center gap-1.5">
-              <input
-                aria-label="Header name"
-                value={row.key}
-                onChange={(e) => setHeaderRows((rows) => rows.map((r, idx) => (idx === i ? { ...r, key: e.target.value } : r)))}
-                placeholder="Header-Name"
-                className="w-1/2 rounded border border-[var(--border)] bg-[var(--bg)] px-2 py-1 text-sm"
-              />
-              <input
-                aria-label="Header value"
-                value={row.value}
-                onChange={(e) => setHeaderRows((rows) => rows.map((r, idx) => (idx === i ? { ...r, value: e.target.value } : r)))}
-                placeholder="value"
-                className="w-1/2 rounded border border-[var(--border)] bg-[var(--bg)] px-2 py-1 text-sm"
-              />
-              <button
-                type="button"
-                aria-label="Remove header"
-                onClick={() => setHeaderRows((rows) => rows.filter((_, idx) => idx !== i))}
-                className="shrink-0 rounded border border-[var(--border)] px-1.5 py-1 text-xs text-[var(--text-muted)] hover:bg-[var(--bg-sunken)]"
-              >
-                ✕
-              </button>
-            </div>
-          ))}
-          <button
-            type="button"
-            onClick={() => setHeaderRows((rows) => [...rows, { key: '', value: '' }])}
-            className="btn border-dashed text-[var(--text-muted)] px-2 py-1"
-          >
-            + Add header
-          </button>
+      {!isCodex && (
+        <div>
+          <span className="mb-1 block text-xs font-medium text-[var(--text-muted)]">Extra headers</span>
+          <div className="space-y-1.5">
+            {headerRows.map((row, i) => (
+              <div key={i} className="flex items-center gap-1.5">
+                <input
+                  aria-label="Header name"
+                  value={row.key}
+                  onChange={(e) => setHeaderRows((rows) => rows.map((r, idx) => (idx === i ? { ...r, key: e.target.value } : r)))}
+                  placeholder="Header-Name"
+                  className="w-1/2 rounded border border-[var(--border)] bg-[var(--bg)] px-2 py-1 text-sm"
+                />
+                <input
+                  aria-label="Header value"
+                  value={row.value}
+                  onChange={(e) => setHeaderRows((rows) => rows.map((r, idx) => (idx === i ? { ...r, value: e.target.value } : r)))}
+                  placeholder="value"
+                  className="w-1/2 rounded border border-[var(--border)] bg-[var(--bg)] px-2 py-1 text-sm"
+                />
+                <button
+                  type="button"
+                  aria-label="Remove header"
+                  onClick={() => setHeaderRows((rows) => rows.filter((_, idx) => idx !== i))}
+                  className="shrink-0 rounded border border-[var(--border)] px-1.5 py-1 text-xs text-[var(--text-muted)] hover:bg-[var(--bg-sunken)]"
+                >
+                  ✕
+                </button>
+              </div>
+            ))}
+            <button
+              type="button"
+              onClick={() => setHeaderRows((rows) => [...rows, { key: '', value: '' }])}
+              className="btn border-dashed text-[var(--text-muted)] px-2 py-1"
+            >
+              + Add header
+            </button>
+          </div>
         </div>
-      </div>
+      )}
 
-      {connection && connection.kind === 'comfyui' && kind === 'comfyui' && <WorkflowsSection connectionId={connection.id} baseUrl={connection.baseUrl || (BASE_URL_PLACEHOLDERS['comfyui'] ?? '')} />}
+      {isCodex && <CodexCantYet />}
+
+      {connection && connection.kind === 'comfyui' && kind === 'comfyui' && <WorkflowsSection connectionId={connection.id} baseUrl={connection.baseUrl || (BASE_URL_PLACEHOLDERS['comfyui'] ?? '')} onUnsaved={setWorkflowUnsaved} />}
 
       {error && <p className="text-xs text-[var(--danger)]">{error}</p>}
 
@@ -444,8 +468,8 @@ function ConnectionForm({ connection, onSaved, onDeleted, onCancel }: Connection
         >
           {saving ? 'Saving…' : 'Save'}
         </button>
-        <button type="button" onClick={onCancel} className="btn px-3 py-1.5">
-          Cancel
+        <button type="button" onClick={leave} className="btn px-3 py-1.5">
+          {leaveLabel}
         </button>
         {connection && (
           <>
@@ -490,14 +514,16 @@ function ConnectionForm({ connection, onSaved, onDeleted, onCancel }: Connection
           {discoverMessage.text}
         </p>
       )}
+      {question}
     </div>
   );
 }
 
-function ConnectionRow({ connection, active, onSelect }: { connection: Connection; active: boolean; onSelect: () => void }): JSX.Element {
+function ConnectionRow({ connection, active, onSelect, buttonRef }: { connection: Connection; active: boolean; onSelect: () => void; buttonRef: Ref<HTMLButtonElement> }): JSX.Element {
   return (
     <li>
       <button
+        ref={buttonRef}
         type="button"
         data-testid={`connection-row-${connection.id}`}
         onClick={onSelect}
@@ -527,6 +553,8 @@ export function ConnectionsPanel(): JSX.Element {
 
   const [editingId, setEditingId] = useState<string | 'new' | null>(null);
 
+  const row = useBackToRow(editingId);
+
   const selected = editingId && editingId !== 'new' ? (connections.find((c) => c.id === editingId) ?? null) : null;
   const showForm = editingId === 'new' || selected !== null;
 
@@ -542,8 +570,10 @@ export function ConnectionsPanel(): JSX.Element {
 
   return (
     <div className="mx-auto flex max-w-5xl gap-6">
-      <div className="w-64 shrink-0">
+      {/* On a phone the open form takes the list's place, until it is left (phoneForm.tsx). */}
+      <div className={`w-full shrink-0 sm:block sm:w-64 ${showForm ? 'hidden' : ''}`}>
         <button
+          ref={row('new')}
           type="button"
           onClick={() => setEditingId('new')}
           className="btn btn-primary mb-3 w-full px-2 py-1.5"
@@ -555,13 +585,13 @@ export function ConnectionsPanel(): JSX.Element {
         ) : (
           <ul data-testid="connections-list" className="space-y-0.5">
             {connections.map((c) => (
-              <ConnectionRow key={c.id} connection={c} active={c.id === editingId} onSelect={() => setEditingId(c.id)} />
+              <ConnectionRow key={c.id} connection={c} active={c.id === editingId} onSelect={() => setEditingId(c.id)} buttonRef={row(c.id)} />
             ))}
           </ul>
         )}
       </div>
 
-      <div className="flex-1">
+      <div className={`min-w-0 flex-1 sm:block ${showForm ? '' : 'hidden'}`}>
         {showForm ? (
           <ConnectionForm
             key={editingId === 'new' ? 'new' : (selected?.id ?? 'new')}
