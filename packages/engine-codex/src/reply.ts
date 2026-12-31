@@ -165,7 +165,8 @@ export class CodexReply {
       get ctx() {
         return context();
       },
-      ownTools: new Set([...live.tools.toolNames, ...MESSAGE_TOOLS]),
+      // A summary has no use for a checklist, and would come with its card.
+      ownTools: new Set([...live.tools.toolNames, ...MESSAGE_TOOLS.filter((name) => req.handover !== true || name !== 'update_plan')]),
       secretFolders: input.secretFolders,
       checks: this.checks,
       held: () => this.isHeld(),

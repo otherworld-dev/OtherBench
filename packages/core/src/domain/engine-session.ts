@@ -56,6 +56,8 @@ export interface SessionInput {
   cwd: string;
   latestMessageForSession?: (sessionId: string) => string | null;
   returning?: ReturnContext;
+  /** On a handover: `EngineRequest.unfinishedHandovers`. The session may hold these after the reply above. */
+  unfinishedHandovers?: ReadonlySet<string>;
 }
 
 /**
@@ -99,7 +101,9 @@ export function returnTo(input: SessionInput): { sessionId: string; missed: Cano
  *    stopped before its init names no session, but its message, and the other
  *    engine's work told with it, are in there. For Codex that holds with no
  *    catch-up too: its reply names the session only once Codex has said it
- *    took the message, so one stopped or lost just before may be in there;
+ *    took the message, so one stopped or lost just before may be in there.
+ *    Unfinished summaries don't count when it is asked for another one: they
+ *    say nothing of the chat that isn't in it;
  *  - another engine replied since this engine's last reply -> continue that
  *    reply's session with a catch-up block, when it is safe to (`returnTo`),
  *    unclaimed, and the block fits;
@@ -124,9 +128,11 @@ export function pickSession(input: SessionInput & { claims: SessionClaims }): Se
     return back && catchUp !== null && input.claims.tryClaim(back.sessionId) ? { mode: 'continue', sessionId: back.sessionId, catchUp } : { mode: 'fresh' };
   }
   if (meta.backend !== input.backend || !samePath(meta.cwd, input.cwd)) return { mode: 'fresh' };
-  const isTip = input.latestMessageForSession(meta.sessionId) === previous.id;
+  const passes = (id: string | null): boolean => id !== null && input.unfinishedHandovers?.has(id) === true;
+  const latest = input.latestMessageForSession(meta.sessionId);
+  const isTip = latest === previous.id || passes(latest);
   const row = input.returning?.sessions.get(input.engine, meta.sessionId);
-  if (row && (row.caughtUp || input.engine === 'codex') && row.messageIds.at(-1) !== previous.id) return { mode: 'fresh' };
+  if (row && (row.caughtUp || input.engine === 'codex') && !row.messageIds.slice(row.messageIds.lastIndexOf(previous.id) + 1).every(passes)) return { mode: 'fresh' };
   if (isTip && input.claims.tryClaim(meta.sessionId)) return { mode: 'continue', sessionId: meta.sessionId };
   return { mode: 'fresh' };
 }

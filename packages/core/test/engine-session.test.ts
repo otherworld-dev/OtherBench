@@ -91,6 +91,17 @@ describe('pickSession for Codex', () => {
     expect([pick('claude_code', {}), pick('claude_code', null), pick('claude_code', lost), pick('claude_code', { ...lost, caughtUp: true })]).toEqual(['continue', 'continue', 'continue', 'fresh']);
   });
 
+  it('a handover goes on in a thread that holds only unfinished summaries after the reply above', () => {
+    const pick = (messageIds: string[], latest = 'x1') =>
+      pickSession({
+        engine: 'codex', history: [msg('u1', 'user'), msg('x1', 'assistant', 'codex'), msg('h2', 'user')], backend: 'b', cwd: 'E:/ws', claims: new SessionClaims(),
+        latestMessageForSession: () => latest, unfinishedHandovers: new Set(['s1', 's2']),
+        returning: { chatId: 'c', sessions: { get: () => ({ chatId: 'c', engine: 'codex', sessionId: 'thread-1', unsafe: false, caughtUp: false, messageIds }) }, branchIds: () => new Set() },
+      }).mode;
+    expect([pick(['x1']), pick(['x1', 's1'], 's1'), pick(['x1', 's1', 's2', 's1'], 's2')]).toEqual(['continue', 'continue', 'continue']);
+    expect([pick(['x1', 's1', 'x2'], 's1'), pick(['x1', 'x2', 's1'], 's1'), pick(['x1', 's1'], 'x2')]).toEqual(['fresh', 'fresh', 'fresh']);
+  });
+
   it('never picks a Codex session for Claude', () => {
     const codexLast = history.slice(0, 2).concat(msg('u2', 'user'));
     const chosen = pickSession({ engine: 'claude_code', history: codexLast, backend: 'b', cwd: 'E:/ws', claims: new SessionClaims(), latestMessageForSession: () => 'x1' });

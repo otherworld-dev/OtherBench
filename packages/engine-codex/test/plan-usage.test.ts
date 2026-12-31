@@ -1,9 +1,11 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { EngineRequest } from '@otherbench/core/ports/chat-engine.js';
 import { mergeRateLimits, stillOpen } from '../src/plan-usage.js';
 import type { RateLimitSnapshot } from '../src/protocol/v2/RateLimitSnapshot.js';
+import { deferred } from '../src/within.js';
 import { EngineChat } from './engine-chat.js';
 import { windows } from './hook-helpers.js';
+import type { Script } from './scripted-codex.js';
 
 const NOW = Date.UTC(2026, 11, 31, 12);
 const secs = (hours: number): number => NOW / 1000 + hours * 3600;
@@ -62,5 +64,19 @@ describe.runIf(windows)('planUsage', () => {
     expect(chat.codex.servers).toHaveLength(1);
     account = 'a2';
     expect(await chat.engine.planUsage(connection())).toBeNull();
+  });
+
+  it("keeps the new account's figures when a reply of the old one says more", async () => {
+    const says = (percent: number): Script => (turn) => { turn.server.say('account/rateLimits/updated', { rateLimits: limits({ primary: window(percent, 300) }) }); turn.done(); };
+    const old = deferred<void>();
+    chat.codex.scripts = [async (turn) => { await old.promise; await says(90)(turn); }, says(12)];
+    const slow = chat.engine.stream(chat.request({ messages: [chat.message('user', 'x')] }))[Symbol.asyncIterator]();
+    const first = slow.next();
+    await vi.waitFor(() => expect(chat.codex.asked('turn/start')).toHaveLength(1));
+    account = 'a2';
+    await chat.send('y', { profileId: 'p2' });
+    old.resolve(undefined);
+    for (let step = await first; !step.done; step = await slow.next());
+    expect((await chat.engine.planUsage(connection()))?.windows).toMatchObject([{ percent: 12 }]);
   });
 });

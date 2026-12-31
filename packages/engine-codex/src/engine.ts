@@ -9,7 +9,7 @@ import type { ToolSpec } from '@otherbench/core/ports/tool-provider.js';
 import type { Connection, ToolPolicy } from '@otherbench/core/types/config.js';
 import type { EngineMeta } from '@otherbench/core/types/messages.js';
 import type { PlanUsage } from '@otherbench/core/types/usage.js';
-import { WAITS, type CodexEngineDeps } from './deps.js';
+import { WAITS, type CodexEngineDeps, type Waits } from './deps.js';
 import { classifyThrown, isRefusedThread, SignInUnavailable } from './errors.js';
 import { HookServer } from './hook-server.js';
 import { answered, LiveCodex } from './live-codex.js';
@@ -138,8 +138,9 @@ export class CodexChatEngine implements ChatEngine {
     let held: string | null = null;
     try {
       if (compacting && (refused || !(picked.mode === 'continue' && picked.catchUp === undefined))) throw new Refused(last && (refused || picked.mode === 'fresh') ? STARTS_ANEW : NOTHING_TO_COMPACT);
-      // As for Claude Code: a new thread would see only a clipped history, and the summary would lack the rest.
-      if (handover && (refused || picked.mode === 'fresh')) throw new Refused(NOTHING_TO_HAND_OVER);
+      // As for Claude Code: a new thread would see only a clipped history, and one that has yet to hear of another AI's work
+      // knows nothing of that, so the summary would lack the rest.
+      if (handover && (refused || picked.mode === 'fresh' || picked.catchUp !== undefined)) throw new Refused(NOTHING_TO_HAND_OVER);
       const compactNotice = compactFocus(req) ? 'Codex decides itself what a summary keeps, so the words after /compact were not used.' : null;
       const { images, notices } = await attachmentsOf(req);
       if (compactNotice !== null) notices.push(compactNotice);
@@ -158,7 +159,7 @@ export class CodexChatEngine implements ChatEngine {
         if (plan.mode === 'continue' && plan.catchUp !== undefined && returnTo(sessionInput)?.sessionId !== plan.sessionId) plan = { mode: 'fresh' };
         if (plan.mode === 'continue') {
           const told = req.messages.findLast((m) => m.engineMeta?.engine === 'codex' && m.engineMeta.sessionId === (picked as { sessionId: string }).sessionId)?.engineMeta?.instructions;
-          if (!(await this.leaveOthers(live, plan.sessionId)) || !(await answered(resumeThread(thread, plan.sessionId, told), this.answerMs, signal))) {
+          if (!(await this.leaveOthers(live, plan.sessionId)) || !(await resumeThread(thread, plan.sessionId, told, this.waits, signal))) {
             if (compacting) throw new Refused(STARTS_ANEW);
             if (handover) throw new Refused(NOTHING_TO_HAND_OVER);
             // Nothing is lost by it after another engine's reply: the new thread is given the whole history.
@@ -244,7 +245,7 @@ export class CodexChatEngine implements ChatEngine {
     words.redact = live.redact;
     const open = async () => {
       const told = first.forgot ? undefined : thread.instructions.hash;
-      if (!(await this.leaveOthers(live, threadId)) || !(await answered(resumeThread({ ...thread, live }, threadId, told), this.answerMs, signal))) throw new Error('its Codex thread could not be opened again.');
+      if (!(await this.leaveOthers(live, threadId)) || !(await resumeThread({ ...thread, live }, threadId, told, this.waits, signal))) throw new Error('its Codex thread could not be opened again.');
       const reply = new CodexReply({ ...input, live, plansOnly: false, after: first });
       return { reply, begin: () => this.send(live, threadId, thread.model, effort, [asText(CARRY_OUT)]) };
     };
@@ -355,6 +356,7 @@ export class CodexChatEngine implements ChatEngine {
       backend,
       cwd,
       ...(req.latestMessageForSession ? { latestMessageForSession: req.latestMessageForSession } : {}),
+      ...(req.unfinishedHandovers ? { unfinishedHandovers: req.unfinishedHandovers() } : {}),
       ...(sessions && req.branchIds ? { returning: { chatId: req.chatId, sessions, branchIds: req.branchIds, ...(req.engineOf ? { engineOf: req.engineOf } : {}) } } : {}),
     };
   }
@@ -397,6 +399,8 @@ export class CodexChatEngine implements ChatEngine {
             if (last) auditViolation(deps.audit, last, violation);
           },
           onRateLimits: (limits) => {
+            // A reply can outlast its account: another one may be signed in to by now.
+            if (deps.account(connectionId) !== account) return;
             const known = this.usage.get(connectionId);
             const usage = mergeRateLimits(known?.account === account ? known.usage : null, limits, Date.now());
             if (usage) this.usage.set(connectionId, { account, usage });
@@ -435,8 +439,12 @@ export class CodexChatEngine implements ChatEngine {
     }));
   }
 
+  private get waits(): Waits {
+    return { ...WAITS, ...this.deps.waits };
+  }
+
   private get answerMs(): number {
-    return this.deps.waits?.answerMs ?? WAITS.answerMs;
+    return this.waits.answerMs;
   }
 
   private utility(connectionId: string, signal: AbortSignal): Wanted {

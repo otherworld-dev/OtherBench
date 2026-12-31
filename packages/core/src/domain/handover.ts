@@ -1,4 +1,4 @@
-import type { AppSettings, Chat } from '../ports/store.js';
+import type { AppSettings, Chat, MessageRepo } from '../ports/store.js';
 import type { CanonMessage } from '../types/messages.js';
 
 /**
@@ -56,6 +56,14 @@ export function continuedTitle(title: string): string {
 /** Whether `m` is the user message asking for a handover summary. */
 export function isHandoverRequest(m: CanonMessage): boolean {
   return m.role === 'user' && m.parts.some((p) => p.type === 'handover-request');
+}
+
+/** The summaries of the same reply that failed or were stopped, by id, and `summaryId`, the one being written for `requestId`. */
+export function unfinishedHandovers(messages: Pick<MessageRepo, 'get' | 'children'>, requestId: string, summaryId: string): Set<string> {
+  const replyId = messages.get(requestId)?.parentId;
+  const requests = replyId ? messages.children(replyId).filter(isHandoverRequest) : [];
+  const failed = requests.flatMap((request) => messages.children(request.id)).filter((m) => m.status === 'error' || m.status === 'cancelled');
+  return new Set([summaryId, ...failed.map((m) => m.id)]);
 }
 
 /** A summary reply's text, its tool calls left out. */

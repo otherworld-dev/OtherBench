@@ -17,7 +17,7 @@ import { isCompareSet } from './tree.js';
 import { translateForNode } from './path-translate.js';
 import { PROPOSE_COMMAND_TOOL } from './propose-command.js';
 import { PLAN_MODE_NOTE, PLAN_TOOL, createPlanGate } from './thread-tools.js';
-import { isHandoverRequest } from './handover.js';
+import { isHandoverRequest, unfinishedHandovers } from './handover.js';
 import { AGENDA_TOOL, chatOriginOf } from './chat-agenda-tool.js';
 import { mergeFolders, resolveFolders, resolveWorkspace } from './workspace.js';
 import { withNotesFolder } from './notes-folder.js';
@@ -985,7 +985,7 @@ export class TurnRunner {
         ...(guided !== null ? { guided: { tools: tools.map((t) => t.name), relay: guided.tools.filter((t) => t.source === 'addon' && tools.some((o) => o.name === t.name)) } } : {}),
         ...(effort ? { effort } : {}),
         ...(plan ? { plan } : {}),
-        ...(handover ? { handover: true } : {}),
+        ...(handover ? { handover: true, unfinishedHandovers: () => unfinishedHandovers(this.store.messages, userMessageId, messageId) } : {}),
         ...(agenda ? { agenda: true } : {}),
         latestMessageForSession: (sessionId: string) => this.store.messages.latestBySession(chatId, sessionId)?.id ?? null,
         engineOf,

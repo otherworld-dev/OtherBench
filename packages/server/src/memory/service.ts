@@ -19,7 +19,7 @@ import type { CanonMessage } from '@otherbench/core/types/messages.js';
 import { appDefaultProfileId } from '../profile-resolution.js';
 import { collectMessageTree } from '../chat-read.js';
 import { realScheduler, type Scheduler } from './scheduler.js';
-import { MEMORY_UPDATE_TIMEOUT_MS, MemoryQueue, askForNote, askMemoryProfile, errorMessage } from './shared.js';
+import { MEMORY_UPDATE_TIMEOUT_MS, MemoryQueue, askForNote, errorMessage, pickMemoryProfile } from './shared.js';
 
 export { MEMORY_UPDATE_TIMEOUT_MS } from './shared.js';
 
@@ -234,22 +234,19 @@ export class ProjectMemoryService {
 
     const before = this.store.projectMemory.get(projectId);
     const currentBody = before?.body ?? emptyMemoryBody();
+    const profile = await this.pickProfile(start.project);
+    if (!profile) return this.fail(projectId, chatId, NO_MEMORY_MODEL_MESSAGE);
+
     const about = pending.findLast((m) => m.role === 'assistant')!;
-    // Spec §2: the Memory model setting, then the project's default, then the app default.
-    const chosen = this.store.settings.get().memoryProfileId;
-    const asked = await askMemoryProfile(this.store, this.resolveProfile, [chosen, start.project.defaultProfileId, appDefaultProfileId(this.store)], chosen, (profile) =>
-      askForNote(
-        { engine: this.engine, scheduler: this.scheduler, now: this.now, timeoutMs: this.timeoutMs, running: this.running, store: this.store },
-        profile,
-        chatId,
-        about.id,
-        memoryUpdatePrompt(start.project.name, currentBody, renderMemoryTranscript(pending)),
-        (output) => finaliseSummary(currentBody, output),
-        MEMORY_HEADINGS
-      )
+    const answer = await askForNote(
+      { engine: this.engine, scheduler: this.scheduler, now: this.now, timeoutMs: this.timeoutMs, running: this.running, store: this.store },
+      profile,
+      chatId,
+      about.id,
+      memoryUpdatePrompt(start.project.name, currentBody, renderMemoryTranscript(pending)),
+      (output) => finaliseSummary(currentBody, output),
+      MEMORY_HEADINGS
     );
-    if (!asked) return this.fail(projectId, chatId, NO_MEMORY_MODEL_MESSAGE);
-    const { profile, answer } = asked;
     if (!answer.ok) return this.fail(projectId, chatId, `Memory update failed: ${answer.error}`);
     const checked = answer.check;
     if (!checked.ok) return this.fail(projectId, chatId, `The memory model (${profile.name}) wrote a note that was rejected: ${checked.reason}`);
@@ -279,6 +276,12 @@ export class ProjectMemoryService {
     if (chat.projectId !== projectId) return { outcome: discarded('The chat moved to another project.') };
     if (chat.memoryExcluded) return { outcome: discarded('This chat is set to not add to project memory.') };
     return { chat, project };
+  }
+
+  /** Spec §2: the Memory model setting, then the project's default, then the app default -- the first that exists, isn't archived and resolves. */
+  private pickProfile(project: Project): Promise<ResolvedProfile | null> {
+    const chosen = this.store.settings.get().memoryProfileId;
+    return pickMemoryProfile(this.store, this.resolveProfile, [chosen, project.defaultProfileId, appDefaultProfileId(this.store)], chosen);
   }
 
   private fail(projectId: string, chatId: string, message: string): MemoryUpdateOutcome {

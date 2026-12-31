@@ -355,7 +355,7 @@ describe.runIf(windows)('when it goes wrong', () => {
   describe('a Codex that stops answering', () => {
     const never = () => new Promise(() => {});
     const silent = async (method: string, first?: string): Promise<EngineChat> => {
-      const codex = new EngineChat({ waits: { cleanMs: 300, resultsMs: 200, answerMs: 100 } });
+      const codex = new EngineChat({ waits: { cleanMs: 300, resultsMs: 200, answerMs: 100, resumeMs: 100 } });
       if (first) await codex.send(first);
       if (method === 'thread/resume') await codex.codex.last.close();
       codex.codex.answers[method] = never;
@@ -369,6 +369,21 @@ describe.runIf(windows)('when it goes wrong', () => {
       expect(codex.codex.last.alive).toBe(false);
       delete codex.codex.answers[method];
       expect((await codex.send('again')).error).toBeUndefined();
+      await codex.clean();
+    });
+
+    it('has longer to open a long thread again than for anything else', async () => {
+      const codex = new EngineChat({ waits: { cleanMs: 300, resultsMs: 200, answerMs: 100, resumeMs: 5_000 } });
+      await codex.send('x');
+      await codex.codex.last.close();
+      codex.codex.answers['thread/resume'] = async ({ threadId, cwd }) => {
+        await new Promise((resolve) => setTimeout(resolve, 250));
+        return { thread: { id: threadId }, cwd, activePermissionProfile: { id: 'otherbench', extends: ':read-only' }, approvalPolicy: 'on-request', approvalsReviewer: 'user', instructionSources: [] };
+      };
+      expect((await codex.send('y')).error).toBeUndefined();
+      await codex.codex.last.close();
+      codex.codex.answers['hooks/list'] = never;
+      expect((await codex.send('z')).error?.message).toMatch(/^Codex did not answer within/);
       await codex.clean();
     });
 

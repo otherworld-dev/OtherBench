@@ -598,46 +598,20 @@ describe('which model runs it', () => {
 });
 
 describe('a Codex profile as the Memory model', () => {
-  const usedUp: EngineEvent[] = [{ type: 'error', error: { kind: 'rate_limit', message: "Your plan's Codex usage is used up.", retryable: true } }];
-  beforeEach(() => {
+  it('writes the note, and when it fails no other profile is asked and the failure shows', async () => {
     vi.spyOn(console, 'warn').mockImplementation(() => {});
     store.connections.create({ id: 'cx', name: 'Codex', kind: 'codex', baseUrl: null, secretRef: null, extraHeaders: {}, status: 'unknown', statusMessage: null, checkedAt: null });
     store.profiles.create(profileRow('p-codex', { connectionId: 'cx' }));
     store.settings.update({ memoryProfileId: 'p-codex' });
     exchange('chat', 'One', 'ok');
-  });
-  const asked = () => requests.map((r) => r.profile.id);
-
-  it('the behind-the-scenes model can be a Codex profile, and its stand-in takes over when it fails', async () => {
     expect((await service.updateNow('chat')).status).toBe('updated');
-    expect(asked()).toEqual(['p-codex']);
 
     exchange('chat', 'Two', 'ok');
-    respond = (req) => (req.profile.id === 'p-codex' ? usedUp : reply(note({ goals: '- Stood in' })));
-    expect((await service.updateNow('chat')).status).toBe('updated');
-    expect(asked()).toEqual(['p-codex', 'p-codex', 'p-project']);
-    expect(store.projectMemory.get('proj')!.body).toContain('Stood in');
-    expect(service.lastError('proj')).toBeNull();
-  });
-
-  it('says why both failed when the stand-in does too, and tries no third', async () => {
-    respond = (req) => (req.profile.id === 'p-codex' ? usedUp : [{ type: 'error', error: { kind: 'auth', message: 'Bad key.', retryable: false } }]);
-    expect(await service.updateNow('chat')).toEqual({ status: 'failed', error: "Memory update failed: Your plan's Codex usage is used up. Its stand-in (p-project) failed too: Bad key." });
-    expect(asked()).toEqual(['p-codex', 'p-project']);
-  });
-
-  it('has no stand-in for a slow answer, nor for another engine', async () => {
-    respond = (req) => new Promise((resolve) => req.signal.addEventListener('abort', () => resolve([]), { once: true }));
-    const hung = service.updateNow('chat');
-    await vi.waitFor(() => expect(clock.pending()).toEqual([MEMORY_UPDATE_TIMEOUT_MS]));
-    clock.advance(MEMORY_UPDATE_TIMEOUT_MS);
-    expect((await hung).status).toBe('failed');
-    expect(asked()).toEqual(['p-codex']);
-
-    store.settings.update({ memoryProfileId: 'p-memory' });
-    respond = () => usedUp;
-    expect((await service.updateNow('chat')).status).toBe('failed');
-    expect(asked()).toEqual(['p-codex', 'p-memory']);
+    respond = () => [{ type: 'error', error: { kind: 'rate_limit', message: "Your plan's Codex usage is used up.", retryable: true } }];
+    const error = "Memory update failed: Your plan's Codex usage is used up.";
+    expect(await service.updateNow('chat')).toEqual({ status: 'failed', error });
+    expect(requests.map((r) => r.profile.id)).toEqual(['p-codex', 'p-codex']);
+    expect(service.lastError('proj')?.message).toBe(error);
   });
 });
 

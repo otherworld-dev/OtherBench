@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { continuedTitle, isHandoverRequest, nextAskAt, suggestsHandover, summaryOf } from '../src/domain/handover.js';
+import { continuedTitle, isHandoverRequest, nextAskAt, suggestsHandover, summaryOf, unfinishedHandovers } from '../src/domain/handover.js';
 import type { CanonMessage, Part } from '../src/types/messages.js';
 
 const settings = { handoverEnabled: true, handoverThresholdTokens: 300_000 };
@@ -70,5 +70,25 @@ describe('isHandoverRequest', () => {
     expect(isHandoverRequest(message('user', [{ type: 'handover-request' }]))).toBe(true);
     expect(isHandoverRequest(message('user', [{ type: 'text', text: 'hi' }]))).toBe(false);
     expect(isHandoverRequest(message('assistant', [{ type: 'handover-request' }]))).toBe(false);
+  });
+});
+
+describe('unfinishedHandovers', () => {
+  it('gives the failed and stopped summaries of the same reply, and the one being written', () => {
+    const request: Part[] = [{ type: 'handover-request' }];
+    const all: CanonMessage[] = [
+      { ...message('user', request), id: 'h1', parentId: 'r' },
+      { ...message('assistant', []), id: 'failed', parentId: 'h1', status: 'error' },
+      { ...message('user', request), id: 'h2', parentId: 'r' },
+      { ...message('assistant', []), id: 'stopped', parentId: 'h2', status: 'cancelled' },
+      { ...message('user', request), id: 'h3', parentId: 'r' },
+      { ...message('assistant', []), id: 'done', parentId: 'h3' },
+      { ...message('user', [{ type: 'text', text: 'Go on' }]), id: 'u', parentId: 'r' },
+      { ...message('assistant', []), id: 'other', parentId: 'u', status: 'error' },
+      { ...message('user', request), id: 'h4', parentId: 'r' },
+      { ...message('assistant', []), id: 'now', parentId: 'h4', status: 'streaming' },
+    ];
+    const messages = { get: (id: string) => all.find((m) => m.id === id) ?? null, children: (id: string) => all.filter((m) => m.parentId === id) };
+    expect([...unfinishedHandovers(messages, 'h4', 'now')].sort()).toEqual(['failed', 'now', 'stopped']);
   });
 });

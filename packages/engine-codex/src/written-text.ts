@@ -4,10 +4,11 @@ const MAX_TEXTS = 50;
 /** A here-string, or whatever else could hold a quote that isn't one: text in quotes, an escaped character, a comment. */
 const PIECES = /(@'[ \t]*\r?\n[^]*?\n'@|@"[ \t]*\r?\n[^]*?\n"@)|'[^']*'|"(?:[^"`]|`[^])*"|`[^]|(?<![^\s;(){}|])#[^\n]*/g;
 /** What makes it unclear where text begins and ends, in one shell or another: a comment not seen as one, `${name}`, a
- * heredoc, quotes that only PowerShell takes for quotes, an escaped quote, `@` or `>`, and a `>&` that isn't `2>&1`. */
-const UNCLEAR = /#|\$\{|<<|>&|[\u2018-\u201f]|[`\\^][>@'"\u0001\u0002]/;
+ * heredoc, quotes that only PowerShell takes for quotes, an escaped quote, `@` or `>`, a `>&` that isn't a plain `2>&1`,
+ * and a line that ends in `=`, `+`, `\` or `^`, which only some shells carry on. */
+const UNCLEAR = /#|\$\{|<<|>&|[\u2018-\u201f]|[`\\^][>@'"\u0001\u0002]|[=+\\^][ \t\r]*\n/;
 /** Where a statement ends. One goes on after some characters at a line's end, and with a `|` at the next one's start. */
-const STATEMENT_END = /(?<![`\\^,=+|(] ?)\n(?!\|)|[;{}&]/;
+const STATEMENT_END = /(?<![`,|(] ?)\n(?!\|)|[;{}&]/;
 
 /**
  * A command without the here-strings (`@'…'@`) that it only writes to a file: code is full of `'../x'`. One that a
@@ -22,7 +23,8 @@ export function withoutWrittenText(command: string): string {
       if (all.startsWith('`')) return all;
       return text !== undefined ? `\u0001${texts.push(text) - 1}\u0001` : `\u0002${others.push(all) - 1}\u0002`;
     })
-    .replace(/(?<=\s)[1-6*]?>&[12](?=[\s;|)}]|$)/g, ' ');
+    // After a character that a line can go on from it stays, and makes the command unclear: without it the next line would seem to be part of this one.
+    .replace(/(?=[1-6*]?>&[12])(?<=\s)(?<![`\\^,=+|(]\s+)[1-6*]?>&[12](?=[\s;|)}]|$)/g, ' ');
   // With a `$` in it the text is put together as it runs.
   if (texts.length === 0 || texts.some((text) => /^@"[^]*\$/.test(text) || runsInBash(text))) return command;
   if (UNCLEAR.test(marked) || others.some((one) => /[\u2018-\u201f]|\\["']$/.test(one))) return command;

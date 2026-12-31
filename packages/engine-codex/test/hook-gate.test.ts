@@ -781,6 +781,9 @@ describe('Auto', () => {
       `& { Set-Content a.py ${here(reads)}-PassThru } | python -`,
       `Set-Content a.py ${here(reads)} 2>&1-PassThru | python -`,
       `Set-Content a.txt x 2>&1& python -c ${here(reads)}`,
+      // PowerShell ends a statement after these at a line's end, unless the first is an assignment.
+      ...['=', '+', '\\', '^'].flatMap((end) => [`Set-Content a.txt x${end} 2>&1\npython -c ${here(reads)}`, `Set-Content a.txt x${end}\npython -c ${here(reads)}`, `Set-Content a.txt x${end} \r\npython -c ${here(reads)}`]),
+      `Set-Content a.txt x, 2>&1\npython -c ${here(reads)}`,
       // An escaped character moves where text begins for one shell and not for another.
       ...['\\> x', '^> x', '\\"x"', '^"x"', '`"x', '\\\'x\'', '`@x', '\\@x', '^@x'].map((escaped) => `Set-Content a.py ${here(reads)} ${escaped}`),
       // One text that bash could end early makes the others unclear.
@@ -792,7 +795,7 @@ describe('Auto', () => {
   });
   it.runIf(windows)('text in very many pieces is judged, and soon', async () => {
     const many = Array.from({ length: 3_000 }, (_, i) => `$a${i} = @'\n../x\n'@`).join('\n');
-    const long = [many, `${"@'\n".repeat(20_000)}../x`, `${'$c = '.repeat(20_000)}../x`, `${'cd a;'.repeat(20_000)}../x`, `git ${'-c -C '.repeat(20_000)}../x`, `${' '.repeat(100_000)}../x`, `Set-Content ${'(a) '.repeat(20_000)}../x`];
+    const long = [many, `${"@'\n".repeat(20_000)}../x`, `${'$c = '.repeat(20_000)}../x`, `${'cd a;'.repeat(20_000)}../x`, `git ${'-c -C '.repeat(20_000)}../x`, `${' '.repeat(100_000)}../x`, `Set-Content ${'(a) '.repeat(20_000)}../x`, `Set-Content a.py ${here(reads)}${' '.repeat(100_000)}../x`];
     for (const command of long) {
       const started = performance.now();
       await expectCards([command], 1);

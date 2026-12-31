@@ -59,9 +59,6 @@ export interface AskDeps {
   store?: Pick<Store, 'models' | 'usage'>;
 }
 
-/** `byEngine`: the engine said it couldn't, rather than OtherBench giving up on it or cutting it off. */
-export type AskFailure = { ok: false; error: string; byEngine?: true };
-
 /**
  * One tool-less utility call, abandoned after `timeoutMs`. The whole
  * instruction is one user message: Claude Code's utility path reads only
@@ -76,7 +73,7 @@ export async function askMemoryModel(
   chatId: string,
   aboutMessageId: string | null,
   prompt: string
-): Promise<{ ok: true; text: string } | AskFailure> {
+): Promise<{ ok: true; text: string } | { ok: false; error: string }> {
   const startedAt = deps.now();
   const controller = new AbortController();
   let timedOut = false;
@@ -93,7 +90,6 @@ export async function askMemoryModel(
     timedOut = true;
     stop();
   }, deps.timeoutMs);
-  const failure = (error: string): AskFailure => (timedOut ? timeoutFailure : { ok: false, error, ...(stopped ? {} : { byEngine: true }) });
   const timeoutFailure = { ok: false as const, error: `The model didn't answer within ${Math.round(deps.timeoutMs / 1000)} s.` };
   let text = '';
   let finished = false;
@@ -128,7 +124,7 @@ export async function askMemoryModel(
       if (step === 'interrupted' || step.done) break;
       const event = step.value;
       if (event.type === 'text-delta') text += event.text;
-      else if (event.type === 'error') return failure(event.error.message);
+      else if (event.type === 'error') return timedOut ? timeoutFailure : { ok: false, error: event.error.message };
       else if (event.type === 'finish') {
         // Billed whatever becomes of the note, so recorded first.
         if (deps.store && aboutMessageId !== null) recordBackgroundUsage(deps.store, { chatId, messageId: aboutMessageId, profile, usage: event.usage, latencyMs: deps.now() - startedAt, purpose: 'memory' });
@@ -142,7 +138,7 @@ export async function askMemoryModel(
       }
     }
   } catch (err) {
-    return failure(errorMessage(err));
+    return timedOut ? timeoutFailure : { ok: false, error: errorMessage(err) };
   } finally {
     deps.scheduler.clearTimeout(timer);
     deps.running.delete(stop);
@@ -175,7 +171,7 @@ export async function askForNote(
   prompt: string,
   finalise: (output: string) => SummaryCheck,
   headings: NoteHeadings
-): Promise<{ ok: true; check: SummaryCheck } | AskFailure> {
+): Promise<{ ok: true; check: SummaryCheck } | { ok: false; error: string }> {
   const answer = await askMemoryModel(deps, profile, chatId, aboutMessageId, prompt);
   if (!answer.ok) return answer;
   const check = finalise(answer.text);
@@ -209,29 +205,4 @@ export async function pickMemoryProfile(
     }
   }
   return null;
-}
-
-/**
- * Asks the profile `pickMemoryProfile` gives. When that one is Codex and Codex
- * says it can't (its plan is used up, it is signed out or not installed), the
- * next candidate stands in, once. Null when there is no profile to ask. No
- * other engine has one: a note meant for a local model must not go elsewhere
- * because that model was off.
- */
-export async function askMemoryProfile<T extends { ok: true }>(
-  store: Store,
-  resolveProfile: (profileId: string) => Promise<ResolvedProfile>,
-  candidates: (string | null)[],
-  chosen: string | null,
-  ask: (profile: ResolvedProfile) => Promise<T | AskFailure>
-): Promise<{ profile: ResolvedProfile; answer: T | AskFailure } | null> {
-  const profile = await pickMemoryProfile(store, resolveProfile, candidates, chosen);
-  if (!profile) return null;
-  const answer = await ask(profile);
-  if (answer.ok || !answer.byEngine || profile.connection.kind !== 'codex') return { profile, answer };
-  const standIn = await pickMemoryProfile(store, resolveProfile, candidates.filter((id) => id !== profile.id), chosen);
-  if (!standIn) return { profile, answer };
-  console.warn(`[otherbench-server] ${standIn.name} stands in for ${profile.name}, which failed: ${answer.error}`);
-  const second = await ask(standIn);
-  return { profile: standIn, answer: second.ok ? second : { ok: false, error: `${answer.error} Its stand-in (${standIn.name}) failed too: ${second.error}` } };
 }

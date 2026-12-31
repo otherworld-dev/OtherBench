@@ -162,6 +162,11 @@ export interface EngineRequest {
    * never stop on a card. The others ignore it.
    */
   handover?: boolean;
+  /**
+   * On a handover: this summary and the earlier ones of the same reply that failed or were stopped. A session that holds
+   * only these after that reply can still sum the chat up. Set by `TurnRunner`; only the Codex engine reads it.
+   */
+  unfinishedHandovers?: () => ReadonlySet<string>;
   /** The reply's sub-agent runner, handed to tools on `ToolContext.subagents`. Absent: the `subagent` tool says sub-agents aren't available. */
   subagents?: SubagentHost;
   /** Set on a sub-agent's own request: every tool call it makes carries it. */
