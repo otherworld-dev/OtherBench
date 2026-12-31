@@ -388,6 +388,7 @@ describe('SchedulesView', () => {
     await user.click(within(dialog).getByRole('checkbox', { name: /auto mode/i }));
     expect(dialog).toHaveTextContent('Auto mode lets Codex work on its own');
     expect(dialog).toHaveTextContent('Whatever Codex may do in its own sandbox goes ahead without your approval');
+    expect(dialog).toHaveTextContent("So do OtherBench's own file, note and past-chat tools.");
     expect(dialog).not.toHaveTextContent('classifier');
   });
 
