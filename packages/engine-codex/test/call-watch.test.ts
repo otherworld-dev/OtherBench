@@ -177,4 +177,9 @@ describe('typed input', () => {
     expect(watch.look(typed(''))).toBeNull();
     expect(watch.look(typed('y\n'))).toMatchObject({ why: expect.stringContaining('typed') });
   });
+  it('lets Codex stop its own command with Ctrl+C, and nothing sent along with it', () => {
+    const watch = watched(['a', allowed('Bash')]);
+    expect(watch.look(typed('\u0003'))).toBeNull();
+    for (const more of ['\u0003y\n', 'y\u0003', '\u0003\n', '\u0004', '\u001a', '\n']) expect(watch.look(typed(more))).toMatchObject({ why: expect.stringContaining('typed') });
+  });
 });

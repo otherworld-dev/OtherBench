@@ -65,6 +65,9 @@ export function callIn(item: ThreadItem): { tool: string; args: unknown } | null
   }
 }
 
+/** What Codex sends to end a command of its own that hangs. Alone it can only stop the program, so it needs no check. */
+const CTRL_C = '\u0003';
+
 const KNOWN = /^(Bash|apply_patch|view_image|mcp__.+)$/;
 
 /**
@@ -89,7 +92,7 @@ export class CallWatch {
       case 'hook/completed':
         return this.hookRan(n.params.run);
       case 'item/commandExecution/terminalInteraction':
-        return n.params.stdin === '' ? null : { kind: 'item', id: n.params.itemId, toolName: 'Bash', args: {}, why: 'typed into a program that was running, which OtherBench had not checked' };
+        return n.params.stdin === '' || n.params.stdin === CTRL_C ? null : { kind: 'item', id: n.params.itemId, toolName: 'Bash', args: {}, why: 'typed into a program that was running, which OtherBench had not checked' };
       default:
         return null;
     }

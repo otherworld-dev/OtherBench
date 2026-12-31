@@ -190,6 +190,13 @@ describe.runIf(windows)('safety', () => {
     expect((await chat.send('x')).error?.message).toContain('typed into a program');
   });
 
+  it('goes on with the reply when Codex stops its own command with Ctrl+C', async () => {
+    chat.codex.scripts = [async (turn) => { await turn.command('a', 'npm run x'); turn.say('item/commandExecution/terminalInteraction', { itemId: 'a', processId: '1', stdin: '\u0003' }); turn.done(); }];
+    expect((await chat.send('x')).error).toBeFalsy();
+    expect(chat.codex.last.alive).toBe(true);
+    expect(unchecked()).toHaveLength(0);
+  });
+
   it('a call in a thread that is not the reply\'s stops it, and one between replies ends the process', async () => {
     chat.codex.scripts = [(turn) => { turn.server.say('item/started', { threadId: 'other', turnId: 'q', item: ITEMS[0]![1] }); turn.done(); }, (turn) => turn.done()];
     expect((await chat.send('x')).error?.message).toContain('outside the reply');
