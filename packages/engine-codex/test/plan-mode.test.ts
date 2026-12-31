@@ -327,14 +327,15 @@ describe.runIf(windows)('the message after a plan', () => {
 
   it('/compact works in Plan mode, with nothing to approve', async () => {
     await chat.send('x');
-    chat.codex.answers['thread/compact/start'] = ({ threadId }, server) => {
-      const say = (method: string, params: object): void => server.say(method, { threadId, turnId: 'k1', ...params });
-      setTimeout(() => { say('turn/started', { turn: { id: 'k1' } }); say('item/completed', { item: { type: 'contextCompaction', id: 'i' } }); say('turn/completed', { turn: { id: 'k1', status: 'completed', error: null } }); });
-      return {};
-    };
     const reply = await chat.send('/compact', planning());
     expect(ends(reply)).toMatchObject([{ type: 'finish' }]);
     expect(chat.codex.asked('turn/start')).toHaveLength(1);
+  });
+
+  it('/clear starts a fresh thread there too', async () => {
+    await chat.send('x');
+    chat.messages = [];
+    expect((await chat.send('y', planning())).meta?.sessionId).toBe('th-2');
   });
 
   it('a thread Codex summarised while planning is given its instructions again', async () => {

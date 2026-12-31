@@ -21,6 +21,14 @@ Codex's own folders are in `<database name>.codex` in OtherBench's data folder: 
 - **Code mode.** Newer models call their tools from a script (`exec`). `features.code_mode` in `start-config.ts` keeps OtherBench's tools out of it, so the model gets each with its description. It also lets a script wait an hour, as long as the hook does: after Codex's own 30 seconds the model is told the script is still running, and soon ends its reply with the card unanswered.
 - **Skills.** `load_skill` gives a skill's instructions. This machine's skills are in OtherBench's data folder, which Codex's commands can't open. So `read_file` reads a loaded skill's other files, and its scripts can't be run from there. A project's own skill is in the project, where commands can read it and run its scripts. For Codex the file tools open nothing else in the data folder, even in a chat whose folder it is in.
 - **Turned off in Codex** (`start-config.ts`): plugins, apps, memories, sub-agents, its browser and computer use, image generation and more.
+- **Messages while it works** (`notes.ts`, [Messages sent while a reply runs](messages-while-replying.md)). They go into the running turn with `turn/steer`, images as in any message, and show in the reply where Codex read them.
+  - Codex leaves the sentence it is in to read one, so a reply can break off there and begin again.
+  - It can't be told to drop one it has. So Take back works only until Codex has it, and says so after that.
+  - One sent while the turn starts, or between the two turns of [Plan mode](#plan-mode), waits up to 30 seconds for the turn. If none comes, it goes out when the reply ends.
+  - One Codex took and never read, as can happen at Stop, goes back to the message box. The thread may hold it all the same, so the next message starts a new thread with the history: the model never sees it twice.
+  - None goes into a `/compact`.
+- **Checklist.** Codex keeps it with OtherBench's `update_todos`. A model with a plan tool of its own (`turn/plan/updated`) draws the same card, unless the reply used OtherBench's.
+- **Compaction.** `/compact` and Codex's own show the same line in the thread. Codex doesn't give the summary's text. A `/compact` that ends with nothing compacted fails and says so.
 - **Stop** interrupts the turn and ends its commands. A process that doesn't comply is closed.
 
 ## How a call reaches PermissionBroker
@@ -122,7 +130,8 @@ Not built:
 
 - No schedules, jobs or guided chats. OtherBench can't yet hold Codex to the limits unattended work needs.
 - No web search on a ChatGPT plan, and no plan usage figures. Each reply still records its tokens.
-- No handover to a fresh chat, no sub-agents, and no messages into a running reply.
+- No handover to a fresh chat and no sub-agents.
+- A message sent into a reply waits for its answer in the message box while Codex starts or changes process, for some seconds.
 - A question Codex asks gets no card. It is shown in the thread; answer in your next message.
 - A used-up plan can show as a general rate limit: Codex 0.180.0 drops OpenAI's code from some errors.
 
@@ -169,6 +178,7 @@ Much of this rests on how 0.180.0 behaves. Check again:
 - **Hook fields and behaviour:** `parseCall` in `hook-server.ts`, `hook-trust.ts`, and that exit code 2 still blocks, and `onFailure: 'block'` any other failure.
 - **The sandbox:** `mxc`, the permission profile, every setting and feature name in `start-config.ts`.
 - **What is in a request:** the ChatGPT-plan route refuses kinds of input items it doesn't know, and the thread then fails for good. `features.reasoning_effort_override=false` keeps a changed effort out of the history as a `configuration_update` item. Look at the item types in the requests after a resume, a changed effort, a changed model and `/compact`.
+- **Messages while it works:** that `clientUserMessageId` still comes back as the `clientId` of a `userMessage` item, and what becomes of one that is unread when its turn ends.
 - **Code mode:** that OtherBench's tools are in the request as direct tools, and that a script waits for a card (`features.code_mode`).
 - **Web search:** that `features.standalone_web_search` still brings the tool the hook hears of and takes away the hosted one, and the fields in `web-call.ts`.
 - **Tool names:** `Bash`, `apply_patch`, `view_image`, `webrun`, `MESSAGE_TOOLS` in `reply.ts`, and how MCP tool names are rewritten (`tools-server.ts`).

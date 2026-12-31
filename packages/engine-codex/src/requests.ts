@@ -49,7 +49,6 @@ export interface Requests {
   /** Ends the commands a stopped reply left running: `turn/interrupt` alone doesn't. */
   'thread/backgroundTerminals/clean': { params: ThreadBackgroundTerminalsCleanParams; result: ThreadBackgroundTerminalsCleanResponse };
   'turn/start': { params: TurnStartParams; result: TurnStartResponse };
-  /** Not used yet: for messages into a running reply, which come with the next stage. */
   'turn/steer': { params: TurnSteerParams; result: TurnSteerResponse };
   'turn/interrupt': { params: TurnInterruptParams; result: TurnInterruptResponse };
   'model/list': { params: ModelListParams; result: ModelListResponse };

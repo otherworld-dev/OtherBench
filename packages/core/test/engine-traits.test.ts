@@ -33,7 +33,7 @@ describe('engineTraits', () => {
       compactsItself: true,
       offersEffort: true,
       takesListedTools: true,
-      takesMidReplyMessages: false,
+      takesMidReplyMessages: true,
       offersAuto: true,
       readsProjectFiles: false,
       mayRunJobs: false,

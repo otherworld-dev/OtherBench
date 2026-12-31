@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import { OUTSIDE_SANDBOX_TOOL } from '@otherbench/core/domain/agent-tools.js';
+import { compactFocus } from '@otherbench/core/domain/new-message.js';
 import { toolContextFor } from '@otherbench/core/domain/tool-context.js';
 import type { EngineEvent, EngineRequest } from '@otherbench/core/ports/chat-engine.js';
 import type { ToolContext, ToolProvider } from '@otherbench/core/ports/tool-provider.js';
@@ -14,6 +15,7 @@ import { EventQueue } from './event-queue.js';
 import { CodexEventMapper, type AskedCall } from './events.js';
 import { decideEscalation, type RunningReply } from './hook-gate.js';
 import type { LiveCodex } from './live-codex.js';
+import type { ReplyNotes } from './notes.js';
 import { notCarriedOut, planAnswer } from './plan-switch.js';
 import type { ServerNotification } from './protocol/ServerNotification.js';
 import type { ServerRequest } from './protocol/ServerRequest.js';
@@ -46,6 +48,8 @@ export interface ReplyInput {
   /** The chat the process is registered for, when that isn't the request's. */
   chatId?: string;
   life: ReplyLife;
+  /** What is sent to it while it runs. Without it, it takes nothing. */
+  notes?: ReplyNotes;
   /** It plans in this process, which can write nothing: once its plan is approved it goes on in another. */
   plansOnly?: boolean;
   /** The reply's turn before this one, in the process it planned in. */
@@ -130,9 +134,10 @@ export class CodexReply {
     this.over = this.settled.promise;
     this.waits = { ...WAITS, ...deps.waits };
     this.turnId.promise.then(
-      () => {
+      (turnId) => {
         this.taken = true;
         this.nameThread();
+        if (this.state === 'running') input.notes?.into((noteId, given) => live.server.request('turn/steer', { threadId: this.threadId, expectedTurnId: turnId, clientUserMessageId: noteId, input: given }));
       },
       () => {}
     );
@@ -181,7 +186,11 @@ export class CodexReply {
   /** Whether the reply is to go on in another process. If so, Codex gets a while to end this turn by itself. */
   private planApproved(): boolean {
     const held = this.isHeld();
-    if (held) this.planOver.abort();
+    if (held) {
+      this.planOver.abort();
+      // The turn that carries the plan out takes them.
+      this.input.notes?.into(null);
+    }
     if (held && this.state === 'running') this.planTimer ??= setTimeout(() => void this.cutTurnShort(), this.waits.planMs);
     return held;
   }
@@ -227,6 +236,7 @@ export class CodexReply {
     const violation = this.watch.look(n);
     if (violation) return this.refuse(violation);
     this.events.push(...this.mapper.map(this.watch.byCheck(n)));
+    if ((n.method === 'item/started' || n.method === 'item/completed') && n.params.item.type === 'userMessage') this.noteRead(n.params.item.clientId);
     if (this.mapper.compacted && !this.forgot) {
       // What was added to the thread later may be gone with the rest, so the next turn gives it again.
       this.forgot = true;
@@ -255,6 +265,12 @@ export class CodexReply {
       default:
         return;
     }
+  }
+
+  /** Codex begins one of the user's messages. A note's has the note's id. */
+  private noteRead(id: string | null): void {
+    const notices = id !== null && this.events.open ? this.input.notes?.picked(id) : null;
+    if (id !== null && notices) this.events.push({ type: 'note-picked', noteId: id }, ...notices.map((text): EngineEvent => ({ type: 'notice', text })));
   }
 
   /**
@@ -299,7 +315,7 @@ export class CodexReply {
     const ending = this.state !== 'running';
     if (!ending) this.state = 'stopping';
     this.letGo();
-    this.events.drop();
+    for (const event of this.events.drop()) if (event.type === 'note-picked') this.input.notes?.unseen(event.noteId);
     if (!ending) void this.interrupt().then(() => this.settle());
   }
 
@@ -349,6 +365,7 @@ export class CodexReply {
   /** Refuses everything that is still asked, and ends OtherBench's own tools, bar what a reply that goes on still holds. */
   private letGo(): void {
     clearTimeout(this.planTimer);
+    this.input.notes?.into(null);
     if (!this.goesOn) this.input.life.end();
     const { hook } = this.input.live;
     if (hook.reply === this.running) hook.reply = null;
@@ -368,6 +385,7 @@ export class CodexReply {
   }
 
   private outcome({ status, error }: Turn): SerializedError | null {
+    if (status === 'completed' && compactFocus(this.input.req) !== null && !this.mapper.compacted) return { kind: 'unknown', retryable: false, message: 'Codex finished without compacting.' };
     if (status === 'completed' || (status === 'interrupted' && this.cutShort)) return null;
     if (error) {
       const { req, live, fresh, onRefusedThread } = this.input;

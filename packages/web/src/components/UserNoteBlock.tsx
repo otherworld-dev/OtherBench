@@ -21,14 +21,14 @@ export function NoteAttachmentChips({ attachments }: { attachments: NoteAttachme
 }
 
 /**
- * A message the user sent while the reply was running, where Claude read it
+ * A message the user sent while the reply was running, where the AI read it
  * (spec 2026-10-18-send-while-replying-design): the user's words inside the
  * reply, with the reply's output carrying on below.
  */
 export function UserNoteBlock({ part }: { part: UserNotePart }): JSX.Element {
   return (
     <div data-testid="user-note" className="my-2 rounded border border-[var(--border)] bg-[var(--bg-sunken)] px-3 py-2">
-      <div className="label-caps text-xs text-[var(--text-muted)]">You, while Claude was working</div>
+      <div className="label-caps text-xs text-[var(--text-muted)]">You, during this reply</div>
       {part.text.length > 0 && <div className="mt-1 text-sm whitespace-pre-wrap">{part.text}</div>}
       <NoteAttachmentChips attachments={part.attachments} />
     </div>

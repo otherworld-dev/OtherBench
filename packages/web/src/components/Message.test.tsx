@@ -1049,7 +1049,7 @@ describe('Message user notes', () => {
     });
     render(<Message message={message} />);
     const block = screen.getByTestId('user-note');
-    expect(within(block).getByText('You, while Claude was working')).toBeInTheDocument();
+    expect(within(block).getByText('You, during this reply')).toBeInTheDocument();
     expect(block).toHaveTextContent('also check the tests');
     expect(within(block).getByText('spec.pdf')).toBeInTheDocument();
     // Read-only: no remove button on its chip.

@@ -1,10 +1,12 @@
 import type { EngineEvent } from '@otherbench/core/ports/chat-engine.js';
+import { isTodoTool, TODO_TOOL, todoResultText, type TodoItem } from '@otherbench/core/domain/thread-tools.js';
 import { isToolError } from '@otherbench/core/domain/relayed-tools.js';
 import type { Usage } from '@otherbench/core/types/usage.js';
 import type { CheckedCall } from './hook-gate.js';
 import type { ServerNotification } from './protocol/ServerNotification.js';
 import type { HookRunSummary } from './protocol/v2/HookRunSummary.js';
 import type { ThreadItem } from './protocol/v2/ThreadItem.js';
+import type { TurnPlanUpdatedNotification } from './protocol/v2/TurnPlanUpdatedNotification.js';
 import type { TokenUsageBreakdown } from './protocol/v2/TokenUsageBreakdown.js';
 import type { Redact } from './stderr-tail.js';
 
@@ -52,6 +54,9 @@ export class CodexEventMapper {
   private last: string | null = null;
   private thinking = false;
   private readonly noticed = new Set<string>();
+  /** Codex keeps its checklist with OtherBench's tool, so one of its own would only get in the way. */
+  private ownList = false;
+  private lists = 0;
   private turnId: string | null = null;
   private before: TokenUsageBreakdown | null = null;
   /** What the reply used before, in another process. */
@@ -79,6 +84,8 @@ export class CodexEventMapper {
         return this.started(n.params.item);
       case 'item/completed':
         return this.completed(n.params.item);
+      case 'turn/plan/updated':
+        return this.checklist(n.params);
       case 'hook/completed':
         return this.refused(n.params.run);
       case 'thread/tokenUsage/updated':
@@ -101,15 +108,20 @@ export class CodexEventMapper {
   closeOpen(reason: string): EngineEvent[] {
     const events: EngineEvent[] = [...this.open].map(([id, name]) => ({ type: 'tool-result', id, name, result: reason, isError: true }));
     this.open.clear();
-    if (this.thinking) events.push({ type: 'thinking', since: null });
+    return [...events, ...this.thoughtOver()];
+  }
+
+  private thoughtOver(): EngineEvent[] {
+    if (!this.thinking) return [];
     this.thinking = false;
-    return events;
+    return [{ type: 'thinking', since: null }];
   }
 
   /** Goes on from the reply's turn in another process. */
   follow(before: CodexEventMapper): void {
     this.last = before.last;
     for (const text of before.noticed) this.noticed.add(text);
+    this.ownList = before.ownList;
     this.earlier = before.usage();
   }
 
@@ -136,7 +148,18 @@ export class CodexEventMapper {
     this.counted = { total, last };
   }
 
+  /** Codex's own checklist, as a call of OtherBench's tool: the chat draws the last one of a reply. */
+  private checklist({ turnId, plan }: TurnPlanUpdatedNotification): EngineEvent[] {
+    if (this.ownList || plan.length === 0) return [];
+    this.last = null;
+    const id = `plan ${turnId} ${++this.lists}`;
+    const todos = plan.map(({ step, status }): TodoItem => ({ content: step, status: status === 'inProgress' ? 'in_progress' : status, activeForm: step }));
+    return [{ type: 'tool-call', id, name: TODO_TOOL, args: { todos } }, { type: 'tool-result', id, name: TODO_TOOL, result: todoResultText(todos), isError: false }];
+  }
+
   private started(item: ThreadItem): EngineEvent[] {
+    // A note makes Codex leave what it was thinking or saying, and it never says that this ended.
+    if (item.type === 'userMessage') return this.thoughtOver();
     if (item.type === 'reasoning') {
       this.thinking = true;
       return [{ type: 'thinking', since: this.now() }];
@@ -152,9 +175,7 @@ export class CodexEventMapper {
         // Something sent on the side, a question among them, comes whole.
         return this.say(item.id, item.text.slice(this.said.get(item.id) ?? 0));
       case 'reasoning':
-        if (!this.thinking) return [];
-        this.thinking = false;
-        return [{ type: 'thinking', since: null }];
+        return this.thoughtOver();
       case 'contextCompaction':
         this.compacted = true;
         return this.notice('Codex summarised the earlier part of this chat to make room.', false);
@@ -184,6 +205,7 @@ export class CodexEventMapper {
     if (this.calls.has(id)) return [];
     this.calls.add(id);
     this.open.set(id, name);
+    this.ownList ||= isTodoTool(name);
     this.last = null;
     return [{ type: 'tool-call', id, name, args }];
   }

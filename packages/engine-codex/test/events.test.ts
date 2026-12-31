@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import type { EngineEvent } from '@otherbench/core/ports/chat-engine.js';
+import { latestTodos, TODO_TOOL } from '@otherbench/core/domain/thread-tools.js';
 import { estimateCost } from '@otherbench/core/types/usage.js';
 import { CodexEventMapper, hookCallId, type EventSources } from '../src/events.js';
 import type { CheckedCall } from '../src/hook-gate.js';
@@ -10,7 +11,7 @@ import type { ServerNotification } from '../src/protocol/ServerNotification.js';
 const SHELL = process.platform === 'win32' ? 'PowerShell' : 'Bash';
 
 /** The turns of a recording made with the real Codex (0.180.0), each with its thread's id. */
-function recorded(name: 'allow' | 'deny'): { threadId: string; notifications: ServerNotification[] }[] {
+function recorded(name: 'allow' | 'deny' | 'steer'): { threadId: string; notifications: ServerNotification[] }[] {
   const threads = new Map<string, ServerNotification[]>();
   for (const line of readFileSync(new URL(`./fixtures/${name}.jsonl`, import.meta.url), 'utf8').split('\n').filter(Boolean)) {
     const n = JSON.parse(line) as ServerNotification;
@@ -188,6 +189,29 @@ describe('the parts a recording lacks', () => {
 
   it("a hook run's id ends in its call's", () => {
     expect(hookCallId('pre-tool-use:0:C:\\<session-flags>\\config.toml:exec-1')).toBe('exec-1');
+  });
+});
+
+describe('a checklist of Codex\'s own', () => {
+  const plan = (...steps: [string, string][]) => ({ method: 'turn/plan/updated', params: { threadId: 't', turnId: 'u', explanation: null, plan: steps.map(([step, status]) => ({ step, status })) } }) as unknown as ServerNotification;
+  const list = (events: EngineEvent[]) => latestTodos(events.flatMap((e) => (e.type === 'tool-call' ? [e] : [])))?.map((todo) => [todo.content, todo.status]);
+
+  it('turn/plan/updated draws the checklist card, the last one counts', () => {
+    const mapper = new CodexEventMapper('t', none);
+    const events = [plan(['Read', 'inProgress'], ['Write', 'pending']), plan(['Read', 'completed'], ['Write', 'inProgress'])].flatMap((n) => mapper.map(n));
+    expect(events.map((e) => e.type)).toEqual(['tool-call', 'tool-result', 'tool-call', 'tool-result']);
+    expect(new Set(events.map((e) => (e as { id: string }).id)).size).toBe(2);
+    expect(list(events)).toEqual([['Read', 'completed'], ['Write', 'in_progress']]);
+    expect(mapper.open.size).toBe(0);
+  });
+
+  it("gives way to one kept with OtherBench's tool, in a later process too", () => {
+    const mapper = new CodexEventMapper('t', { ...none, toolName: () => TODO_TOOL });
+    const own = { method: 'item/started', params: { threadId: 't', turnId: 'u', item: { type: 'mcpToolCall', id: 'c', server: 's', tool: 'update_todos', arguments: { todos: [{ content: 'Own', status: 'pending', activeForm: 'Own' }] } } } } as unknown as ServerNotification;
+    expect(list([own, plan(['Read', 'pending'])].flatMap((n) => mapper.map(n)))).toEqual([['Own', 'pending']]);
+    const next = new CodexEventMapper('t', none);
+    next.follow(mapper);
+    expect(next.map(plan(['Read', 'pending']))).toEqual([]);
   });
 });
 

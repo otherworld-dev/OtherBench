@@ -8,7 +8,7 @@ const EMPTY: never[] = [];
 
 /** What a waiting note is waiting for, by the path it took. */
 const WAITING_COPY: Record<ReplyNote['path'], string> = {
-  live: 'Waiting for Claude to finish its current step',
+  live: 'Waiting for the current step to finish',
   wait: 'Sends when the reply finishes',
 };
 
@@ -39,8 +39,9 @@ function WaitingNote({ note }: { note: ReplyNote }): JSX.Element {
     setError(null);
     try {
       const taken = await api.notes.withdraw(note.chatId, note.id);
-      // Null: Claude had already read it, so it stays where it is and goes on.
+      // Null: the reply has it already. It stays where it is, and Codex can take a while to read it.
       if (taken) useOtherBenchStore.getState().noteTakenBack(taken);
+      else setError("It's too late to take this back.");
     } catch (err) {
       console.error(`[otherbench-web] failed to take back note ${note.id}:`, err);
       setError("Couldn't take it back. Please try again.");

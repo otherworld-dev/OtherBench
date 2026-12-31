@@ -48,6 +48,8 @@ export class ScriptedServer implements AppServer {
   readonly exited: Promise<AppServerExit>;
   alive = true;
   interrupted: () => void = () => {};
+  /** The turn that runs. */
+  active: ScriptedTurn | null = null;
   private exit!: (exit: AppServerExit) => void;
   private listener: (n: ServerNotification) => void = () => {};
   private handler: (r: ServerRequest) => Promise<unknown> = async () => undefined;
@@ -152,10 +154,27 @@ const ANSWERS: Record<string, Answer> = {
     server.interrupted();
     return {};
   },
+  'turn/steer': ({ expectedTurnId, clientUserMessageId, input }, { active }) => {
+    if (active?.id !== expectedTurnId) throw new CodexRequestError('turn/steer', -32600, 'no active turn to steer');
+    active!.steered.push({ id: clientUserMessageId, input });
+    return { turnId: expectedTurnId };
+  },
+  /** Codex tells of the turn it does it in, and answers before. */
+  'thread/compact/start': ({ threadId }, server) => {
+    const turn = new ScriptedTurn(server, threadId as string, `turn-${++server.codex.turns}`);
+    server.interrupted = () => turn.complete('interrupted');
+    setTimeout(() => {
+      turn.say('turn/started', { turn: { id: turn.id } });
+      turn.compacted();
+      turn.done();
+    });
+    return {};
+  },
   'turn/start': ({ threadId }, server) => {
     const { codex } = server;
     const turn = new ScriptedTurn(server, threadId as string, `turn-${++codex.turns}`);
     server.interrupted = () => turn.complete('interrupted');
+    server.active = turn;
     const script = codex.scripts.length > 1 ? codex.scripts.shift()! : codex.scripts[0]!;
     setTimeout(() => {
       turn.say('turn/started', { turn: { id: turn.id } });
@@ -168,6 +187,8 @@ const ANSWERS: Record<string, Answer> = {
 export class ScriptedTurn {
   /** The folder commands run in. */
   readonly cwd: string;
+  /** The messages it was given while it ran and hasn't read. */
+  readonly steered: { id: string; input: object[] }[] = [];
   private ended = false;
 
   constructor(
@@ -184,6 +205,22 @@ export class ScriptedTurn {
 
   item(method: 'started' | 'completed', item: object): void {
     this.say(`item/${method}`, { item });
+  }
+
+  /** Waits until it was given a message, then reads all it was given, as Codex does before it next asks the model. */
+  async read(): Promise<void> {
+    while (this.steered.length === 0) await new Promise((resolve) => setTimeout(resolve, 5));
+    for (const { id, input } of this.steered.splice(0)) {
+      const item = { type: 'userMessage', id: randomUUID(), clientId: id, content: input };
+      this.item('started', item);
+      this.item('completed', item);
+    }
+  }
+
+  compacted(): void {
+    const item = { type: 'contextCompaction', id: randomUUID() };
+    this.item('started', item);
+    this.item('completed', item);
   }
 
   text(text: string, over: object = {}): void {
@@ -253,6 +290,7 @@ export class ScriptedTurn {
   complete(status: string, error: object | null = null): void {
     if (this.ended) return;
     this.ended = true;
+    if (this.server.active === this) this.server.active = null;
     this.say('turn/completed', { turn: { id: this.id, status, error } });
   }
 }

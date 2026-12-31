@@ -191,7 +191,7 @@ export type EngineEvent =
    * started it. Folded into the reply's parts as a `subagent` part.
    */
   | { type: 'subagent'; callId: string; event: SubagentEvent }
-  /** Claude started reading a note the user sent mid-reply; the runner folds it into the reply at this point. */
+  /** The engine's agent started reading a note the user sent mid-reply; the runner folds it into the reply at this point. */
   | { type: 'note-picked'; noteId: string };
 
 export interface DiscoveredModel {
@@ -240,7 +240,7 @@ export type EngineBackgroundEvent =
   | { type: 'helpers'; chatId: string; helpers: BackgroundHelper[] }
   /** A change to a helper's card in an earlier reply `messageId`: it finished, or went back to work. */
   | { type: 'helper-event'; chatId: string; messageId: string; callId: string; event: SubagentEvent }
-  /** Notes the user sent mid-reply that Claude never read: the reply ended, so they are the user's to resend. */
+  /** Notes the user sent mid-reply that the agent never read: the reply ended, so they are the user's to resend. */
   | { type: 'notes-dropped'; chatId: string; noteIds: string[] };
 
 /** A background task that is running but can't be stopped from here; its message says why, for the person who asked. */
@@ -254,7 +254,7 @@ export interface ChatEngine {
   onBackground?(handler: (event: EngineBackgroundEvent) => void): void;
   /** Pushes a note into the running reply `messageId`. False when that reply isn't running here or can't take one. */
   sendToReply?(messageId: string, note: { id: string; text: string; attachments: NoteAttachment[] }): Promise<boolean>;
-  /** Takes back a note Claude hasn't started reading. True when it was removed. */
+  /** Takes back a note the agent hasn't started reading, where the engine still can. True when it was removed. */
   withdrawNote?(noteId: string): Promise<boolean>;
   /**
    * Whether the engine still has a note it took (queued, started or read).

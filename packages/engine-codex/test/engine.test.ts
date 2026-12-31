@@ -714,15 +714,41 @@ describe.runIf(windows)('switching', () => {
     expect((await chat.send('/compact')).error?.message).toContain('no Codex thread');
     chat.messages = [];
     await chat.send('one');
-    chat.codex.answers['thread/compact/start'] = ({ threadId }, server) => {
-      const say = (method: string, params: object): void => server.say(method, { threadId, turnId: 'k1', ...params });
-      setTimeout(() => { say('turn/started', { turn: { id: 'k1' } }); say('item/completed', { item: { type: 'contextCompaction', id: 'i' } }); say('turn/completed', { turn: { id: 'k1', status: 'completed', error: null } }); });
-      return {};
-    };
     const compacted = await chat.send('/compact');
     expect(compacted.error).toBeUndefined();
     expect(notices(compacted)).toEqual([expect.stringContaining('summarised')]);
     expect(chat.codex.asked('turn/start')).toHaveLength(1);
+    expect(chat.codex.asked('thread/compact/start')).toEqual([{ threadId: 'th-1' }]);
+    // The same thread goes on.
+    await chat.send('two');
+    expect(chat.codex.asked('turn/start')[1]).toMatchObject({ threadId: 'th-1', input: [{ text: 'two' }] });
+  });
+
+  it('/compact fails when Codex ends without having compacted', async () => {
+    await chat.send('one');
+    chat.codex.answers['thread/compact/start'] = ({ threadId }, server) => {
+      setTimeout(() => { server.say('turn/started', { threadId, turn: { id: 'k1' } }); server.say('turn/completed', { threadId, turn: { id: 'k1', status: 'completed', error: null } }); });
+      return {};
+    };
+    expect((await chat.send('/compact')).error?.message).toBe('Codex finished without compacting.');
+  });
+
+  it('automatic compaction shows the same line, and the reply goes on', async () => {
+    chat.codex.scripts = [(turn) => { turn.text('Before.'); turn.compacted(); turn.text('After.'); turn.done(); }];
+    const reply = await chat.send('one');
+    expect(reply.events.map((e) => e.type)).toEqual(['engine-meta', 'text-delta', 'notice', 'engine-meta', 'text-delta', 'finish']);
+    const byItself = notices(reply);
+    expect(notices(await chat.send('/compact'))).toEqual(byItself);
+  });
+
+  it('/clear starts a fresh thread that is told nothing of the old one', async () => {
+    await chat.send('one');
+    // The runner gives the engine only what comes after the line.
+    chat.messages = [];
+    const reply = await chat.send('two');
+    expect(reply.meta?.sessionId).toBe('th-2');
+    expect(inputOf(1)).toBe('two');
+    expect(notices(reply)).toEqual([]);
   });
 });
 

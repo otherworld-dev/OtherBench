@@ -1,17 +1,18 @@
 import { existsSync } from 'node:fs';
 import { CLEAR_ON_ITS_OWN } from '@otherbench/core/domain/context-lines.js';
 import { pickSession, returnTo, SessionClaims, SessionRecord, type SessionInput, type SessionPlan } from '@otherbench/core/domain/engine-session.js';
-import { compactFocus, newImages, omittedImagesNotice, sendsClear, skippedFiles } from '@otherbench/core/domain/new-message.js';
+import { compactFocus, sendsClear } from '@otherbench/core/domain/new-message.js';
 import { toolContextFor } from '@otherbench/core/domain/tool-context.js';
-import type { ChatEngine, ConnectionTestResult, DiscoveredModel, EngineEvent, EngineRequest } from '@otherbench/core/ports/chat-engine.js';
+import type { ChatEngine, ConnectionTestResult, DiscoveredModel, EngineBackgroundEvent, EngineEvent, EngineRequest } from '@otherbench/core/ports/chat-engine.js';
 import type { ToolSpec } from '@otherbench/core/ports/tool-provider.js';
 import type { Connection, ToolPolicy } from '@otherbench/core/types/config.js';
 import type { EngineMeta } from '@otherbench/core/types/messages.js';
-import type { CodexEngineDeps } from './deps.js';
+import { WAITS, type CodexEngineDeps } from './deps.js';
 import { classifyThrown, isRefusedThread, SignInUnavailable } from './errors.js';
 import { HookServer } from './hook-server.js';
 import { LiveCodex } from './live-codex.js';
 import { discovered, effortFor, modelsOf } from './models.js';
+import { attachmentsOf, ReplyNotes, type Note } from './notes.js';
 import { CARRY_OUT, NotCarriedOut, notCarriedOut, whilePlanning } from './plan-switch.js';
 import { ProcessPool, startKey, type PooledProcess } from './process-pool.js';
 import type { UserInput } from './protocol/v2/UserInput.js';
@@ -21,7 +22,7 @@ import { redactor, secretValues, type Redact } from './stderr-tail.js';
 import { resumeThread, startThread, type ThreadInput } from './threads.js';
 import { toolsSignature } from './tools-server.js';
 import { instructionsFor, userInput } from './user-input.js';
-import { untilAborted } from './within.js';
+import { untilAborted, within } from './within.js';
 
 export type { CodexEngineDeps } from './deps.js';
 
@@ -72,6 +73,9 @@ export class CodexChatEngine implements ChatEngine {
   private readonly clearing = new Map<string, Set<Promise<void>>>();
   /** Threads OpenAI refused, for the notice when a reply is tried again: the failed one that says so is then gone. */
   private readonly refused = new Set<string>();
+  /** What was sent to each reply that runs, by its message. */
+  private readonly notes = new Map<string, ReplyNotes>();
+  private background: (event: EngineBackgroundEvent) => void = () => {};
   private hooks: Promise<HookServer> | null = null;
   private disposed = false;
 
@@ -119,14 +123,17 @@ export class CodexChatEngine implements ChatEngine {
     const last = req.messages.findLast((m) => m.engineMeta?.engine === 'codex');
     const refused = isRefusedThread(last?.error) || this.refused.has(last?.engineMeta?.sessionId ?? '');
     const life = replyLife(signal);
+    // One sent while Codex summarises would have nowhere to land.
+    const notes = compacting ? null : new ReplyNotes(req);
+    if (notes) this.notes.set(messageId, notes);
+    let threadId: string | null = null;
     /** A new thread, held while a reply is between two processes. */
     let held: string | null = null;
     try {
       if (compacting && (refused || !(picked.mode === 'continue' && picked.catchUp === undefined))) throw new Refused(NOTHING_TO_COMPACT);
       const compactNotice = compactFocus(req) ? 'Codex decides itself what a summary keeps, so the words after /compact were not used.' : null;
-      const { images, omitted } = await newImages(req);
-      const skipped = skippedFiles(req.messages.at(-1));
-      const notices = [...(skipped.length > 0 ? [`Not sent to Codex (only images are): ${skipped.join(', ')}.`] : []), omittedImagesNotice(omitted, 'Codex'), compactNotice].filter((text) => text !== null);
+      const { images, notices } = await attachmentsOf(req);
+      if (compactNotice !== null) notices.push(compactNotice);
       const instructions = instructionsFor(profile.systemPrompt, { shell, patches: shell && profile.toolPolicy.fs === 'readwrite', tools: req.tools });
       const model = profile.modelId;
 
@@ -149,31 +156,62 @@ export class CodexChatEngine implements ChatEngine {
             plan = { mode: 'fresh' };
           }
         }
-        const threadId = plan.mode === 'continue' ? plan.sessionId : await untilAborted(startThread(thread), signal);
+        const id = plan.mode === 'continue' ? plan.sessionId : await untilAborted(startThread(thread), signal);
+        threadId = id;
         const effort = effortFor((await untilAborted(live.models(), signal)).find((one) => one.model === model), req.effort);
 
         // Before the message is sent: a crash after it must not leave a thread holding a reply its list doesn't name.
         const told = { told: req.messages.slice(0, -1), toldChanged: req.failedRepliesChanged };
-        if (plan.mode === 'fresh') this.record.began(threadId, { chatId, messageId, ...told });
-        else this.record.continued(threadId, { chatId, messageId, ...(plan.catchUp !== undefined ? told : {}) });
-        const meta: EngineMeta = { engine: 'codex', sessionId: threadId, backend, cwd, instructions: instructions.hash };
-        if (plansOnly && plan.mode === 'fresh' && this.claims.tryClaim(threadId)) held = threadId;
-        const replyInput: ReplyInput = { req, live, life, plansOnly, meta, fresh: plan.mode === 'fresh', deps: this.deps, secretFolders: this.secretFolders(wanted), onRefusedThread: () => {
-          this.refused.add(threadId);
-          this.record.unsafe(threadId);
+        if (plan.mode === 'fresh') this.record.began(id, { chatId, messageId, ...told });
+        else this.record.continued(id, { chatId, messageId, ...(plan.catchUp !== undefined ? told : {}) });
+        const meta: EngineMeta = { engine: 'codex', sessionId: id, backend, cwd, instructions: instructions.hash };
+        if (plansOnly && plan.mode === 'fresh' && this.claims.tryClaim(id)) held = id;
+        const replyInput: ReplyInput = { req, live, life, ...(notes ? { notes } : {}), plansOnly, meta, fresh: plan.mode === 'fresh', deps: this.deps, secretFolders: this.secretFolders(wanted), onRefusedThread: () => {
+          this.refused.add(id);
+          this.record.unsafe(id);
         } };
         const reply = new CodexReply(replyInput);
         first = { reply, input: replyInput, effort };
         reply.events.push(...notices.map((text): EngineEvent => ({ type: 'notice', text })));
         const input = userInput(req, plan, images);
-        return { reply, begin: compacting ? () => this.compact(live, threadId) : () => this.send(live, threadId, model, effort, input) };
+        return { reply, begin: compacting ? () => this.compact(live, id) : () => this.send(live, id, model, effort, input) };
       }, signal);
       if (first?.reply.goesOn) yield* this.carryOut(first.reply, first.input, wanted, { cwd, model, instructions }, first.effort, words);
     } finally {
       life.end();
+      if (notes) this.endNotes(notes, req, threadId);
       if (held !== null) this.claims.release(held);
       if (picked.mode === 'continue') this.claims.release(picked.sessionId);
     }
+  }
+
+  /** Gives back what Codex took and never read. It may be in the thread all the same, so the chat then goes on in a new one. */
+  private endNotes(notes: ReplyNotes, { chatId, messageId }: EngineRequest, threadId: string | null): void {
+    this.notes.delete(messageId);
+    const noteIds = notes.end();
+    if (noteIds.length > 0) this.background({ type: 'notes-dropped', chatId, noteIds });
+    if (threadId === null) return;
+    const record = async (): Promise<void> => {
+      // Held as a reply is, so that the thread's last one is none of the chat's (`pickSession`).
+      for (const id of await notes.leftOver()) this.record.continued(threadId, { chatId, messageId: id });
+    };
+    this.clearUp(chatId, within(record(), this.deps.waits?.cleanMs ?? WAITS.cleanMs).then(() => {}));
+  }
+
+  onBackground(handler: (event: EngineBackgroundEvent) => void): void {
+    this.background = handler;
+  }
+
+  async sendToReply(messageId: string, note: Note): Promise<boolean> {
+    return (await this.notes.get(messageId)?.send(note)) ?? false;
+  }
+
+  async withdrawNote(noteId: string): Promise<boolean> {
+    return [...this.notes.values()].some((notes) => notes.withdraw(noteId));
+  }
+
+  knowsNote(noteId: string): boolean {
+    return [...this.notes.values()].some((notes) => notes.knows(noteId));
   }
 
   /** The rest of a reply whose plan was approved: the same thread, in a process with the profile's own limits. */

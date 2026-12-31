@@ -36,7 +36,7 @@ describe('WaitingNotes', () => {
     const items = screen.getAllByTestId('waiting-note');
     expect(items).toHaveLength(2);
     expect(items[0]).toHaveTextContent('also check the tests');
-    expect(items[0]).toHaveTextContent('Waiting for Claude to finish its current step');
+    expect(items[0]).toHaveTextContent('Waiting for the current step to finish');
     expect(within(items[0]!).getByText('shot.png')).toBeInTheDocument();
     expect(items[1]).toHaveTextContent('and the docs');
     expect(items[1]).toHaveTextContent('Sends when the reply finishes');
@@ -70,7 +70,7 @@ describe('WaitingNotes', () => {
     expect(useOtherBenchStore.getState().sentNotes).toEqual({});
   });
 
-  it('leaves the note alone when Claude had already read it', async () => {
+  it('leaves the note alone and says so when the reply already has it', async () => {
     const waiting = note('n1');
     useOtherBenchStore.getState().noteSent(waiting);
     useOtherBenchStore.getState().applyChatEvent('c1', { type: 'notes', chatId: 'c1', notes: [waiting] });
@@ -79,6 +79,7 @@ describe('WaitingNotes', () => {
     await userEvent.setup().click(screen.getByRole('button', { name: 'Take back' }));
 
     await waitFor(() => expect(api.notes.withdraw).toHaveBeenCalled());
+    expect(await screen.findByRole('alert')).toHaveTextContent("It's too late to take this back.");
     expect(useOtherBenchStore.getState().returnedNotes).toEqual([]);
     expect(Object.keys(useOtherBenchStore.getState().sentNotes)).toEqual(['n1']);
   });
