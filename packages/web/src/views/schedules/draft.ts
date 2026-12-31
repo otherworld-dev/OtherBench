@@ -42,7 +42,7 @@ export interface ScheduleDraft {
   targetKind: 'chat' | 'project';
   chatId: string;
   projectId: string;
-  /** Runs use Claude Code's auto mode (`Schedule.autoMode`); offered only for a Claude Code profile. */
+  /** Runs use auto mode (`Schedule.autoMode`); offered only for a profile that has it. */
   autoMode: boolean;
   /** How long a run may go, in minutes (`Schedule.timeLimitMinutes`); null for no limit. */
   timeLimitMinutes: number | null;

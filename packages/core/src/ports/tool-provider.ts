@@ -109,7 +109,7 @@ export interface ToolContext {
    */
   unattended?: boolean;
   /**
-   * With `unattended`: the schedule allows Claude Code's auto mode, so a
+   * With `unattended`: the schedule allows auto mode, so a
    * `deferAsk` call is handed to the classifier (or, for OtherBench's own
    * tools, approved) as it would be with someone there. Anything that still
    * asks is refused as unattended. Set only by `toolContextFor`, from

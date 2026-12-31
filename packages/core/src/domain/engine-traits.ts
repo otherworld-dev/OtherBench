@@ -109,8 +109,6 @@ export function engineRefusal(c: Pick<Connection, 'kind'>, what: 'jobs' | 'guide
   return `${c.kind === 'codex' ? 'Codex' : 'This profile'} can't run ${what} yet. Choose another profile.`;
 }
 
-export const CODEX_NO_SCHEDULES = "Codex can't run schedules yet. Choose another profile.";
-
 /** True for Claude Code on the Claude login: a `claude_code` connection with no endpoint. */
 export function usesClaudeLogin(c: Pick<Connection, 'kind' | 'baseUrl'>): boolean {
   return c.kind === 'claude_code' && !c.baseUrl;

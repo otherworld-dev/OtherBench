@@ -59,7 +59,7 @@ export interface PeerScheduleSummary {
   /** Ids only: the receiving machine names them from its own synced rows. */
   target: { kind: 'chat'; chatId: string } | { kind: 'project'; projectId: string };
   profileId: string;
-  /** Its runs use Claude Code's auto mode: the schedule opts in and its profile is a Claude Code one. */
+  /** Its runs use auto mode: the schedule opts in and its profile has it. */
   autoMode: boolean;
   timeLimitMinutes: number | null;
   /** A run of it is being set up or written there now. */

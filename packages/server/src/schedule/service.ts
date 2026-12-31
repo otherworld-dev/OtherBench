@@ -22,7 +22,7 @@ import type { TurnClaim, TurnGate } from '../turn-gate.js';
 import { chatTip, collectMessageTree } from '../chat-read.js';
 import { BackgroundRunningError } from '../background-switch.js';
 import { runAttachmentParts } from './attachments.js';
-import { CODEX_NO_SCHEDULES, engineTraits } from '@otherbench/core/domain/engine-traits.js';
+import { engineTraits } from '@otherbench/core/domain/engine-traits.js';
 
 export interface ScheduleLimits {
   maxConcurrent: number;
@@ -96,7 +96,7 @@ const errorMessage = (err: unknown): string => (err instanceof Error ? err.messa
  * being written, or that would make more than two runs at once, is left due.
  * `nextRunAt` moves on in the same synchronous step that marks a run as
  * starting, so a crash never repeats a slot. Every run is unattended; one
- * whose schedule allows Auto, on a Claude Code profile, runs in auto mode.
+ * whose schedule allows Auto, on a profile that has it, runs in auto mode.
  */
 export class ScheduleService {
   private readonly store: Store;
@@ -384,7 +384,6 @@ export class ScheduleService {
   private async profileFor(schedule: Schedule): Promise<ResolvedProfile> {
     const profile = await this.resolveProfile(schedule.profileId);
     if (profile.archivedAt !== null) throw new Error(`The profile "${profile.name}" is archived. Choose another profile for this schedule.`);
-    if (engineTraits(profile.connection).engine === 'codex') throw new Error(CODEX_NO_SCHEDULES);
     return profile;
   }
 

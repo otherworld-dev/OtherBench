@@ -61,7 +61,7 @@ The chat's Auto switch, on for every new chat, holds for Codex too. It never cha
 - **Why leaving the sandbox still asks.** Codex has a reviewer of its own for that (`approvalsReviewer: "auto_review"`). Tried live on 2026-12-31, it approved a write outside the folder that only the repository's `AGENTS.md` had asked for. So OtherBench doesn't use it, and `approvalsReviewer` stays `user`.
 - **Why the browser, the web, MCP tools and the like still ask.** They act outside the sandbox, and nothing checks them as Claude Code's classifier does.
 - **What a command names** is judged by its text (`reachesOut` in `engine-codex/src/command-reach.ts`): `..` that climbs out, a drive, a network path, `~`, `$HOME`, `$env:TEMP`, `file://`, a link. A program started by its full path doesn't count, nor do web addresses or text that is only written to a file (`Set-Content a.ts @'…'@`, `written-text.ts`). A command that changes folder (`cd x`, `git -C x`, `--prefix x`) is judged from there as well, and asks when it goes to a variable or anywhere else that isn't plain (`folder-moves.ts`). When it isn't clear, it asks.
-- **An unattended run** goes by its own Auto, never the chat's. What still asks is refused there.
+- **An unattended run** goes by its own Auto, never the chat's. What still asks is refused there ([Scheduled runs](#scheduled-runs)).
 
 ### Plan mode
 
@@ -74,6 +74,17 @@ The broker holds Codex to a plan as it holds the others: until `propose_plan` is
 - Asking for changes keeps it read-only, and Codex can propose again. Each new message in Plan mode starts closed.
 - A profile that can write nothing carries on in the same turn.
 - If the first process can't be ended for certain, or the second can't start, open the thread or begin its turn, the reply fails and says the plan was approved. The next message carries the thread on.
+
+### Scheduled runs
+
+A schedule runs on Codex as on any profile ([Scheduled tasks](scheduled-tasks.md)). Nobody is there, so nothing waits for anybody:
+
+- Whatever would raise a card is refused, and Codex is told what to do instead. That holds for the hook, OtherBench's own tools, the card to leave the sandbox and a host OtherBench's sandbox asks for. The audit says `deny:unattended`.
+- With "Use auto mode" on the schedule, what the table under [Auto](#auto) lets by runs. The rest is refused, unless an "Always" covers it. Leaving the sandbox and changing a setup file are refused whatever was granted, and so is `message_chats`.
+- `ask_user`, `propose_plan` and Codex's own question (`item/tool/requestUserInput`) are answered at once: nobody is here, use your judgement. In a chat with Plan mode on, the run looks around and ends with its plan, as on Claude Code.
+- Not installed, signed out, a sign-in that has ended, no sandbox, a used-up plan: the run fails with the reason a chat would give, and the schedule's history shows it.
+- The time limit ends the reply as Stop does, with every command it started.
+- A paired machine's schedule runs there, on that machine's own Codex and sign-in. A ChatGPT sign-in never leaves the machine it was made on, so sign in there first.
 
 ### Web search
 
@@ -128,11 +139,11 @@ Under "Ask on changes", with Codex's shell on. Every path must be in the chat's 
 
 Not built:
 
-- No schedules, jobs or guided chats. OtherBench can't yet hold Codex to the limits unattended work needs.
+- No jobs or guided chats. OtherBench can't yet hold Codex to the limits they need.
 - No web search on a ChatGPT plan, and no plan usage figures. Each reply still records its tokens.
 - No handover to a fresh chat and no sub-agents.
 - A message sent into a reply waits for its answer in the message box while Codex starts or changes process, for some seconds.
-- A question Codex asks gets no card. It is shown in the thread; answer in your next message.
+- A question Codex asks with its own tool gets no card. It is shown in the thread; answer in your next message. In a scheduled run Codex is told that nobody is here.
 - A used-up plan can show as a general rate limit: Codex 0.180.0 drops OpenAI's code from some errors.
 
 The sandbox:
@@ -166,7 +177,7 @@ Elsewhere:
 - An "Always" for a command is saved under the name `PowerShell`, as Claude Code's are. If the profile later moves to Claude Code, it covers the same command there, where nothing runs in Codex's sandbox. Look through the profile's grants when you change its AI.
 - If a sign-in can't be removed from disk, it is back after a restart. The message says to sign out again.
 - Tried live on 2026-12-31, on a test copy with a ChatGPT plan (`gpt-6.1-terra`): install, sign-in, the connection test, reading, editing and committing, refused and blocked commands, a read-only profile and one with the shell off, Stop, resume after a restart, changes of effort, switching between Claude and Codex, a comparison, MCP tools, Auto, and Plan mode with changes asked for, the approval and Stop during the card.
-- Not tried live: an API key and with it web search, a proxy, the installed desktop app and signing out.
+- Not tried live: a scheduled run, an API key and with it web search, a proxy, the installed desktop app and signing out.
 
 ## When Codex is updated
 

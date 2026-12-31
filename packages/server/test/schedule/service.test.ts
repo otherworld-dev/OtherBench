@@ -428,12 +428,6 @@ describe('ScheduleService: runs that cannot start are recorded as not started, w
     expect(await runNowDetail()).toContain('on another machine');
   });
 
-  it('a Codex profile, which has no schedules yet', async () => {
-    store.connections.create({ id: 'cx', name: 'Codex', kind: 'codex', baseUrl: null, secretRef: null, extraHeaders: {}, status: 'unknown', statusMessage: null, checkedAt: null });
-    store.profiles.update('p1', { connectionId: 'cx' });
-    expect(await runNowDetail()).toBe("Codex can't run schedules yet. Choose another profile.");
-  });
-
   it('an archived profile', async () => {
     store.profiles.update('p1', { archivedAt: 5 });
     expect(await runNowDetail()).toBe('The profile "Mock" is archived. Choose another profile for this schedule.');

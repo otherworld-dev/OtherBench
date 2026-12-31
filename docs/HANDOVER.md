@@ -801,15 +801,17 @@ injection in a scheduled run is limited to those, and a sandboxed command can
 still push data to a host on the allowlist (see the sandbox's known limits). The editor's warnings list what will be refused, not what will run.
 There's no spend cap; usage rows are written as normal.
 
-A schedule on a Claude Code profile can opt in to auto mode ("Use auto mode",
-`Schedule.autoMode`, off by default). Its runs then go further: Claude Code's
+A schedule on a Claude Code or Codex profile can opt in to auto mode ("Use auto mode",
+`Schedule.autoMode`, off by default). Its runs then go further. On Claude Code its
 classifier decides every Claude Code call that would have needed a card, and
 OtherBench's own tools (relayed MCP, sandboxed commands, the browser, recall)
 are approved as in a chat with Auto on, whatever the profile's approval mode.
 Nobody sees what the classifier allows, and the classifier isn't a security
 boundary, so a prompt injection in such a run (an issue's text, a web page)
 reaches whatever the profile has enabled. The editor says so next to the
-checkbox. Computer use, a generation that would need its ask, a sandbox host
+checkbox. On a Codex profile nothing decides in a person's place: Auto lets by
+only what stays in Codex's sandbox, the chat's folders and OtherBench's own
+records, and the rest is refused (see *Codex engine*). Computer use, a generation that would need its ask, a sandbox host
 off the list, and anything Claude Code still asks about (`canUseTool`) stay
 refused.
 

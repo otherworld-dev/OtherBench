@@ -1,10 +1,12 @@
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { SCHEDULE_PEER_ROUTINE_KEPT } from '@otherbench/core/domain/schedule-peers.js';
 import type { PeerScheduleSummary, PeerSchedules } from '@otherbench/core/types/peer.js';
+import { fakeCodexStartsIn, installFakeCodex } from '../../../web/e2e/fixtures/codex/install.mjs';
 import { createApp } from '../../src/app.js';
+import { CODEX } from '../../src/codex/install.js';
 import { createContainer, type Container } from '../../src/container.js';
 import { peerScheduleRoute } from '../../src/peer/schedule-control.js';
 import { ownSchedules, peerSchedulesOf } from '../../src/peer/schedules.js';
@@ -172,9 +174,9 @@ interface Machine {
 }
 
 describe('schedules across two real servers', () => {
-  const cleanup: (() => void)[] = [];
-  afterEach(() => {
-    for (const c of cleanup.splice(0).reverse()) c();
+  const cleanup: (() => unknown)[] = [];
+  afterEach(async () => {
+    for (const c of cleanup.splice(0).reverse()) await c();
   });
 
   async function machine(name: string): Promise<Machine> {
@@ -432,6 +434,48 @@ describe('schedules across two real servers', () => {
     expect(pc.container.store.schedules.peerChanges()).toHaveLength(6);
     // The history stays readable.
     expect((await laptop.api('GET', at(`/${scheduleId}/runs`))).status).toBe(200);
+  }, 60_000);
+
+  it.runIf(process.platform === 'win32')("a Codex schedule the laptop makes on the PC uses the PC's sign-in, and says so when it has none", async () => {
+    const { pc, laptop } = await setup();
+    const base = mkdtempSync(join(tmpdir(), 'otherbench-sched-codex-'));
+    // Done last, once the PC's Codex no longer runs in it.
+    cleanup.unshift(async () => {
+      await pc.container.codex!.settled();
+      rmSync(base, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
+    });
+    const work = join(base, 'work');
+    mkdirSync(work);
+    installFakeCodex(join(base, 'program'), CODEX);
+    fakeCodexStartsIn(work, join(base, 'codex.log'));
+    pc.container.store.settings.setValue('codexFolder', join(base, 'program'));
+    await pc.api('PATCH', '/api/settings', { peerScheduleControl: true });
+
+    const made = async (machine: Machine, path: string, body: object): Promise<string> => {
+      const res = await machine.api('POST', path, body);
+      expect(res.status, path).toBe(201);
+      return ((await res.json()) as { id: string }).id;
+    };
+    const connectionId = await made(pc, '/api/connections', { name: 'ChatGPT', kind: 'codex', availability: 'anywhere' });
+    const profileId = await made(pc, '/api/profiles', { name: 'Codex', connectionId, modelId: 'gpt-fake', toolPolicy: { fs: 'readwrite', shell: true, mcpServerIds: [], approvalMode: 'ask_on_mutate' } });
+    const chatId = await made(pc, '/api/chats', { profileId, title: 'App', workspaceRoot: work });
+    await laptop.container.peers!.syncerOrNull()!.pullFrom(pc.id);
+    // The laptop is signed in. That is its own business.
+    expect((await laptop.api('PATCH', `/api/connections/${connectionId}`, { apiKey: 'sk-laptop' })).status).toBe(200);
+    const onLaptop = vi.spyOn(laptop.container.codexTokens!, 'current');
+
+    const at = `/api/peers/${pc.id}/schedules`;
+    const scheduleId = await made(laptop, at, { name: 'Nightly', prompt: 'hello', profileId, target: { chatId }, rule: { cadence: 'cron', cron: '0 0 29 2 *' } });
+    const runs = async (): Promise<{ status: string; detail: string | null }[]> => (await (await laptop.api('GET', `${at}/${scheduleId}/runs`)).json()) as { status: string; detail: string | null }[];
+    const ran = async (count: number): Promise<{ status: string; detail: string | null }> => {
+      expect((await laptop.api('POST', `${at}/${scheduleId}/run`)).status).toBe(202);
+      await expect.poll(async () => (await runs()).filter((run) => run.status !== 'running').length, { timeout: 20_000 }).toBe(count);
+      return (await runs())[0]!;
+    };
+    expect(await ran(1)).toMatchObject({ status: 'error', detail: expect.stringContaining('Codex is not signed in') });
+    expect((await pc.api('PATCH', `/api/connections/${connectionId}`, { apiKey: 'sk-pc' })).status).toBe(200);
+    expect(await ran(2)).toMatchObject({ status: 'complete', detail: null });
+    expect(onLaptop).not.toHaveBeenCalled();
   }, 60_000);
 
   it("a paired machine can't bury its edit under a flood of pauses and resumes, and a call that changes nothing records nothing", async () => {

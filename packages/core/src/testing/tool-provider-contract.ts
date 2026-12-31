@@ -602,7 +602,7 @@ export function runToolProviderContract(
     it("Codex's Auto in an unattended run holds only when the run itself has it", async () => {
       const w = watch({ choice: 'once' });
       const command = (over: Partial<ToolContext>) => provider.requestApproval(agent('PowerShell', 'execute'), { command: 'npm test' }, policy({ shell: true }), ctx({ codexAuto: () => true, unattended: true, ...over }));
-      expect(await command({})).toEqual({ allowed: false, reason: UNATTENDED_REASON });
+      expect(await command({})).toEqual({ allowed: false, reason: expect.stringMatching(/turn on the schedule's auto mode/) });
       expect(await command({ unattendedAuto: true })).toMatchObject({ allowed: true, grantedBy: 'auto:codex' });
       expect(w.requests).toHaveLength(0);
     });

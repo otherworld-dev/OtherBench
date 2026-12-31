@@ -115,7 +115,7 @@ import { agentStatusOf } from '../domain/chat-status-tool.js';
 import { UserAsks } from '../domain/user-asks.js';
 import type { AskAnswerResult, AskInput, AskOutcome, AskReply } from '../types/thread.js';
 import { toStoredWorkspace } from '../domain/workspace.js';
-import { asksInAutoMode, auditGrantedBy, codexAutoGrant, isDeferrableInAutoMode, PermissionBroker, SETUP_UNATTENDED_REASON, UNATTENDED_REASON } from '../domain/permissions.js';
+import { asksInAutoMode, auditGrantedBy, codexAutoGrant, isDeferrableInAutoMode, PermissionBroker, unattendedReason } from '../domain/permissions.js';
 import type { MediaWorkflow } from '../domain/media-workflows.js';
 import { compareApps, compareAppFolders } from '../domain/apps.js';
 import { parseAppRemotes } from '../domain/app-remotes.js';
@@ -359,9 +359,6 @@ const FAKE_CANCELLED = {
   reason: 'The turn was stopped before this tool call was approved, so it did not run. Nobody denied it.',
 };
 
-/** What OtherBenchToolProvider returns when an unattended run's call would need a card. */
-const FAKE_UNATTENDED = { ok: false as const, code: 'approval_unavailable' as const, reason: UNATTENDED_REASON };
-
 export class FakeToolProvider implements ToolProvider {
   readonly refreshed: string[] = [];
   readonly denials: { toolName: string; reason: string }[] = [];
@@ -520,7 +517,7 @@ export class FakeToolProvider implements ToolProvider {
     // Nobody can answer this run's cards: drop the request, raise none.
     if (ctx.unattended === true) {
       this.broker.discard(request.id);
-      return request.onceOnly === true ? { ...FAKE_UNATTENDED, reason: SETUP_UNATTENDED_REASON } : FAKE_UNATTENDED;
+      return { ok: false, code: 'approval_unavailable', reason: unattendedReason(request, ctx) };
     }
     // Waiter registered BEFORE notifying so a listener may answer synchronously.
     const pending = new Promise<{ choice: ApprovalChoice; cancelled: boolean }>((resolve) => {

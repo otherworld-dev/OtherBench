@@ -325,10 +325,6 @@ hello`);
 });
 
 describe('unattendedWarnings', () => {
-  it('says only that Codex has no schedules yet', () => {
-    expect(unattendedWarnings(policy({ approvalMode: 'always_ask' }), 'codex', true, true)).toEqual(["Codex can't run schedules yet. Choose another profile."]);
-  });
-
   const policy = (over: Partial<ToolPolicy> = {}): ToolPolicy => ({ fs: 'off', shell: false, mcpServerIds: [], approvalMode: 'ask_on_mutate', recall: false, ...over });
 
   it('says everything is refused under "Ask before every call", and nothing when nothing asks', () => {
@@ -365,6 +361,46 @@ describe('unattendedWarnings', () => {
     expect(unattendedWarnings(policy({ shell: true, shellRuns: 'host' }), 'claude_code', true)).toEqual(["Claude Code's shell commands need approval."]);
     // shellRuns without the shell on is no shell at all.
     expect(unattendedWarnings(policy({ shell: false, shellRuns: 'sandbox' }), 'anthropic', true)).toEqual([]);
+  });
+
+  describe('on Codex', () => {
+    const quiet = { agentWeb: false, chatMessages: false };
+    const leaves = "A command that has to leave Codex's sandbox is refused, whatever you have allowed: git commit, for one, or anything that needs the network.";
+    const setup = 'A change to a file that sets up an AI, such as AGENTS.md, is refused, whatever you have allowed.';
+    const mcp = 'MCP tools not marked read-only need an Always grant.';
+    const web = 'Where Codex can search the web, that needs an Always grant.';
+    const chats = 'Messages to other chats are refused.';
+    const all = policy({ shell: true, fs: 'readwrite', mcpServerIds: ['s'], recall: true });
+
+    it('without Auto names its commands, file changes, and all else that would ask', () => {
+      expect(unattendedWarnings(all, 'codex', true)).toEqual([
+        "Codex's commands need approval, bar simple looks such as git status, unless an Always grant covers them.",
+        leaves,
+        'File changes need approval unless an Always grant covers them.',
+        setup,
+        mcp,
+        web,
+        'Searching past chats asks first in each chat, so it will be refused.',
+        chats,
+      ]);
+      expect(unattendedWarnings(policy({ ...all, approvalMode: 'always_ask' }), 'codex', true)).toEqual(['This profile asks before every tool call, so every tool call will be refused.']);
+    });
+
+    it('with Auto says what it may do on its own, and what is refused all the same', () => {
+      const auto = 'Auto mode lets Codex work on its own, in its sandbox and this chat\'s folders. Whatever would still ask you is refused.';
+      const outside = "A command that names a place outside the chat's folders needs an Always grant, and so does a change inside a .git folder.";
+      expect(unattendedWarnings(all, 'codex', true, true)).toEqual([auto, leaves, outside, setup, mcp, web, chats]);
+      expect(unattendedWarnings(policy({ ...all, approvalMode: 'always_ask' }), 'codex', true, true)).toEqual([auto, leaves, outside, setup, 'MCP tools need an Always grant.', web, chats]);
+      expect(unattendedWarnings(policy(quiet), 'codex', true, true)).toEqual([auto]);
+    });
+
+    it('says nothing of commands or files with no folder, and names a website, the screen and a sandbox host in both', () => {
+      expect(unattendedWarnings(policy({ ...quiet, shell: true, fs: 'readwrite' }), 'codex', false)).toEqual([]);
+      for (const auto of [true, false]) {
+        const lines = unattendedWarnings(policy({ ...quiet, shell: true, shellRuns: 'sandbox', browser: true, computer: true }), 'codex', true, auto).slice(auto ? 1 : 0);
+        expect(lines).toEqual([expect.stringMatching(/^Sandboxed commands'/), expect.stringMatching(/^The browser/), expect.stringMatching(/^Computer use/)]);
+      }
+    });
   });
 
   // Integration with sub-agents: one run as another profile is held to both policies, the stricter approval mode included.

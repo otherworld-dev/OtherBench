@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, join, parse } from 'node:path';
@@ -10,6 +10,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import { codexEnv } from '@otherbench/engine-codex/child-env.js';
 import type { CodexInstall } from '@otherbench/core/types/codex.js';
 import type { CanonMessage } from '@otherbench/core/types/messages.js';
+import type { ScheduleRun } from '@otherbench/core/ports/store.js';
 import { fakeCodexStartsIn, installFakeCodex, readFakeCodex } from '../../web/e2e/fixtures/codex/install.mjs';
 import { createApp } from '../src/app.js';
 import { installedCodex } from '../src/codex/host.js';
@@ -18,6 +19,11 @@ import { CODEX } from '../src/codex/install.js';
 import { codexProxyEnv } from '../src/codex/proxy-env.js';
 import { createContainer, type Container } from '../src/container.js';
 import { whatIsRunning } from '../src/memory-log.js';
+import { resolveProfile } from '../src/profile-resolution.js';
+import { ScheduleService } from '../src/schedule/service.js';
+import { startTurn } from '../src/turn-start.js';
+import { workspaceResolver } from '../src/workspace-view.js';
+import { ManualClock } from './memory/manual-clock.js';
 
 const DESKTOP = 'http://tauri.localhost';
 const windows = process.platform === 'win32';
@@ -220,6 +226,73 @@ describe.runIf(windows)('Codex in the server', () => {
     expect(existsSync(join(work, 'ran.txt'))).toBe(true);
     expect(container.events!.pendingApprovals()).toEqual([]);
     expect(container.store.audit.list(chatId)).toMatchObject([{ toolName: 'PowerShell', grantedBy: 'auto:codex' }]);
+  });
+
+  describe('a scheduled run', () => {
+    const schedule = (over: object = {}): Promise<string> => id('/schedules', { name: 'Nightly', prompt: '#run Set-Content ran.txt yes', profileId, rule: { cadence: 'cron', cron: '0 0 29 2 *' }, ...over });
+    const project = (): Promise<string> => id('/projects', { name: 'App', workspaceRoot: work });
+    const ended = (scheduleId: string): Promise<ScheduleRun> =>
+      vi.waitFor(() => {
+        const run = container.store.schedules.runs(scheduleId)[0]!;
+        expect(run.status).not.toBe('running');
+        return run;
+      }, 20_000);
+
+    it.each([[true, 0], [false, 1]])("in an app's folder goes by its own Auto (%s), and waits for nobody", async (autoMode, refusedCalls) => {
+      const scheduleId = await schedule({ target: { projectId: await project() }, autoMode });
+      await call('POST', `/schedules/${scheduleId}/run`);
+      expect(await ended(scheduleId)).toMatchObject({ status: 'complete', detail: null, refusedCalls });
+      expect(existsSync(join(work, 'ran.txt'))).toBe(autoMode);
+      expect(container.events!.pendingApprovals()).toEqual([]);
+      const { chatId, messageId } = container.store.schedules.runs(scheduleId)[0]!;
+      expect(container.store.audit.list(chatId!)).toMatchObject([{ toolName: 'PowerShell', grantedBy: autoMode ? 'auto:codex' : 'deny:unattended' }]);
+      if (!autoMode) expect(said(message(messageId!))).toContain('Nobody is watching this scheduled run');
+    });
+
+    it.each<[string, () => unknown, RegExp]>([
+      ['is not installed', () => container.store.settings.setValue('codexFolder', null), /^Codex isn't installed on this computer\./],
+      ['is signed out', () => call('PATCH', `/connections/${connectionId}`, { apiKey: null }), /^Codex is not signed in\. Sign in with ChatGPT/],
+      ['has a sign-in that has ended', () => container.codexTokens!.keep(connectionId, { clientId: null, email: 'me@example.com', tokens: null }), /^The ChatGPT sign-in has ended\. Sign in again in Settings\.$/],
+    ])('fails with the reason in its history when Codex %s', async (_how, arrange, words) => {
+      const scheduleId = await schedule({ target: { projectId: await project() } });
+      await arrange();
+      await call('POST', `/schedules/${scheduleId}/run`);
+      await ended(scheduleId);
+      const [run] = await call<ScheduleRun[]>('GET', `/schedules/${scheduleId}/runs`);
+      expect(run).toMatchObject({ status: 'error', detail: expect.stringMatching(words) });
+      expect(pids()).toEqual([]);
+    });
+
+    it('is ended at its time limit, with every command it started', async () => {
+      const clock = new ManualClock(Date.now());
+      const service = new ScheduleService({
+        store: container.store,
+        turnRunner: container.turnRunner,
+        startTurn: (input, claim) => startTurn(container, input, claim),
+        resolveProfile: (one) => resolveProfile({ store: container.store, secrets: container.secrets }, one),
+        resolveWorkspace: (ws) => workspaceResolver(container)(ws),
+        gate: container.turnGate!,
+        emit: () => {},
+        now: clock.now,
+        scheduler: clock,
+      });
+      service.start();
+      try {
+        const scheduleId = await schedule({ prompt: '#run Set-Content pid.txt $PID; Start-Sleep 120', target: { projectId: await project() }, autoMode: true, timeLimitMinutes: 5 });
+        service.runNow(scheduleId);
+        const commandPid = await vi.waitFor(() => {
+          const pid = Number(readFileSync(join(work, 'pid.txt'), 'utf8'));
+          expect(pid).toBeGreaterThan(0);
+          return pid;
+        }, 20_000);
+        expect(isUp(commandPid)).toBe(true);
+        clock.advance(5 * 60_000);
+        expect(await ended(scheduleId)).toMatchObject({ status: 'timed_out', detail: "Stopped at the schedule's time limit of 5 minutes." });
+        await vi.waitFor(() => expect([commandPid, ...pids()].filter(isUp)).toEqual([]), 20_000);
+      } finally {
+        service.dispose();
+      }
+    }, 60_000);
   });
 
   it('lists models and says it is connected', async () => {

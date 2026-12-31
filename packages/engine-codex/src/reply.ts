@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import { OUTSIDE_SANDBOX_TOOL } from '@otherbench/core/domain/agent-tools.js';
 import { compactFocus } from '@otherbench/core/domain/new-message.js';
+import { UNATTENDED_QUESTION } from '@otherbench/core/domain/thread-tools.js';
 import { toolContextFor } from '@otherbench/core/domain/tool-context.js';
 import type { EngineEvent, EngineRequest } from '@otherbench/core/ports/chat-engine.js';
 import type { ToolContext, ToolProvider } from '@otherbench/core/ports/tool-provider.js';
@@ -20,6 +21,7 @@ import { notCarriedOut, planAnswer } from './plan-switch.js';
 import type { ServerNotification } from './protocol/ServerNotification.js';
 import type { ServerRequest } from './protocol/ServerRequest.js';
 import type { CommandExecutionRequestApprovalParams } from './protocol/v2/CommandExecutionRequestApprovalParams.js';
+import type { ToolRequestUserInputResponse } from './protocol/v2/ToolRequestUserInputResponse.js';
 import type { Turn } from './protocol/v2/Turn.js';
 import type { ToolsReply } from './tools-server.js';
 import { deferred, within } from './within.js';
@@ -288,9 +290,16 @@ export class CodexReply {
     switch (request.method) {
       case 'item/commandExecution/requestApproval':
         return { decision: (await this.mayLeaveSandbox(request.params)) ? 'accept' : 'decline' };
-      case 'item/tool/requestUserInput':
-        this.events.push({ type: 'notice', text: `Codex asked something OtherBench can't ask for it, so it got no answer: ${request.params.questions.map((question) => question.question).join(' ')} You can answer in your next message.` });
+      case 'item/tool/requestUserInput': {
+        const { questions } = request.params;
+        const asked = questions.map((question) => question.question).join(' ');
+        if (this.input.req.unattended === true) {
+          this.events.push({ type: 'notice', text: `Codex asked: ${asked} Nobody was here to answer, so it was told to use its own judgement.` });
+          return { answers: Object.fromEntries(questions.map(({ id }) => [id, { answers: [UNATTENDED_QUESTION] }])) } satisfies ToolRequestUserInputResponse;
+        }
+        this.events.push({ type: 'notice', text: `Codex asked something OtherBench can't ask for it, so it got no answer: ${asked} You can answer in your next message.` });
         return undefined;
+      }
       case 'mcpServer/elicitation/request':
         this.events.push({ type: 'notice', text: "One of Codex's tools asked for something OtherBench can't ask for it, so it got no answer." });
         return undefined;

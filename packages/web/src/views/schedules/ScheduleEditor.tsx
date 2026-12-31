@@ -109,8 +109,8 @@ export function ScheduleEditor({ schedule, prefill, machine, onSaved, onCancel }
   const targetFixed = saved !== null || prefill !== undefined;
   const profile = profiles.find((p) => p.id === draft.profileId);
   const connection = profile ? connections.find((c) => c.id === profile.connectionId) : undefined;
-  // Offered only for a profile that has it, and not for Codex, which runs no schedules yet. A tick left over from another profile is kept, and ignored by the run.
-  const offersAuto = !!connection && connection.kind !== 'codex' && engineTraits(connection).offersAuto;
+  // Offered only for a profile that has it. A tick left over from another profile is kept, and ignored by the run.
+  const offersAuto = !!connection && engineTraits(connection).offersAuto;
   const warnings = profile && connection ? unattendedWarnings(profile.toolPolicy, connection.kind, targetHasFolder(draft, chats, projects), draft.autoMode) : [];
   const preview = previewRuns(draft, timezone, editedAt);
   const profileChoices = profiles.filter((p) => p.archivedAt === null || p.id === draft.profileId);
@@ -263,8 +263,10 @@ export function ScheduleEditor({ schedule, prefill, machine, onSaved, onCancel }
                 Use auto mode
               </label>
               <p id={`${id}-auto-help`} className="text-xs text-[var(--text-muted)]">
-                Claude Code's classifier decides the tool calls that would need your approval, instead of them being refused. Nobody checks what it allows, so only use
-                it for work you'd let run on its own, and keep in mind that text the run reads (an issue, a web page) can try to steer it.
+                {connection?.kind === 'codex'
+                  ? "Codex runs its commands and changes files in its sandbox without your approval, instead of being refused. Nobody checks what it does there, so only use it for "
+                  : "Claude Code's classifier decides the tool calls that would need your approval, instead of them being refused. Nobody checks what it allows, so only use it for "}
+                work you'd let run on its own, and keep in mind that text the run reads (an issue, a web page) can try to steer it.
               </p>
             </div>
           )}

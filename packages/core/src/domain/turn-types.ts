@@ -63,17 +63,17 @@ export interface TurnInput {
    * A run with nobody watching (spec 2026-10-12-scheduled-tasks-design; a job's, docs/features/jobs.md; an unattended
    * guided chat's, docs/features/guided-chats.md):
    * the request is marked unattended, so tool calls that would raise a card are
-   * refused, and Claude Code's auto mode is off whatever the chat says
+   * refused, and auto mode is off whatever the chat says
    * (unless `unattendedAuto`). Only
    * the schedule service and the job and guided runners set it; no route reads it from a request body.
    * `retry` and `regenerate` never set it: a person is pressing the button.
    */
   unattended?: boolean;
   /**
-   * The schedule allows Claude Code's auto mode (`Schedule.autoMode`): an
-   * unattended run's calls go to Claude Code's classifier instead of being
-   * refused, and OtherBench's own tools are approved as in a chat with Auto
-   * on. Only with `unattended`; an attended turn follows the chat's Auto.
+   * The schedule allows auto mode (`Schedule.autoMode`): an unattended run's
+   * calls go to Claude Code's classifier instead of being refused, and
+   * OtherBench's own tools are approved as in a chat with Auto on. On Codex
+   * `codexAutoGrant` decides. Only with `unattended`; an attended turn follows the chat's Auto.
    */
   unattendedAuto?: boolean;
 }

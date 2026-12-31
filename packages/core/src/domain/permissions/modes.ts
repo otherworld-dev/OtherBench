@@ -8,6 +8,7 @@
  */
 import { classifyAgentTool, OUTSIDE_SANDBOX_TOOL, pathSegments } from '../agent-tools.js';
 import { BROWSER_READ_COMMANDS } from '../browser-hosts.js';
+import { COMPUTER_UNATTENDED_REASON } from '../computer-apps.js';
 import type { ApprovalRequest, ToolContext, ToolSpec } from '../../ports/tool-provider.js';
 import { containPathIn } from '../paths.js';
 import { PROPOSE_COMMAND_TOOL } from '../propose-command.js';
@@ -26,6 +27,15 @@ export const UNATTENDED_REASON =
   'The browser needs an Always grant for each website it opens, reads or acts on, or the website on the profile\'s site list.';
 
 /**
+ * The same for one of Codex's own calls, which has a sandbox already. `auto`: the schedule's auto mode is on, so it
+ * let by whatever it could.
+ */
+const codexUnattendedReason = (auto: boolean): string =>
+  'Nobody is watching this scheduled run, so this call needed an approval that nobody can give. It did not run. ' +
+  "Go on without it: keep to this chat's folders, look with plain commands such as rg, Get-Content and git status, and say in your reply what you left out. " +
+  `To let it run next time, the user can ${auto ? '' : "turn on the schedule's auto mode, or "}allow it ahead of time with an Always grant.`;
+
+/**
  * The same for a write to an AI's setup files (`ApprovalRequest.onceOnly`):
  * no grant ever covers one, so it must not suggest any.
  */
@@ -37,6 +47,15 @@ export const SETUP_UNATTENDED_REASON =
 export const OUTSIDE_SANDBOX_UNATTENDED_REASON =
   "Nobody is watching this scheduled run, and this command would run outside Codex's sandbox, so it can only run when someone is there to approve it. " +
   'It did not run, and nothing can allow it ahead of time. Say in your reply what you wanted to do.';
+
+/** What the model is told of a call that nobody is there to approve. */
+export function unattendedReason(request: ApprovalRequest, ctx: ToolContext): string {
+  if (request.source === 'computer') return COMPUTER_UNATTENDED_REASON;
+  if (request.source === 'agent' && request.toolName === OUTSIDE_SANDBOX_TOOL) return OUTSIDE_SANDBOX_UNATTENDED_REASON;
+  if (request.onceOnly === true) return SETUP_UNATTENDED_REASON;
+  // Only a Codex reply has `codexAuto`.
+  return request.source === 'agent' && ctx.codexAuto ? codexUnattendedReason(ctx.unattendedAuto === true) : UNATTENDED_REASON;
+}
 
 /**
  * Whether, in Claude Code auto mode, a call the broker would ask about may go

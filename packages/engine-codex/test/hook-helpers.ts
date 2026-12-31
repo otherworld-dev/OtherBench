@@ -21,7 +21,9 @@ export class HookChat {
   /** The MCP servers a policy can name, each with its tools. What one ran is in `ran`. */
   mcp: { id: string; name: string; tools: { name: string; description: string; inputSchema: object }[] }[] = [];
   readonly ran: string[] = [];
-  readonly provider = new OtherBenchToolProvider(this.store, new PermissionBroker(this.store, { library: join(this.base, 'data', 'library') }), { listFor: (ids) => this.mcp.filter((one) => ids.includes(one.id)).map(({ id, name, tools }) => ({ id, name, client: { tools, callTool: async (tool: string) => (this.ran.push(tool), [{ type: 'text', text: 'ok' }]) } })) as never, refresh: async () => {}, shutdown: async () => {} }, { skills: { find: (root, name) => this.findSkill(root, name) }, sandbox: new FakeSandbox({ ready: true }), chats: { list: async () => ({ chats: [], apps: [] }), send: async () => (this.ran.push('message_chats'), { refused: 'Not in a test.' }) } });
+  /** The hosts each command in OtherBench's sandbox asks for. */
+  readonly sandboxAsks: { host: string }[] = [];
+  readonly provider = new OtherBenchToolProvider(this.store, new PermissionBroker(this.store, { library: join(this.base, 'data', 'library') }), { listFor: (ids) => this.mcp.filter((one) => ids.includes(one.id)).map(({ id, name, tools }) => ({ id, name, client: { tools, callTool: async (tool: string) => (this.ran.push(tool), [{ type: 'text', text: 'ok' }]) } })) as never, refresh: async () => {}, shutdown: async () => {} }, { skills: { find: (root, name) => this.findSkill(root, name) }, sandbox: new FakeSandbox({ ready: true, askHosts: this.sandboxAsks }), chats: { list: async () => ({ chats: [], apps: [] }), send: async () => (this.ran.push('message_chats'), { refused: 'Not in a test.' }) } });
   readonly stop = new AbortController();
   readonly cards: ApprovalRequest[] = [];
   /** What the person answers at once; null leaves a card waiting. */
