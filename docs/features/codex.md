@@ -47,12 +47,12 @@ The chat's Auto switch, on for every new chat, holds for Codex too. It never cha
 | A patch or a file tool's write to an AI's setup files | Still a card, each time |
 | A file tool's write into any `.git`, by its name or through a link | Still a card. A patch there is refused. |
 | A command that runs outside the chat's folders, or whose text names a place outside them | Still a card |
-| A command whose text names an AI's setup file or `.git`, unless it is one of the [reads below](#commands-that-need-no-card) | Still a card |
+| A command whose text names an AI's setup file or `.git`, unless all it does is look: the [reads below](#commands-that-need-no-card), in `if`, `foreach` and pipes too (`only-looks.ts`) | Still a card |
 | `message_chats` | Still a card, once per chat |
 
 - **Why leaving the sandbox still asks.** Codex has a reviewer of its own for that (`approvalsReviewer: "auto_review"`). Tried live on 2026-12-31, it approved a write outside the folder that only the repository's `AGENTS.md` had asked for. So OtherBench doesn't use it, and `approvalsReviewer` stays `user`.
 - **Why the browser, the web, MCP tools and the like still ask.** They act outside the sandbox, and nothing checks them as Claude Code's classifier does.
-- **What a command names** is judged by its text (`reachesOut` in `engine-codex/src/command-reach.ts`): `..` that climbs out, a drive, a network path, `~`, `$HOME`, `$env:TEMP`, `file://`, a link. A program started by its full path doesn't count, nor do web addresses or text that is only written to a file (`Set-Content a.ts @'…'@`). When it isn't clear, it asks.
+- **What a command names** is judged by its text (`reachesOut` in `engine-codex/src/command-reach.ts`): `..` that climbs out, a drive, a network path, `~`, `$HOME`, `$env:TEMP`, `file://`, a link. A program started by its full path doesn't count, nor do web addresses or text that is only written to a file (`Set-Content a.ts @'…'@`, `written-text.ts`). A command that changes folder (`cd x`, `git -C x`, `--prefix x`) is judged from there as well, and asks when it goes to a variable or anywhere else that isn't plain (`folder-moves.ts`). When it isn't clear, it asks.
 - **An unattended run** goes by its own Auto, never the chat's. What still asks is refused there.
 
 ### Plan mode
@@ -140,7 +140,7 @@ With Auto on:
 
 - Only a command's text is judged. A script it runs, a pattern (`*.md`), or a path put together as it runs (`'.' + './x'`, `os.homedir()`) can read outside the chat's folders with no card. The sandbox still keeps it from writing there, from the network and from the closed folders.
 - In the same ways a command can change a setup file or a `.git` in a subfolder with no card. The [setup watch](setup-changes.md) says so afterwards for a setup file. Nothing does for a `.git`, and git run there later could start a program it names.
-- Some ordinary commands get a card: a commit message or a search that names `AGENTS.md`, `cd sub; cat ../a.txt`, or `../x` in code that is run from the command line.
+- Some ordinary commands get a card: a commit message that names `AGENTS.md`, `cd sub; cat ../a.txt`, `cd $dir`, or `../x` in code that is run from the command line.
 
 The commands without a card:
 

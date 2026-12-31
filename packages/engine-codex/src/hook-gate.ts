@@ -338,7 +338,7 @@ async function decideCommand(command: string, cwd: string, reply: RunningReply, 
 
 /**
  * Whether Auto leaves this command to the person: it runs outside the chat's folders, is a plain read of a file there,
- * or is any other command that names a place outside them or a setup file. A secret place counts as outside.
+ * or is any other command that names a place outside them, or a setup file to do more than look at it. A secret place counts as outside.
  */
 function leadsOutside(command: string, read: ReadCommand | null, cwd: string, reply: RunningReply): boolean {
   const isOutside = (path: string): boolean => {
@@ -347,11 +347,12 @@ function leadsOutside(command: string, read: ReadCommand | null, cwd: string, re
   };
   if (isOutside('.')) return true;
   if (read !== null) return [...read.paths, ...read.searches].some(isOutside) || read.loose.some((word) => fullPath(word, cwd) !== null && existsSync(resolve(cwd, word)) && isOutside(word));
-  const isAmiss = (path: string): boolean => {
+  const kindOf = (path: string) => {
     const place = findPlace(path, cwd, reply);
-    return place === null || 'deny' in place || isSetupName(place.shown);
+    if (place === null || 'deny' in place) return 'outside';
+    return isSetupName(place.shown) ? 'setup' : 'plain';
   };
-  return reachesOut(command, { cwd, folders: chatFolders(reply).flatMap((folder) => [folder, realFolder(folder)]), isAmiss });
+  return reachesOut(command, { cwd, folders: chatFolders(reply).flatMap((folder) => [folder, realFolder(folder)]), kindOf });
 }
 
 /** What a read-only command reads, as a file read's paths; a refusal; or null when it is to be treated as any other command. */

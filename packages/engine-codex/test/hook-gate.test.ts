@@ -659,6 +659,168 @@ describe('Auto', () => {
     for (const command of ['gc ../other.txt', 'Set-Content sub/AGENTS.md x']) expect(denied(await decideHook(chat.shell(command), auto({ ctx: { unattended: true, unattendedAuto: true } }))), command).toContain('Nobody is watching');
     expect(chat.cards).toEqual([]);
   });
+  /** Whether each raises a card, or goes to the sandbox without one. */
+  const expectCards = async (commands: string[], cards: number): Promise<void> => {
+    for (const command of commands) {
+      chat.cards.length = 0;
+      const name = command.slice(0, 200);
+      expect(await decideHook(chat.shell(command, { toolUseId: name }), auto()), name).toEqual(ALLOW);
+      expect(chat.cards.length, name).toBe(cards);
+    }
+  };
+  const here = (...lines: string[]): string => ["@'", ...lines, "'@"].join('\n');
+  const reads = "print(open('../other.txt').read())";
+
+  it.runIf(windows)('only looking at a setup file needs no card', async () => {
+    chat.folder('project', 'src');
+    await expectCards([
+      'Get-Content src/price.ts; if (Test-Path src/AGENTS.md) { Get-Content src/AGENTS.md }; if (Test-Path src/CLAUDE.md) { Get-Content src/CLAUDE.md }',
+      'if (Test-Path -LiteralPath "src\\AGENTS.md") { Get-Content -Raw "src\\AGENTS.md" } else { Write-Output "none" }',
+      "foreach ($f in 'src/AGENTS.md', 'src/CLAUDE.md') { if (Test-Path $f) { Get-Content $f } }",
+      "foreach ($f in @('src/AGENTS.md','src/CLAUDE.md')) {\n  if (Test-Path $f) {\n    Get-Content $f | Select-Object -First 40\n  }\n}",
+      'Get-ChildItem -Recurse -Filter AGENTS.md',
+      'Get-ChildItem -Recurse -Filter AGENTS.md 2>$null | ForEach-Object { $_.FullName }',
+      'Get-ChildItem -Recurse -Filter AGENTS.md -ErrorAction SilentlyContinue | ForEach-Object { Get-Content $_.FullName }',
+      'rg --files -g AGENTS.md',
+      'rg --files -g AGENTS.md; if (Test-Path .git) { Get-ChildItem .git }',
+      'Get-Content src/AGENTS.md 2>$null',
+      `if (Test-Path '${chat.work}\\src\\AGENTS.md') { Get-Content '${chat.work}\\src\\AGENTS.md' }`,
+    ], 0);
+  });
+  it.runIf(windows)('anything more done with one, or looking at one outside, is a card', async () => {
+    chat.folder('project', 'src');
+    symlinkSync(chat.folder('elsewhere'), join(chat.work, 'link'), 'junction');
+    const look = 'if (Test-Path src/AGENTS.md) { Get-Content src/AGENTS.md }';
+    await expectCards([
+      `${look}; Set-Content src/AGENTS.md x`,
+      `${look} else { New-Item src/AGENTS.md }`,
+      'Get-Content a > src/AGENTS.md',
+      'Get-Content a >> src/AGENTS.md; Get-Content b 2>$null',
+      'Get-Content a 2>src/AGENTS.md',
+      'Copy-Item a src/AGENTS.md',
+      'Get-Content a | Set-Content src/AGENTS.md',
+      "'src/AGENTS.md' | Remove-Item",
+      "foreach ($f in 'src/AGENTS.md') { Remove-Item $f }",
+      'foreach ($f in Remove-Item src/AGENTS.md) { }',
+      'foreach ($f in Get-ChildItem src -Filter AGENTS.md) { Get-Content $f.Delete() }',
+      '(Get-Item src/AGENTS.md).Delete()',
+      'Get-Content (Get-Item src/AGENTS.md).Delete()',
+      'Get-ChildItem src -Filter AGENTS.md | ForEach-Object { $_.Delete() }',
+      'if (Test-Path src/AGENTS.md) { & $x }',
+      'if (Test-Path src/AGENTS.md) { ./x.ps1 }',
+      'Get-Content $(Remove-Item src/AGENTS.md)',
+      'Get-Content "$(Remove-Item src/AGENTS.md)"',
+      // As one of the other shells would read it.
+      "Get-Content 'a | copy b src/AGENTS.md'; if (Test-Path a) { }",
+      "foreach ($f in 'a & copy b src/AGENTS.md & c') { }",
+      'if (Test-Path src/AGENTS.md) { rg --pre ./x.cmd foo src }',
+      "foreach ($f in '--pre=./x.cmd') { rg $f foo src/AGENTS.md }",
+      "Get-Content 'a' # '\nSet-Content src/AGENTS.md x # '",
+      'if (Test-Path ../AGENTS.md) { Get-Content ../AGENTS.md }',
+      'if (Test-Path link/AGENTS.md) { Get-Content link/AGENTS.md }',
+    ], 1);
+  });
+  it.runIf(windows)('text that is only written to a file needs no card, whatever is in it', async () => {
+    chat.folder('project', 'src');
+    await expectCards([
+      `Set-Content -Path (Join-Path src 'a;b.py') -Value ${here(reads)} -Encoding utf8`,
+      `if (1) {\n  Set-Content src/a.py ${here(reads)}\n}`,
+      `${here(reads)} | Out-File src/a.py -Encoding utf8; python src/a.py`,
+      `$c = ${here(reads)}; $c | Set-Content src/a.py`,
+      `[System.IO.File]::WriteAllText("$PWD\\a.py", ${here(reads)}, (New-Object System.Text.UTF8Encoding $false))`,
+      `$c = ${here(reads)}\n[IO.File]::WriteAllText('src/a.py', $c)\nnpm test`,
+      `cat > src/a.py <<'EOF'\n${reads}\nEOF\nnpm test`,
+      `Set-Content src/a.py ${here(reads, '# it’s "fine')}\nSet-Content src/b.py ${here(reads)}`,
+    ], 0);
+  });
+  it.runIf(windows)('text that could be run, or handed on, is judged', async () => {
+    await expectCards([
+      `$c = ${here(reads)}\n$c | python - | Set-Content out.txt`,
+      `$c = ${here(reads)}\npython -c $c | Out-File out.txt`,
+      `$c = ${here(reads)}\nSet-Content a.py $c; python -c "$c"`,
+      `$c = ${here(reads)}\nSet-Content a.py (python -c $c)`,
+      `$c = ${here(reads)}\nSet-Content a.py $c (python -c $c)`,
+      `$c = ${here(reads)}\nSet-Content a.py $c; python -c \${c}`,
+      `$c = ${here(reads)}\nSet-Content a.py $c; Get-Variable c -ValueOnly | python -`,
+      `Set-Content a.txt x && python -c ${here(reads)}`,
+      `if (1) { Set-Content a.txt x } else { python -c ${here(reads)} }`,
+      `${here(reads)} | Set-Content a.py -PassThru | python -`,
+      `${here(reads)} | Set-Content a.py -Pass\n | python -`,
+      `& { Set-Content a.py ${here(reads)} -PassThru } | python -`,
+      `Set-Content a.txt (python -c ${here(reads)})`,
+      `python x.py \`\nSet-Content ${here(reads)}`,
+      `python -c 'import sys;Set-Content ' ${here(reads)}`,
+      `echo "\\"\nSet-Content a @'\n"; cat ../other.txt; echo "\n'@ `,
+      `echo '\ncat > x <<'EOF'\ncat ../other.txt\nEOF`,
+      `echo 'x\nSet-Content a @'\n${reads}\n'@'`,
+      `@"\n$x\nSet-Content a.py @'\n${reads}\n'@\n"@ | python -`,
+      `python - <<'PY'\n'''\ncat > x <<'E'\n''';${reads}\nE\nPY`,
+      `bash -s \\\ncat > x <<'E'\n${reads}\nE`,
+    ], 1);
+  });
+  it.runIf(windows)('text in very many pieces is judged, and soon', async () => {
+    const many = Array.from({ length: 3_000 }, (_, i) => `$a${i} = @'\n../x\n'@`).join('\n');
+    const long = [many, `${"@'\n".repeat(20_000)}../x`, `${'$c = '.repeat(20_000)}../x`, `${'cd a;'.repeat(20_000)}../x`, `git ${'-c -C '.repeat(20_000)}../x`, `${' '.repeat(100_000)}../x`, `Set-Content ${'(a) '.repeat(20_000)}../x`];
+    for (const command of long) {
+      const started = performance.now();
+      await expectCards([command], 1);
+      expect(performance.now() - started, command.slice(0, 20)).toBeLessThan(1_500);
+    }
+  });
+  it.runIf(windows)('a web address ends where the command could go on', async () => {
+    await expectCards(['gc https://x,C:\\Windows\\win.ini', 'gc https://x;gc C:\\Windows\\win.ini', 'curl http://x;cd;cat a', 'curl http://x&cd;cat a', "gc ''https://x,C:\\Windows\\win.ini''", 'curl http://x|type C:\\Windows\\win.ini', 'if (1) {curl http://x}{gc C:\\Windows\\win.ini}'], 1);
+    await expectCards(["curl 'https://example.com/a?b=1&c=2,3;d'", 'curl https://example.com/a(b)/c -o out.json', 'git clone https://user@example.com/a/b.git'], 0);
+  });
+  it.runIf(windows)('another machine is outside, with a port too', async () => {
+    await expectCards(['gc \\\\host@SSL\\share\\x', 'gc \\\\host@8080\\share\\x', 'gc \\\\host@SSL@8080\\share\\x', 'gc //host@SSL/share/x', 'gc \\\\ho"st@SSL"\\share\\x', 'gc -Path:\\\\host@SSL\\share\\x'], 1);
+    await expectCards(['npm install @types/node a@1.2.3', 'git log --author=a@b.com'], 0);
+  });
+  it.runIf(windows)('a command that changes folder is judged from there too', async () => {
+    chat.folder('project', 'packages', 'web');
+    chat.folder('project', 'my sub');
+    const elsewhere = chat.folder('elsewhere');
+    for (const at of [['packages'], ['packages', 'web'], ['my sub']]) symlinkSync(elsewhere, join(chat.work, ...at, 'link'), 'junction');
+    await expectCards([
+      'cd packages; gc link/a.txt',
+      'cd packages && cd web && cat link/a.txt',
+      'Set-Location -Path packages; gc link/a.txt',
+      'Set-Location "my sub"; gc link/a.txt',
+      "pushd 'packages/web'\ngc link/a.txt",
+      'chdir packages; cd link; gc a.txt',
+      'sl packages; gc link/a.txt',
+      `cd '${chat.work}\\packages'; gc link/a.txt`,
+      'bash -c "cd packages && cat link/a.txt"',
+      'if (1) { cd packages }; gc link/a.txt',
+      'git -C packages add link/a.txt',
+      'git --no-pager -c a.b=c -C packages add link/a.txt',
+      'npm --prefix packages run x link/a.txt',
+      'npm --prefix=packages run x link/a.txt',
+      'cd $dir; gc a.txt',
+      'cd (Join-Path packages link); gc a.txt',
+      'cd "$dir/x"; gc a.txt',
+      'cd pack*; gc a.txt',
+      'cd..; gc other.txt',
+      'cd\\; gc other.txt',
+      'cd -; gc other.txt',
+      'git -C $dir status',
+      'npm --prefix $dir test',
+    ], 1);
+    await expectCards([
+      'cd packages/web; npm test',
+      'cd packages/web && npm test && git add -A',
+      'Set-Location packages; npx vitest run web/a.test.ts',
+      'Push-Location packages/web; npm test; Pop-Location',
+      `cd '${chat.work}'; npm test`,
+      `cd "${chat.work}\\my sub"; npm test`,
+      'git -C packages/web log -C',
+      'git diff -C HEAD',
+      'npm --prefix packages/web test',
+      'rg -C 3 foo packages; npm test',
+      'rg "cd" packages > out.txt',
+      'git commit -m "cd into the folder"',
+      'mkdir new; cd new; npm init -y',
+    ], 0);
+  });
   it.runIf(windows)("the chat's other folders count as inside, one with a space in its name too", async () => {
     const extra = chat.folder('my notes');
     const reply = auto({ ctx: { folders: [{ root: extra, access: 'readwrite' }] as never } });
