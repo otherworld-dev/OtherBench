@@ -281,7 +281,7 @@ describe('ProfilesPanel', () => {
     expect(note).toHaveTextContent(/can change only the chat.s folders and can.t use the internet/);
     expect(note).toHaveTextContent(/With Auto on, work in the chat.s folders isn.t asked about/);
     expect(note).not.toHaveTextContent('Plan mode');
-    for (const what of ['schedules', 'jobs', 'guided chats']) expect(note).toHaveTextContent(what);
+    for (const what of ['Sub-agents', 'jobs', 'guided chats']) expect(note).toHaveTextContent(what);
     // Codex takes none of these, so they would only mislead.
     for (const gone of ['Temperature', 'Top P', 'Max output tokens', 'Thinking budget tokens', 'Sub-agents']) expect(screen.queryByLabelText(gone)).toBeNull();
     for (const there of ['Filesystem access', 'Approval mode', 'Shell access', 'Browser', 'Web tools', 'Your own CLAUDE.md']) expect(screen.getByLabelText(there)).toBeInTheDocument();

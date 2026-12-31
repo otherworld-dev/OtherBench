@@ -362,7 +362,7 @@ describe.runIf(windows)('when it goes wrong', () => {
       return codex;
     };
 
-    it.each([['windowsSandbox/readiness'], ['hooks/list'], ['thread/start'], ['thread/resume', 'x'], ['turn/start'], ['thread/compact/start', 'x']])('to %s is ended, and the reply fails in words', async (method, first) => {
+    it.each([['windowsSandbox/readiness'], ['hooks/list'], ['thread/start'], ['thread/resume', 'x'], ['turn/start'], ['thread/compact/start', 'x']])('to %s is ended, and the reply fails in words', async (method, first?: string) => {
       const codex = await silent(method, first);
       const reply = await codex.send(method.includes('compact') ? '/compact' : 'y');
       expect(reply.error).toMatchObject({ kind: 'transient', message: expect.stringMatching(/^Codex did not answer within/) });
