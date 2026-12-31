@@ -11,6 +11,7 @@ import { claudeConfigDir } from '@otherbench/core/domain/claude-config-dir.js';
 import { runArtifactCommand } from '@otherbench/core/domain/artifacts.js';
 import { CHAT_STATUS_OFFERED } from '@otherbench/core/domain/chat-status-tool.js';
 import { runRecallCommand } from '@otherbench/core/domain/recall.js';
+import { ownFolderCheck } from '@otherbench/core/domain/own-folders.js';
 import { PermissionBroker } from '@otherbench/core/domain/permissions.js';
 import { reconcileInterruptedTurns } from '@otherbench/core/domain/reconcile.js';
 import { TurnRunner } from '@otherbench/core/domain/turn.js';
@@ -835,7 +836,8 @@ async function openContainer(options: ContainerOptions, onStoreClosed: () => voi
     // An engine that doesn't read the folder's AGENTS.md or CLAUDE.md itself gets them in its prompt, with the skills it may load.
     projectFiles: async ({ profile, workspaceRoot }) => {
       const { skills, problem } = profile.model?.supportsTools === false ? { skills: [], problem: null } : await turnSkills(workspaceRoot, profile.skillsOff ?? []);
-      return loadProjectFiles({ workspaceRoot, configDir: claudeConfigDir(process.env), userRules: profile.toolPolicy.agentUserSettings === true, leaveOutAgentsMd: false, readsFiles: profile.toolPolicy.fs !== 'off', contextWindow: profile.model?.contextWindow ?? null, skills, skillsProblem: problem });
+      const isClosed = ownFolderCheck(ownFolders, [workspaceRoot]);
+      return loadProjectFiles({ workspaceRoot, isClosed: (path) => isClosed(path) !== null, configDir: claudeConfigDir(process.env), userRules: profile.toolPolicy.agentUserSettings === true, leaveOutAgentsMd: false, readsFiles: profile.toolPolicy.fs !== 'off', contextWindow: profile.model?.contextWindow ?? null, skills, skillsProblem: problem });
     },
   });
   const streamRegistry = new StreamRegistry(turnRunner, store);

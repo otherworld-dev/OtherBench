@@ -102,9 +102,11 @@ describe("OtherBench's own folders", () => {
 
   it.runIf(process.platform === 'win32')('are closed under the other names Windows has for them', async () => {
     const before = readdirSync(data);
-    for (const path of ['DATA/otherbench.db', 'data./otherbench.db', 'data::$INDEX_ALLOCATION/otherbench.db', 'data/otherbench.db::$DATA', 'data./new.txt', 'data /new.txt', 'app/.. /data/otherbench.db']) {
+    for (const path of ['DATA/otherbench.db', 'data./otherbench.db', 'data::$INDEX_ALLOCATION/otherbench.db', 'data/otherbench.db::$DATA', 'data./new.txt', 'data /new.txt']) {
       await closed(path, home);
     }
+    // Where this leads can't be told.
+    expect(await call('read_file', { path: 'app/.. /data/otherbench.db' }, home)).toMatchObject({ error: true, code: 'secret_file', message: expect.stringContaining("couldn't be checked") as string });
     expect(readdirSync(data)).toEqual(before);
     expect(readFileSync(join(data, 'otherbench.db'), 'utf8')).toBe(SECRET);
   });
@@ -173,7 +175,7 @@ describe("OtherBench's own folders", () => {
     const nowhere = join(home, 'nowhere');
     symlinkSync(join(home, 'gone'), nowhere, 'junction');
     provider = new OtherBenchToolProvider(store, new PermissionBroker(store), { listFor: () => [], refresh: async () => {}, shutdown: async () => {} }, { ownFolders: { folders: [nowhere], always: [] } });
-    expect(await call('read_file', { path: 'a.txt' }, app)).toMatchObject(refused);
+    expect(await call('read_file', { path: 'a.txt' }, app)).toMatchObject({ error: true, code: 'secret_file', message: expect.stringContaining("couldn't be checked") as string });
   });
 
   it("aren't the engine's to open: what a call's context says of them counts for nothing", async () => {

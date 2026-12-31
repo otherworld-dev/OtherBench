@@ -199,7 +199,10 @@
   with `..` gets no exemption.
 - Claude Code's file tools may not open anything in OtherBench's own folders
   either (its data folder and the secrets' folder), as no AI's may: see the
-  security posture in the [handover](../HANDOVER.md).
+  security posture in the [handover](../HANDOVER.md). Deny rules for the
+  secrets there (`ownDenyRules`) keep them out of a Grep or Glob from a folder
+  above and out of Claude Code's own `@` imports (live probe,
+  test/fixtures/README.md).
 - Claude Code's file tools may not touch the claude-setup standard's secrets
   at all: anything under `.claude/certificates/`, and `.env`/`.env.*` in any
   folder (`isSecretAgentPath`), judged on the path given, where it resolves

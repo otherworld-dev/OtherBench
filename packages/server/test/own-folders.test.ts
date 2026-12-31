@@ -2,6 +2,7 @@ import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { ownFolderCheck } from '@otherbench/core/domain/own-folders.js';
 import { toolContextFor } from '@otherbench/core/domain/tool-context.js';
 import type { EngineRequest } from '@otherbench/core/ports/chat-engine.js';
 import type { ToolPolicy } from '@otherbench/core/types/config.js';
@@ -18,11 +19,15 @@ let container: Container;
 /** What the model calls in the next reply. */
 let calls: [string, Record<string, unknown>][];
 let results: Record<string, unknown>[];
+/** What each reply was asked with. */
+let prompts: unknown[];
 
 beforeEach(async () => {
   calls = [];
   results = [];
+  prompts = [];
   vi.spyOn(AiSdkChatEngine.prototype, 'stream').mockImplementation(async function* (req: EngineRequest) {
+    prompts.push({ ...req, tools: [], signal: null });
     for (const [name, args] of req.purpose === 'utility' ? [] : calls) {
       results.push((await req.tools.find((t) => t.name === name)!.execute(args, toolContextFor(req, req.signal, 'call'))) as Record<string, unknown>);
     }
@@ -79,6 +84,22 @@ describe("OtherBench's data folder", () => {
     expect(got[5]).toMatchObject({ content: 'be tidy' });
   });
 
+  it("is closed to what a project's rules import and to where its settings keep notes", async () => {
+    writeFileSync(join(home, 'AGENTS.md'), 'House rules.\n@.otherbench/secrets.json.key\n@notes.txt\n@.otherbench/library/skills/tidy/SKILL.md');
+    mkdirSync(join(data, 'addon-data', 'x'), { recursive: true });
+    writeFileSync(join(data, 'addon-data', 'x', 'MEMORY.md'), 'addon secret');
+    mkdirSync(join(home, '.claude'));
+    writeFileSync(join(home, '.claude', 'settings.local.json'), JSON.stringify({ autoMemoryDirectory: join(data, 'addon-data', 'x') }));
+    const key = readFileSync(join(data, 'secrets.json.key'), 'utf8').trim();
+    await reply(home);
+    const sent = JSON.stringify(prompts);
+    expect(sent).toContain('my aes-256-gcm notes');
+    expect(sent).toContain('be tidy');
+    expect(sent).not.toContain(key);
+    expect(sent).not.toContain('addon secret');
+    expect(sent).not.toContain('addon-data');
+  });
+
   it('lets a chat work in a folder of its own there', async () => {
     const job = join(data, 'job-git', 'job');
     mkdirSync(job, { recursive: true });
@@ -94,6 +115,20 @@ it('closes the database, secrets and attachments where a link leads to them too'
   symlinkSync(real, join(home, 'linked'), 'junction');
   const own = ownFoldersOf({ dbPath: join(home, 'linked', 'x.db'), secretsPath: join(data, 'secrets.json'), dataDir: join(home, 'linked') });
   expect(own.folders).toEqual([join(home, 'linked'), data]);
-  expect(own.always).toEqual(expect.arrayContaining([join(real, 'x.db-wal'), join(home, 'linked', 'x.db.attachments'), join(data, 'secrets.json.key'), join(data, 'remote-access')]));
   expect(own.library).toBe(join(home, 'linked', 'library'));
+  // Each folder of a secret as a chat's own, which opens the rest of it.
+  const isClosed = ownFolderCheck({ ...own, folders: [] }, []);
+  for (const path of [join(real, 'x.db-wal'), join(real, 'x.db.before-schema-9'), join(home, 'linked', 'x.db.attachments', 'a'), join(real, 'older.db.attachments', 'a'), join(real, 'older.db.codex', 'a'), join(data, 'secrets.json.key'), join(data, 'login.json'), join(data, 'node-a.key'), join(data, 'remote-access', 'k'), join(data, 'https', 'ca.key')]) {
+    expect(isClosed(path), path).toBe('own');
+  }
+  for (const path of [join(real, 'x.db.imported', 'a.md'), join(real, 'x.txt'), join(data, 'node-tools', 'a')]) expect(isClosed(path), path).toBeNull();
+});
+
+it('says once in the log that a folder can not be found, and closes everything', () => {
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+  symlinkSync(join(home, 'gone'), join(data, 'https'), 'junction');
+  const own = ownFoldersOf({ dbPath: ':memory:', secretsPath: join(data, 'secrets.json'), dataDir: data });
+  for (let i = 0; i < 2; i++) expect(ownFolderCheck(own, [])(join(home, 'notes.txt'))).toBe('unknown');
+  expect(warn).toHaveBeenCalledOnce();
+  expect(warn.mock.calls[0]![0]).toContain(join(data, 'https'));
 });

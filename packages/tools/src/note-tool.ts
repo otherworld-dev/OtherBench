@@ -87,7 +87,8 @@ export const noteTool: ToolSpec = {
       const note = noteOf(args);
       const home = ctx.notesRoot;
       if (home === undefined) throw new ArgsError('This chat has no project notes folder.');
-      if (closedCheck(ctx)(home)) throw new SecretFileError(ownFolderRefusal(home));
+      const why = closedCheck(ctx)(home);
+      if (why !== null) throw new SecretFileError(ownFolderRefusal(home, why));
       // The card said Save (`describeCall`): what appeared since may not go without a card that says Replace.
       const isNew = (args as { replaces?: unknown }).replaces === false;
       return oneAtATime(home, () => saveNote(home, note, isNew));

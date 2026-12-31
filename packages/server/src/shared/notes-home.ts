@@ -8,6 +8,13 @@ import { readRuleFile } from './rule-file.js';
 
 export const NOTES_SETTING = 'autoMemoryDirectory';
 
+export interface Places {
+  workspaceRoot: string;
+  configDir: string;
+  /** Whether a path is in OtherBench's own folders, where a project may not choose to keep its notes. */
+  isClosed?: (path: string) => boolean;
+}
+
 /**
  * The folder a project's notes are kept in, links resolved: `.agents/memory`
  * when it exists; else the `autoMemoryDirectory` setting (the project's local
@@ -21,12 +28,13 @@ export const NOTES_SETTING = 'autoMemoryDirectory';
  * and transcripts are. The user's own may be anywhere. A folder where a note
  * would be a file an agent reads as its setup is refused, whoever chose it.
  */
-export function notesHome(i: { workspaceRoot: string; configDir: string }): string | null {
-  return folderInside(i.workspaceRoot, join(i.workspaceRoot, '.agents', 'memory')) ?? claudeNotesHome(i);
+export function notesHome(i: Places): string | null {
+  const own = folderInside(i.workspaceRoot, join(i.workspaceRoot, '.agents', 'memory'));
+  return own !== null && i.isClosed?.(own) !== true ? own : claudeNotesHome(i);
 }
 
 /** The same without `.agents/memory`: where Claude Code keeps the project's notes, which only the settings can move. */
-export function claudeNotesHome(i: { workspaceRoot: string; configDir: string }): string | null {
+export function claudeNotesHome(i: Places): string | null {
   const user = (): string | null => {
     const dir = userNotesSetting(i.configDir);
     return dir === null ? null : outsideSetup(dir);
@@ -39,10 +47,10 @@ export function claudeNotesHome(i: { workspaceRoot: string; configDir: string })
 }
 
 /** Only the folder the project's own local setting names, when it may be used. */
-export function projectNotesHome(i: { workspaceRoot: string; configDir: string }): string | null {
+export function projectNotesHome(i: Places): string | null {
   const dir = settingIn(i.workspaceRoot, '.claude/settings.local.json');
   const found = dir === null ? null : folderInside(i.workspaceRoot, dir);
-  return found === null || holdsSetup(found, i) ? null : found;
+  return found === null || i.isClosed?.(found) === true || holdsSetup(found, i) ? null : found;
 }
 
 /** The folder the user's own settings name, wherever it is, or null. */

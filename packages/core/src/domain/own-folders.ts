@@ -11,27 +11,44 @@ export interface OwnFolders {
   folders: readonly string[];
   /** Files and folders closed to every chat, whatever its folder: a link can put one outside `folders`, or a chat's folder can be one. */
   always: readonly string[];
+  /**
+   * What in a folder holds secrets, by name, where `*` stands for anything and an ending `/` marks a folder: closed as
+   * `always` is, and what Claude Code's own searches are told to leave out. `folder` is a real path.
+   */
+  secrets?: readonly { folder: string; names: readonly string[] }[];
+  /** Told of a folder or file that can't be found, so that everything is closed. */
+  onUnresolved?: (path: string) => void;
   /** The library of skills and commands, open inside `folders`: its files are only instructions, and a loaded skill's have to be readable. */
   library?: string | null;
 }
 
-export const ownFolderRefusal = (path: string): string => `"${path}" is in one of OtherBench's own folders, which it keeps from every AI.`;
+/** Why a path is closed: it is in one of OtherBench's own folders, or that can't be told. */
+export type Closed = 'own' | 'unknown';
+
+export const ownFolderRefusal = (path: string, why: Closed): string =>
+  why === 'own' ? `"${path}" is in one of OtherBench's own folders, which it keeps from every AI.` : `"${path}" couldn't be checked against OtherBench's own folders, which it keeps from every AI.`;
 
 /**
- * Whether a path is closed, as a check for one tool call: links, short names and substituted drives are followed on
+ * Whether and why a path is closed (null: it isn't), as a check for one tool call: links, short names and substituted drives are followed on
  * both sides. `open` are the chat's own folders, which stay open inside `folders`, as the library does. One that is a
  * closed folder, or around it, opens nothing there. What can't be told is closed.
  */
-export function ownFolderCheck({ folders, always, library }: OwnFolders, open: readonly (string | null | undefined)[]): (path: string) => boolean {
-  if (folders.length === 0 && always.length === 0) return () => false;
-  let closed: string[];
-  let shut: string[];
-  try {
-    closed = folders.map(finalPath);
-    shut = always.map(finalPath);
-  } catch {
-    return () => true;
-  }
+export function ownFolderCheck({ folders, always, secrets = [], library, onUnresolved }: OwnFolders, open: readonly (string | null | undefined)[]): (path: string) => Closed | null {
+  if (folders.length === 0 && always.length === 0 && secrets.length === 0) return () => null;
+  let unresolved = false;
+  const find = (path: string): string => {
+    try {
+      return finalPath(path);
+    } catch {
+      unresolved = true;
+      onUnresolved?.(path);
+      return path;
+    }
+  };
+  const closed = folders.map(find);
+  const shut = always.map(find);
+  const named = secrets.map(({ folder, names }) => ({ folder: find(folder), names: names.map(nameTest) }));
+  if (unresolved) return () => 'unknown';
   const places = [...open, library].flatMap((place) => {
     try {
       return place ? [finalPath(place)] : [];
@@ -43,16 +60,23 @@ export function ownFolderCheck({ folders, always, library }: OwnFolders, open: r
   const isIn = (path: string): boolean => {
     const real = finalPath(path);
     if (shut.some((one) => within(one, real))) return true;
+    if (named.some(({ folder, names }) => names.some((is) => is(relativeSegments(folder, real)?.[0] ?? '')))) return true;
     return closed.some((folder) => within(folder, real) && !places.some((place) => within(place, real) && (relativeSegments(folder, place)?.length ?? 0) > 0));
   };
   return (path) => {
     try {
       const opened = windowsName(path);
-      return isIn(path) || (opened !== path && isIn(opened));
+      return isIn(path) || (opened !== path && isIn(opened)) ? 'own' : null;
     } catch {
-      return true;
+      return 'unknown';
     }
   };
+}
+
+function nameTest(pattern: string): (name: string) => boolean {
+  const parts = pattern.replace(/\/$/, '').split('*').map((part) => part.replace(/[\\^$.*+?()[\]{}|]/g, '\\$&'));
+  const whole = new RegExp(`^${parts.join('.*')}$`, 'is');
+  return (name) => whole.test(name);
 }
 
 /** The name most Windows programs open for a path: Node keeps an ending dot or space and a stream (`data.`, `data::$DATA`), they don't. */

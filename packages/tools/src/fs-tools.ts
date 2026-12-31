@@ -4,7 +4,7 @@ import { dirname, isAbsolute, join, relative, resolve as resolvePath, sep } from
 import { secretPathRefusal } from '@otherbench/core/domain/agent-tools.js';
 import { containPath, containPathIn, PathEscapeError } from '@otherbench/core/domain/paths.js';
 import { isSetupPlace } from '@otherbench/core/domain/permissions.js';
-import { ownFolderCheck, ownFolderRefusal } from '@otherbench/core/domain/own-folders.js';
+import { ownFolderCheck, ownFolderRefusal, type Closed } from '@otherbench/core/domain/own-folders.js';
 import type { ToolContext, ToolSpec } from '@otherbench/core/ports/tool-provider.js';
 
 // ---------------------------------------------------------------------------
@@ -322,7 +322,8 @@ function locate(ctx: ToolContext, candidate: string): Located {
   const refuseSecret = (resolved: string, as = candidate): void => {
     const refusal = secretPathRefusal(as, { root: realRoot, path: resolved });
     if (refusal !== null) throw new SecretFileError(refusal);
-    if (isClosed(resolved)) throw new SecretFileError(ownFolderRefusal(as));
+    const why = isClosed(resolved);
+    if (why !== null) throw new SecretFileError(ownFolderRefusal(as, why));
   };
   refuseSecret(path);
   if (root === ctx.workspaceRoot) return { root, writable, candidate, refuseSecret };
@@ -330,13 +331,13 @@ function locate(ctx: ToolContext, candidate: string): Located {
 }
 
 /**
- * Whether a path is in OtherBench's own folders: the provider's (`ToolContext.ownFolders`), or those an engine closes
+ * Whether and why a path is closed as one of OtherBench's own folders: the provider's (`ToolContext.ownFolders`), or those an engine closes
  * besides (`closedFolders`), where a chat's own folder is no exception.
  */
-export function closedCheck({ workspaceRoot, folders = [], notesRoot, library, ownFolders, closedFolders = [] }: ToolContext): (path: string) => boolean {
+export function closedCheck({ workspaceRoot, folders = [], notesRoot, library, ownFolders, closedFolders = [] }: ToolContext): (path: string) => Closed | null {
   const own = ownFolderCheck(ownFolders ?? { folders: [], always: [] }, [workspaceRoot, ...folders.map((f) => f.root), notesRoot]);
   const engine = ownFolderCheck({ folders: closedFolders, always: [], library }, []);
-  return (path) => own(path) || engine(path);
+  return (path) => own(path) ?? engine(path);
 }
 
 /**

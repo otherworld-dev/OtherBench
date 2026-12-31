@@ -10,7 +10,7 @@ import { RECALL_TOOL } from '@otherbench/core/domain/recall.js';
 import { STATUS_TOOL } from '@otherbench/core/domain/chat-status-tool.js';
 import { AGENDA_TOOL } from '@otherbench/core/domain/chat-agenda-tool.js';
 import { PROPOSE_COMMAND_TOOL } from '@otherbench/core/domain/propose-command.js';
-import { ownFolderCheck, ownFolderRefusal, type OwnFolders } from '@otherbench/core/domain/own-folders.js';
+import { ownFolderCheck, ownFolderRefusal, type Closed, type OwnFolders } from '@otherbench/core/domain/own-folders.js';
 import { containPath, containPathIn, type ContainedIn } from '@otherbench/core/domain/paths.js';
 import type { ToolContext, ToolProvider, ToolSpec } from '@otherbench/core/ports/tool-provider.js';
 import type { ToolPolicy, ToolSource } from '@otherbench/core/types/config.js';
@@ -123,16 +123,16 @@ function staticPrefix(pattern: string): string {
  *
  * `isClosed` says which paths are in OtherBench's own folders: one is reported
  * as `own`. For Glob and Grep that goes for the folder they start in and the
- * one their pattern names; what a search of a folder above finds there can't
- * be left out here.
+ * one their pattern names; Claude Code itself keeps the secrets out of a search
+ * of a folder above (process-options.ts ownDenyRules).
  */
 export function normaliseAgentArgs(
   toolName: string,
   input: Record<string, unknown>,
   workspaceRoot: string,
   folders: readonly ResolvedFolder[] = [],
-  isClosed: (path: string) => boolean = () => false,
-): { args: Record<string, unknown> } | { outside: string } | { home: string } | { unusable: string } | { readOnly: string } | { secret: string } | { shortName: string } | { own: string } {
+  isClosed: (path: string) => Closed | null = () => null,
+): { args: Record<string, unknown> } | { outside: string } | { home: string } | { unusable: string } | { readOnly: string } | { secret: string } | { shortName: string } | { own: string; why: Closed } {
   const { category } = classifyAgentTool(toolName);
   if (category !== 'file-read' && category !== 'file-write') return { args: { ...input } };
   const contain = (raw: string): ContainedIn | null => {
@@ -159,7 +159,8 @@ export function normaliseAgentArgs(
     if (secretPathRefusal(v.trim(), { root: containPath(contained.root, '.'), path: contained.path }) !== null) {
       return isSecretAgentPath(v.trim()) || isSecretAgentPath(contained.path) ? { secret: v } : { shortName: v };
     }
-    if (isClosed(contained.path)) return { own: v };
+    const why = isClosed(contained.path);
+    if (why !== null) return { own: v, why };
     base ??= contained.path;
     if (category === 'file-write' && !contained.writable) return { readOnly: v };
     if (rel === undefined) {
@@ -172,7 +173,10 @@ export function normaliseAgentArgs(
     }
   }
   // With no path they look in the chat's folder.
-  if (base === undefined && isClosed((base = containPath(workspaceRoot, '.')))) return { own: base };
+  if (base === undefined) {
+    const why = isClosed((base = containPath(workspaceRoot, '.')));
+    if (why !== null) return { own: base, why };
+  }
   const patKey = PATTERN_KEYS[toolName];
   const pat = patKey ? input[patKey] : undefined;
   if (typeof pat === 'string') {
@@ -182,7 +186,8 @@ export function normaliseAgentArgs(
       const prefix = staticPrefix(t);
       if (t.startsWith('~') || contain(prefix === '' ? '.' : prefix) === null) return { outside: pat };
     }
-    if (isClosed(resolve(base, staticPrefix(t)))) return { own: pat };
+    const why = isClosed(resolve(base, staticPrefix(t)));
+    if (why !== null) return { own: pat, why };
   }
   return { args: rel === undefined ? { ...input } : { ...input, path: rel } };
 }
@@ -269,7 +274,7 @@ export function createGate(deps: {
       // CLAUDE.md): a write there would carry the job's instructions into the user's own sessions.
       const extra = deps.ctx.job === true ? [] : (deps.claudeFolders ?? []);
       const places = [workspaceRoot, ...(deps.ctx.folders ?? []).map((f) => f.root), ...(deps.ctx.job === true ? [] : (deps.claudePlaces ?? []))];
-      const isClosed = (path: string): boolean => (deps.ownFolders ? ownFolderCheck(deps.ownFolders, places)(path) : false);
+      const isClosed = (path: string): Closed | null => (deps.ownFolders ? ownFolderCheck(deps.ownFolders, places)(path) : null);
       const normalised = own || !workspaceRoot ? { args: { ...input } } : normaliseAgentArgs(toolName, input, workspaceRoot, [...(deps.ctx.folders ?? []), ...extra], isClosed);
       if ('outside' in normalised) {
         return { allow: false, reason: `"${toolName}" was blocked: ${normalised.outside} is outside this chat's workspace folder.` };
@@ -284,7 +289,7 @@ export function createGate(deps: {
         return { allow: false, reason: `"${toolName}" was blocked: ${normalised.secret} is a secret file that OtherBench keeps from every AI.` };
       }
       if ('own' in normalised) {
-        return { allow: false, reason: `"${toolName}" was blocked: ${ownFolderRefusal(normalised.own)}` };
+        return { allow: false, reason: `"${toolName}" was blocked: ${ownFolderRefusal(normalised.own, normalised.why)}` };
       }
       if ('readOnly' in normalised) {
         return { allow: false, reason: `"${toolName}" was blocked: ${normalised.readOnly} is in a read-only folder.` };

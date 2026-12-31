@@ -544,11 +544,15 @@ short names and substituted drives are followed, and what can't be told is
 refused. Two things stay open: the library of skills and commands, and a chat's
 own folder strictly inside one (a job's, an add-on's), for that chat only. Even
 then the database, its attachments, the Codex homes, the secrets, the sign-in
-files and the remote access key stay closed, wherever a link has put them. The
-file tools and `save_note` ask as they open a path; Claude Code's own file tools
+files and the HTTPS and paired machines' keys stay closed, wherever a link has
+put them. If one of these can't be found, every file tool call is refused and
+the log says so once. A project's `AGENTS.md` or `CLAUDE.md` can't import a file
+from there, and its settings can't keep the notes there. The file tools and `save_note` ask as they open a path; Claude Code's own file tools
 are asked about in its gate (`engine-claude-code/src/approval.ts`), where its own
 skills, project folder and global CLAUDE.md stay open if its config folder is in
-the data folder. What a person opens in the app isn't affected. See Known gaps
+the data folder. Deny rules for the secrets' names (`ownDenyRules` in
+`process-options.ts`) keep them out of its Grep and Glob from a folder above,
+and out of the `@` imports it reads by itself. What a person opens in the app isn't affected. See Known gaps
 for what this doesn't cover.
 
 **The viewer reads chat folders the same way the file tools do** (Deck #826).
@@ -872,9 +876,13 @@ this on startup.
   can read whatever the user can, the database and the secrets with their key
   included, and one in the sandbox can read them when the chat's folder
   contains them; shell approval is the control there (Codex's own sandbox does
-  close them). Claude Code's Grep and Glob are refused when they start in one
-  of these folders or their pattern names it, but a search from a folder above
-  still looks inside: the gate can't narrow it. A chat folder given as a
+  close them). An MCP server that opens files can read there too: what it does
+  with a path isn't checked. Claude Code's Grep and Glob from a folder above,
+  and its own `@` imports, are kept from the secrets by name, not from the rest
+  (add-ons' data, jobs' folders, imported documents). Those rules know the
+  folder by its last name only, so a folder of the same name elsewhere has the
+  same files left out (`attachments`, say, when `--db` is in a project's
+  folder). A chat folder given as a
   network path to this same machine (`\\localhost\C$\...`) isn't recognised as
   the same place. Only the running server's folders are closed: one started
   with `--db` elsewhere doesn't close `~/.otherbench`.

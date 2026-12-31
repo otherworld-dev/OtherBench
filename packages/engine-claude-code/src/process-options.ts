@@ -1,3 +1,4 @@
+import { basename, parse } from 'node:path';
 import type { Options, Settings } from '@anthropic-ai/claude-agent-sdk';
 import { CLEAN_CHAT_AGENT_TOOLS, agentDisallowedTools } from '@otherbench/core/domain/agent-tools.js';
 import { jobGitProblem, plantedCommandInFolder, plantedCommandReason } from '@otherbench/core/domain/job.js';
@@ -17,11 +18,29 @@ import { claudeGlobalFiles, claudePlaces, claudeProjectFolders, claudeSkillFolde
  * or Glob over a whole folder reads what it finds there: Claude Code turns
  * these rules into exclusions inside those tools. Unanchored patterns apply to
  * every search wherever it starts (the chat's folder, an extra folder, the
- * user's skills); a `//` one would only cover the current drive on Windows.
+ * user's skills); a `//` one only covers the drive the process runs on.
  */
 export const SECRET_DENY_RULES: readonly string[] = ['Read', 'Edit'].flatMap((tool) =>
   ['**/.env', '**/.env.*', '**/.claude/certificates/**'].map((p) => `${tool}(${p})`)
 );
+
+/**
+ * The same for the secrets in OtherBench's own folders, by the folder's name: they keep them out of a search of a
+ * folder above, and out of what Claude Code reads by itself (an `@` import in a CLAUDE.md, an `@` file in a command).
+ * One rule for the whole folder would close the library and the jobs' folders too, and a negated rule doesn't open them
+ * again. A drive's root has no name, so there the rule is anchored: only a process on that drive could look in it.
+ */
+function ownDenyRules(own: OwnFolders | undefined): string[] {
+  const plain = (text: string, special: RegExp): string => text.replace(special, '\\$&');
+  return (own?.secrets ?? []).flatMap(({ folder, names }) => {
+    const { root } = parse(folder);
+    const at = folder === root ? `//${root.replace(/^(\w):/, (_, drive: string) => drive.toLowerCase()).replaceAll('\\', '/').replace(/^\/+/, '')}` : `**/${plain(basename(folder), /[\\*?!#()[\]{}]/g)}/`;
+    return names.flatMap((name) => {
+      const path = at + plain(name, /[\\?!#()[\]{}]/g).replace(/\/$/, '/**');
+      return [`Read(${path})`, `Edit(${path})`];
+    });
+  });
+}
 
 /**
  * The flag-settings layer every turn's process gets (above user/project/local):
@@ -29,7 +48,7 @@ export const SECRET_DENY_RULES: readonly string[] = ['Read', 'Edit'].flatMap((to
  * run inside the 'internal' Skill tool and get no card (R14); and the secrets'
  * deny rules.
  */
-const processSettings = (): Settings => ({ disableSkillShellExecution: true, permissions: { deny: [...SECRET_DENY_RULES] } });
+const processSettings = (deps: ClaudeCodeEngineDeps): Settings => ({ disableSkillShellExecution: true, permissions: { deny: [...SECRET_DENY_RULES, ...ownDenyRules(deps.ownFolders)] } });
 
 /**
  * The user's own skills and plugins, read-only, and Claude Code's own project
@@ -103,7 +122,7 @@ function jobProcessOptions(deps: ClaudeCodeEngineDeps, req: EngineRequest, cwd: 
   for (const key of Object.keys(env)) if (UNSAFE_GIT_ENV.test(key)) delete env[key];
   // NoDefaultCurrentDirectoryInExePath: Windows (and libuv) skip the working folder when looking a program up by name.
   Object.assign(env, hardenedGitEnv(noHooks), { CLAUDE_CODE_DISABLE_GIT_INSTRUCTIONS: '1', NoDefaultCurrentDirectoryInExePath: '1' });
-  const base = processSettings();
+  const base = processSettings(deps);
   return {
     cwd,
     model: profile.modelId,
@@ -139,7 +158,7 @@ function guidedProcessOptions(deps: ClaudeCodeEngineDeps, req: EngineRequest, cw
     includePartialMessages: true,
     settingSources: [],
     strictMcpConfig: true,
-    settings: processSettings(),
+    settings: processSettings(deps),
     tools: [],
     disallowedTools: [...agentDisallowedTools(profile.toolPolicy), ...JOB_DISALLOWED_TOOLS],
     systemPrompt: profile.systemPrompt ? `${OTHERBENCH_PROMPT}
@@ -168,7 +187,7 @@ export function processOptions(deps: ClaudeCodeEngineDeps, req: EngineRequest, c
       includePartialMessages: true,
       settingSources: [],
       strictMcpConfig: true,
-      settings: processSettings(),
+      settings: processSettings(deps),
       // Web search and fetch, plus the checklist and questions (spec 2026-10-12-thread-cards-design section 6).
       tools: [...(profile.toolPolicy.agentWeb === false ? [] : ['WebSearch', 'WebFetch']), ...CLEAN_CHAT_AGENT_TOOLS],
       disallowedTools: agentDisallowedTools(profile.toolPolicy),
@@ -188,7 +207,7 @@ export function processOptions(deps: ClaudeCodeEngineDeps, req: EngineRequest, c
     // only when the profile asks, since they cost about 17K tokens a session (test/fixtures/README.md).
     settingSources: profile.toolPolicy.agentUserSettings === true ? ['user', 'project', 'local'] : ['project', 'local'],
     // Flag-settings layer: no skill inline shell (R14), and the secrets' deny rules.
-    settings: processSettings(),
+    settings: processSettings(deps),
     disallowedTools: agentDisallowedTools(profile.toolPolicy),
     systemPrompt: presetPrompt(profile.systemPrompt),
     // MCP off: load no MCP config but the servers passed here (only OtherBench's

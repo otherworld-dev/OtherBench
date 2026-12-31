@@ -1353,6 +1353,19 @@ describe('ClaudeCodeChatEngine artifacts', () => {
     e.dispose();
   });
 
+  it("keeps what OtherBench's own folders hold out of Claude Code's own searches, by the folder's name", async () => {
+    const { query, calls } = fakeQuery(async function* () { yield init(); yield success(); });
+    const root = process.platform === 'win32' ? 'E:\\' : '/';
+    const secrets = [{ folder: join(ws, 'my [data] (1)'), names: ['a{b}.db', '*.codex/'] }, { folder: root, names: ['login.json', 'https/'] }];
+    const e = new ClaudeCodeChatEngine({ query, approvals, listEndpointModels: async () => [], baseEnv: {}, ownFolders: { folders: [], always: [], secrets } });
+    await collect(e.stream(req()));
+    const { deny } = (calls[0]!.options.settings as { permissions: { deny: string[] } }).permissions;
+    const top = process.platform === 'win32' ? '//e/' : '//';
+    const paths = ['**/my \\[data\\] \\(1\\)/a\\{b\\}.db', '**/my \\[data\\] \\(1\\)/*.codex/**', `${top}login.json`, `${top}https/**`];
+    expect(deny).toEqual([...SECRET_DENY_RULES, ...paths.flatMap((p) => [`Read(${p})`, `Edit(${p})`])]);
+    e.dispose();
+  });
+
   it("refuses a file in OtherBench's own folders, but not in an account's config folder kept there", async () => {
     const root = mkdtempSync(join(realpathSync.native(tmpdir()), 'otherbench-own-'));
     try {

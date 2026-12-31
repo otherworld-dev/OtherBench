@@ -4,6 +4,7 @@ import { dirname, join } from 'node:path';
 import { serve as nodeServe } from '@hono/node-server';
 import type { RemoteSessionRepo, SettingsRepo } from '@otherbench/core/ports/store.js';
 import type { Hono } from 'hono';
+import { LOGIN_FILE, REMOTE_ACCESS_DIR } from '../own-folders.js';
 import { createRemoteAccess, type RemoteAccess } from './index.js';
 import { PasswordFile, passwordProblem } from './password.js';
 import { loadOrCreatePinnedTls } from './pinned-tls.js';
@@ -114,8 +115,8 @@ export class DesktopDoor {
   private closed = false;
 
   constructor(private readonly o: DesktopDoorOptions) {
-    this.loginPath = join(dirname(o.secretsPath), 'login.json');
-    this.httpsDir = join(dirname(o.secretsPath), 'remote-access');
+    this.loginPath = join(dirname(o.secretsPath), LOGIN_FILE);
+    this.httpsDir = join(dirname(o.secretsPath), REMOTE_ACCESS_DIR);
     this.startServer = o.startServer ?? nodeServe;
     this.addresses = o.addresses ?? privateAddresses;
     this.log = o.log ?? ((line) => console.error(line));
