@@ -679,7 +679,7 @@ describe('Auto', () => {
       "foreach ($f in 'src/AGENTS.md', 'src/CLAUDE.md') { if (Test-Path $f) { Get-Content $f } }",
       "foreach ($f in @('src/AGENTS.md','src/CLAUDE.md')) {\n  if (Test-Path $f) {\n    Get-Content $f | Select-Object -First 40\n  }\n}",
       'Get-ChildItem -Recurse -Filter AGENTS.md',
-      'Get-ChildItem -Recurse -Filter AGENTS.md 2>$null | ForEach-Object { $_.FullName }',
+      'foreach ($f in Get-ChildItem src -Filter AGENTS.md) { Get-Content $f }',
       'Get-ChildItem -Recurse -Filter AGENTS.md -ErrorAction SilentlyContinue | ForEach-Object { Get-Content $_.FullName }',
       'rg --files -g AGENTS.md',
       'rg --files -g AGENTS.md; if (Test-Path .git) { Get-ChildItem .git }',
@@ -716,6 +716,18 @@ describe('Auto', () => {
       'if (Test-Path src/AGENTS.md) { rg --pre ./x.cmd foo src }',
       "foreach ($f in '--pre=./x.cmd') { rg $f foo src/AGENTS.md }",
       "Get-Content 'a' # '\nSet-Content src/AGENTS.md x # '",
+      // Text or a variable by itself, which another shell could take for an option or a program.
+      "git log ('--output=src/AGENTS.md')",
+      "git diff --stat ('--output=src/AGENTS.md')",
+      "rg x src/AGENTS.md ('--pre=rm')",
+      'rg x src/AGENTS.md ; "--pre=rm"',
+      'rg x src/AGENTS.md ; $x',
+      "'rm' , 'src/AGENTS.md'",
+      "cat a | 'tee' , 'src/AGENTS.md'",
+      'Get-ChildItem -Recurse -Filter AGENTS.md | ForEach-Object { $_.FullName }',
+      "foreach ($f in 'a') 'rm' , 'src/AGENTS.md'",
+      "rg x src/AGENTS.md ; foreach ($f in '--pre=rm') { Get-Content $f }",
+      "git log foreach ($f in @('--output=src/AGENTS.md')) { }",
       'if (Test-Path ../AGENTS.md) { Get-Content ../AGENTS.md }',
       'if (Test-Path link/AGENTS.md) { Get-Content link/AGENTS.md }',
     ], 1);
@@ -731,6 +743,9 @@ describe('Auto', () => {
       `$c = ${here(reads)}\n[IO.File]::WriteAllText('src/a.py', $c)\nnpm test`,
       `cat > src/a.py <<'EOF'\n${reads}\nEOF\nnpm test`,
       `Set-Content src/a.py ${here(reads, '# it’s "fine')}\nSet-Content src/b.py ${here(reads)}`,
+      `Set-Content src/a.ts ${here("import x from '../b';", "import { y } from '../c';", 'if (x > 1 && y) { run(`${x}`); } // "so"', "const colour = '#fff';")}`,
+      `Set-Content src/a.ts @"\nimport x from "../b";\nif (x > 1 && y) run('a');\n"@`,
+      `Set-Content src/forgot-password.ts ${here("import x from '../b';")} 2>&1`,
     ], 0);
   });
   it.runIf(windows)('text that could be run, or handed on, is judged', async () => {
@@ -756,6 +771,16 @@ describe('Auto', () => {
       `@"\n$x\nSet-Content a.py @'\n${reads}\n'@\n"@ | python -`,
       `python - <<'PY'\n'''\ncat > x <<'E'\n''';${reads}\nE\nPY`,
       `bash -s \\\ncat > x <<'E'\n${reads}\nE`,
+      // bash ends `<<-` at an indented name too, and runs what is after it.
+      `cat > x <<-'E'\na\n\tE\ncat ../other.txt\nE`,
+      `python - <<-'PY'\ncat > x <<'E'\n${reads}\nE\nPY`,
+      `& { Set-Content a.py ${here(reads)} 2>&1 | python - }`,
+      `$c = ${here(reads)}\nSet-Content a.py $c 2>&1 | python -`,
+      ...['\u2013', '\u2014', '\u2015'].map((dash) => `& { Set-Content a.py ${here(reads)} ${dash}PassThru } | python -`),
+      `& { Set-Content a.py ${here(reads)}-PassThru } | python -`,
+      // To bash a quote in the text ends it, and what comes then runs.
+      ...["'; cat ../other.txt; '", "'\ncat ../other.txt\n'", "' | cat ../other.txt '", "' & cat ../other.txt '", "' > ../other.txt '", "' $(cat ../other.txt) '", "' `cat ../other.txt` '", `' "$(cat ../other.txt)" '`, "' $'\\'; cat ../other.txt #'", "' #'\ncat ../other.txt #"].map((text) => `Set-Content a.txt ${here(text)}`),
+      'Set-Content a.txt @"\n"; cat ../other.txt; "\n"@',
     ], 1);
   });
   it.runIf(windows)('text in very many pieces is judged, and soon', async () => {

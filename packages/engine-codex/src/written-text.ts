@@ -16,7 +16,7 @@ const PIECES = /(@'[ \t]*\r?\n[^]*?\n'@|@"[ \t]*\r?\n[^]*?\n"@)|'[^']*'|"(?:[^"`
  * PowerShell takes for quotes, or that bash doesn't (`\"`). */
 const UNCLEAR = /#|\$\{|[\u2018-\u201f]|\\\u0002/;
 /** Where a statement ends. One goes on after some characters at a line's end, and with a `|` at the next one's start. */
-const STATEMENT_END = /(?<![`\\^,=+|(] ?)\n(?!\|)|[;{}&]/;
+const STATEMENT_END = /(?<![`\\^,=+|(] ?)\n(?!\|)|[;{}]|(?<!>)&/;
 
 function withoutHereStrings(command: string): string {
   const texts: string[] = [];
@@ -41,8 +41,14 @@ function withoutHereStrings(command: string): string {
     const uses = statements.filter((one) => one !== own).map((one) => ({ one, times: restore(one, (n) => texts[n] ?? '').match(mention)?.length ?? 0 })).filter(({ times }) => times > 0);
     return uses.length > 0 && uses.every(({ one, times }) => times === 1 && writes(one, `\\$${name}(?![\\w.:])`));
   };
-  const written = new Set([...texts.keys()].filter(isWritten));
+  const written = new Set([...texts.keys()].filter((i) => !runsInBash(texts[i] ?? '') && isWritten(i)));
   return restore(marked, (i) => (written.has(i) ? ' x ' : (texts[i] ?? '')));
+}
+
+/** Whether a quote in a here-string could end it for bash, which then runs what follows: `'@…'; rm x; '…'@`. */
+function runsInBash(text: string): boolean {
+  const unquoted = text.slice(1, -1).replace(/'[^']*'|"(?:[^"\\]|\\[^])*"|\\[^]/g, (all) => (/^"[^]*[$`]/.test(all) ? '$' : 'x'));
+  return /[;&|<>$`'"\n]|(?<!\S)#/.test(unquoted);
 }
 
 const WRITER = '(?:set-content|add-content|out-file)\\b';
@@ -50,8 +56,8 @@ const WRITE_ALL = '\\[(?:System\\.)?IO\\.File\\]::(?:Write|Append)AllText\\(';
 
 /** Whether a statement does nothing with `text` but write it: as the writer's own argument, or piped straight to it, and nothing after. */
 function writes(statement: string, text: string): boolean {
-  // `-PassThru` hands it on.
-  if (/\s-pas/i.test(statement)) return false;
+  // `-PassThru` hands it on. PowerShell takes longer dashes too.
+  if (/(?<!\w)[-\u2013-\u2015]pas/i.test(statement)) return false;
   const asArgument = new RegExp(`^\\s*(?:${WRITER}|${WRITE_ALL})(?:[^|()\`@]|\\([^|()\`@]*\\))*${text}[^|\`@]*$`, 'i');
   const piped = new RegExp(`^\\s*${text}\\s*\\|\\s*${WRITER}[^|\`@]*$`, 'i');
   return asArgument.test(statement) || piped.test(statement);
@@ -59,9 +65,11 @@ function writes(statement: string, text: string): boolean {
 
 /** bash's: `cat > file <<'EOF'`. */
 function withoutHeredocs(command: string): string {
+  // It ends at an indented name too.
+  if (command.includes('<<-')) return command;
   let end = 0;
   let isClear = true;
-  return command.replace(/^([^\n]*)<<-?[ \t]*(['"]?)(\w+)\2[ \t]*\r?\n(?:[^]*?\n)?\3(?=\r?\n|$)/gm, (all, head: string, quote: string, _name: string, at: number) => {
+  return command.replace(/^([^\n]*)<<[ \t]*(['"]?)(\w+)\2[ \t]*\r?\n(?:[^]*?\n)?\3(?=\r?\n|$)/gm, (all, head: string, quote: string, _name: string, at: number) => {
     // A quote or a `\` before it could make its first line part of something else.
     isClear &&= !/['"\\]/.test(command.slice(end, at) + head);
     end = at + all.length;
