@@ -6,9 +6,10 @@
  * through before the reply's plan is approved. `decide()` applies the plan
  * rule; the provider applies the other two around it.
  */
-import { classifyAgentTool, OUTSIDE_SANDBOX_TOOL } from '../agent-tools.js';
+import { classifyAgentTool, OUTSIDE_SANDBOX_TOOL, pathSegments } from '../agent-tools.js';
 import { BROWSER_READ_COMMANDS } from '../browser-hosts.js';
 import type { ApprovalRequest, ToolContext, ToolSpec } from '../../ports/tool-provider.js';
+import { containPathIn } from '../paths.js';
 import { PROPOSE_COMMAND_TOOL } from '../propose-command.js';
 import { PLAN_REFUSAL } from '../thread-tools.js';
 import { stringField } from './fields.js';
@@ -70,14 +71,42 @@ export function asksInAutoMode(request: ApprovalRequest): boolean {
 
 /**
  * What Auto lets a call by as, in a Codex chat, when the broker would ask about it; null when it asks all the same.
- * Codex's own calls run in its sandbox (`auto:codex`), and OtherBench's tools are approved as for Claude Code (`auto`).
- * Nothing checks a call in place of the person, so a patch to an AI's setup files asks here too, and so does the tool
- * of an MCP server, which runs in no sandbox.
+ * Codex's own calls run in its sandbox (`auto:codex`). Of OtherBench's tools it approves those that keep to the chat's
+ * folders, OtherBench's own records or its sandbox (`auto`). Nothing checks a call in place of the person, so every
+ * other source asks, one added later included, and so does what may only be allowed once.
  */
 export function codexAutoGrant(request: ApprovalRequest, ctx: ToolContext): 'auto' | 'auto:codex' | null {
   if (ctx.codexAuto?.() !== true || ctx.job === true || (ctx.unattended === true && ctx.unattendedAuto !== true)) return null;
-  if (asksInAutoMode(request) || request.onceOnly === true || request.source === 'mcp') return null;
-  return request.source === 'agent' ? 'auto:codex' : 'auto';
+  if (asksInAutoMode(request) || request.onceOnly === true) return null;
+  switch (request.source) {
+    case 'agent':
+      return 'auto:codex';
+    case 'fs':
+      return request.risk !== 'read' && isGitWrite(request.args, ctx) ? null : 'auto';
+    case 'sandbox':
+    case 'artifact':
+    case 'recall':
+    case 'thread':
+    case 'skill':
+    case 'note':
+      return 'auto';
+    default:
+      return null;
+  }
+}
+
+/**
+ * Whether a file tool's write is among git's own files, by how the path is written or by where it leads. The file tools
+ * run outside Codex's sandbox, and git later runs the programs its hooks and settings name. A path that can't be judged counts.
+ */
+function isGitWrite(args: unknown, ctx: ToolContext): boolean {
+  const raw = stringField(args, 'path');
+  if (raw === null) return true;
+  try {
+    return [raw, containPathIn(ctx.workspaceRoot, ctx.folders ?? [], raw).path].some((path) => pathSegments(path).includes('.git'));
+  } catch {
+    return true;
+  }
 }
 
 /**

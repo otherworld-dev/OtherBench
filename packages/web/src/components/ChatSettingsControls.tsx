@@ -28,11 +28,11 @@ function autoTitle(on: boolean, claudeCode: boolean, codex: boolean, endpointOnl
     const claude = endpointOnly
       ? 'tool calls your profile allows run without asking. A local model has no classifier, so nothing checks them first.'
       : 'Claude Code decides routine tool calls; your profile limits still apply.';
-    const own = 'Codex works in its sandbox without asking. It still asks before it leaves the sandbox, edits a file that sets up an AI, or uses an MCP tool that needs your approval.';
+    const own = 'Codex works in this chat’s folders without asking. It still asks before it leaves its sandbox, uses a command that names a place outside those folders, changes a file that sets up an AI or git, or uses the browser, the computer or an MCP tool that needs your approval.';
     return `Auto mode is on: ${[...(claudeCode ? [claude] : []), ...(codex ? [own] : [])].join(' ')}`;
   }
   const now = 'applies at once, even to a reply that is running';
-  if (codex) return `${claudeCode ? `${endpointOnly ? 'Run tool calls your profile allows without asking' : 'Let Claude Code decide routine tool calls'}, and let` : 'Let'} Codex work in its sandbox without asking (${now})`;
+  if (codex) return `${claudeCode ? `${endpointOnly ? 'Run tool calls your profile allows without asking' : 'Let Claude Code decide routine tool calls'}, and let` : 'Let'} Codex work in this chat’s folders without asking (${now})`;
   return endpointOnly ? `Run tool calls your profile allows without asking (no classifier checks them on a local model; ${now})` : `Let Claude Code decide routine tool calls (${now})`;
 }
 

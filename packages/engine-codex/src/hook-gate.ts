@@ -6,6 +6,7 @@ import { patchPaths } from '@otherbench/core/domain/codex-patch.js';
 import { containPath, containPathIn } from '@otherbench/core/domain/paths.js';
 import type { ToolContext, ToolProvider } from '@otherbench/core/ports/tool-provider.js';
 import type { ToolPolicy } from '@otherbench/core/types/config.js';
+import { isSetupName, reachesOut } from './command-reach.js';
 import { gitRunsNothing } from './git-settings.js';
 import { holdsNoSecret, isInside } from './secret-search.js';
 
@@ -296,7 +297,7 @@ async function firstOf(id: Promise<string>, signal: AbortSignal, ms: number): Pr
   }
 }
 
-/** `outside`: the call is known to reach past the chat's folders, so Auto doesn't answer it. */
+/** `outside`: the call reaches past the chat's folders or names a setup file, so Auto doesn't answer it. */
 type Ask = (name: string, args: Record<string, unknown>, outside?: boolean) => Promise<HookAnswer>;
 
 async function decideCommand(command: string, cwd: string, reply: RunningReply, ask: Ask): Promise<HookAnswer> {
@@ -315,18 +316,25 @@ async function decideCommand(command: string, cwd: string, reply: RunningReply, 
     if (paths !== null) return ask('CodexRead', { command, path: paths[0], paths, ...elsewhere });
   }
   // Codex calls every shell Bash. The git rules and the grants have to know which it is.
-  return ask(windows ? 'PowerShell' : 'Bash', { command, ...elsewhere }, leadsOutside(read, cwd, reply));
+  return ask(windows ? 'PowerShell' : 'Bash', { command, ...elsewhere }, leadsOutside(command, read, cwd, reply));
 }
 
-/** Whether a command runs in a place that is in none of the chat's folders, or is a plain read of one; a secret place counts as one. Any other command that reads there isn't noticed. */
-function leadsOutside(read: ReadCommand | null, cwd: string, reply: RunningReply): boolean {
+/**
+ * Whether Auto leaves this command to the person: it runs outside the chat's folders, is a plain read of a file there,
+ * or is any other command that names a place outside them or a setup file. A secret place counts as outside.
+ */
+function leadsOutside(command: string, read: ReadCommand | null, cwd: string, reply: RunningReply): boolean {
   const isOutside = (path: string): boolean => {
     const place = findPlace(path, cwd, reply);
     return place === null || 'deny' in place;
   };
   if (isOutside('.')) return true;
-  if (read === null) return false;
-  return [...read.paths, ...read.searches].some(isOutside) || read.loose.some((word) => fullPath(word, cwd) !== null && existsSync(resolve(cwd, word)) && isOutside(word));
+  if (read !== null) return [...read.paths, ...read.searches].some(isOutside) || read.loose.some((word) => fullPath(word, cwd) !== null && existsSync(resolve(cwd, word)) && isOutside(word));
+  const isAmiss = (path: string): boolean => {
+    const place = findPlace(path, cwd, reply);
+    return place === null || 'deny' in place || isSetupName(place.shown);
+  };
+  return reachesOut(command, { cwd, folders: chatFolders(reply).flatMap((folder) => [folder, realFolder(folder)]), isAmiss });
 }
 
 /** What a read-only command reads, as a file read's paths; a refusal; or null when it is to be treated as any other command. */

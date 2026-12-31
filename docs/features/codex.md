@@ -39,15 +39,19 @@ The chat's Auto switch, on for every new chat, holds for Codex too. It never cha
 | What would ask | With Auto on |
 | --- | --- |
 | A command, a patch or `view_image` | Runs in Codex's sandbox with no card. The audit says `auto:codex`. |
-| One of OtherBench's own tools | Approved, as for Claude Code (`auto`) |
+| OtherBench's file tools, sandboxed `run_command`, artifacts, recall, thread tools, skills and notes | Approved (`auto`) |
+| Any other of OtherBench's tools: the browser, computer use, image and video, an add-on's | Still a card, as without Auto |
 | An MCP server's tool | Still a card, with "Always" |
 | Leaving the sandbox | Still a card, each time |
 | A patch or a file tool's write to an AI's setup files | Still a card, each time |
-| A command that runs outside the chat's folders, or a plain read of a file there | Still a card |
+| A file tool's write into any `.git`, by its name or through a link | Still a card. A patch there is refused. |
+| A command that runs outside the chat's folders, or whose text names a place outside them | Still a card |
+| A command whose text names an AI's setup file or `.git`, unless it is one of the [reads below](#commands-that-need-no-card) | Still a card |
 | `message_chats` | Still a card, once per chat |
 
 - **Why leaving the sandbox still asks.** Codex has a reviewer of its own for that (`approvalsReviewer: "auto_review"`). Tried live on 2026-12-31, it approved a write outside the folder that only the repository's `AGENTS.md` had asked for. So OtherBench doesn't use it, and `approvalsReviewer` stays `user`.
-- **Why MCP tools still ask.** They run outside the sandbox, and nothing checks them as Claude Code's classifier does.
+- **Why the browser, MCP tools and the like still ask.** They act outside the sandbox, and nothing checks them as Claude Code's classifier does.
+- **What a command names** is judged by its text (`reachesOut` in `engine-codex/src/command-reach.ts`): `..` that climbs out, a drive, a network path, `~`, `$HOME`, `$env:TEMP`, `file://`, a link. A program started by its full path doesn't count, nor do web addresses or text that is only written to a file (`Set-Content a.ts @'…'@`). When it isn't clear, it asks.
 - **An unattended run** goes by its own Auto, never the chat's. What still asks is refused there.
 
 A shell grant also keeps to the folder the command ran in, when that isn't the chat's. The [git safety rules](git-rules.md) apply to Codex's commands.
@@ -111,8 +115,9 @@ The sandbox:
 
 With Auto on:
 
-- A command that isn't a plain read can read outside the chat's folders with no card: OtherBench can't tell from its text. The sandbox still keeps it from writing there, from the network and from the closed folders.
-- A command can change a setup file in a subfolder with no card. The [setup watch](setup-changes.md) says so afterwards.
+- Only a command's text is judged. A script it runs, a pattern (`*.md`), or a path put together as it runs (`'.' + './x'`, `os.homedir()`) can read outside the chat's folders with no card. The sandbox still keeps it from writing there, from the network and from the closed folders.
+- In the same ways a command can change a setup file or a `.git` in a subfolder with no card. The [setup watch](setup-changes.md) says so afterwards for a setup file. Nothing does for a `.git`, and git run there later could start a program it names.
+- Some ordinary commands get a card: a commit message or a search that names `AGENTS.md`, `cd sub; cat ../a.txt`, or `../x` in code that is run from the command line.
 
 The commands without a card:
 

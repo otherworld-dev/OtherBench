@@ -988,13 +988,13 @@ describe('Composer auto mode toggle', () => {
   it('shows for Codex, saying what runs in its sandbox and what still asks, without what is only for Claude Code', async () => {
     renderWith({ profileId: 'gpt', autoMode: true });
     expect(toggle()).toHaveAttribute('aria-pressed', 'true');
-    expect(toggle()).toHaveAttribute('title', expect.stringMatching(/^Auto mode is on: Codex works in its sandbox without asking\. It still asks before/));
+    expect(toggle()).toHaveAttribute('title', expect.stringMatching(/^Auto mode is on: Codex works in this chat.s folders without asking\. It still asks before/));
     expect(screen.queryByRole('combobox', { name: 'Effort' })).not.toBeInTheDocument();
     expect(screen.queryByRole('combobox', { name: 'Claude account' })).not.toBeInTheDocument();
     const user = userEvent.setup();
     await user.click(screen.getByRole('button', { name: 'Compare' }));
     await user.click(screen.getByRole('checkbox', { name: 'Sonnet' }));
-    expect(toggle()).toHaveAttribute('title', expect.stringMatching(/Claude Code decides routine tool calls.*Codex works in its sandbox/));
+    expect(toggle()).toHaveAttribute('title', expect.stringMatching(/Claude Code decides routine tool calls.*Codex works in this chat.s folders/));
   });
 
   it('is hidden when no selected profile has it', () => {

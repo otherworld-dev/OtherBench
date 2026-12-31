@@ -1,4 +1,4 @@
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
@@ -571,6 +571,32 @@ export function runToolProviderContract(
         expect(await provider.requestApproval(agent(name, 'mutate'), args, readwrite, auto), name).toMatchObject({ allowed: true, grantedBy: 'ask:once' });
       }
       expect(w.requests.map((r) => [r.request.toolName, r.request.onceOnly === true])).toEqual([['mcp__alpha__change', false], ['write_file', true], ['apply_patch', true], [OUTSIDE_SANDBOX_TOOL, true]]);
+    });
+
+    it("Codex's Auto asks about a file tool's write among git's own files, and refuses it unattended", async () => {
+      const w = watch({ choice: 'once' });
+      const readwrite = policy({ fs: 'readwrite' });
+      await mkdir(join(ws, 'sub', '.git', 'hooks'), { recursive: true });
+      await writeFile(join(ws, 'sub', '.git', 'config'), 'old');
+      await symlink(join(ws, 'sub', '.git'), join(ws, 'plain'), 'junction');
+      const writes = [
+        ['write_file', { path: '.git/hooks/x', content: 'x' }],
+        ['write_file', { path: 'sub/.git/hooks/x', content: 'x' }],
+        ['edit_file', { path: 'sub/.git/config', oldString: 'old', newString: 'new' }],
+        ['write_file', { path: 'plain/hooks/y', content: 'x' }],
+        ['edit_file', { path: 'plain/config', oldString: 'new', newString: 'old' }],
+      ] as const;
+      const offered = names(await listed(readwrite));
+      for (const [name, args] of writes) {
+        if (!offered.includes(name)) continue;
+        w.requests.length = 0;
+        await (await tool(readwrite, name)).execute(args, ctx({ codexAuto: () => true }));
+        expect(w.requests.map((r) => r.request.toolName), `${name} ${args.path}`).toEqual([name]);
+        expect(isToolError(await (await tool(readwrite, name)).execute(args, ctx({ codexAuto: () => true, unattended: true, unattendedAuto: true }))), args.path).toBe(true);
+        expect(w.requests).toHaveLength(1);
+        // Claude Code's Auto is as it was.
+        expect(await provider.requestApproval(await tool(readwrite, name), args, readwrite, ctx(), { deferAsk: true }), args.path).toMatchObject({ allowed: true, grantedBy: 'auto' });
+      }
     });
 
     it("Codex's Auto in an unattended run holds only when the run itself has it", async () => {

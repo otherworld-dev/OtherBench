@@ -528,6 +528,145 @@ describe('Auto', () => {
       expect(chat.cards, String((call.toolInput as { command: string }).command)).toMatchObject([{ toolName: shellTool }]);
     }
   });
+  it.runIf(windows)('ordinary work needs no card', async () => {
+    chat.folder('project', 'src');
+    chat.folder('project', 'packages', 'web');
+    const inside = chat.work;
+    const commands = [
+      'npm test',
+      'npx vitest run a/b.test.ts',
+      'npm run build -- --base=/app/ --mode production',
+      'git diff HEAD~1 -- src',
+      'git log main..HEAD --format="%h %s"',
+      'git log "@{u}.."',
+      'git add -A; git status',
+      'git checkout -b feat/x origin/dev',
+      'git push https://github.com/a/b.git HEAD',
+      `node -e "console.log({ c: 1, d: 'a/b'.replace(/foo/g, '') })"`,
+      `node -e "const [a, ...b] = process.argv; console.log(6 / 2, process.env.PATH)"`,
+      'py -m pytest tests/test_a.py -k "a or b"',
+      `python -c "import json; print(json.load(open('src/a.json'))['x'])"`,
+      "@'\nimport re\nprint(re.sub(r'\\s+\\bfoo\\b', '/', 'a'))\n'@ | python -",
+      'rg "a|b" src',
+      'rg "name:\\s+\\w+|\\bfoo\\b" src -g "!.git"',
+      'rg "/api/users|https://example.com/x" src',
+      `Set-Content src/a.ts @'\nimport { b } from '../../b';\n// see AGENTS.md\n'@`,
+      `$text = @'\nimport { b } from '../../b';\n'@\nSet-Content -Path src/a.ts -Value $text -Encoding utf8`,
+      `@'\nexport * from '../../b';\n'@ | Set-Content src/a.ts`,
+      `Set-Content -LiteralPath '${inside}\\src\\a.ts' -Value 'x'`,
+      `node -e "require('fs').readFileSync('${inside.replaceAll('\\', '\\\\')}\\\\src\\\\a.ts')"`,
+      `cat ${inside.replaceAll('\\', '/')}/src/a.ts > out.txt`,
+      'Remove-Item dist -Recurse -Force -ErrorAction SilentlyContinue',
+      "if (Test-Path src) { Get-ChildItem src | ForEach-Object { $_.FullName -replace '\\\\', '/' } }",
+      "Get-ChildItem -Recurse | Where-Object { $_.FullName -notmatch '\\\\(node_modules|\\.git)\\\\' } | Select-Object -First 5",
+      '$env:NODE_ENV = "test"; npm test 2>$null',
+      'cat src/../src/a.ts | Select-Object -First 3; npm run lint',
+      'cd packages/web; npx playwright test --reporter=line',
+      "& 'C:\\Program Files\\nodejs\\node.exe' x.js",
+      '& "$env:ProgramFiles\\nodejs\\node.exe" x.js',
+      'C:\\Python312\\python.exe -m pip list',
+      'cmd /c "dir /s /b src"',
+      'findstr /s /i foo src\\*.ts',
+      'node .claude/scratch/probe.mjs',
+      'go test ./...',
+      'git show HEAD~3:src/a.ts',
+      'docker build -t app:latest .',
+      'dotnet test ./src/App.sln /p:Configuration=Release /nologo',
+      "sed -i 's/foo/bar/g' src/a.ts",
+      'npm test > /dev/null 2>&1',
+      'curl http://localhost:4747/api/health',
+      'New-Item -ItemType Directory -Force src/new/deep | Out-Null',
+      'Get-Content .gitignore, .github/workflows/ci.yml | Select-String "node"',
+      "'a/b/c' -split '/'",
+      "gc src/a.ts | % { $_ -replace 'x', 'y' }",
+    ];
+    for (const command of commands) {
+      expect(await decideHook(chat.shell(command, { toolUseId: command }), auto()), command).toEqual(ALLOW);
+      expect(chat.cards.map((one) => one.summary), command).toEqual([]);
+    }
+  });
+  it.runIf(windows)('a command that names a place outside, or a setup file, is a card, and refused where nobody can answer', async () => {
+    chat.folder('project', 'sub');
+    symlinkSync(chat.folder('elsewhere'), join(chat.work, 'link'), 'junction');
+    const other = join(chat.base, 'other.txt');
+    const commands = [
+      'gc ../other.txt',
+      'type ..\\other.txt',
+      'Get-Content ../other.txt 2>$null',
+      'gc `\n  ../other.txt',
+      'gc "."./other.txt',
+      'gc sub/../../other.txt',
+      'gc $dir/../other.txt',
+      'gc -Path:../other.txt',
+      'gc ../other.txt:stream',
+      'gc link/a.txt',
+      'cat -ne ../other.txt',
+      'bash -c "cat ~/.ssh/id_rsa"',
+      'Remove-Item -Recurse ..',
+      'git -C .. status',
+      'Copy-Item a.txt -Destination:C:\\x\\a.txt',
+      'cd ..; gc other.txt',
+      'cd; gc a.txt',
+      'cd ~',
+      `gc '${other}'`,
+      `gc ${other.replaceAll('\\', '/')}`,
+      `cat /${other[0]!.toLowerCase()}${other.slice(2).replaceAll('\\', '/')} | head`,
+      `gc '${chat.work}2\\a.txt'`,
+      `gc '${chat.work}\\..\\other.txt'`,
+      `'${other}' | Get-Content`,
+      `cmd /c "type ${other}"`,
+      `node -e "require('fs').readFileSync('${other.replaceAll('\\', '\\\\')}')"`,
+      `node -e "require('fs').readFileSync('../other.txt')"`,
+      `@'\nprint(open('../other.txt').read())\n'@ | python -`,
+      `$code = @'\nprint(open('../other.txt').read())\n'@\npython -c $code`,
+      'node x.js --out=../other.txt',
+      'node x.js -o../other.txt',
+      '& "C:\\Windows\\..\\x.exe" a',
+      "& '\\\\server\\share\\x.exe'",
+      'gc \\\\server\\share\\a.txt',
+      'gc //server/share/a.txt',
+      'gc \\Windows\\win.ini | sort',
+      'cat /etc/passwd | head',
+      'cat /c/Windows/win.ini | head',
+      'ls / | sort',
+      'gci C: | sort',
+      'gc ~/x.txt',
+      'gc $HOME/x.txt',
+      'gc "$env:USERPROFILE\\x.txt"',
+      'Join-Path $env:APPDATA x | gc',
+      'type %USERPROFILE%\\x.txt',
+      'gc $env:FOO/x.txt',
+      'curl file:///C:/Windows/win.ini',
+      'gci HKCU:\\Software',
+      'node x.js https://../../other.txt',
+      'Set-Content sub/AGENTS.md x',
+      'Set-Content sub\\CLAUDE.md x',
+      `Set-Content '${chat.work}\\sub\\AGENTS.md' x`,
+      `node -e "require('fs').writeFileSync('sub/.mcp.json', '{}')"`,
+      'New-Item sub/.claude/settings.json',
+      'echo x > sub/.codex/config.toml',
+      'echo x > sub/.git/hooks/pre-commit',
+      'git config --file sub/.GIT/config core.fsmonitor x',
+      'Remove-Item .claude -Recurse',
+      'echo x > AGENTS.md::$DATA',
+    ];
+    for (const command of commands) {
+      chat.cards.length = 0;
+      expect(await decideHook(chat.shell(command, { toolUseId: command }), auto()), command).toEqual(ALLOW);
+      expect(chat.cards, command).toMatchObject([{ toolName: 'PowerShell' }]);
+    }
+    chat.cards.length = 0;
+    for (const command of ['gc ../other.txt', 'Set-Content sub/AGENTS.md x']) expect(denied(await decideHook(chat.shell(command), auto({ ctx: { unattended: true, unattendedAuto: true } }))), command).toContain('Nobody is watching');
+    expect(chat.cards).toEqual([]);
+  });
+  it.runIf(windows)("the chat's other folders count as inside, one with a space in its name too", async () => {
+    const extra = chat.folder('my notes');
+    const reply = auto({ ctx: { folders: [{ root: extra, access: 'readwrite' }] as never } });
+    await decideHook(chat.shell(`Set-Content '${extra}\\a.txt' x`), reply);
+    expect(chat.cards).toEqual([]);
+    await decideHook(chat.shell(`Set-Content '${extra}\\..\\a.txt' x`), reply);
+    expect(chat.cards).toHaveLength(1);
+  });
   it.runIf(windows)('so does such a file when a planted program took away the pass for reads', async () => {
     writeFileSync(join(chat.work, 'rg.cmd'), '');
     await decideHook(chat.shell('rg foo src'), auto());
