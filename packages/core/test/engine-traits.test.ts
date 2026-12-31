@@ -34,7 +34,7 @@ describe('engineTraits', () => {
       offersEffort: true,
       takesListedTools: true,
       takesMidReplyMessages: false,
-      offersAuto: false,
+      offersAuto: true,
       readsProjectFiles: false,
       mayRunJobs: false,
       mayRunGuidedChats: false,

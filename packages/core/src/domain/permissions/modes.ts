@@ -8,7 +8,7 @@
  */
 import { classifyAgentTool, OUTSIDE_SANDBOX_TOOL } from '../agent-tools.js';
 import { BROWSER_READ_COMMANDS } from '../browser-hosts.js';
-import type { ApprovalRequest, ToolSpec } from '../../ports/tool-provider.js';
+import type { ApprovalRequest, ToolContext, ToolSpec } from '../../ports/tool-provider.js';
 import { PROPOSE_COMMAND_TOOL } from '../propose-command.js';
 import { PLAN_REFUSAL } from '../thread-tools.js';
 import { stringField } from './fields.js';
@@ -66,6 +66,18 @@ export function isDeferrableInAutoMode(tool: ToolSpec, _args: unknown): boolean 
  */
 export function asksInAutoMode(request: ApprovalRequest): boolean {
   return request.source === 'chats' || (request.source === 'agent' && request.toolName === OUTSIDE_SANDBOX_TOOL) || (request.onceOnly === true && request.source !== 'agent');
+}
+
+/**
+ * What Auto lets a call by as, in a Codex chat, when the broker would ask about it; null when it asks all the same.
+ * Codex's own calls run in its sandbox (`auto:codex`), and OtherBench's tools are approved as for Claude Code (`auto`).
+ * Nothing checks a call in place of the person, so a patch to an AI's setup files asks here too, and so does the tool
+ * of an MCP server, which runs in no sandbox.
+ */
+export function codexAutoGrant(request: ApprovalRequest, ctx: ToolContext): 'auto' | 'auto:codex' | null {
+  if (ctx.codexAuto?.() !== true || ctx.job === true || (ctx.unattended === true && ctx.unattendedAuto !== true)) return null;
+  if (asksInAutoMode(request) || request.onceOnly === true || request.source === 'mcp') return null;
+  return request.source === 'agent' ? 'auto:codex' : 'auto';
 }
 
 /**

@@ -979,8 +979,7 @@ export class TurnRunner {
         // Nobody can catch what auto mode's classifier allows in a scheduled
         // run (the classifier isn't a security boundary), so it is used there
         // only when the schedule says so, never because of the chat's Auto.
-        // Codex has no Auto: the chat's switch, on for every new chat, says nothing to it.
-        autoMode: job || isGuided || reader === 'codex' ? false : unattended ? variant.unattendedAuto === true : autoMode,
+        autoMode: job || isGuided ? false : unattended ? variant.unattendedAuto === true : autoMode,
         ...(unattended ? { unattended: true } : {}),
         ...(job ? { job: true } : {}),
         // The names the broker's guided rule allows, and the same tools ungated for Claude Code's relay (its gate decides each call first).

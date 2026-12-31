@@ -226,9 +226,9 @@ async function decide(call: HookCall, reply: RunningReply, signal: AbortSignal, 
   // By exact name, from the list OtherBench gave Codex: any server can call itself something like it.
   if (reply.ownTools.has(call.toolName)) return { allow: true };
 
-  const ask = async (name: string, args: Record<string, unknown>): Promise<HookAnswer> => {
+  const ask: Ask = async (name, args, outside = false) => {
     const spec = { name, description: 'Codex tool', parameters: {}, risk: classifyAgentTool(name).risk, source: 'agent' as const, execute: async () => undefined };
-    const outcome = await reply.approvals.requestApproval(spec, args, policy, { ...ctx, signal, toolCallId: call.toolUseId, shellCwd: call.cwd }, { runBy: 'Codex' });
+    const outcome = await reply.approvals.requestApproval(spec, args, policy, { ...ctx, signal, toolCallId: call.toolUseId, shellCwd: call.cwd, ...(outside ? { codexAuto: () => false } : {}) }, { runBy: 'Codex' });
     if ('allowed' in outcome && outcome.allowed === true) return { allow: true };
     if ('allowed' in outcome && outcome.allowed === false) return { deny: outcome.about ? `${outcome.about}\n\n${outcome.reason}` : outcome.reason };
     return { deny: 'OtherBench could not check this call.' };
@@ -296,7 +296,8 @@ async function firstOf(id: Promise<string>, signal: AbortSignal, ms: number): Pr
   }
 }
 
-type Ask = (name: string, args: Record<string, unknown>) => Promise<HookAnswer>;
+/** `outside`: the call is known to reach past the chat's folders, so Auto doesn't answer it. */
+type Ask = (name: string, args: Record<string, unknown>, outside?: boolean) => Promise<HookAnswer>;
 
 async function decideCommand(command: string, cwd: string, reply: RunningReply, ask: Ask): Promise<HookAnswer> {
   const { policy } = reply;
@@ -314,7 +315,18 @@ async function decideCommand(command: string, cwd: string, reply: RunningReply, 
     if (paths !== null) return ask('CodexRead', { command, path: paths[0], paths, ...elsewhere });
   }
   // Codex calls every shell Bash. The git rules and the grants have to know which it is.
-  return ask(windows ? 'PowerShell' : 'Bash', { command, ...elsewhere });
+  return ask(windows ? 'PowerShell' : 'Bash', { command, ...elsewhere }, leadsOutside(read, cwd, reply));
+}
+
+/** Whether a command runs in a place that is in none of the chat's folders, or is a plain read of one; a secret place counts as one. Any other command that reads there isn't noticed. */
+function leadsOutside(read: ReadCommand | null, cwd: string, reply: RunningReply): boolean {
+  const isOutside = (path: string): boolean => {
+    const place = findPlace(path, cwd, reply);
+    return place === null || 'deny' in place;
+  };
+  if (isOutside('.')) return true;
+  if (read === null) return false;
+  return [...read.paths, ...read.searches].some(isOutside) || read.loose.some((word) => fullPath(word, cwd) !== null && existsSync(resolve(cwd, word)) && isOutside(word));
 }
 
 /** What a read-only command reads, as a file read's paths; a refusal; or null when it is to be treated as any other command. */

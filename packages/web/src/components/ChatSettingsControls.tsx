@@ -11,7 +11,10 @@ export interface ChatSettingsControlsProps {
   planMode: boolean;
   /** A Codex profile is in the turn: it has no Plan mode, so the toggle is only there to turn off one that is on. */
   noPlanMode: boolean;
-  showAutoToggle: boolean;
+  /** A Codex profile is in the turn. */
+  codex: boolean;
+  /** A Claude Code profile is in the turn. */
+  claudeCode: boolean;
   autoActive: boolean;
   /** Every Claude Code profile in the turn uses an endpoint backend: no Claude login, so no classifier, plan meter or account. */
   endpointOnly: boolean;
@@ -19,8 +22,22 @@ export interface ChatSettingsControlsProps {
   claudeAccount: string | null;
 }
 
+/** What Auto does for the AIs in the turn: one that is on, or what turning it on would do. */
+function autoTitle(on: boolean, claudeCode: boolean, codex: boolean, endpointOnly: boolean): string {
+  if (on) {
+    const claude = endpointOnly
+      ? 'tool calls your profile allows run without asking. A local model has no classifier, so nothing checks them first.'
+      : 'Claude Code decides routine tool calls; your profile limits still apply.';
+    const own = 'Codex works in its sandbox without asking. It still asks before it leaves the sandbox, edits a file that sets up an AI, or uses an MCP tool that needs your approval.';
+    return `Auto mode is on: ${[...(claudeCode ? [claude] : []), ...(codex ? [own] : [])].join(' ')}`;
+  }
+  const now = 'applies at once, even to a reply that is running';
+  if (codex) return `${claudeCode ? `${endpointOnly ? 'Run tool calls your profile allows without asking' : 'Let Claude Code decide routine tool calls'}, and let` : 'Let'} Codex work in its sandbox without asking (${now})`;
+  return endpointOnly ? `Run tool calls your profile allows without asking (no classifier checks them on a local model; ${now})` : `Let Claude Code decide routine tool calls (${now})`;
+}
+
 /** The composer toolbar's Plan and Auto toggles, effort and Claude account: the chat's settings for its next turns. */
-export function ChatSettingsControls({ settings, planMode, noPlanMode, showAutoToggle, autoActive, endpointOnly, effort, claudeAccount }: ChatSettingsControlsProps): JSX.Element {
+export function ChatSettingsControls({ settings, planMode, noPlanMode, codex, claudeCode, autoActive, endpointOnly, effort, claudeAccount }: ChatSettingsControlsProps): JSX.Element {
   const { planSaving, togglePlanMode, autoSaving, toggleAutoMode, effortSaving, changeEffort, accountSaving, changeAccount } = settings;
   return (
     <>
@@ -38,21 +55,13 @@ export function ChatSettingsControls({ settings, planMode, noPlanMode, showAutoT
         </button>
       )}
 
-      {showAutoToggle && (
+      {(claudeCode || codex) && (
         <button
           type="button"
           aria-label="Auto mode"
           aria-pressed={autoActive}
           disabled={autoSaving}
-          title={
-            endpointOnly
-              ? autoActive
-                ? 'Auto mode is on: tool calls your profile allows run without asking. A local model has no classifier, so nothing checks them first.'
-                : 'Run tool calls your profile allows without asking (no classifier checks them on a local model; applies at once, even to a reply that is running)'
-              : autoActive
-                ? 'Auto mode is on: Claude Code decides routine tool calls; your profile limits still apply.'
-                : 'Let Claude Code decide routine tool calls (applies at once, even to a reply that is running)'
-          }
+          title={autoTitle(autoActive, claudeCode, codex, endpointOnly)}
           onClick={() => void toggleAutoMode()}
           className="chip shrink-0 px-2 py-0.5 font-mono text-[0.6875rem]"
         >
@@ -60,7 +69,7 @@ export function ChatSettingsControls({ settings, planMode, noPlanMode, showAutoT
         </button>
       )}
 
-      {showAutoToggle && (
+      {claudeCode && (
         <select
           aria-label="Effort"
           value={effort ?? ''}
@@ -80,7 +89,7 @@ export function ChatSettingsControls({ settings, planMode, noPlanMode, showAutoT
       )}
 
       {/* The Claude login's accounts, so like the plan meter not for a Claude Code profile on an endpoint. */}
-      {showAutoToggle && !endpointOnly && <AccountSelect value={claudeAccount} disabled={accountSaving} onChange={(next) => void changeAccount(next)} />}
+      {claudeCode && !endpointOnly && <AccountSelect value={claudeAccount} disabled={accountSaving} onChange={(next) => void changeAccount(next)} />}
     </>
   );
 }

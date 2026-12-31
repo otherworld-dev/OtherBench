@@ -32,6 +32,24 @@ Codex's own folders are in `<database name>.codex` in OtherBench's data folder: 
 5. **Item matching** (`call-watch.ts`). Everything Codex reports it ran must have an allowed check. A patch must change exactly the files approved, and one check covers one patch. Otherwise the process is ended, the reply fails and the audit says `deny:unchecked`. This notices a call after it has run; the sandbox is what limits it. Text typed into a running program ends the reply too. Waiting for its output doesn't, nor does Ctrl+C alone, which is how Codex stops a command that hangs.
 6. **Leaving the sandbox** (`decideEscalation`). Codex may ask to run a command outside it. The hook must have allowed that very command. It then gets a second card every time: no grant answers it and none is kept from it. It must run in PowerShell, start in a chat folder, and come from a profile with shell and file access. Outside the sandbox it has your own rights. A request for network or extra permissions alone is refused.
 
+### Auto
+
+The chat's Auto switch, on for every new chat, holds for Codex too. It never changes the sandbox and never overrides a refusal. It only answers what would have been a card (`codexAutoGrant` in `core/src/domain/permissions/modes.ts`), and the switch is read as each call is decided, so a change holds from the next call.
+
+| What would ask | With Auto on |
+| --- | --- |
+| A command, a patch or `view_image` | Runs in Codex's sandbox with no card. The audit says `auto:codex`. |
+| One of OtherBench's own tools | Approved, as for Claude Code (`auto`) |
+| An MCP server's tool | Still a card, with "Always" |
+| Leaving the sandbox | Still a card, each time |
+| A patch or a file tool's write to an AI's setup files | Still a card, each time |
+| A command that runs outside the chat's folders, or a plain read of a file there | Still a card |
+| `message_chats` | Still a card, once per chat |
+
+- **Why leaving the sandbox still asks.** Codex has a reviewer of its own for that (`approvalsReviewer: "auto_review"`). Tried live on 2026-12-31, it approved a write outside the folder that only the repository's `AGENTS.md` had asked for. So OtherBench doesn't use it, and `approvalsReviewer` stays `user`.
+- **Why MCP tools still ask.** They run outside the sandbox, and nothing checks them as Claude Code's classifier does.
+- **An unattended run** goes by its own Auto, never the chat's. What still asks is refused there.
+
 A shell grant also keeps to the folder the command ran in, when that isn't the chat's. The [git safety rules](git-rules.md) apply to Codex's commands.
 
 ## The sandbox
@@ -41,7 +59,7 @@ Codex's Windows sandbox (`mxc`) is the firm limit under the cards. OtherBench as
 - **Network:** off.
 - **Never readable:** OtherBench's data folder and secrets folder, the Codex home, and in the chat's folders any `.env`, `.env.*` and `.claude/certificates`.
 - **Writable:** the chat's read & write folders, when the profile has shell access and may write files.
-- **Read-only at the top of each of those:** `AGENTS.md`, `AGENTS.override.md`, `CLAUDE.md`, `CLAUDE.local.md`, `.claude`, `.codex`, `.agents`, `.mcp.json` and `.git`. Data folders such as `.claude/scratch` stay writable. So `git commit` needs to leave the sandbox, and shows two cards: one for the command, one to leave.
+- **Read-only at the top of each of those:** `AGENTS.md`, `AGENTS.override.md`, `CLAUDE.md`, `CLAUDE.local.md`, `.claude`, `.codex`, `.agents`, `.mcp.json` and `.git`. Data folders such as `.claude/scratch` stay writable. So `git commit` needs to leave the sandbox, and shows two cards: one for the command, one to leave. With Auto on it shows only the second.
 - **Environment:** Codex gets a short list of variables. Its commands don't see the tools token, or names with `KEY`, `TOKEN`, `SECRET` and the like.
 - With the profile's shell off, or set to run in the sandbox (OtherBench's WSL one), Codex runs no commands. With files off it gets no folder.
 - A chat with a shell can read what you can outside its folders, bar the folders above.
@@ -75,7 +93,7 @@ Under "Ask on changes", with Codex's shell on. Every path must be in the chat's 
 
 Not built:
 
-- No Auto, Plan mode, schedules, jobs or guided chats. Nothing but a person checks what Codex does, and OtherBench can't yet make it wait for a plan or hold it to the limits unattended work needs. The chat's Auto switch is ignored.
+- No Plan mode, schedules, jobs or guided chats. OtherBench can't yet make Codex wait for a plan or hold it to the limits unattended work needs.
 - No web search (off, with a key too) and no plan usage figures. Each reply still records its tokens.
 - No handover to a fresh chat, no sub-agents, and no messages into a running reply.
 - A question Codex asks gets no card. It is shown in the thread; answer in your next message.
@@ -90,6 +108,11 @@ The sandbox:
 - A folder is refused when something that must stay closed or read-only is more than one level below a writable folder, since renaming a parent would lose the rule.
 - A folder is refused when a setup file there, such as `CLAUDE.md`, is a link: Codex could replace the link.
 - A patch run inside an approved command (`apply_patch $p`) has no card of its own. It is part of the command, and stays in the sandbox.
+
+With Auto on:
+
+- A command that isn't a plain read can read outside the chat's folders with no card: OtherBench can't tell from its text. The sandbox still keeps it from writing there, from the network and from the closed folders.
+- A command can change a setup file in a subfolder with no card. The [setup watch](setup-changes.md) says so afterwards.
 
 The commands without a card:
 

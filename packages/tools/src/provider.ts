@@ -27,7 +27,7 @@ import { classifyAgentTool } from '@otherbench/core/domain/agent-tools.js';
 import { gitRuleRefusal, mayRunGit, type GitFacts } from '@otherbench/core/domain/git-rules.js';
 import { cardLine } from '@otherbench/core/domain/card-text.js';
 import { COMPUTER_LIMITS, COMPUTER_OFF_REASON, COMPUTER_UNATTENDED_REASON, isUnattendedRun, screenContentError } from '@otherbench/core/domain/computer-apps.js';
-import { allowedWhilePlanning, asksInAutoMode, isDeferrableInAutoMode, PermissionBroker, type Decision } from '@otherbench/core/domain/permissions.js';
+import { allowedWhilePlanning, asksInAutoMode, codexAutoGrant, isDeferrableInAutoMode, PermissionBroker, type Decision } from '@otherbench/core/domain/permissions.js';
 import { PLAN_REFUSAL } from '@otherbench/core/domain/thread-tools.js';
 import { UserAsks } from '@otherbench/core/domain/user-asks.js';
 import type { SkillLibrary } from '@otherbench/core/domain/skills.js';
@@ -613,6 +613,11 @@ export class OtherBenchToolProvider implements ToolProvider {
         return { kind: 'deferred', args: call.args };
       }
       return { kind: 'approved', args: call.args, grantedBy: 'auto' };
+    }
+    const codexAuto = decision.kind === 'ask' ? codexAutoGrant(decision.request, ctx) : null;
+    if (decision.kind === 'ask' && codexAuto !== null) {
+      this.broker.discard(decision.request.id);
+      return { kind: 'approved', args: call.args, grantedBy: codexAuto };
     }
     const auth = await this.approvals.settle(decision, ctx, tool);
     if (!auth.ok) return { kind: 'refused', args: call.args, denied: auth };

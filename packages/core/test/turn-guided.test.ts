@@ -104,13 +104,13 @@ describe('TurnRunner with a Codex profile', () => {
     expect(await failure(store, engine, new TurnRunner(store, engine))).toBe('Codex has no Plan mode yet. Turn Plan mode off, or choose another profile.');
   });
 
-  it("never sends the chat's Auto, which Codex doesn't have", async () => {
+  it("sends the chat's Auto", async () => {
     const store = new InMemoryStore();
     makeChat(store, { planMode: false });
     const engine = new FakeChatEngine([finish]);
     await send(new TurnRunner(store, engine));
     await vi.waitFor(() => expect(engine.requests).toHaveLength(1));
-    expect(engine.requests[0]!.autoMode).toBe(false);
+    expect(engine.requests[0]!.autoMode).toBe(true);
   });
 });
 

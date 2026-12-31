@@ -198,7 +198,7 @@ describe.runIf(windows)('Codex in the server', () => {
   });
 
   it('asks before a command, and one that is refused does not run', async () => {
-    const chatId = await chat();
+    const chatId = await chat({ autoMode: false });
     const replyId = await ask(chatId, '#run Set-Content ran.txt yes');
     const pending = await vi.waitFor(() => {
       const [one] = container.events!.pendingApprovals();
@@ -208,6 +208,16 @@ describe.runIf(windows)('Codex in the server', () => {
     await call('POST', `/approvals/${pending.requestId}/resolve`, { choice: 'deny' });
     expect(said(await over(replyId))).toMatch(/^Codex was refused: /);
     expect(existsSync(join(work, 'ran.txt'))).toBe(false);
+  });
+
+  it('runs a command without asking while the chat has Auto on', async () => {
+    const chatId = await chat({ autoMode: false });
+    // Switched after the chat was made, so what counts is the switch as it is now.
+    await call('PATCH', `/chats/${chatId}`, { autoMode: true });
+    await over(await ask(chatId, '#run Set-Content ran.txt yes'));
+    expect(existsSync(join(work, 'ran.txt'))).toBe(true);
+    expect(container.events!.pendingApprovals()).toEqual([]);
+    expect(container.store.audit.list(chatId)).toMatchObject([{ toolName: 'PowerShell', grantedBy: 'auto:codex' }]);
   });
 
   it('lists models and says it is connected', async () => {

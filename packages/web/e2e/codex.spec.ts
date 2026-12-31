@@ -221,7 +221,7 @@ test('one chat goes from Claude to Codex and back, each told what the other did'
 
 test('a command Codex wants to run asks first, and does not run when it is refused', async ({ page }) => {
   const codex = (await api<{ id: string; name: string }[]>('GET', '/profiles')).find((p) => p.name === 'Codex')!;
-  await api('POST', '/chats', { title: 'A command', profileId: codex.id, workspaceRoot: work });
+  await api('POST', '/chats', { title: 'A command', profileId: codex.id, workspaceRoot: work, autoMode: false });
   await page.goto(URL_HERE);
   await page.getByText('A command').first().click();
   await send(page, '#run Set-Content -Path made.txt -Value hello');

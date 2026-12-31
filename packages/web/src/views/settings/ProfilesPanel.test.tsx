@@ -276,7 +276,8 @@ describe('ProfilesPanel', () => {
     expect(note).toHaveTextContent(/With files off, Codex gets no folder and runs no commands/);
     expect(note).toHaveTextContent('With “Shell runs” set to “in the sandbox” it runs no commands either');
     expect(note).toHaveTextContent(/can change only the chat.s folders and can.t use the internet/);
-    for (const what of ['Auto mode', 'Plan mode', 'schedules', 'jobs', 'guided chats']) expect(note).toHaveTextContent(what);
+    expect(note).toHaveTextContent(/With Auto on, what runs inside those limits isn.t asked about/);
+    for (const what of ['Plan mode', 'schedules', 'jobs', 'guided chats']) expect(note).toHaveTextContent(what);
     // Codex takes none of these, so they would only mislead.
     for (const gone of ['Temperature', 'Top P', 'Max output tokens', 'Thinking budget tokens', 'Sub-agents', 'Web tools']) expect(screen.queryByLabelText(gone)).toBeNull();
     for (const there of ['Filesystem access', 'Approval mode', 'Shell access', 'Browser', 'Your own CLAUDE.md']) expect(screen.getByLabelText(there)).toBeInTheDocument();

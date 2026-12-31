@@ -329,7 +329,7 @@ export class ScheduleService {
       // Nobody is there to ask whether to stop it. `startTurn` refuses too; here, before the run's files are copied into the chat.
       if (this.backgroundBlocks(target.chatId, profile)) throw new BackgroundRunningError();
       const previous = this.store.schedules.lastCompleted(schedule.id);
-      // Auto mode is Claude Code's: on any other profile the schedule's Auto changes nothing.
+      // On a profile without Auto mode the schedule's Auto changes nothing.
       const autoMode = schedule.autoMode && engineTraits(profile.connection).offersAuto;
       const text = scheduledPromptText({
         name: schedule.name,

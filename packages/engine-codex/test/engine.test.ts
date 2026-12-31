@@ -802,3 +802,53 @@ describe.runIf(windows)('the watch on files that set up AIs', () => {
     await vi.waitFor(() => expect(running).toBe(0));
   });
 });
+
+describe.runIf(windows)('Auto', () => {
+  let on: boolean;
+  beforeEach(async () => {
+    on = true;
+    await chat.clean();
+    chat = new EngineChat({ chatSettings: (chatId) => (chatId === 'c1' ? { autoMode: on } : null) });
+  });
+  const auditOf = () => chat.hooks.audit().map((row) => [row.tool, row.grantedBy]);
+
+  it('turned off mid-reply asks about the next call, and turned on again does not', async () => {
+    chat.codex.scripts = [async (turn) => {
+      await turn.command('a', 'npm test');
+      on = false;
+      await turn.command('b', 'npm test');
+      on = true;
+      await turn.command('c', 'npm test');
+      turn.done();
+    }];
+    expect((await chat.send('x', { autoMode: true })).error).toBeUndefined();
+    expect(chat.hooks.cards).toHaveLength(1);
+    expect(auditOf()).toEqual([['PowerShell', 'auto:codex'], ['PowerShell', 'ask:once'], ['PowerShell', 'auto:codex']]);
+  });
+
+  it("approves OtherBench's own tools, but asks about an MCP server's, a setup file and a message to another chat", async () => {
+    chat.hooks.mcp = [{ id: 's', name: 'deck', tools: [{ name: 'add', description: 'd', inputSchema: { type: 'object' } }] }];
+    chat.policy = policy({ mcpServerIds: ['s'] });
+    chat.tools = await chat.hooks.provider.listTools(chat.policy);
+    chat.codex.scripts = [async (turn) => {
+      await turn.ownTool('1', 'write_file', { path: 'a.txt', content: 'x' });
+      await turn.ownTool('2', 'write_file', { path: 'AGENTS.md', content: 'x' });
+      await turn.ownTool('3', 'deck__add', {});
+      await turn.ownTool('4', 'message_chats', { command: 'send', messages: [{ chatId: 'c1', text: 'x' }] });
+      turn.done();
+    }];
+    expect((await chat.send('x')).error).toBeUndefined();
+    expect(chat.hooks.cards.map((one) => one.toolName)).toEqual(['write_file', 'mcp__deck__add', 'message_chats']);
+    expect(auditOf()[0]).toEqual(['write_file', 'auto']);
+    expect(chat.hooks.ran).toEqual(['add', 'message_chats']);
+  });
+
+  it("an unattended run goes by its own Auto, never the chat's", async () => {
+    chat.codex.scripts = [async (turn) => { await turn.command('a', 'npm test'); turn.done(); }];
+    await chat.send('x', { unattended: true, autoMode: false });
+    on = false;
+    await chat.send('x', { unattended: true, autoMode: true });
+    expect(chat.hooks.cards).toEqual([]);
+    expect(auditOf()).toEqual([['PowerShell', 'deny:unattended'], ['PowerShell', 'auto:codex']]);
+  });
+});

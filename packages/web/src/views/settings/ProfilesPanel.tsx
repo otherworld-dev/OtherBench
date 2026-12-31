@@ -47,7 +47,8 @@ function CodexLimits(): JSX.Element {
     <div role="note" aria-label="What these limits mean for Codex" className="mb-3 space-y-1 rounded border border-[var(--border)] p-2 text-xs text-[var(--text-muted)]">
       <p>All the limits below apply to Codex. With files off, Codex gets no folder and runs no commands. With &ldquo;Shell runs&rdquo; set to &ldquo;in the sandbox&rdquo; it runs no commands either, even with Shell access on.</p>
       <p>Its commands can change only the chat&rsquo;s folders and can&rsquo;t use the internet. When one needs more than that, you are asked each time.</p>
-      <p>Auto mode, Plan mode, sub-agents, schedules, jobs and guided chats don&rsquo;t work with Codex yet. Use another profile for those.</p>
+      <p>With Auto on, what runs inside those limits isn&rsquo;t asked about. You are still asked when a command wants out of them, when Codex edits a file that sets up an AI, and when it uses an MCP tool that needs your approval.</p>
+      <p>Plan mode, sub-agents, schedules, jobs and guided chats don&rsquo;t work with Codex yet. Use another profile for those.</p>
     </div>
   );
 }

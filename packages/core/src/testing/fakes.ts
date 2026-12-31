@@ -115,7 +115,7 @@ import { agentStatusOf } from '../domain/chat-status-tool.js';
 import { UserAsks } from '../domain/user-asks.js';
 import type { AskAnswerResult, AskInput, AskOutcome, AskReply } from '../types/thread.js';
 import { toStoredWorkspace } from '../domain/workspace.js';
-import { asksInAutoMode, auditGrantedBy, isDeferrableInAutoMode, PermissionBroker, SETUP_UNATTENDED_REASON, UNATTENDED_REASON } from '../domain/permissions.js';
+import { asksInAutoMode, auditGrantedBy, codexAutoGrant, isDeferrableInAutoMode, PermissionBroker, SETUP_UNATTENDED_REASON, UNATTENDED_REASON } from '../domain/permissions.js';
 import type { MediaWorkflow } from '../domain/media-workflows.js';
 import { compareApps, compareAppFolders } from '../domain/apps.js';
 import { parseAppRemotes } from '../domain/app-remotes.js';
@@ -450,7 +450,7 @@ export class FakeToolProvider implements ToolProvider {
       this.broker.discard(decision.request.id);
       return isDeferrableInAutoMode(tool, args) ? { deferred: true } : { allowed: true, grantedBy: 'auto' };
     }
-    const auth = await this.settle(decision, ctx);
+    const auth = this.byCodexAuto(decision, ctx) ?? (await this.settle(decision, ctx));
     return auth.ok ? { allowed: true, grantedBy: auth.grantedBy } : { allowed: false, reason: auth.reason };
   }
 
@@ -489,11 +489,19 @@ export class FakeToolProvider implements ToolProvider {
       execute: async (args: unknown, ctx: ToolContext): Promise<unknown> => {
         // Mirrors OtherBenchToolProvider: a call that arrives after its turn ended
         // never runs, even when a grant or policy would allow it.
-        const auth = ctx.signal.aborted ? FAKE_CANCELLED : await this.settle(this.broker.decide(tool, args, policy, ctx), ctx);
+        const decision = ctx.signal.aborted ? null : this.broker.decide(tool, args, policy, ctx);
+        const auth = decision === null ? FAKE_CANCELLED : (this.byCodexAuto(decision, ctx) ?? (await this.settle(decision, ctx)));
         if (!auth.ok) return { error: true, code: auth.code, message: auth.reason };
         return tool.execute(args, ctx);
       },
     };
+  }
+
+  private byCodexAuto(decision: ReturnType<PermissionBroker['decide']>, ctx: ToolContext): { ok: true; grantedBy: string } | null {
+    const grantedBy = decision.kind === 'ask' ? codexAutoGrant(decision.request, ctx) : null;
+    if (decision.kind !== 'ask' || grantedBy === null) return null;
+    this.broker.discard(decision.request.id);
+    return { ok: true, grantedBy };
   }
 
   private async settle(

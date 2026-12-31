@@ -484,3 +484,77 @@ describe('a command that wants to leave the sandbox', () => {
     expect(await answer).toEqual({ deny: 'The turn was stopped.' });
   });
 });
+
+describe('Auto', () => {
+  let on: boolean;
+  beforeEach(() => (on = true));
+  const auto = (over: Parameters<HookChat['reply']>[0] = {}) => chat.reply({ ...over, ctx: { codexAuto: () => on, ...over.ctx } });
+
+  it('off: a card', async () => {
+    on = false;
+    expect(await decideHook(chat.shell('npm test'), auto())).toEqual(ALLOW);
+    expect(chat.cards).toHaveLength(1);
+  });
+  it('on: a command, a patch and an image run without a card, on the record', async () => {
+    const asking = { policy: policy({ approvalMode: 'always_ask' }) };
+    expect(await decideHook(chat.shell('npm test', { toolUseId: 'a' }), auto())).toEqual(ALLOW);
+    expect(await decideHook(chat.call('apply_patch', patch('*** Add File: a.txt', '+x'), { toolUseId: 'b' }), auto())).toEqual(ALLOW);
+    expect(await decideHook(chat.call('view_image', { path: 'a.png' }, { toolUseId: 'c' }), auto(asking))).toEqual(ALLOW);
+    expect(chat.cards).toEqual([]);
+    expect(chat.audit()).toHaveLength(3);
+    for (const row of chat.audit()) expect(row).toMatchObject({ grantedBy: 'auto:codex', summary: 'delegated to Codex' });
+  });
+  it('what is allowed anyway is allowed as before', async () => {
+    expect(await decideHook(chat.shell(read), auto())).toEqual(ALLOW);
+    expect(chat.audit()).toMatchObject([{ grantedBy: 'auto_read' }]);
+  });
+  it('what is refused stays refused', async () => {
+    expect(denied(await decideHook(chat.shell('npm test'), auto({ policy: policy({ shell: false }) })))).toContain('disabled by policy');
+    expect(denied(await decideHook(chat.shell('node x .env'), auto()))).toContain('secret file');
+    expect(denied(await decideHook(chat.call('apply_patch', patch('*** Add File: ../a.txt', '+x')), auto()))).toContain("outside this chat's folders");
+    expect(denied(await decideHook(chat.shell('npm test'), auto({ ctx: { job: true } })))).toContain("can't be used");
+    expect(chat.cards).toEqual([]);
+  });
+  it('a setup file still raises a card', async () => {
+    expect(await decideHook(chat.call('apply_patch', patch('*** Add File: sub/AGENTS.md', '+x')), auto())).toEqual(ALLOW);
+    expect(chat.cards).toMatchObject([{ toolName: 'apply_patch', onceOnly: true }]);
+  });
+  it("a file outside the chat's folders still raises a card, and so does a command that runs outside them", async () => {
+    symlinkSync(chat.folder('elsewhere'), join(chat.work, 'link'), 'junction');
+    const show = windows ? 'Get-Content' : 'cat';
+    for (const call of [chat.shell(`${show} ../other.txt`), chat.shell(`${show} link/a.txt`), chat.shell('rg foo ../other'), chat.shell('npm test', { cwd: chat.folder('elsewhere') }), chat.shell('npm test', { cwd: chat.folder('project', '.claude', 'certificates') })]) {
+      chat.cards.length = 0;
+      expect(await decideHook(call, auto())).toEqual(ALLOW);
+      expect(chat.cards, String((call.toolInput as { command: string }).command)).toMatchObject([{ toolName: shellTool }]);
+    }
+  });
+  it.runIf(windows)('so does such a file when a planted program took away the pass for reads', async () => {
+    writeFileSync(join(chat.work, 'rg.cmd'), '');
+    await decideHook(chat.shell('rg foo src'), auto());
+    expect(chat.cards).toEqual([]);
+    await decideHook(chat.shell('rg foo ../other'), auto());
+    expect(chat.cards).toHaveLength(1);
+  });
+  it('to leave the sandbox is a card each time', async () => {
+    const line = windows ? '"C:\\\\x\\\\powershell.exe" -NoProfile -Command \'git push\'' : "/bin/bash -lc 'git push'";
+    const reply = auto();
+    await decideHook(chat.shell('git push'), reply);
+    expect(chat.cards).toEqual([]);
+    for (const n of [1, 2]) {
+      expect(await decideEscalation({ itemId: 'call1', command: line, reason: null }, reply)).toEqual(ALLOW);
+      expect(chat.cards).toHaveLength(n);
+    }
+    expect(chat.cards[0]).toMatchObject({ onceOnly: true });
+  });
+  it('goes by the switch as each call is decided', async () => {
+    const reply = auto();
+    await decideHook(chat.shell('npm test', { toolUseId: 'a' }), reply);
+    expect(chat.cards).toHaveLength(0);
+    on = false;
+    await decideHook(chat.shell('npm test', { toolUseId: 'b' }), reply);
+    expect(chat.cards).toHaveLength(1);
+    on = true;
+    await decideHook(chat.shell('npm run build', { toolUseId: 'c' }), reply);
+    expect(chat.cards).toHaveLength(1);
+  });
+});

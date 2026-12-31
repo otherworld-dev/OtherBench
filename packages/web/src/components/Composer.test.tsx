@@ -967,11 +967,12 @@ describe('Composer auto mode toggle', () => {
 
   beforeEach(() => {
     reset();
-    useOtherBenchStore.getState().setConnections([conn('cc', 'claude_code'), conn('cc-endpoint', 'claude_code', 'http://localhost:11434'), conn('oll', 'ollama')]);
+    useOtherBenchStore.getState().setConnections([conn('cc', 'claude_code'), conn('cc-endpoint', 'claude_code', 'http://localhost:11434'), conn('oll', 'ollama'), conn('cx', 'codex')]);
     useOtherBenchStore.getState().setProfiles([
       makeProfile({ id: 'sonnet', name: 'Sonnet', connectionId: 'cc', modelId: 'sonnet' }),
       makeProfile({ id: 'local-cc', name: 'Local CC', connectionId: 'cc-endpoint', modelId: 'qwen3', isDefault: false }),
       makeProfile({ id: 'qwen', name: 'Qwen', connectionId: 'oll', modelId: 'qwen3', isDefault: false }),
+      makeProfile({ id: 'gpt', name: 'GPT', connectionId: 'cx', modelId: 'gpt-x', isDefault: false }),
     ]);
   });
   afterEach(cleanup);
@@ -984,7 +985,19 @@ describe('Composer auto mode toggle', () => {
   }
   const toggle = () => screen.getByRole('button', { name: 'Auto mode' });
 
-  it('is hidden when no selected profile uses Claude Code', () => {
+  it('shows for Codex, saying what runs in its sandbox and what still asks, without what is only for Claude Code', async () => {
+    renderWith({ profileId: 'gpt', autoMode: true });
+    expect(toggle()).toHaveAttribute('aria-pressed', 'true');
+    expect(toggle()).toHaveAttribute('title', expect.stringMatching(/^Auto mode is on: Codex works in its sandbox without asking\. It still asks before/));
+    expect(screen.queryByRole('combobox', { name: 'Effort' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('combobox', { name: 'Claude account' })).not.toBeInTheDocument();
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: 'Compare' }));
+    await user.click(screen.getByRole('checkbox', { name: 'Sonnet' }));
+    expect(toggle()).toHaveAttribute('title', expect.stringMatching(/Claude Code decides routine tool calls.*Codex works in its sandbox/));
+  });
+
+  it('is hidden when no selected profile has it', () => {
     renderWith({ profileId: 'qwen' });
     expect(screen.queryByRole('button', { name: 'Auto mode' })).not.toBeInTheDocument();
   });
@@ -1231,7 +1244,6 @@ describe('Composer plan mode pill', () => {
     useOtherBenchStore.getState().setChats([chat]);
     render(<Composer chat={chat} />);
     expect(screen.queryByRole('button', { name: 'Plan mode' })).toBeNull();
-    expect(screen.queryByRole('button', { name: 'Auto mode' })).toBeNull();
     act(() => useOtherBenchStore.getState().setChats([{ ...chat, planMode: true }]));
     expect(pill()).toHaveAttribute('title', 'Codex has no Plan mode yet. Turn Plan mode off, or choose another profile.');
     mockedChatsPatch.mockResolvedValue({ ...chat, planMode: false });

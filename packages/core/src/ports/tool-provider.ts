@@ -117,6 +117,12 @@ export interface ToolContext {
    */
   unattendedAuto?: boolean;
   /**
+   * Whether Auto is on, asked as each call is decided, so that the chat's switch holds from the next call. What it
+   * lets by is `codexAutoGrant` (permissions/modes.ts). Set only by the Codex engine, for its own calls and for
+   * OtherBench's tools alike: an API model has no Auto, and Claude Code's gate says it with `ApprovalOptions.deferAsk`.
+   */
+  codexAuto?: () => boolean;
+  /**
    * The call is in a job chat (docs/features/jobs.md): the
    * broker's job rules apply (`permissions/job.ts`), nothing is handed to
    * Claude Code's classifier, and Claude Code's own folders (the user's

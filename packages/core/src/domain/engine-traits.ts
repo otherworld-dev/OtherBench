@@ -74,7 +74,7 @@ const TRAITS: Record<ConnectionKind, EngineTraits> = {
     keepsSessions: true,
     compactsItself: true,
     takesMidReplyMessages: false,
-    offersAuto: false,
+    offersAuto: true,
     offersEffort: true,
     takesListedTools: true,
     readsProjectFiles: false,

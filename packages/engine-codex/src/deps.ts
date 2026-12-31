@@ -17,6 +17,8 @@ export interface CodexEngineDeps {
   hookProgram: string;
   approvals: Pick<ToolProvider, 'requestApproval'>;
   audit: Pick<AuditRepo, 'create'>;
+  /** The chat's own switches as they are now, or null when it is gone. Without it, Auto stays as the request has it. */
+  chatSettings?(chatId: string): { autoMode: boolean } | null;
   /** Which replies each thread holds. Without it, a chat that comes back from another engine always starts a fresh thread. */
   sessions?: EngineSessionStore;
   /** Looks at the files that set up AIs before and after a reply that runs a command. */

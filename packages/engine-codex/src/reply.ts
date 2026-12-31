@@ -41,7 +41,7 @@ export interface ReplyInput {
   /** OpenAI doesn't take the thread any more. */
   onRefusedThread?: () => void;
   secretFolders: readonly string[];
-  deps: Pick<CodexEngineDeps, 'approvals' | 'audit' | 'setupWatch' | 'waits'>;
+  deps: Pick<CodexEngineDeps, 'approvals' | 'audit' | 'chatSettings' | 'setupWatch' | 'waits'>;
   /** The chat the process is registered for, when that isn't the request's. */
   chatId?: string;
 }
@@ -112,8 +112,10 @@ export class CodexReply {
     );
     // One object for the whole reply: its images are counted by it.
     const signal = AbortSignal.any([req.signal, this.end.signal]);
+    // The chat's switch as it is when a call is decided. A run nobody watches goes by its own, never the chat's.
+    const codexAuto = (): boolean => (req.unattended === true ? undefined : deps.chatSettings?.(req.chatId)?.autoMode) ?? req.autoMode === true;
     // Read anew each time: loading a skill adds its folder.
-    const context = (): ToolContext => ({ ...toolContextFor(req, signal), chatId, closedFolders: input.secretFolders });
+    const context = (): ToolContext => ({ ...toolContextFor(req, signal), chatId, closedFolders: input.secretFolders, codexAuto });
     this.tools = {
       tools: req.tools,
       get ctx() {

@@ -243,10 +243,11 @@ describe('from elsewhere', () => {
   });
 });
 
-it("Auto, Plan mode, schedules, jobs and guided chats say why Codex can't be used", () => {
+it("Plan mode, schedules, jobs and guided chats say why Codex can't be used", () => {
   render(<CodexCantYet />);
   const section = screen.getByRole('region', { name: "What Codex can't do yet" });
-  for (const what of ['Auto mode', 'Plan mode', 'Schedules', 'Jobs', 'Guided chats']) expect(section).toHaveTextContent(what);
+  for (const what of ['Plan mode', 'Schedules', 'Jobs', 'Guided chats']) expect(section).toHaveTextContent(what);
+  expect(section).not.toHaveTextContent('Auto mode');
   expect(section).toHaveTextContent(/link/);
   expect(section).toHaveTextContent(/whole drive/);
 });
