@@ -1,5 +1,6 @@
 import { dirname, join } from 'node:path';
 import type { RemoteSessionRepo } from '@otherbench/core/ports/store.js';
+import { HTTPS_DIR, LOGIN_FILE } from '../own-folders.js';
 import { LoginFileError, NoPasswordError, RemoteStartError } from './errors.js';
 import { createRemoteAccess, type RemoteAccess, type RemoteTls } from './index.js';
 import { PasswordFile } from './password.js';
@@ -18,7 +19,7 @@ export interface SignInOptions {
 
 /** `<dir of secrets.json>/login.json`. */
 export function loginPathFor(secretsPath: string): string {
-  return join(dirname(secretsPath), 'login.json');
+  return join(dirname(secretsPath), LOGIN_FILE);
 }
 
 export interface SignInCheck {
@@ -54,7 +55,7 @@ export function checkSignIn(o: SignInOptions, secretsPath: string): SignInCheck 
   if (o.loopback && o.trustProxies.length === 0) {
     notes.push("Warning: sign-in is on, but OtherBench only listens on this machine, so other devices can't reach it. Add --host 0.0.0.0 (or this machine's address), or put an HTTPS proxy in front and pass --trust-proxy.");
   }
-  return { loginPath, httpsDir: join(dirname(secretsPath), 'https'), files, notes };
+  return { loginPath, httpsDir: join(dirname(secretsPath), HTTPS_DIR), files, notes };
 }
 
 export interface SignIn {

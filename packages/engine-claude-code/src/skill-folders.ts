@@ -61,6 +61,12 @@ export function claudeGlobalFiles(env: NodeJS.ProcessEnv, workspaceRoot: string,
   return [{ root: file, access: 'readwrite' }];
 }
 
+/** The places above, whether or not they are there and whatever the workspace holds: where Claude Code keeps its own files, by path. */
+export function claudePlaces(env: NodeJS.ProcessEnv, workspaceRoot: string, home: string = homedir()): string[] {
+  const configDir = claudeConfigDir(env, home);
+  return [join(configDir, 'skills'), join(configDir, 'plugins', 'cache'), join(configDir, 'projects', claudeProjectName(workspaceRoot)), join(configDir, 'CLAUDE.md')];
+}
+
 /** Claude Code's longest project folder name before it cuts it and adds a hash. */
 const MAX_PROJECT_NAME = 200;
 

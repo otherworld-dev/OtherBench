@@ -40,6 +40,8 @@ interface LoadInput {
   userRules: boolean;
   leaveOutAgentsMd: boolean;
   readsFiles: boolean;
+  /** Whether a path is in OtherBench's own folders: a project's rules can import nothing there, nor its notes be kept there. */
+  isClosed?: (path: string) => boolean;
 }
 
 /** The skills as a list of at most `room` characters; null when there are none and no `problem` to tell the chat of. */
@@ -59,8 +61,8 @@ function loadRulesAndNotes(i: LoadInput, share: number): ProjectFiles | null {
   const refused = new Set<string>();
   const budget = { left: MAX_LOAD_BYTES };
   let partRead = false;
-  const reader = (root: string, shownAs: string) => (path: string, onlyCheck = false): string | null => {
-    const r = readRuleFile(root, path, budget, onlyCheck);
+  const reader = (root: string, shownAs: string, isClosed = i.isClosed) => (path: string, onlyCheck = false): string | null => {
+    const r = readRuleFile(root, path, budget, onlyCheck, isClosed);
     if (r === 'refused') refused.add(`${shownAs}${path}`);
     if (r === 'absent' || r === 'refused') return null;
     // An AGENTS.md left to the engine is only looked at, so nothing of it is missing from the prompt.
@@ -69,7 +71,7 @@ function loadRulesAndNotes(i: LoadInput, share: number): ProjectFiles | null {
   };
   const rules = collectRules({
     read: reader(i.workspaceRoot, ''),
-    globalRules: i.userRules ? reader(i.configDir, '~/.claude/')('CLAUDE.md') : null,
+    globalRules: i.userRules ? reader(i.configDir, '~/.claude/', () => false)('CLAUDE.md') : null,
     leaveOutAgentsMd: i.leaveOutAgentsMd,
     maxChars: share - projectRulesPrompt('').length,
   });
@@ -90,7 +92,7 @@ function loadRulesAndNotes(i: LoadInput, share: number): ProjectFiles | null {
 }
 
 /** The project's notes folder and its index as a prompt block of at most `room` characters ('' when there is no room for one), or null when it has none. */
-function loadNotes(i: { workspaceRoot: string; configDir: string; readsFiles: boolean }, room: number): { root: string; prompt: string; notice: string | null } | null {
+function loadNotes(i: LoadInput, room: number): { root: string; prompt: string; notice: string | null } | null {
   const root = notesHome(i);
   if (root === null) return null;
   const block = (index: string | null): string => {

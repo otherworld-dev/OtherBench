@@ -11,6 +11,7 @@ import { claudeConfigDir } from '@otherbench/core/domain/claude-config-dir.js';
 import { runArtifactCommand } from '@otherbench/core/domain/artifacts.js';
 import { CHAT_STATUS_OFFERED } from '@otherbench/core/domain/chat-status-tool.js';
 import { runRecallCommand } from '@otherbench/core/domain/recall.js';
+import { ownFolderCheck } from '@otherbench/core/domain/own-folders.js';
 import { PermissionBroker } from '@otherbench/core/domain/permissions.js';
 import { reconcileInterruptedTurns } from '@otherbench/core/domain/reconcile.js';
 import { TurnRunner } from '@otherbench/core/domain/turn.js';
@@ -81,6 +82,7 @@ import { backgroundBlocksSwitch } from './background-switch.js';
 import { startTurn } from './turn-start.js';
 import { TurnGate } from './turn-gate.js';
 import { realFolderPath } from './real-folder.js';
+import { ownFoldersOf } from './own-folders.js';
 import { SetupReplies } from './shared/setup-replies.js';
 import { overlaps, SetupWatchService } from './shared/setup-watch.js';
 import { ChatSendService } from './chat-sends/service.js';
@@ -710,7 +712,8 @@ async function openContainer(options: ContainerOptions, onStoreClosed: () => voi
   // Claude's folders are looked in for the names of its commands only once someone changes or proposes one.
   const claudeDirs = (): string[] => [...(options.claudeConfigDir === undefined ? [] : [options.claudeConfigDir]), ...(claudeAccounts?.list() ?? []).map((account) => account.configDir)];
   const commandShelf = createCommandShelf({ dataDir, claudeDirs, changed: () => events.emit({ type: 'project-skills-changed' }) });
-  const toolProvider = new OtherBenchToolProvider(store, broker, mcpManager, { skills: skillLibrary, commands: commandShelf, sandbox, browser, media, chats, setupWatch: setupReplies, gitFacts: jobGit.branchFacts(), ...(computer ? { computer } : {}) });
+  const ownFolders = ownFoldersOf({ dbPath: options.dbPath, secretsPath: options.secretsPath, dataDir });
+  const toolProvider = new OtherBenchToolProvider(store, broker, mcpManager, { ownFolders, skills: skillLibrary, commands: commandShelf, sandbox, browser, media, chats, setupWatch: setupReplies, gitFacts: jobGit.branchFacts(), ...(computer ? { computer } : {}) });
   const claudeScratchRoot =
     options.dbPath === ':memory:' ? mkdtempSync(join(tmpdir(), 'otherbench-claude-scratch-')) : join(dirname(options.dbPath), 'claude-scratch');
   // Built after the engine, which reads it only once a request is made.
@@ -718,6 +721,7 @@ async function openContainer(options: ContainerOptions, onStoreClosed: () => voi
   const claudeEngine = new ClaudeCodeChatEngine({
     query: query,
     approvals: toolProvider,
+    ownFolders,
     listEndpointModels: endpointModelLister(aisdkEngine),
     // Which replies each Claude Code session holds, so a chat can come back to one after another engine replied.
     sessions: store.engineSessions,
@@ -833,7 +837,8 @@ async function openContainer(options: ContainerOptions, onStoreClosed: () => voi
     // An engine that doesn't read the folder's AGENTS.md or CLAUDE.md itself gets them in its prompt, with the skills it may load.
     projectFiles: async ({ profile, workspaceRoot }) => {
       const { skills, problem } = profile.model?.supportsTools === false ? { skills: [], problem: null } : await turnSkills(workspaceRoot, profile.skillsOff ?? []);
-      return loadProjectFiles({ workspaceRoot, configDir: claudeConfigDir(process.env), userRules: profile.toolPolicy.agentUserSettings === true, leaveOutAgentsMd: false, readsFiles: profile.toolPolicy.fs !== 'off', contextWindow: profile.model?.contextWindow ?? null, skills, skillsProblem: problem });
+      const isClosed = ownFolderCheck(ownFolders, [workspaceRoot]);
+      return loadProjectFiles({ workspaceRoot, isClosed: (path) => isClosed(path) !== null, configDir: claudeConfigDir(process.env), userRules: profile.toolPolicy.agentUserSettings === true, leaveOutAgentsMd: false, readsFiles: profile.toolPolicy.fs !== 'off', contextWindow: profile.model?.contextWindow ?? null, skills, skillsProblem: problem });
     },
   });
   const streamRegistry = new StreamRegistry(turnRunner, store);

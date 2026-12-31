@@ -86,13 +86,15 @@ UI from the same origin — open that URL in a browser. Useful flags (all
 optional):
 
 ```
-npm run serve -- --port 8080 --db ./my-otherbench.db --host 0.0.0.0 --token secret123
+npm run serve -- --port 8080 --db ./otherbench-data/otherbench.db --host 0.0.0.0 --token secret123
 ```
 
 - `--db <path>` — where the SQLite database lives (defaults to
   `~/.otherbench/otherbench.db`). Provider API keys are stored separately, encrypted,
   next to it (`secrets.json`) — see `docs/HANDOVER.md` for the exact
   guarantees that does and doesn't give you.
+  Give it a folder of its own: AI file tools can't open anything in the folder
+  it is in.
 - `--host` — OtherBench **refuses to start** on a non-loopback host unless you
   also pass `--token`, since that would otherwise expose the whole API
   (including a way to read provider keys) to anything that can reach it.

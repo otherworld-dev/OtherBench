@@ -1,6 +1,7 @@
 import { dirname, join } from 'node:path';
 import type { RemoteSessionRepo } from '@otherbench/core/ports/store.js';
 import type { Context } from 'hono';
+import { DEVICE_KEY_FILE } from '../own-folders.js';
 import { clientAddress, normalizeIp } from './client-address.js';
 import { DeviceKeys } from './devices.js';
 import { LoginLimiter } from './limiter.js';
@@ -76,7 +77,7 @@ export function createRemoteAccess(o: RemoteAccessOptions): RemoteAccess {
     passwords,
     sessions,
     limiter,
-    devices: new DeviceKeys(join(dirname(o.loginPath), 'device-key.json'), now, log),
+    devices: new DeviceKeys(join(dirname(o.loginPath), DEVICE_KEY_FILE), now, log),
     log,
     clientAddress: (c) => clientAddress(c, trusted),
     close: () => {

@@ -4,9 +4,10 @@ import { join } from 'node:path';
 import { isProtectedAgentPath } from '@otherbench/core/domain/agent-tools.js';
 import { cardLine } from '@otherbench/core/domain/card-text.js';
 import { containPath } from '@otherbench/core/domain/paths.js';
+import { ownFolderRefusal } from '@otherbench/core/domain/own-folders.js';
 import { NOTES_INDEX_LIMIT, tidyNotesIndex } from '@otherbench/core/domain/project-rules.js';
 import type { ToolContext, ToolSpec } from '@otherbench/core/ports/tool-provider.js';
-import { ArgsError, BinaryFileError, FileTooLargeError, MAX_READ_BYTES, openVerified, requireString, runTool, ToctouGuardError } from './fs-tools.js';
+import { ArgsError, BinaryFileError, closedCheck, FileTooLargeError, MAX_READ_BYTES, openVerified, requireString, runTool, SecretFileError, ToctouGuardError } from './fs-tools.js';
 
 export const SAVE_NOTE = 'save_note';
 
@@ -86,6 +87,8 @@ export const noteTool: ToolSpec = {
       const note = noteOf(args);
       const home = ctx.notesRoot;
       if (home === undefined) throw new ArgsError('This chat has no project notes folder.');
+      const why = closedCheck(ctx)(home);
+      if (why !== null) throw new SecretFileError(ownFolderRefusal(home, why));
       // The card said Save (`describeCall`): what appeared since may not go without a card that says Replace.
       const isNew = (args as { replaces?: unknown }).replaces === false;
       return oneAtATime(home, () => saveNote(home, note, isNew));

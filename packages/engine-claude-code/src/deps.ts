@@ -1,4 +1,5 @@
 import type { McpServerConfig, Options, SDKMessage, SDKUserMessage, SlashCommand } from '@anthropic-ai/claude-agent-sdk';
+import type { OwnFolders } from '@otherbench/core/domain/own-folders.js';
 import type { DiscoveredModel } from '@otherbench/core/ports/chat-engine.js';
 import type { EngineSessionStore } from '@otherbench/core/ports/store.js';
 import type { ToolProvider, ToolSpec } from '@otherbench/core/ports/tool-provider.js';
@@ -83,6 +84,8 @@ export interface ClaudeCodeEngineDeps {
    * or monitor commands. Without it a job turn is refused: it can't be run safely.
    */
   jobNoHooksDir?: () => string;
+  /** OtherBench's own folders on this machine, which Claude Code's file tools may not open. Without it, none are closed. */
+  ownFolders?: OwnFolders;
   /** Builds OtherBench's MCP server from its name and tools; defaults to the SDK's in-process server. Tests pass a fake. */
   mcpServer?: (name: string, tools: OtherBenchServerTool[]) => McpServerConfig;
 }

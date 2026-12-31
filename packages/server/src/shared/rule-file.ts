@@ -10,11 +10,11 @@ const MAX_FILE_BYTES = 1024 * 1024;
  * A rules file's text (without a byte order mark), its bytes, and whether that is only its first `MAX_FILE_BYTES`;
  * 'absent' when nothing (or a folder) is there; 'refused' when something is,
  * but it is a secret, leads out of `root`, is a second name for a file (a hard
- * link, see core paths.ts), isn't text, can't be read or no longer fits
- * `budget`, which what is read comes out of. `onlyCheck` opens nothing and
- * gives no text.
+ * link, see core paths.ts), is in OtherBench's own folders (`isClosed`), isn't
+ * text, can't be read or no longer fits `budget`, which what is read comes out
+ * of. `onlyCheck` opens nothing and gives no text.
  */
-export function readRuleFile(root: string, path: string, budget: { left: number } = { left: MAX_FILE_BYTES }, onlyCheck = false): { text: string; bytes: Buffer; cut: boolean } | 'absent' | 'refused' {
+export function readRuleFile(root: string, path: string, budget: { left: number } = { left: MAX_FILE_BYTES }, onlyCheck = false, isClosed: (path: string) => boolean = () => false): { text: string; bytes: Buffer; cut: boolean } | 'absent' | 'refused' {
   try {
     lstatSync(join(root, path));
   } catch {
@@ -24,7 +24,7 @@ export function readRuleFile(root: string, path: string, budget: { left: number 
   try {
     const resolved = containPath(root, path);
     // Judged on the name as written and on what it leads to.
-    if (secretPathRefusal(path, { root: containPath(root, '.'), path: resolved }) !== null || hasShortNameSegment(path)) return 'refused';
+    if (secretPathRefusal(path, { root: containPath(root, '.'), path: resolved }) !== null || hasShortNameSegment(path) || isClosed(resolved)) return 'refused';
     const before = statSync(resolved, { bigint: true });
     if (before.isDirectory()) return 'absent';
     // Not a pipe or a device, which could hold the server up.

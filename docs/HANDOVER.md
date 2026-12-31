@@ -537,6 +537,28 @@ system prompt names them. Shell commands are not path-contained, so read-only
 binds file tools only; shell approval is still the control. A folder missing
 on the machine running the reply is left out of that turn.
 
+**OtherBench's own folders are closed to every AI's file tools**
+(`core/domain/own-folders.ts`): the data folder and the folder of the secrets
+file, set in `server/src/own-folders.ts`. A chat whose folder is one of them or
+contains it (a home folder, a drive) can't read, list, search or write anything
+there; a listing or a search of a folder above leaves the contents out. Links,
+short names and substituted drives are followed, and what can't be told is
+refused. Two things stay open: the library of skills and commands, and a chat's
+own folder strictly inside one (a job's, an add-on's), for that chat only. Even
+then the database, its attachments, the Codex homes, the secrets, the sign-in
+files and the HTTPS and paired machines' keys stay closed, wherever a link has
+put them. If one of these can't be found, every file tool call is refused and
+the log says so once. A project's `AGENTS.md` or `CLAUDE.md` can't import a file
+from there, and OtherBench's own loader takes no notes folder from there that a
+project's settings or links name (Claude Code reads its settings itself; see
+Known gaps). The file tools and `save_note` ask as they open a path; Claude Code's own file tools
+are asked about in its gate (`engine-claude-code/src/approval.ts`), where its own
+skills, project folder and global CLAUDE.md stay open if its config folder is in
+the data folder. Deny rules for the secrets' names (`ownDenyRules` in
+`process-options.ts`) keep them out of its Grep and Glob from a folder above,
+and out of the `@` imports it reads by itself. What a person opens in the app isn't affected. See Known gaps
+for what this doesn't cover.
+
 **The viewer reads chat folders the same way the file tools do** (Deck #826).
 Every path goes through `containPathIn` and fs-tools' `openVerified` /
 `readdirVerified`, on this machine only; on Windows a path with `:` after the
@@ -856,6 +878,26 @@ this on startup.
   known (`pendingEvents`, replayed by `loadMessages`), `chatReloads` counters,
   and `VariantTabs`' small per-message caches. Each undocked window prunes
   its own store.
+- **OtherBench's own folders are closed to file tools only.** A shell command
+  can read whatever the user can, the database and the secrets with their key
+  included, and one in the sandbox can read them when the chat's folder
+  contains them; shell approval is the control there (Codex's own sandbox does
+  close them). An MCP server that opens files can read there too: what it does
+  with a path isn't checked. Claude Code's Grep and Glob from a folder above,
+  and its own `@` imports, are kept from the secrets by name, not from the rest
+  (add-ons' data, jobs' folders, imported documents). Those rules know the
+  folder by its last name only, so a folder of the same name elsewhere has the
+  same files left out (`attachments`, say, when `--db` is in a project's
+  folder), and there they can't be read, edited or found by Claude Code.
+  Claude Code also reads `autoMemoryDirectory` from a project's
+  `.claude/settings.local.json` by itself, past those rules: a `MEMORY.md` in a
+  folder it names there (an add-on's data, say) goes into the prompt, unless it
+  is one of the secrets. Where the chat's folder is a network path, no rule was
+  found that stops an `@` file in a command, so the secrets' rules don't hold
+  there (that includes a data folder at a share's root). A chat folder given as a
+  network path to this same machine (`\\localhost\C$\...`) isn't recognised as
+  the same place. Only the running server's folders are closed: one started
+  with `--db` elsewhere doesn't close `~/.otherbench`.
 - **`list_dir` holds no verifiable handle.** Covered above under TOCTOU —
   repeating it here because it's the sharpest instance of "narrowed, not
   closed": Node has no fd-based `readdir`, so this one is structural, not a
