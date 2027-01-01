@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { chatLockOf, INCOGNITO_LOCK, lockedChangeProblem } from '@otherbench/core/domain/chat-lock.js';
+import { chatLockOf, INCOGNITO_APP_LOCK, INCOGNITO_LOCK, isAppIncognito, lockedChangeProblem } from '@otherbench/core/domain/chat-lock.js';
 import { fetchInFlight } from '../peer/forward.js';
 import { rm } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -165,12 +165,11 @@ export function chatsRoutes(container: Container): Hono {
 
   app.post('/', async (c) => {
     const body = (await readJsonBody(c)) as ChatBody;
-    // An incognito chat (docs/features/incognito-chat.md) starts blank and leaves nothing behind: no project, app or
-    // folder (each would lend it instructions, notes or memory), and never added to memory.
+    // An incognito chat (docs/features/incognito-chat.md) starts blank and leaves nothing behind: no project (it
+    // would lend it instructions and memory), and never added to memory. In an app it has the app's folder, else none.
     const incognito = optionalBoolean(body.incognito, 'incognito', false);
     if (incognito) {
       if ((body.projectId ?? null) !== null) throw new HTTPException(400, { message: "An incognito chat can't be in a project." });
-      if ((body.appId ?? null) !== null) throw new HTTPException(400, { message: "An incognito chat can't be in an app." });
     }
     const project = body.projectId === undefined || body.projectId === null ? null : requireExistingProject(container, body.projectId);
     const parent = project ? projectParentOf(project, (id) => container.store.projects.get(id)) : null;
@@ -205,7 +204,7 @@ export function chatsRoutes(container: Container): Hono {
     // sub-project without a folder falls back to its parent's.
     const requested = parseWorkspaceBody(container, body);
     if (incognito && requested !== undefined && requested !== null) throw new HTTPException(400, { message: "An incognito chat can't have a folder." });
-    const workspace = incognito ? null : appRow ? appRow.workspace : requested !== undefined ? requested : (project?.workspace ?? parent?.workspace ?? null);
+    const workspace = appRow ? appRow.workspace : incognito ? null : requested !== undefined ? requested : (project?.workspace ?? parent?.workspace ?? null);
 
     const created = container.store.chats.create({
       id: randomUUID(),
@@ -219,7 +218,7 @@ export function chatsRoutes(container: Container): Hono {
       appId: appRow?.id ?? null,
       // A new chat starts with Auto on (Claude Code decides routine tool calls), unless the request says otherwise.
       autoMode: body.autoMode === undefined ? true : optionalBoolean(body.autoMode, 'autoMode', true),
-      ...(incognito ? { memoryExcluded: true, locked: INCOGNITO_LOCK } : {}),
+      ...(incognito ? { memoryExcluded: true, locked: appRow ? INCOGNITO_APP_LOCK : INCOGNITO_LOCK } : {}),
     });
     if (appRow) openApp(container, appRow);
     return c.json(chatView(container, created), 201);
@@ -269,6 +268,8 @@ export function chatsRoutes(container: Container): Hono {
     // the app. Leaving the app in the same PATCH (appId: null, or into a project) frees it.
     const appAfter = body.appId !== undefined ? (movedTo?.id ?? null) : setsProject ? null : current.appId;
     if (setsWorkspace(body) && appAfter !== null) throw new HTTPException(400, { message: APP_FOLDER_LOCKED });
+    // Nor can an incognito one's as it leaves, or after: it was made to work in its app's folder and nowhere else.
+    if (setsWorkspace(body) && isAppIncognito(current)) throw new HTTPException(409, { message: "An incognito chat's folder can't be changed." });
     // A folder is a path on the machine the chat runs on (after this patch).
     const workspace = parseWorkspaceBody(container, body, patch.runsOn ?? current.runsOn);
     if (workspace !== undefined) patch.workspace = workspace;

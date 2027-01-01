@@ -35,6 +35,8 @@ export interface StartConfigInput {
   scratch: string;
   /** Folders no command may read: the Codex home and OtherBench's data folder. */
   secretFolders: readonly string[];
+  /** Folders of notes this chat keeps closed, there or not (`EngineRequest.incognito`). None for any other chat. */
+  closedFolders: readonly string[];
   /** Prints the token for OpenAI. */
   token: HelperCommand;
   /** Answers whether a call may run. */
@@ -78,6 +80,8 @@ const TOOL_TIMEOUT_S = 21_600;
 /** Windows takes 32,767 characters; the rest is for codex.exe's own path. */
 const MAX_COMMAND_LINE = 31_000;
 const MAX_LINKS = 40;
+/** Codex reads a path with one of these as a pattern, and has no way to write the plain character. */
+const PATTERN_CHARS = /[[\]*?]/;
 
 /** Read-only at the top of each chat folder. `.git` too: its settings and hooks name programs that git runs outside the sandbox. */
 const SETUP_NAMES = ['AGENTS.md', 'AGENTS.override.md', 'CLAUDE.md', 'CLAUDE.local.md', '.claude', '.codex', '.agents', '.mcp.json', '.git'];
@@ -184,7 +188,11 @@ class Rules {
 /** `root` is the workspace, or null when the chat may not use its folders. */
 function permissionProfile(input: StartConfigInput, root: string | null, shell: boolean): TomlValue {
   const rules = new Rules();
-  const secrets = input.secretFolders.map(realPath);
+  const notes = input.closedFolders.map(realPath);
+  const secrets = [...input.secretFolders.map(realPath), ...notes];
+  // A rule that Codex reads as a pattern, or that names another machine, would leave the folder open unsaid.
+  const unnameable = secrets.find((path) => PATTERN_CHARS.test(path)) ?? notes.find((path) => !/^[A-Za-z]:[\\/]/.test(path));
+  if (unnameable !== undefined) throw new Error(`Codex can't keep "${unnameable}" closed: its rules can only name a folder on a drive letter, with no [ ] * or ? in its path. Use another AI here.`);
   for (const secret of secrets) rules.add(secret, 'deny');
   const folders = root === null ? [] : chatFolders(root, input.folders);
   if (root === null) rules.add(realPath(input.scratch), 'read');
@@ -293,8 +301,7 @@ function usableFolder(given: string): string {
   const check = (path: string): void => {
     if (!/^[A-Za-z]:[\\/]/.test(path)) refuse('only folders on a drive letter (like C:\\Users\\you\\project) can be used.');
     if (win32.resolve(path) === win32.parse(path).root) refuse('it is a whole drive. Choose a folder on it.');
-    // Codex reads a path with one of these as a pattern, and has no way to write the plain character.
-    if (/[[\]*?]/.test(path)) refuse('its path has a [ or ] in it. Rename the folder, or use another AI here.');
+    if (PATTERN_CHARS.test(path)) refuse('its path has a [ or ] in it. Rename the folder, or use another AI here.');
   };
   check(given);
   let path: string;

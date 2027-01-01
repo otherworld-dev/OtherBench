@@ -939,6 +939,23 @@ describe.runIf(windows)('Auto', () => {
   });
 });
 
+describe.runIf(windows)('an incognito chat in an app', () => {
+  it('has its notes closed in the sandbox and to the gate, in a process of its own', async () => {
+    const notes = join(chat.hooks.work, '.claude', 'memory');
+    await chat.send('one');
+    let answer: unknown;
+    chat.codex.scripts = [async (turn) => { answer = await turn.check('v1', 'view_image', { path: '.claude/memory/a.png' }); turn.done(); }];
+    const out = await chat.send('two', { incognito: { closedFolders: [notes] } });
+    expect(out.error).toBeUndefined();
+    const [plain, closed] = chat.codex.servers.map((server) => server.input.config.join('\n'));
+    const named = JSON.stringify(notes).slice(1, -1);
+    expect(plain).not.toContain(named);
+    expect(closed).toContain(named);
+    expect(chat.codex.servers.map((server) => server.alive)).toEqual([false, true]);
+    expect(JSON.stringify(answer)).toContain('memory notes');
+  });
+});
+
 describe.runIf(windows)('searching the web', () => {
   const setting = (n: number) => chat.codex.servers[n]!.input.config.find((entry) => entry.startsWith('web_search='));
   const onKey = async (usesKey: boolean): Promise<void> => {

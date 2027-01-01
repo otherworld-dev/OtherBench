@@ -53,10 +53,11 @@ describe('chatMenuItems and apps (spec 2026-10-20-code-tab-design, Goal 8)', () 
   });
 
   it('offers an incognito chat no move to a project or app, and no memory switch', () => {
-    const items = chatMenuItems(chat({ locked: 'incognito', memoryExcluded: true }), [project('p', 'P')], chatHandlers(), null, false, apps);
-    const ids = items.map((i) => i.id);
-    for (const gone of ['move', 'move-app', 'move-out-app', 'memory']) expect(ids, gone).not.toContain(gone);
-    for (const kept of ['rename', 'pin', 'export']) expect(ids, kept).toContain(kept);
+    for (const over of [{ locked: 'incognito' }, { locked: 'incognito-app', appId: 'B' }]) {
+      const ids = chatMenuItems(chat({ ...over, memoryExcluded: true }), [project('p', 'P')], chatHandlers(), null, false, apps).map((i) => i.id);
+      for (const gone of ['move', 'move-app', 'move-out-app', 'memory']) expect(ids, `${over.locked} ${gone}`).not.toContain(gone);
+      for (const kept of ['rename', 'pin', 'export']) expect(ids, `${over.locked} ${kept}`).toContain(kept);
+    }
   });
 
   it('has no Move to app… while there are no apps', () => {

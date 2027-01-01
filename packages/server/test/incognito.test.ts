@@ -1,8 +1,9 @@
-import { mkdtempSync, realpathSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ChatLockedError } from '@otherbench/core/domain/chat-lock.js';
+import type { EngineRequest } from '@otherbench/core/ports/chat-engine.js';
 import type { Chat } from '@otherbench/core/ports/store.js';
 import { createApp } from '../src/app.js';
 import { createContainer, type Container } from '../src/container.js';
@@ -43,6 +44,24 @@ describe('an incognito chat', () => {
     const replyId = ((await res.json()) as { assistantMessageIds: string[] }).assistantMessageIds[0]!;
     for (let i = 0; i < 100 && container.store.messages.get(replyId)!.status === 'streaming'; i++) await new Promise((r) => setTimeout(r, 20));
     expect(container.store.messages.get(replyId)).toMatchObject({ status: 'complete', error: null });
+  });
+
+  it("runs in an app, in the app's folder, and its file tools are kept from the notes there", async () => {
+    const root = join(dir, 'code');
+    mkdirSync(join(root, '.claude', 'memory'), { recursive: true });
+    container.store.apps.create({ id: 'app', name: 'App', workspaceRoot: root, defaultProfileId: null });
+    const made = await createApp(container).request('/api/chats', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ appId: 'app', incognito: true }) });
+    const chat = (await made.json()) as Chat;
+    const sent: EngineRequest[] = [];
+    const stream = container.engine.stream.bind(container.engine);
+    vi.spyOn(container.engine, 'stream').mockImplementation((req) => (sent.push(req), stream(req)));
+    const res = await createApp(container).request(`/api/chats/${chat.id}/turns`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ parentId: null, parts: [{ type: 'text', text: 'hello' }], profileIds: ['p1'] }) });
+    const replyId = ((await res.json()) as { assistantMessageIds: string[] }).assistantMessageIds[0]!;
+    await vi.waitFor(() => expect(container.store.messages.get(replyId)!.status).not.toBe('streaming'));
+    expect(container.store.messages.get(replyId)).toMatchObject({ status: 'complete', error: null });
+    const turn = sent.find((req) => req.purpose === 'turn')!;
+    expect(turn.workspaceRoot).toBe(root);
+    expect(turn.incognito!.closedFolders).toEqual(expect.arrayContaining([join(root, '.claude', 'memory'), join(root, '.agents', 'memory')]));
   });
 
   it('is never handed over', async () => {

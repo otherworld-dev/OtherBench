@@ -57,7 +57,7 @@ setup have their own pages (see Where to look).
 - [Chat status: done, or what's left](features/chat-status.md)
 - [Chat agenda: topic and action points](features/chat-agenda.md)
 - [Chat notes: your own note on each chat](features/chat-notes.md)
-- [Incognito chats: a blank chat with no memory in or out](features/incognito-chat.md)
+- [Incognito chats: a chat with no memory in or out, blank or in an app's folder](features/incognito-chat.md)
 - [Shared rules and notes: AGENTS.md for every AI, and moving a project to it](features/shared-rules.md)
 - [Skills and commands: one library for every AI, a project's own once allowed, and Claude Code's copies](features/skills-and-commands.md)
 - [Setup files a command changed: Keep or Undo, and Claude Code held until then](features/setup-changes.md)

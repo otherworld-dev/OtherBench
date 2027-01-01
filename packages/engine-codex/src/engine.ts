@@ -47,6 +47,8 @@ interface Wanted {
   policy: ToolPolicy;
   workspaceRoot: string | null;
   folders: NonNullable<EngineRequest['folders']>;
+  /** Folders of notes an incognito chat keeps closed. */
+  closedFolders: readonly string[];
   tools: readonly ToolSpec[];
   signal: AbortSignal;
 }
@@ -120,7 +122,7 @@ export class CodexChatEngine implements ChatEngine {
     await this.cleared(chatId, signal);
 
     const context = toolContextFor(req);
-    const wanted: Wanted = { connectionId: profile.connection.id, chatId, lane: `${chatId} ${profile.id}`, policy: profile.toolPolicy, workspaceRoot: req.workspaceRoot, folders: context.folders ?? [], tools: req.tools, signal };
+    const wanted: Wanted = { connectionId: profile.connection.id, chatId, lane: `${chatId} ${profile.id}`, policy: profile.toolPolicy, workspaceRoot: req.workspaceRoot, folders: context.folders ?? [], closedFolders: context.closedNotes ?? [], tools: req.tools, signal };
     // With a plan to make too: a folder Codex can't be held to is said before it, not after.
     const { cwd, shell, config } = this.settings(wanted);
     const plansIn: Wanted = { ...wanted, policy: whilePlanning(wanted.policy) };
@@ -419,8 +421,8 @@ export class CodexChatEngine implements ChatEngine {
     return { process, live, cwd };
   }
 
-  private limits({ policy, workspaceRoot, folders, chatId, connectionId }: Wanted) {
-    return { policy, workspaceRoot, folders, scratch: this.deps.scratchFolder(chatId), secretFolders: this.secretFolders({ connectionId }), web: policy.agentWeb !== false && this.deps.usesKey?.(connectionId) === true };
+  private limits({ policy, workspaceRoot, folders, closedFolders, chatId, connectionId }: Wanted) {
+    return { policy, workspaceRoot, folders, closedFolders, scratch: this.deps.scratchFolder(chatId), secretFolders: this.secretFolders({ connectionId }), web: policy.agentWeb !== false && this.deps.usesKey?.(connectionId) === true };
   }
 
   private secretFolders({ connectionId }: Pick<Wanted, 'connectionId'>): string[] {
@@ -450,7 +452,7 @@ export class CodexChatEngine implements ChatEngine {
   }
 
   private utility(connectionId: string, signal: AbortSignal): Wanted {
-    return { connectionId, chatId: UTILITY, lane: `${UTILITY} ${connectionId}`, policy: UTILITY_POLICY, workspaceRoot: null, folders: [], tools: [], signal };
+    return { connectionId, chatId: UTILITY, lane: `${UTILITY} ${connectionId}`, policy: UTILITY_POLICY, workspaceRoot: null, folders: [], closedFolders: [], tools: [], signal };
   }
 
   private words(): Words {

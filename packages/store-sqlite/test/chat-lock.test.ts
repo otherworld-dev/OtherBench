@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { DatabaseSync } from 'node:sqlite';
-import { ChatLockedError, guidedLock, INCOGNITO_LOCK, JOB_LOCK } from '@otherbench/core/domain/chat-lock.js';
+import { ChatLockedError, guidedLock, INCOGNITO_APP_LOCK, INCOGNITO_LOCK, JOB_LOCK } from '@otherbench/core/domain/chat-lock.js';
 import { encodeHlc } from '@otherbench/core/domain/hlc.js';
 import type { ChangeRow } from '@otherbench/core/domain/sync.js';
 import { InMemoryStore } from '@otherbench/core/testing/fakes.js';
@@ -394,6 +394,40 @@ describe('an incognito chat across machines (docs/features/incognito-chat.md)', 
     pull(a, b);
     b.store.sync.apply([forged(chatChange(a, 'plain'), { locked: INCOGNITO_LOCK })]);
     expect(b.store.chats.get('plain')!.locked).toBeNull();
+  });
+});
+
+describe("an app's incognito chat across machines (docs/features/incognito-chat.md)", () => {
+  function made(): { a: Node; b: Node } {
+    const a = node('pc');
+    const b = node('laptop');
+    seedProfile(a.store);
+    a.store.projects.create({ id: 'proj', name: 'Shop', workspaceRoot: null, defaultProfileId: null });
+    a.store.apps.create({ id: 'app', name: 'App', workspaceRoot: 'E:\\x', defaultProfileId: null });
+    chat(a.store, 'i', { locked: INCOGNITO_APP_LOCK, memoryExcluded: true, appId: 'app', workspace: a.store.apps.get('app')!.workspace });
+    pull(a, b);
+    return { a, b };
+  }
+
+  it('travels with its lock, app and folder', () => {
+    const { a, b } = made();
+    expect(b.store.chats.get('i')).toMatchObject({ locked: 'incognito-app', memoryExcluded: true, appId: 'app', projectId: null, workspace: a.store.chats.get('i')!.workspace });
+  });
+
+  it("follows its app's folder, and takes no project, extra folder or memory", () => {
+    const { a, b } = made();
+    const change = chatChange(a, 'i');
+    b.store.sync.apply([forged(change, { project_id: 'proj', memory_excluded: 0, workspace_root: 'E:\\y', folders: '[{"path":"E:\\\\z","access":"read"}]' })]);
+    const got = b.store.chats.get('i')!;
+    expect(got).toMatchObject({ appId: 'app', projectId: null, memoryExcluded: true, workspace: { root: 'E:\\y' } });
+    expect(got.folders ?? []).toEqual([]);
+  });
+
+  it('arrives without a project, extra folder or memory even when its first copy has them', () => {
+    const { a, b } = made();
+    const change = chatChange(a, 'i');
+    b.store.sync.apply([{ ...change, id: 'new-i', row: { ...change.row, id: 'new-i', project_id: 'proj', memory_excluded: 0 } }]);
+    expect(b.store.chats.get('new-i')).toMatchObject({ locked: 'incognito-app', projectId: null, memoryExcluded: true, appId: 'app', workspace: { root: 'E:\\x' } });
   });
 });
 

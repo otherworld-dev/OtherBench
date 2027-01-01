@@ -1,7 +1,8 @@
 import { useEffect, useLayoutEffect, useRef, useState, type JSX, type ReactNode, type RefObject } from 'react';
 import type { App, Chat } from '@otherbench/core/ports/store.js';
+import { IncognitoIcon } from '../../components/icons.js';
 import { PHONE_BREAKPOINT } from '../../lib/useMediaQuery.js';
-import { titleMatches } from './model.js';
+import { APP_INCOGNITO_TITLE, titleMatches } from './model.js';
 
 /** Where the pop-out sits: against the sidebar's right edge, its full height. */
 function useBesideAnchor(anchor: RefObject<HTMLElement | null>): { left: number; top: number; bottom: number } {
@@ -43,6 +44,7 @@ export interface AppChatsPopoutProps {
   onClose: (reason: 'focus' | 'pointer') => void;
   onOpenAppPage: () => void;
   onNewChat: () => void;
+  onNewIncognitoChat: () => void;
   newChatDisabled: boolean;
   /** Shown in place of the list when there's something to say (a failed action). */
   footer?: ReactNode;
@@ -51,10 +53,10 @@ export interface AppChatsPopoutProps {
 /**
  * One app's chats, popped out beside Code mode's apps-only sidebar (spec 2026-12-01-code-nav-design, layout A):
  * a box to filter them by title, the ones needing the user first, then the rest in the app's own order, and
- * "+ New chat". The rows are the sidebar's own, with their status, menu, pin and rename. Esc or ✕ closes it, as
+ * "+ New chat" with "Incognito" beside it. The rows are the sidebar's own, with their status, menu, pin and rename. Esc or ✕ closes it, as
  * does a click anywhere but the sidebar, the pop-out itself or a menu or dialog over them.
  */
-export function AppChatsPopout({ app, chats, needsYouIds, renderRow, anchor, onClose, onOpenAppPage, onNewChat, newChatDisabled, footer }: AppChatsPopoutProps): JSX.Element {
+export function AppChatsPopout({ app, chats, needsYouIds, renderRow, anchor, onClose, onOpenAppPage, onNewChat, onNewIncognitoChat, newChatDisabled, footer }: AppChatsPopoutProps): JSX.Element {
   const place = useBesideAnchor(anchor);
   const [query, setQuery] = useState('');
   const boxRef = useRef<HTMLDivElement>(null);
@@ -153,7 +155,7 @@ export function AppChatsPopout({ app, chats, needsYouIds, renderRow, anchor, onC
         )}
         {footer}
       </div>
-      <div className="border-t border-[var(--border)] p-1.5">
+      <div className="flex items-center gap-1 border-t border-[var(--border)] p-1.5">
         <button
           type="button"
           data-testid={`app-popout-new-chat-${app.id}`}
@@ -161,9 +163,20 @@ export function AppChatsPopout({ app, chats, needsYouIds, renderRow, anchor, onC
           // aria-disabled, not disabled: a disabled button drops keyboard focus while a chat is being created.
           aria-disabled={newChatDisabled || undefined}
           onClick={newChatDisabled ? undefined : onNewChat}
-          className="w-full rounded-sm px-2 py-1 text-left text-sm text-[var(--accent)] hover:bg-[var(--bg-sunken)] aria-disabled:opacity-40"
+          className="min-w-0 flex-1 rounded-sm px-2 py-1 text-left text-sm text-[var(--accent)] hover:bg-[var(--bg-sunken)] aria-disabled:opacity-40"
         >
           + New chat
+        </button>
+        <button
+          type="button"
+          aria-label={`New incognito chat in ${app.name}`}
+          title={APP_INCOGNITO_TITLE}
+          aria-disabled={newChatDisabled || undefined}
+          onClick={newChatDisabled ? undefined : onNewIncognitoChat}
+          className="btn flex shrink-0 items-center gap-1 px-2 py-0.5 text-xs"
+        >
+          <IncognitoIcon />
+          Incognito
         </button>
       </div>
     </div>

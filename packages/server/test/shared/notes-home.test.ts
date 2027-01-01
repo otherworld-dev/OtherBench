@@ -1,10 +1,11 @@
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { claudeProjectName } from '@otherbench/engine-claude-code/skill-folders.js';
 import { NOTES_INDEX_LIMIT } from '@otherbench/core/domain/project-rules.js';
-import { notesHome } from '../../src/shared/notes-home.js';
+import { closedNotesCheck } from '@otherbench/core/domain/own-folders.js';
+import { notesHome, notesPlaces } from '../../src/shared/notes-home.js';
 import { loadProjectFiles } from '../../src/shared/rules-loader.js';
 
 let tmp: string;
@@ -33,6 +34,48 @@ const folder = (...parts: string[]): string => {
 };
 const setting = (root: string, file: string, dir: unknown): void => put(root, file, JSON.stringify({ autoMemoryDirectory: dir }));
 const home = (): string | null => notesHome({ workspaceRoot: ws, configDir: config });
+
+describe('notesPlaces', () => {
+  it('names every place notes on a folder may be kept, there or not, for each Claude account', () => {
+    const other = folder(tmp, 'other-account');
+    const places = (): string[] => notesPlaces(ws, [config, other]);
+    const plain = [join(ws, '.agents', 'memory'), join(ws, '.claude', 'memory'), join(config, 'projects', claudeProjectName(ws)), join(other, 'projects', claudeProjectName(ws))];
+    expect(places().sort()).toEqual([...plain].sort());
+    setting(ws, '.claude/settings.local.json', join(ws, 'notes-local'));
+    setting(config, 'settings.json', join(tmp, 'mine'));
+    setting(other, 'settings.json', join(tmp, 'others'));
+    expect(places().sort()).toEqual([...plain, join(ws, 'notes-local'), join(tmp, 'mine'), join(tmp, 'others')].sort());
+  });
+
+  it("leaves out a setting that names the chat's folder or one around it, which would close the code", () => {
+    for (const dir of [ws, tmp]) {
+      setting(config, 'settings.json', dir);
+      expect(notesPlaces(ws, [config])).not.toContain(dir);
+    }
+  });
+});
+
+describe.runIf(process.platform === 'win32')('notesPlaces and other machines', () => {
+  it("leaves out a network folder the project's setting names, as looking at one signs in to that machine", () => {
+    for (const dir of ['\\\\host.invalid\\share', '//host.invalid/share', '\\\\?\\UNC\\host.invalid\\share', '\\??\\UNC\\host.invalid\\share']) {
+      setting(ws, '.claude/settings.local.json', dir);
+      expect(notesPlaces(ws, [config]).filter((path) => path.includes('host.invalid'))).toEqual([]);
+    }
+  });
+
+  it("leaves out a folder on a drive or share that isn't there, whoever named it: nothing can be read in it, and it would close every file", () => {
+    const drive = [...'QRSTUVWXYZ'].map((letter) => `${letter}:\\`).find((root) => !existsSync(root))!;
+    for (const dir of [`${drive}notes`, '\\\\host.invalid\\share\\notes']) {
+      setting(config, 'settings.json', dir);
+      setting(ws, '.claude/settings.local.json', dir);
+      const places = notesPlaces(ws, [config]);
+      expect(places).not.toContain(dir);
+      writeFileSync(join(ws, 'a.ts'), 'x');
+      expect(closedNotesCheck(places)(join(ws, 'a.ts'))).toBeNull();
+      expect(closedNotesCheck(places)(join(ws, '.claude', 'memory', 'a.md'))).toBe('notes');
+    }
+  });
+});
 
 describe('notesHome', () => {
   it("picks .agents/memory, the project's local setting, the user's, then Claude Code's own folder", () => {

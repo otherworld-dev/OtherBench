@@ -7,8 +7,8 @@ import { showNewChat } from '../../state/showNewChat.js';
 import { useOtherBenchStore } from '../../state/store.js';
 import { errorText } from './errorText.js';
 
-/** Where a new chat goes: a project, an app, or (nothing) No project; or an incognito chat, which is always in No project. */
-export type CreateInto = { projectId: string } | { appId: string } | { incognito: true };
+/** Where a new chat goes: a project, an app, or (nothing) No project; or an incognito chat, in an app or in No project. */
+export type CreateInto = { projectId: string } | { appId: string; incognito?: true } | { incognito: true };
 
 /**
  * The sidebar's "+ New chat": the bottom button, a project heading's +, an app's "+ New chat" row and the tray menu
@@ -29,7 +29,7 @@ export function useCreateChat({
   /**
    * A new chat in a project, an app (Code mode), or neither. `into` names the
    * group the "+" belongs to; nothing means No project. `{ incognito: true }`
-   * starts an incognito chat, always under No project.
+   * starts an incognito chat under No project, or in the app named with it.
    */
   async function createChat(into?: CreateInto): Promise<void> {
     if (creating) return;
@@ -38,7 +38,7 @@ export function useCreateChat({
     if (into && 'appId' in into) {
       // As for a project: the server gives the chat the app's folder and its
       // default profile, else the app-wide default (spec 2026-10-20-code-tab-design).
-      body = { appId: into.appId };
+      body = into.incognito ? { appId: into.appId, incognito: true } : { appId: into.appId };
     } else if (projectId !== undefined) {
       // The server copies the project's folder and default profile onto the
       // new chat, falling back to the app default profile (spec §2).

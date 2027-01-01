@@ -22,11 +22,11 @@ export interface OwnFolders {
   library?: string | null;
 }
 
-/** Why a path is closed: it is in one of OtherBench's own folders, or that can't be told. */
-export type Closed = 'own' | 'unknown';
+/** Why a path is closed: it is in one of OtherBench's own folders, or in one of memory notes (`closedNotesCheck`), or it is another, incognito chat's conversation, or that can't be told. */
+export type Closed = 'own' | 'notes' | 'incognito' | 'unknown';
 
 export const ownFolderRefusal = (path: string, why: Closed): string =>
-  why === 'own' ? `"${path}" is in one of OtherBench's own folders, which it keeps from every AI.` : `"${path}" couldn't be checked against OtherBench's own folders, which it keeps from every AI.`;
+  why === 'incognito' ? `"${path}" holds an incognito chat's conversation, which no other chat opens. Name a file or a folder beside it instead.` : why === 'notes' ? `"${path}" is in a folder of memory notes, which an incognito chat doesn't open.` : why === 'own' ? `"${path}" is in one of OtherBench's own folders, which it keeps from every AI.` : `"${path}" couldn't be checked against OtherBench's own folders, which it keeps from every AI.`;
 
 /**
  * Whether and why a path is closed (null: it isn't), as a check for one tool call: links, short names and substituted drives are followed on
@@ -73,6 +73,13 @@ export function ownFolderCheck({ folders, always, secrets = [], library, onUnres
   };
 }
 
+/** Whether a path is in one of the folders of notes an incognito chat keeps closed (`ToolContext.closedNotes`), whatever the chat's own folder. */
+export function closedNotesCheck(folders: readonly string[] | undefined): (path: string) => Closed | null {
+  if (!folders || folders.length === 0) return () => null;
+  const check = ownFolderCheck({ folders, always: [] }, []);
+  return (path) => (check(path) === 'own' ? 'notes' : check(path));
+}
+
 function nameTest(pattern: string): (name: string) => boolean {
   const parts = pattern.replace(/\/$/, '').split('*').map((part) => part.replace(/[\\^$.*+?()[\]{}|]/g, '\\$&'));
   const whole = new RegExp(`^${parts.join('.*')}$`, 'is');
@@ -80,7 +87,7 @@ function nameTest(pattern: string): (name: string) => boolean {
 }
 
 /** The name most Windows programs open for a path: Node keeps an ending dot or space and a stream (`data.`, `data::$DATA`), they don't. */
-function windowsName(path: string): string {
+export function windowsName(path: string): string {
   if (process.platform !== 'win32') return path;
   const [root = '', ...names] = resolve(path).split('\\');
   // `.. ` can be taken for `..`, so where it leads can't be told.
@@ -89,7 +96,7 @@ function windowsName(path: string): string {
 }
 
 /** Where a path really is, short names and substituted drives followed too (`containPath` leaves those). What isn't there yet is named in the nearest folder that is. */
-function finalPath(path: string): string {
+export function finalPath(path: string): string {
   const missing: string[] = [];
   for (let at = resolve(path); ; at = dirname(at)) {
     try {

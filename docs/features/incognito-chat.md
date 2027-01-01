@@ -1,12 +1,14 @@
 # Incognito chats
 
 A chat that starts blank and leaves nothing behind, for asking a question without what OtherBench already knows steering
-the answer. Chat mode only. Design: `docs/superpowers/specs/2026-12-16-incognito-chat-design.md` (local, not committed).
+the answer. In Chat mode it has no folder; in Code mode it belongs to an app and works in its folder (the last section).
+Design: `docs/superpowers/specs/2026-12-16-incognito-chat-design.md` and `2026-12-30-incognito-code-chat-design.md` (local,
+not committed).
 
 - **Starting one.** The "Incognito" button at the right of the "Needs you / working" row under the Chat mode search
   box (`ChatFilters`; the footer had no room left at the default sidebar width). It uses the default profile and
   always lands in No project. `POST /api/chats` with
-  `incognito: true`; asking for a project, an app or a folder with it is a 400.
+  `incognito: true`; asking for a project or a folder with it is a 400.
 - **The marker.** A chat lock (`core/domain/chat-lock.ts`), `chat.locked = 'incognito'`, written once when the chat is
   made, synced with it, never changed (the store, a trigger and sync all keep it). The chat is also made with
   `memoryExcluded` set. Unlike a job or guided chat it needs no local row, so it runs on any machine whose build knows
@@ -37,3 +39,39 @@ the answer. Chat mode only. Design: `docs/superpowers/specs/2026-12-16-incognito
   incognito, or back. Dragging one onto a project or app heading is refused by the server with an error, not stopped
   at the drop. A Claude Code clean chat works in its own new scratch folder and has no file tools, so Claude Code's
   per-folder memory there starts empty and can't be written to.
+
+## In an app
+
+For work on an app's code by a model that knows nothing of it from before: no CLAUDE.md, notes, memory or skills.
+
+- **Starting one.** "Incognito" beside "+ New chat" on the app's home and in its chats pop-out. `POST /api/chats` with
+  `appId` and `incognito: true`. It gets the app's folder and default profile, and is listed under the app with the mask.
+- **The marker.** `chat.locked = 'incognito-app'`, which counts as incognito everywhere (`isIncognito`), so all of the
+  above holds for it but the folder. An older build doesn't know this marker and refuses to run it. It can't leave its app
+  or take other folders. When the app's folder changes it goes along, at its next message if that happened on a paired
+  machine. `TurnRunner` refuses one without an app's folder. This machine's `/` commands work in it, and so do the app's
+  own, as you type those yourself.
+- **The folders of notes.** `notesPlaces` (`server/src/shared/notes-home.ts`) names every place notes on the folder may be:
+  `.agents/memory`, `.claude/memory`, the folder a notes setting names, and Claude Code's own folder for the project under
+  each Claude account, earlier transcripts included. They go to the engine as `EngineRequest.incognito.closedFolders` and
+  to each tool call as `ToolContext.closedNotes`; file tools refuse them, and so do sub-agents'. If they can't be worked
+  out the reply isn't run. A network folder that the project's own setting names isn't on the list: looking at one would
+  sign in to that machine. Nor is a folder on a drive that isn't there.
+- **Claude Code.** Its usual prompt and tools, with no setting sources at all, whatever the profile says: no CLAUDE.md,
+  rules, skills (synced ones too), plugins, hooks or MCP config, and its own memory off (`incognitoProcessOptions`). The `deny` and `ask`
+  permission rules of the user's, the folder's and its local settings are read and passed on (`settings-deny.ts`). A
+  settings file that can't be read, or that turns on Claude Code's sandbox, stops the reply with a message naming it.
+  `engine-claude-code/scripts/probe-incognito.mjs` checks all this live, with marker words.
+- **Its conversation on disk.** Claude Code keeps it with those of the app's other chats, in its `projects/<name>` folder,
+  which those may read. So its session is marked with an empty `.otherbench-incognito` file as it starts
+  (`incognito-sessions.ts`), and the gate refuses every other chat's file tools that session, and a search of the whole
+  folder. The chat itself may read only the long output Claude Code saved for it there.
+- **Codex.** Its memories and project files are always off here. The folders of notes above are also closed in its
+  sandbox, so a command in it can't read them, and its hook refuses a call that names one. It won't start when its rules
+  can't keep one closed, such as a folder of notes deep in the app's writable folder.
+- **Gaps.** On Claude Code and API models a shell command can still show what is in a folder of notes; on every engine a
+  command or a search of the whole repo can show the text of a CLAUDE.md. The model is told to leave them alone. Hooks in
+  Claude Code's settings don't run, so one that blocks a call doesn't block it here. A shell command in another chat, or
+  Claude Code used outside OtherBench, can read the conversation on disk; that includes its background memory review
+  (`autoDreamEnabled`), where that is on. When the app's folder is a worktree or a folder inside a repository, notes kept
+  for the repository's main folder aren't on the list: file tools can't reach them, a command can.

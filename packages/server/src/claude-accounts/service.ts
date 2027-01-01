@@ -101,6 +101,11 @@ export class ClaudeAccountService {
     return [MAIN_ACCOUNT, ...this.list().map(toRef)];
   }
 
+  /** Every account's Claude config folder on this machine, main's first. */
+  configFolders(): string[] {
+    return [this.mainFolder(), ...this.list().map((a) => a.configDir)];
+  }
+
   /** The accounts a turn may be moved onto: every one but those known to be signed out. Main first. */
   candidates(): ClaudeAccountRef[] {
     return this.refs().filter((r) => this.deps.signedIn?.(r.slug) !== false);

@@ -1,5 +1,6 @@
 import { basename, parse } from 'node:path';
 import type { Options, Settings } from '@anthropic-ai/claude-agent-sdk';
+import { claudeConfigDir } from '@otherbench/core/domain/claude-config-dir.js';
 import { CLEAN_CHAT_AGENT_TOOLS, agentDisallowedTools } from '@otherbench/core/domain/agent-tools.js';
 import { jobGitProblem, plantedCommandInFolder, plantedCommandReason } from '@otherbench/core/domain/job.js';
 import { hardenedGitEnv, UNSAFE_GIT_ENV } from '@otherbench/core/domain/hardened-git.js';
@@ -9,7 +10,8 @@ import type { ClaudeAccountRef } from '@otherbench/core/types/claude-accounts.js
 import type { ResolvedFolder } from '@otherbench/core/types/workspace.js';
 import type { ClaudeCodeEngineDeps } from './deps.js';
 import { buildChildEnv } from './env.js';
-import { claudeGlobalFiles, claudePlaces, claudeProjectFolders, claudeSkillFolders } from './skill-folders.js';
+import { closedNotesRules, settingsRules } from './settings-deny.js';
+import { claudeGlobalFiles, claudePlaces, claudeProjectFolders, claudeSkillFolders, sessionsFolder } from './skill-folders.js';
 
 /**
  * Deny rules for the claude-setup standard's secrets (core isSecretAgentPath),
@@ -65,10 +67,14 @@ export function claudeFolders(deps: ClaudeCodeEngineDeps, workspaceRoot: string 
   return [...claudeSkillFolders(env, workspaceRoot), ...claudeProjectFolders(env, workspaceRoot), ...claudeGlobalFiles(env, workspaceRoot)];
 }
 
-/** What the gate is told of OtherBench's own folders, and of Claude Code's places, which stay open inside them. */
-export function closedToClaude(deps: ClaudeCodeEngineDeps, workspaceRoot: string | null, account: ClaudeAccountRef | undefined): { ownFolders?: OwnFolders; claudePlaces?: string[] } {
-  if (!deps.ownFolders) return {};
-  return { ownFolders: deps.ownFolders, claudePlaces: workspaceRoot ? claudePlaces(accountEnv(deps, account), workspaceRoot) : [] };
+/** Where Claude Code keeps the sessions of a workspace, for a login. */
+export const sessionsFolderOf = (deps: ClaudeCodeEngineDeps, workspaceRoot: string, account: ClaudeAccountRef | undefined): string => sessionsFolder(accountEnv(deps, account), workspaceRoot);
+
+/** What the gate is told of OtherBench's own folders, of Claude Code's places, which stay open inside them, and of its sessions. */
+export function closedToClaude(deps: ClaudeCodeEngineDeps, workspaceRoot: string | null, account: ClaudeAccountRef | undefined): { ownFolders?: OwnFolders; claudePlaces?: string[]; sessionsFolder?: string } {
+  const sessions = workspaceRoot ? { sessionsFolder: sessionsFolderOf(deps, workspaceRoot, account) } : {};
+  if (!deps.ownFolders) return sessions;
+  return { ...sessions, ownFolders: deps.ownFolders, claudePlaces: workspaceRoot ? claudePlaces(accountEnv(deps, account), workspaceRoot) : [] };
 }
 
 /** Another account's skills and projects are in its own config folder; main reads the inherited one. */
@@ -171,6 +177,34 @@ ${profile.systemPrompt}` : OTHERBENCH_PROMPT,
   };
 }
 
+/**
+ * An app's incognito chat's process (docs/features/incognito-chat.md): Claude Code's coding prompt and tools in the
+ * app's folder, with no settings from anywhere. So no CLAUDE.md or rules (the folder's or the user's), skills, plugins,
+ * hooks or MCP config, whatever the profile says, none of the skills and plugins synced from claude.ai, and its own memory off. What those settings deny or ask about first still is, and
+ * the folders of notes in the chat's folder are left out of its searches.
+ */
+function incognitoProcessOptions(deps: ClaudeCodeEngineDeps, req: EngineRequest & { incognito: { closedFolders: readonly string[] } }, cwd: string, autoMode: boolean): Options {
+  const profile = req.profile;
+  const settings = processSettings(deps);
+  const { deny, ask } = settingsRules({ configDir: claudeConfigDir(accountEnv(deps, req.claudeAccount)), workspaceRoot: cwd });
+  return {
+    cwd,
+    model: profile.modelId,
+    env: { ...buildChildEnv(deps.baseEnv ?? process.env, profile.connection, profile.apiKey, profile.modelId, req.claudeAccount), CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1' },
+    permissionMode: autoMode ? 'auto' : 'default',
+    includePartialMessages: true,
+    settingSources: [],
+    strictMcpConfig: true,
+    settings: { ...settings, autoMemoryEnabled: false, autoDreamEnabled: false, syncClaudeAiSkills: false, syncClaudeAiPlugins: false, permissions: { deny: [...(settings.permissions?.deny ?? []), ...deny, ...closedNotesRules(req.incognito.closedFolders, cwd)], ...(ask.length > 0 ? { ask } : {}) } },
+    disallowedTools: agentDisallowedTools(profile.toolPolicy),
+    systemPrompt: presetPrompt(profile.systemPrompt),
+    ...(profile.params.thinkingBudgetTokens ? { thinking: { type: 'enabled', budgetTokens: profile.params.thinkingBudgetTokens } } : {}),
+    ...(req.effort ? { effort: req.effort } : {}),
+  };
+}
+
+const isIncognitoRequest = (req: EngineRequest): req is EngineRequest & { incognito: { closedFolders: readonly string[] } } => req.incognito !== undefined;
+
 /** The options a Claude Code process is started with, minus what each process wires up itself (startProcess). */
 export function processOptions(deps: ClaudeCodeEngineDeps, req: EngineRequest, cwd: string, autoMode: boolean, clean: boolean): Options {
   const profile = req.profile;
@@ -199,6 +233,7 @@ export function processOptions(deps: ClaudeCodeEngineDeps, req: EngineRequest, c
     };
   }
   if (req.job === true) return jobProcessOptions(deps, req, cwd);
+  if (isIncognitoRequest(req)) return incognitoProcessOptions(deps, req, cwd, autoMode);
   return {
     cwd,
     model: profile.modelId,

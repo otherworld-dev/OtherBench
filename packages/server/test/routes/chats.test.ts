@@ -1506,8 +1506,29 @@ describe('incognito chats (docs/features/incognito-chat.md)', () => {
     expect(await json(await post({ profileId: 'profile-1' }))).toMatchObject({ locked: null, memoryExcluded: false });
   });
 
-  it('refuses one asked for in a project, in an app, or with a folder', async () => {
-    for (const body of [{ projectId: 'proj-1' }, { appId: 'app-1' }, { workspaceRoot: ROOT }]) {
+  it("makes one in an app, with the app's folder, kept out of memory", async () => {
+    const res = await post({ appId: 'app-1', incognito: true });
+    expect(res.status).toBe(201);
+    expect(await json(res)).toMatchObject({ locked: 'incognito-app', memoryExcluded: true, projectId: null, appId: 'app-1', profileId: 'profile-1' });
+    expect(container.store.chats.list().find((c) => c.appId === 'app-1')!.workspace).toEqual(container.store.apps.get('app-1')!.workspace);
+    // An app's ordinary chat is as it was.
+    expect(await json(await post({ appId: 'app-1' }))).toMatchObject({ locked: null, memoryExcluded: false });
+  });
+
+  it("refuses to change an app's one: its folder (on its own or as it leaves), app, project or memory", async () => {
+    container.store.apps.create({ id: 'app-2', name: 'Other', workspaceRoot: ROOT, defaultProfileId: null });
+    const id = (await json(await post({ appId: 'app-1', incognito: true })))['id'] as string;
+    const before = container.store.chats.get(id)!;
+    for (const body of [{ workspaceRoot: null }, { appId: null, workspaceRoot: ROOT }, { appId: null, workspaceRoot: null }, { appId: 'app-2' }, { projectId: 'proj-1' }, { memoryExcluded: false }]) {
+      const res = await patchChat(id, body);
+      expect([400, 409], JSON.stringify(body)).toContain(res.status);
+    }
+    expect(container.store.chats.get(id)).toMatchObject({ appId: 'app-1', projectId: null, workspace: before.workspace, memoryExcluded: true, locked: 'incognito-app' });
+    expect((await patchChat(id, { title: 'Fresh look', planMode: true })).status).toBe(200);
+  });
+
+  it('refuses one asked for in a project, or with a folder', async () => {
+    for (const body of [{ projectId: 'proj-1' }, { workspaceRoot: ROOT }]) {
       const res = await post({ profileId: 'profile-1', incognito: true, ...body });
       expect(res.status, JSON.stringify(body)).toBe(400);
       expect((await json(res))['error']).toMatch(/incognito chat can't/);

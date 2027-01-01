@@ -814,9 +814,11 @@ export class SqliteSyncRepo implements SyncRepo {
     // An incognito chat (docs/features/incognito-chat.md) is never in a project or app, never has a folder, and never
     // adds to memory, whatever the machine that sent it says, even on the copy that first arrives here. A copy that
     // already holds all of that is left alone.
-    if (chatLockOf(locked)?.kind === 'incognito') {
-      const blank: Record<string, unknown> = { project_id: null, app_id: null, folders: '[]', memory_excluded: 1 };
-      for (const col of CHAT_FIELDS['workspace']!) blank[col] = null;
+    const incognito = chatLockOf(locked);
+    if (incognito?.kind === 'incognito') {
+      const blank: Record<string, unknown> = { project_id: null, folders: '[]', memory_excluded: 1 };
+      // One made in an app keeps the app and its folder.
+      if (!incognito.inApp) for (const col of ['app_id', ...CHAT_FIELDS['workspace']!]) blank[col] = null;
       for (const [col, value] of Object.entries(blank)) {
         if ((merged.row[col] ?? null) === value) continue;
         merged.row[col] = value;

@@ -1,11 +1,12 @@
 import { useMemo, useState, type JSX } from 'react';
 import { projectDisplayNameById } from '@otherbench/core/domain/projects.js';
 import type { App } from '@otherbench/core/ports/store.js';
+import { IncognitoIcon } from '../components/icons.js';
 import { StartBox } from '../components/StartBox.js';
 import { StatusWord } from '../components/StatusWord.js';
 import { formatRelativeTime } from '../lib/relativeTime.js';
 import { NARROW_BREAKPOINT, useMediaQuery } from '../lib/useMediaQuery.js';
-import { appChats } from '../panes/sidebar/model.js';
+import { APP_INCOGNITO_TITLE, appChats } from '../panes/sidebar/model.js';
 import { ApiError, api } from '../state/api.js';
 import { appTabId } from '../state/appTab.js';
 import { setAppOpen } from './appOpen.js';
@@ -188,7 +189,8 @@ function AppNotesCard({ app }: { app: App }): JSX.Element {
  * The sidebar's "+ New chat" for this app, from its home: the server gives
  * the chat the app's folder and default profile. The chat goes in the store
  * before it is opened (controller ruling), and gets a tab as every new chat
- * does, so the home stays a tab beside it.
+ * does, so the home stays a tab beside it. "Incognito" beside it starts one with
+ * no memory in or out (docs/features/incognito-chat.md).
  */
 function NewChat({ app }: { app: App }): JSX.Element {
   const upsertChat = useOtherBenchStore((s) => s.upsertChat);
@@ -196,12 +198,12 @@ function NewChat({ app }: { app: App }): JSX.Element {
   const [creating, setCreating] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  async function create(): Promise<void> {
+  async function create(incognito: boolean): Promise<void> {
     if (creating) return;
     setCreating(true);
     setError(null);
     try {
-      const chat = await api.chats.create({ appId: app.id });
+      const chat = await api.chats.create(incognito ? { appId: app.id, incognito: true } : { appId: app.id });
       upsertChat(chat);
       showNewChat(chat.id);
     } catch (err) {
@@ -214,8 +216,19 @@ function NewChat({ app }: { app: App }): JSX.Element {
 
   return (
     <>
-      <button type="button" data-testid="app-home-new-chat" disabled={creating} onClick={() => void create()} className="btn shrink-0 px-2 py-0.5 text-xs">
+      <button type="button" data-testid="app-home-new-chat" disabled={creating} onClick={() => void create(false)} className="btn shrink-0 px-2 py-0.5 text-xs">
         + New chat
+      </button>
+      <button
+        type="button"
+        aria-label={`New incognito chat in ${app.name}`}
+        title={APP_INCOGNITO_TITLE}
+        disabled={creating}
+        onClick={() => void create(true)}
+        className="btn flex shrink-0 items-center gap-1 px-2 py-0.5 text-xs"
+      >
+        <IncognitoIcon />
+        Incognito
       </button>
       {error && (
         <p role="alert" className="basis-full text-sm text-[var(--danger)]">

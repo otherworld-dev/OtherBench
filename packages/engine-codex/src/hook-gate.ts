@@ -3,6 +3,7 @@ import { posix, relative, resolve, sep } from 'node:path';
 import { classifyAgentTool, OUTSIDE_SANDBOX_TOOL, secretPathRefusal } from '@otherbench/core/domain/agent-tools.js';
 import { namesSecretFile, readCommand, type ReadCommand } from '@otherbench/core/domain/codex-commands.js';
 import { patchPaths } from '@otherbench/core/domain/codex-patch.js';
+import { closedNotesCheck, ownFolderRefusal } from '@otherbench/core/domain/own-folders.js';
 import { containPath, containPathIn } from '@otherbench/core/domain/paths.js';
 import type { ToolContext, ToolProvider } from '@otherbench/core/ports/tool-provider.js';
 import type { ToolPolicy } from '@otherbench/core/types/config.js';
@@ -146,9 +147,11 @@ function record({ checks }: RunningReply, id: string, checked: CheckedCall): voi
 
 const inputOf = (call: HookCall): Record<string, unknown> => (typeof call.toolInput === 'object' && call.toolInput !== null ? call.toolInput : {}) as Record<string, unknown>;
 
-/** The reply with its secret folders by their real paths as well, which are what a path in a call is compared by. */
+/** The reply with its closed folders by their real paths as well, which are what a path in a call is compared by. */
 function withRealSecrets(reply: RunningReply): RunningReply {
-  return { ...reply, secretFolders: [...new Set(reply.secretFolders.flatMap((folder) => [folder, realFolder(folder)]))] };
+  const both = (folders: readonly string[]): string[] => [...new Set(folders.flatMap((folder) => [folder, realFolder(folder)]))];
+  const { ctx } = reply;
+  return { ...reply, secretFolders: both(reply.secretFolders), ctx: ctx.closedNotes ? { ...ctx, closedNotes: both(ctx.closedNotes) } : ctx };
 }
 
 function realFolder(folder: string): string {
@@ -325,7 +328,9 @@ async function decideCommand(command: string, cwd: string, reply: RunningReply, 
   const windows = process.platform === 'win32';
   if (policy.fs === 'off') return { deny: 'This profile has file access off, so Codex may not run commands.' };
   if (namesSecretFile(command)) return { deny: 'This command names a secret file (.env or a certificates folder) that OtherBench keeps from every AI.' };
-  if (reply.secretFolders.some((folder) => namesFolder(command, folder) || isInside(folder, cwd) || isInside(folder, realFolder(cwd)))) return { deny: "This command names one of OtherBench's own folders, which it keeps from every AI." };
+  const reaches = (folder: string): boolean => namesFolder(command, folder) || isInside(folder, cwd) || isInside(folder, realFolder(cwd));
+  if (reply.ctx.closedNotes?.some(reaches)) return { deny: "This command names a folder of memory notes, which an incognito chat doesn't open." };
+  if (reply.secretFolders.some(reaches)) return { deny: "This command names one of OtherBench's own folders, which it keeps from every AI." };
 
   // Said on the card, and what a grant is kept to: the same command in another folder is another command.
   const elsewhere = isSamePath(cwd, reply.ctx.workspaceRoot) ? {} : { workdir: cwd };
@@ -385,7 +390,7 @@ async function judgeRead(read: ReadCommand, cwd: string, reply: RunningReply): P
   if (read.loose.some((word) => fullPath(word, cwd) === null)) return null;
   for (const path of [...read.searches, ...read.loose.filter(isThere)]) {
     const to = leadsTo(path);
-    if (to === null || !(await holdsNoSecret(to, reply.secretFolders))) return null;
+    if (to === null || !(await holdsNoSecret(to, [...reply.secretFolders, ...(reply.ctx.closedNotes ?? [])]))) return null;
   }
   return [...new Set(shown)];
 }
@@ -402,6 +407,9 @@ interface Place {
 function findPlace(raw: string, cwd: string, { ctx, secretFolders }: RunningReply): Place | { deny: string } | null {
   const full = fullPath(raw, cwd);
   if (full === null) return null;
+  // Before the chat's folders are looked at: most of these are in none of them, where a card could let the call through.
+  const closed = closedNotesCheck(ctx.closedNotes)(full);
+  if (closed !== null) return { deny: ownFolderRefusal(raw, closed) };
   let found: { path: string; root: string; writable: boolean };
   try {
     found = containPathIn(ctx.workspaceRoot, ctx.folders ?? [], full);

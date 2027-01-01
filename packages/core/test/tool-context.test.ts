@@ -70,7 +70,7 @@ describe('toolContextFor', () => {
     const folders = [{ root: '/x', access: 'read' }] as never;
     const call = new AbortController().signal;
     const subagent = { callId: 'c1', label: 'Helper', parentProfileId: 'profile-a', profileName: 'B' };
-    const req = request({ profile: { id: 'profile-b' } as ResolvedProfile, folders, plan, unattended: true, autoMode: true, subagents: host, subagent });
+    const req = request({ profile: { id: 'profile-b' } as ResolvedProfile, folders, plan, unattended: true, autoMode: true, subagents: host, subagent, incognito: { closedFolders: ['/ws/notes'] } });
     // `job` is left out too: it turns `unattendedAuto` off, so the two never come together (permissions-job.test.ts).
     // So is `guided`, for the same reason (its own test below), and `notesRoot` and `skills`, which a sub-agent's call never has.
     const expected: Required<Omit<ToolContext, 'live' | 'library' | 'setupApproved' | 'setupWrote' | 'shellCwd' | 'shownSubagent' | 'closedFolders' | 'ownFolders' | 'codexAuto' | 'job' | 'guided' | 'notesRoot' | 'skills'>> = {
@@ -86,6 +86,7 @@ describe('toolContextFor', () => {
       toolCallId: 'call-9',
       subagents: host,
       subagent,
+      closedNotes: ['/ws/notes'],
     };
     const ctx = toolContextFor(req, call, 'call-9');
     expect(ctx).toEqual(expected);

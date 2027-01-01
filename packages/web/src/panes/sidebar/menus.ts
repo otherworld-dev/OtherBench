@@ -66,7 +66,7 @@ export function chatMenuItems(
   const inListedProject = chat.projectId !== null && orderedProjects.some((p) => p.id === chat.projectId);
   const lookup = projectLookup(orderedProjects);
   const archived = chat.archivedAt !== null;
-  // An incognito chat (docs/features/incognito-chat.md) never goes into a project or app, and never adds to memory.
+  // An incognito chat (docs/features/incognito-chat.md) never goes into or out of a project or app, and never adds to memory.
   const incognito = isIncognito(chat);
   // Memory: every chat feeds the global note, and a chat in a project its project's note too
   // (spec 2026-10-08-global-memory-design); one switch covers both.
@@ -129,7 +129,7 @@ export function chatMenuItems(
             submenu: codeSidebarAppOrder(apps, folders).map((a) => ({ id: a.id, label: a.name, checked: chat.appId === a.id, onSelect: () => h.moveToApp(a.id) })),
           },
         ]),
-    ...(inApp ? [{ id: 'move-out-app', label: 'Move out of app', onSelect: h.moveOutOfApp }] : []),
+    ...(inApp && !incognito ? [{ id: 'move-out-app', label: 'Move out of app', onSelect: h.moveOutOfApp }] : []),
     ...memory,
     ...(archived ? [] : [{ id: 'schedule', label: 'Schedule…', onSelect: h.schedule }]),
     {

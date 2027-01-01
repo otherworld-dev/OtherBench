@@ -105,6 +105,7 @@ import { CodeRouteError } from './code/route-errors.js';
 import { OverviewService } from './overview/service.js';
 import { githubOf } from './routes/apps.js';
 import { toolImageSaver } from './tool-images.js';
+import { notesPlaces } from './shared/notes-home.js';
 import { loadProjectFiles } from './shared/rules-loader.js';
 import { createClaudeCopies, type ClaudeCopies } from './library/claude-copies-service.js';
 import { createSkillLibrary } from './library/skills.js';
@@ -834,6 +835,8 @@ async function openContainer(options: ContainerOptions, onStoreClosed: () => voi
     saveToolImage: toolImageSaver(store, blobStore),
     // A chat's Claude Code turns run on its account, moving off a limited main.
     claudeAccountFor: (chatId) => accounts.resolveForTurn(chatId),
+    // What an app's incognito chat never opens, whichever AI or Claude account wrote it.
+    notesPlaces: ({ workspaceRoot }) => notesPlaces(workspaceRoot, accounts.configFolders()),
     // An engine that doesn't read the folder's AGENTS.md or CLAUDE.md itself gets them in its prompt, with the skills it may load.
     projectFiles: async ({ profile, workspaceRoot }) => {
       const { skills, problem } = profile.model?.supportsTools === false ? { skills: [], problem: null } : await turnSkills(workspaceRoot, profile.skillsOff ?? []);

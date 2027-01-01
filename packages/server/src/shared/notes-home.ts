@@ -1,6 +1,6 @@
 import { existsSync, realpathSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { isAbsolute, join, relative } from 'node:path';
+import { isAbsolute, join, parse, relative } from 'node:path';
 import { hasShortNameSegment, isProtectedAgentPath, isSecretAgentPath } from '@otherbench/core/domain/agent-tools.js';
 import { containPath } from '@otherbench/core/domain/paths.js';
 import { claudeProjectName } from '@otherbench/engine-claude-code/skill-folders.js';
@@ -44,6 +44,22 @@ export function claudeNotesHome(i: Places): string | null {
     return found === null || holdsSetup(found, i) ? null : found;
   };
   return projectNotesHome(i) ?? user() ?? outsideSetup(join(i.configDir, 'projects', claudeProjectName(i.workspaceRoot), 'memory'));
+}
+
+/**
+ * Every folder an AI may keep notes on `workspaceRoot` in, there or not, for the Claude config folder of each account:
+ * closed to an app's incognito chat (docs/features/incognito-chat.md). Claude Code's own one is its whole project
+ * folder, with the earlier chats' transcripts. A setting that names the chat's folder, or one around it, is left out,
+ * as is one on a drive or share that isn't there: nothing in it can be read, and a check against it would fail for every file.
+ */
+export function notesPlaces(workspaceRoot: string, configDirs: readonly string[]): string[] {
+  const local = settingIn(workspaceRoot, '.claude/settings.local.json');
+  // A project may be someone else's, and what is named here is looked up on disk: another machine would be signed in to.
+  const project = local !== null && isNetworkPath(local) && !isWithin(workspaceRoot, local) ? null : local;
+  const named = [project, ...configDirs.map(userNotesSetting)];
+  const chosen = named.filter((dir): dir is string => dir !== null && relative(workspaceRoot, dir) !== '' && !isWithin(dir, workspaceRoot) && existsSync(parse(dir).root));
+  const usual = [join(workspaceRoot, '.agents', 'memory'), join(workspaceRoot, '.claude', 'memory'), ...configDirs.map((dir) => join(dir, 'projects', claudeProjectName(workspaceRoot)))];
+  return [...new Set([...usual, ...chosen])];
 }
 
 /** Only the folder the project's own local setting names, when it may be used. */

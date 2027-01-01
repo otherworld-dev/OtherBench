@@ -152,6 +152,12 @@ export interface EngineRequest {
    * engine.
    */
   guided?: { tools: readonly string[]; relay: ToolSpec[] };
+  /**
+   * A turn in an app's incognito chat (docs/features/incognito-chat.md). Set only by `TurnRunner`, on a sub-agent's request
+   * too. `closedFolders` are where notes about the folder are kept, there or not: no file tool opens anything in them
+   * (`ToolContext.closedNotes`). An engine that reads the folder's rules, settings or memory by itself reads none of it.
+   */
+  incognito?: { closedFolders: readonly string[] };
   /** The project's notes folder when this turn may save notes there (`ToolContext.notesRoot`). Set only by `TurnRunner`, never on a sub-agent's request. */
   notesRoot?: string;
   /** The skills this turn may load (`ToolContext.skills`). Set only by `TurnRunner`, never on a sub-agent's request. */

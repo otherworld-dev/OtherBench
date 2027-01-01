@@ -1,4 +1,4 @@
-import { listedOnly } from '@otherbench/core/domain/chat-lock.js';
+import { isIncognito, listedOnly } from '@otherbench/core/domain/chat-lock.js';
 import { Hono } from 'hono';
 import { HTTPException } from 'hono/http-exception';
 import { validateAppNotes, validateFact } from '@otherbench/core/domain/app-notes.js';
@@ -81,7 +81,7 @@ export function appNotesRoutes(container: Container): Hono {
     const chatId = optionalString(body.chatId, 'chatId');
     const from = chatId !== null ? container.store.chats.get(chatId) : null;
     // A guided chat is only listed under its app: what it says is its add-on's content, and never feeds the app's notes.
-    if (listedOnly(from)) throw new HTTPException(409, { message: "A guided chat can't add to an app's notes." });
+    if (listedOnly(from)) throw new HTTPException(409, { message: isIncognito(from) ? "An incognito chat can't add to an app's notes." : "A guided chat can't add to an app's notes." });
     // Only a chat on this app is named as where a fact came from.
     const source = from?.appId === app.id ? chatId : null;
     return c.json(await serviceOrThrow(container).addFact(app, text, section && section.trim() !== '' ? section : null, source));

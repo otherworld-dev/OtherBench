@@ -6,6 +6,7 @@ import { APP_NAME_MAX, githubRepoFromRemotes, isGithubRepo } from '@otherbench/c
 import { APP_REMOTES_MAX, isRemoteName, isRemoteUrl, storableRemotes, usableRemotes } from '@otherbench/core/domain/app-remotes.js';
 import type { AppRemote } from '@otherbench/core/types/code.js';
 import { containPath, PathEscapeError } from '@otherbench/core/domain/paths.js';
+import { isAppIncognito } from '@otherbench/core/domain/chat-lock.js';
 import { sameWorkspace } from '@otherbench/core/domain/workspace.js';
 import type { App, Store } from '@otherbench/core/ports/store.js';
 import type { Workspace } from '@otherbench/core/types/workspace.js';
@@ -210,8 +211,9 @@ export function moveAppChats(container: Container, before: App, after: App): voi
   for (const chat of container.store.chats.list()) {
     if (chat.appId !== after.id || sameFolder(chat.workspace, after.workspace)) continue;
     if (container.store.jobChats.folderFor(chat.id) !== null) continue;
-    // Nor does any locked chat (its lock synced here even when its row didn't): the chat store would refuse it.
-    if ((chat.locked ?? null) !== null) continue;
+    // Nor does any other locked chat (its lock synced here even when its row didn't): the chat store would refuse it.
+    // But an incognito one works in its app's folder, so it follows.
+    if ((chat.locked ?? null) !== null && !isAppIncognito(chat)) continue;
     container.store.chats.update(chat.id, { workspace: after.workspace });
   }
 }

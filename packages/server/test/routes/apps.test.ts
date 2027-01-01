@@ -365,6 +365,22 @@ describe('apps CRUD', () => {
     expect(store.chats.get('job')?.workspace).toEqual({ kind: 'machine', nodeId: 'node-pc', root: jobFolder });
   });
 
+  it("a workspace PATCH takes the app's incognito chat along, and leaves a guided one where it is", async () => {
+    const before = tmp();
+    const after = tmp();
+    newApp('a1', before);
+    const base = { title: 'T', profileId: store.profiles.list()[0]!.id, headMessageId: null, pinned: false, archivedAt: null, appId: 'a1' };
+    store.chats.create({ ...base, id: 'quiet', workspace: store.apps.get('a1')!.workspace, locked: 'incognito-app', memoryExcluded: true });
+    store.chats.create({ ...base, id: 'guided', workspace: null, locked: 'guided:some-addon' });
+
+    expect((await send('PATCH', '/api/apps/a1', { workspacePath: after })).status).toBe(200);
+    expect(store.chats.get('quiet')?.workspace).toEqual({ kind: 'machine', nodeId: 'node-pc', root: after });
+    expect(store.chats.get('guided')?.workspace).toBeNull();
+    // And deleting the app keeps it, in no app.
+    expect((await send('DELETE', '/api/apps/a1')).status).toBeLessThan(300);
+    expect(store.chats.get('quiet')).toMatchObject({ appId: null, locked: 'incognito-app' });
+  });
+
   it('DELETE moves its chats to no app, keeping them, and announces each one', async () => {
     const root = tmp();
     newApp('a1', root);

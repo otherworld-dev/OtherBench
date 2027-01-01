@@ -35,6 +35,7 @@ function start(over: Partial<StartConfigInput> = {}) {
     folders: [],
     scratch,
     secretFolders: [data],
+    closedFolders: [],
     token: { command: 'C:\\node\\node.exe', args: ['C:\\ob\\helper.js', 'token'] },
     hook: { command: 'C:\\node\\node.exe', args: ['C:\\ob\\helper.js', 'hook'] },
     toolsUrl: 'http://127.0.0.1:5123/mcp',
@@ -160,6 +161,43 @@ describe('what stays closed inside the chat folders', () => {
     const { files } = start({ secretFolders: [data, home] });
     expect(files[data]).toBe('deny');
     expect(files[home]).toBe('deny');
+  });
+});
+
+describe("the folders an incognito chat keeps closed", () => {
+  const ours = () => [join(work, '.claude', 'memory'), join(work, '.agents', 'memory'), join(base, 'claude', 'projects', 'work')];
+
+  it('are closed to commands, there or not, with the rest of the chat folder as it was', () => {
+    folder('project', '.claude', 'memory');
+    const plain = start();
+    const made = start({ closedFolders: ours() });
+    for (const path of ours()) expect(made.files[path]).toBe('deny');
+    expect(made.writable).toEqual(plain.writable);
+    expect(Object.keys(made.files).filter((path) => !(path in plain.files)).sort()).toEqual(ours().sort());
+  });
+
+  it('are not opened again by the folders in .claude that hold no setup', () => {
+    const notes = join(work, '.claude', 'private');
+    expect(start().files[notes]).toBe('write');
+    expect(start({ closedFolders: [notes] }).files[notes]).toBe('deny');
+  });
+
+  it('are closed where a link to one leads', () => {
+    const real = folder('elsewhere', 'notes');
+    const link = join(folder('project', '.agents'), 'memory');
+    symlinkSync(real, link, 'junction');
+    expect(start({ closedFolders: [link] }).files[real]).toBe('deny');
+  });
+
+  it("refuse to start when a rule can't name one, which would leave it open", () => {
+    const odd = folder('notes [1]');
+    for (const over of [{ closedFolders: [odd] }, { closedFolders: [join(base, 'not*there')] }, { secretFolders: [data, odd] }]) expect(() => start(over), JSON.stringify(over)).toThrow(/can't keep ".*" closed/);
+    expect(() => start({ closedFolders: ['\\\\host.invalid\\share\\notes'] })).toThrow(/can't keep ".*" closed/);
+  });
+
+  it('change nothing else of how Codex starts', () => {
+    const rest = ({ config }: { config: string[] }) => config.filter((entry) => !entry.startsWith('permissions'));
+    expect(rest(start({ closedFolders: ours() }))).toEqual(rest(start()));
   });
 });
 

@@ -1,6 +1,6 @@
 import { useState, type JSX } from 'react';
 import type { Chat } from '@otherbench/core/ports/store.js';
-import { isIncognito } from '@otherbench/core/domain/chat-lock.js';
+import { isAppIncognito, isIncognito } from '@otherbench/core/domain/chat-lock.js';
 import type { Profile } from '@otherbench/core/types/config.js';
 import { isDesktop, pickFolder } from '../desktop/bridge.js';
 import { useChanged } from '../lib/useChanged.js';
@@ -101,6 +101,13 @@ export function OtherFoldersSection({ chat }: { chat: Chat }): JSX.Element {
     views.length === 0 ? 'none' : away > 0 ? `${views.length} · ${away} not found here` : String(views.length),
     away > 0 ? 'warn' : 'normal'
   );
+  if (isIncognito(chat)) {
+    return (
+      <p data-testid="other-folders-incognito" className="text-xs text-[var(--text-muted)]">
+        An incognito chat takes no other folders.
+      </p>
+    );
+  }
   return (
     <div className="space-y-3">
       {!chat.workspace && <p className="text-xs text-[var(--text-muted)]">They apply once the chat has a workspace folder.</p>}
@@ -190,10 +197,10 @@ export function WorkspaceSection({ chat, profile }: { chat: Chat; profile: Profi
       </p>
     );
   }
-  if (isIncognito(chat)) {
+  if (isIncognito(chat) && !isAppIncognito(chat)) {
     return (
       <p data-testid="workspace-section" className="text-sm text-[var(--text-muted)]">
-        No folder. An incognito chat never has one, so no folder&apos;s notes or memory reach it.
+        No folder. An incognito chat outside an app never has one, so no folder&apos;s notes or memory reach it.
       </p>
     );
   }

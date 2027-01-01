@@ -251,6 +251,40 @@ describe('a command', () => {
   });
 });
 
+describe('the notes an incognito chat keeps closed', () => {
+  const NOTES = 'is in a folder of memory notes, which an incognito chat doesn';
+  const outside = () => chat.folder('claude', 'projects', 'work');
+  const incognito = () => chat.reply({ ctx: { closedNotes: [join(chat.work, '.claude', 'memory'), outside()] } });
+  beforeEach(() => writeFileSync(join(chat.folder('project', '.claude', 'memory'), 'a.md'), 'made up'));
+
+  it('a file in one is not opened or changed, in the chat folder or out of it', async () => {
+    for (const path of ['.claude/memory/a.png', join(outside(), 'a.png')]) expect(denied(await decideHook(chat.call('view_image', { path }), incognito()))).toContain(NOTES);
+    expect(denied(await decideHook(chat.call('apply_patch', patch('*** Add File: .claude/memory/b.md', '+x')), incognito()))).toContain(NOTES);
+    expect(denied(await decideHook(chat.shell(read.replace('a.txt', '.claude/memory/a.md')), incognito()))).toContain(NOTES);
+    expect(chat.cards).toEqual([]);
+  });
+
+  it('a command may not name one in full, or run in one', async () => {
+    expect(denied(await decideHook(chat.shell(`node x ${outside()}`), incognito()))).toContain('memory notes');
+    expect(denied(await decideHook(chat.shell('npm test', { cwd: outside() }), incognito()))).toContain('memory notes');
+  });
+
+  it('a search of what is round one asks', async () => {
+    const ctx = { closedNotes: [join(chat.work, 'src', 'notes')] };
+    chat.folder('project', 'src', 'notes');
+    await decideHook(chat.shell('rg x src'), chat.reply());
+    expect(chat.cards).toEqual([]);
+    await decideHook(chat.shell('rg x src'), chat.reply({ ctx }));
+    expect(chat.cards).toHaveLength(1);
+  });
+
+  it('leaves the rest open, and every other chat as it was', async () => {
+    writeFileSync(join(chat.work, 'a.txt'), 'x');
+    expect(await decideHook(chat.shell(read), incognito())).toEqual(ALLOW);
+    expect(await decideHook(chat.shell(read.replace('a.txt', '.claude/memory/a.md')), chat.reply())).toEqual(ALLOW);
+  });
+});
+
 describe('a patch', () => {
   it('raises a card with every file', async () => {
     expect(await decideHook(chat.call('apply_patch', patch('*** Add File: src/a.ts', '+x', '*** Delete File: b.ts')), chat.reply())).toEqual(ALLOW);

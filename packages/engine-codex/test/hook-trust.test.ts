@@ -66,7 +66,7 @@ describe('trustHook', () => {
     for (const { server } of [codex([hook()], { errors: [{ path: 'x', message: 'bad' }] }), codex([], { data: [] }), codex([hook()], { obeys: false })]) await expect(trustHook(server, 'E:\\ws', ours)).rejects.toThrow('Nothing was run');
   });
   it.runIf(windows)('knows the hook as startConfig writes it', async () => {
-    const { config } = startConfig({ policy: policy(), workspaceRoot: null, folders: [], scratch: 'C:\\scratch', secretFolders: ['C:\\data'], token: ours, hook: ours, toolsUrl: 'http://127.0.0.1:1/mcp', web: false });
+    const { config } = startConfig({ policy: policy(), workspaceRoot: null, folders: [], scratch: 'C:\\scratch', secretFolders: ['C:\\data'], closedFolders: [], token: ours, hook: ours, toolsUrl: 'http://127.0.0.1:1/mcp', web: false });
     const [group] = (readToml(config).hooks as { PreToolUse: { hooks: { command: string; timeout: number }[] }[] }).PreToolUse;
     const { command, timeout } = group!.hooks[0]!;
     await trustHook(codex([hook({ command, timeoutSec: timeout })]).server, 'E:\\ws', ours);
