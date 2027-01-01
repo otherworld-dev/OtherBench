@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, sep } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -194,6 +194,19 @@ describe("an app's incognito chat's session", () => {
     }
     for (const path of [sessions(), join(config, 'projects')]) expect(incognitoSessionCheck(other)(path), path).toBe(true);
     for (const path of [other, join(sessions(), 'loud.jsonl'), ws]) expect(isIncognitos(path), path).toBe(false);
+  });
+
+  it('stays closed where the folder of sessions is a link to another place', async () => {
+    const real = join(dir, 'elsewhere');
+    mkdirSync(real);
+    mkdirSync(dirname(sessions()), { recursive: true });
+    symlinkSync(real, sessions(), 'junction');
+    markIncognitoSession(sessions(), 'quiet');
+    const other = join(config, 'projects', 'another');
+    for (const check of [incognitoSessionCheck(sessions()), incognitoSessionCheck(other)]) {
+      for (const path of [join(sessions(), 'quiet.jsonl'), join(real, 'quiet.jsonl'), real]) expect(check(path), path).toBe(true);
+      expect(check(join(real, 'loud.jsonl'))).toBe(false);
+    }
   });
 
   it('can read its own long output that Claude Code saved, and nothing else there', async () => {
