@@ -19,9 +19,15 @@ export const JOB_LOCK = 'job';
  * guided chat it has no local row, so any machine with a build that knows the marker may run it.
  */
 export const INCOGNITO_LOCK = 'incognito';
+/**
+ * An incognito chat in an app (Code mode): as `INCOGNITO_LOCK`, but it has its app's folder to work in. A marker of its
+ * own, so a build from before it refuses to run the chat rather than lend it the app's memory. Its folder isn't a
+ * locked field, since it follows the app's when that is changed; TurnRunner runs it nowhere but in its app's folder.
+ */
+export const INCOGNITO_APP_LOCK = 'incognito-app';
 const GUIDED_PREFIX = 'guided:';
 
-export type ChatLock = { kind: 'job' } | { kind: 'guided'; addonId: string } | { kind: 'incognito' } | { kind: 'unknown'; raw: string };
+export type ChatLock = { kind: 'job' } | { kind: 'guided'; addonId: string } | { kind: 'incognito'; inApp?: true } | { kind: 'unknown'; raw: string };
 
 /** The marker for an add-on's guided chat. */
 export function guidedLock(addonId: string): string {
@@ -33,6 +39,7 @@ export function chatLockOf(locked: string | null | undefined): ChatLock | null {
   if (locked === null || locked === undefined) return null;
   if (locked === JOB_LOCK) return { kind: 'job' };
   if (locked === INCOGNITO_LOCK) return { kind: 'incognito' };
+  if (locked === INCOGNITO_APP_LOCK) return { kind: 'incognito', inApp: true };
   if (locked.startsWith(GUIDED_PREFIX) && /^[a-z][a-z0-9-]{1,31}$/.test(locked.slice(GUIDED_PREFIX.length))) return { kind: 'guided', addonId: locked.slice(GUIDED_PREFIX.length) };
   return { kind: 'unknown', raw: locked };
 }
@@ -51,7 +58,7 @@ export function mergeChatLock(local: string | null | undefined, incoming: string
  */
 export function lockedChatFields(lock: ChatLock): ReadonlySet<string> {
   if (lock.kind === 'job') return JOB_FIELDS;
-  if (lock.kind === 'incognito') return INCOGNITO_FIELDS;
+  if (lock.kind === 'incognito') return lock.inApp ? INCOGNITO_APP_FIELDS : INCOGNITO_FIELDS;
   return GUIDED_FIELDS;
 }
 const JOB_FIELDS: ReadonlySet<string> = new Set(['runsOn', 'workspace', 'folders']);
@@ -59,10 +66,17 @@ const GUIDED_FIELDS: ReadonlySet<string> = new Set(['runsOn', 'workspace', 'fold
 // An incognito chat may move machine and use Auto or Plan mode, but never gets a folder, app or project (each would
 // lend it instructions, notes or memory), and never starts adding to memory.
 const INCOGNITO_FIELDS: ReadonlySet<string> = new Set(['workspace', 'folders', 'appId', 'projectId', 'memoryExcluded']);
+// One in an app stays in it, or in none: its folder may change only as its app's does.
+const INCOGNITO_APP_FIELDS: ReadonlySet<string> = new Set(['folders', 'appId', 'projectId', 'memoryExcluded']);
 
-/** Whether a chat is an incognito chat (`INCOGNITO_LOCK`). */
+/** Whether a chat is an incognito chat, in an app or not. */
 export function isIncognito(chat: Pick<Chat, 'locked'> | null | undefined): boolean {
-  return chat?.locked === INCOGNITO_LOCK;
+  return chat?.locked === INCOGNITO_LOCK || isAppIncognito(chat);
+}
+
+/** Whether a chat is an app's incognito chat (`INCOGNITO_APP_LOCK`), which has its app's folder. */
+export function isAppIncognito(chat: Pick<Chat, 'locked'> | null | undefined): boolean {
+  return chat?.locked === INCOGNITO_APP_LOCK;
 }
 
 /** Whether a change to a locked field only takes the chat out of the app it is listed under: always allowed, by any caller or a sync. */

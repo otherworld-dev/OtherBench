@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { chatLockOf, INCOGNITO_LOCK, isIncognito, listedOnly, lockedChangeProblem, lockedTurnProblem } from '../src/domain/chat-lock.js';
+import { chatLockOf, INCOGNITO_APP_LOCK, INCOGNITO_LOCK, isAppIncognito, isIncognito, listedOnly, lockedChangeProblem, lockedTurnProblem } from '../src/domain/chat-lock.js';
 import { runRecallCommand } from '../src/domain/recall.js';
 import { TurnRunner } from '../src/domain/turn.js';
 import type { EngineEvent } from '../src/ports/chat-engine.js';
@@ -78,6 +78,33 @@ describe('incognito lock (chat-lock.ts)', () => {
 
   it('runs on any machine: it needs no local row', () => {
     expect(lockedTurnProblem({ kind: 'incognito' }, { jobFolder: null, guidedAddonId: null })).toBeNull();
+  });
+});
+
+describe("an app's incognito chat's lock (chat-lock.ts)", () => {
+  const chat = { locked: INCOGNITO_APP_LOCK, runsOn: 'pc', workspace: { kind: 'machine' as const, nodeId: 'pc', root: 'E:\\x' }, folders: [], appId: 'a', projectId: null, autoMode: false, planMode: false, memoryExcluded: true };
+
+  it('is an incognito lock of its own, which an older build does not know', () => {
+    expect(INCOGNITO_APP_LOCK).toBe('incognito-app');
+    expect(chatLockOf(INCOGNITO_APP_LOCK)).toEqual({ kind: 'incognito', inApp: true });
+    expect(isIncognito(chat)).toBe(true);
+    expect(isAppIncognito(chat)).toBe(true);
+    expect(isAppIncognito({ locked: INCOGNITO_LOCK })).toBe(false);
+    expect(isAppIncognito(null)).toBe(false);
+    expect(listedOnly(chat)).toBe(true);
+    expect(lockedTurnProblem(chatLockOf(INCOGNITO_APP_LOCK), { jobFolder: null, guidedAddonId: null })).toBeNull();
+  });
+
+  it('refuses another app, a project, extra folders and adding to memory', () => {
+    for (const patch of [{ appId: 'b' }, { projectId: 'p' }, { folders: [{}] }, { memoryExcluded: false }]) {
+      expect(lockedChangeProblem(chat, patch as never), JSON.stringify(patch)).toMatch(/incognito chat/);
+    }
+  });
+
+  it("may leave its app, follow its app's folder, move machine and use Auto or Plan mode", () => {
+    for (const patch of [{ appId: null }, { workspace: { kind: 'machine', nodeId: 'pc', root: 'E:\\y' } }, { runsOn: 'laptop' }, { autoMode: true }, { planMode: true }, { title: 'x' }]) {
+      expect(lockedChangeProblem(chat, patch as never), JSON.stringify(patch)).toBeNull();
+    }
   });
 });
 
