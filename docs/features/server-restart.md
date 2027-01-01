@@ -31,7 +31,13 @@ heap, the whole process, and counts of what was running, with the first 8 charac
 It never has anything a chat says. After a crash, read the last few lines of `server.prev.log`: a steady climb with
 nothing running and a jump while one chat works have different causes.
 
-## Still open
+## What filled the memory
 
-What filled the memory on 2026-12-27 isn't known. Idle Claude Code processes each kept one or two whole chat histories
-(fixed: `turns.ts` `watchBetweenReplies`), but at about 20 MB each that doesn't account for 4 GB.
+The `memory:` lines of a run that died on 2027-01-01 showed a steady climb of about 190 MB an hour for 21 hours, with
+nothing running. MCP health checks were leaking: every 30 s each connected server's tools are listed again, and the MCP
+SDK compiled every tool's output format again each time with a compiler that keeps all it has compiled. One server of
+96 tools kept 35 MB an hour. `tools/src/mcp/output-formats.ts` compiles each format once. Only that one server was
+measured, so if the heap still climbs while nothing runs, something else is leaking as well.
+
+Idle Claude Code processes also each kept one or two whole chat histories, about 20 MB each (fixed: `turns.ts`
+`watchBetweenReplies`).
