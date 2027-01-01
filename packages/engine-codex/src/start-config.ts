@@ -35,6 +35,8 @@ export interface StartConfigInput {
   scratch: string;
   /** Folders no command may read: the Codex home and OtherBench's data folder. */
   secretFolders: readonly string[];
+  /** Folders of notes this chat keeps closed, there or not (`EngineRequest.incognito`). None for any other chat. */
+  closedFolders: readonly string[];
   /** Prints the token for OpenAI. */
   token: HelperCommand;
   /** Answers whether a call may run. */
@@ -184,7 +186,7 @@ class Rules {
 /** `root` is the workspace, or null when the chat may not use its folders. */
 function permissionProfile(input: StartConfigInput, root: string | null, shell: boolean): TomlValue {
   const rules = new Rules();
-  const secrets = input.secretFolders.map(realPath);
+  const secrets = [...input.secretFolders, ...input.closedFolders].map(realPath);
   for (const secret of secrets) rules.add(secret, 'deny');
   const folders = root === null ? [] : chatFolders(root, input.folders);
   if (root === null) rules.add(realPath(input.scratch), 'read');
