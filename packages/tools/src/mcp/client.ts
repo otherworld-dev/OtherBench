@@ -3,6 +3,7 @@ import { StdioClientTransport, type StdioServerParameters } from '@modelcontextp
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import type { FetchLike, Transport } from '@modelcontextprotocol/sdk/shared/transport.js';
 import type { OAuthClientProvider } from '@modelcontextprotocol/sdk/client/auth.js';
+import { OutputFormats } from './output-formats.js';
 import { isSignInRequired, SIGN_IN_REQUIRED_MESSAGE } from './oauth-provider.js';
 import { looksSecret, redactMessage } from './redact.js';
 import { sameOrigin } from './url.js';
@@ -185,7 +186,7 @@ export class McpClient {
 
     try {
       const transport = this.buildTransport();
-      const client = new Client({ name: 'otherbench', version: '1.0.0' }, { capabilities: {} });
+      const client = new Client({ name: 'otherbench', version: '1.0.0' }, { capabilities: {}, jsonSchemaValidator: new OutputFormats() });
       client.onclose = () => this.handleUnexpectedClose(seq);
       client.onerror = (err) => this.handleUnexpectedClose(seq, err);
       await client.connect(transport);
