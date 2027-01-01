@@ -87,7 +87,7 @@ function nameTest(pattern: string): (name: string) => boolean {
 }
 
 /** The name most Windows programs open for a path: Node keeps an ending dot or space and a stream (`data.`, `data::$DATA`), they don't. */
-function windowsName(path: string): string {
+export function windowsName(path: string): string {
   if (process.platform !== 'win32') return path;
   const [root = '', ...names] = resolve(path).split('\\');
   // `.. ` can be taken for `..`, so where it leads can't be told.
@@ -96,7 +96,7 @@ function windowsName(path: string): string {
 }
 
 /** Where a path really is, short names and substituted drives followed too (`containPath` leaves those). What isn't there yet is named in the nearest folder that is. */
-function finalPath(path: string): string {
+export function finalPath(path: string): string {
   const missing: string[] = [];
   for (let at = resolve(path); ; at = dirname(at)) {
     try {

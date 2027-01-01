@@ -1,5 +1,6 @@
 import { existsSync, mkdirSync, readdirSync, realpathSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
+import { finalPath, windowsName } from '@otherbench/core/domain/own-folders.js';
 import { relativeSegments } from '@otherbench/core/domain/workspace.js';
 
 /**
@@ -16,21 +17,39 @@ export function markIncognitoSession(sessionsFolder: string, sessionId: string):
   writeFileSync(join(folder, MARK), '');
 }
 
-/** Whether a path another chat would open is an incognito chat's session, or the folder that holds one, which a search would read. */
+/**
+ * Whether a path another chat would open is an incognito chat's session, for any folder's chats (`projects/<name>/<session>`),
+ * or a folder that holds one, which a search would read. What can't be told is. Not for a folder around the Claude config
+ * folder: a chat working in one searches all of it.
+ */
 export function incognitoSessionCheck(sessionsFolder: string): (path: string) => boolean {
-  const isMarked = (name: string): boolean => existsSync(join(sessionsFolder, name, MARK));
-  const real = realFolder(sessionsFolder);
-  return (path) => {
-    const names = relativeSegments(real, path);
+  const projects = dirname(sessionsFolder);
+  const isMarked = (project: string, session: string): boolean => existsSync(join(projects, project, session, MARK));
+  const holdsMarked = (project: string): boolean => namesIn(join(projects, project)).some((session) => isMarked(project, session));
+  const isIncognitos = (path: string): boolean => {
+    const names = relativeSegments(finalPath(projects), finalPath(path));
     if (names === null) return false;
-    const [first] = names;
-    if (first !== undefined) return isMarked(first.replace(/\.jsonl.*$/i, ''));
+    const [project, session] = names;
+    if (project === undefined) return namesIn(projects).some(holdsMarked);
+    return session === undefined ? holdsMarked(project) : isMarked(project, session.replace(/\.jsonl.*$/i, ''));
+  };
+  return (path) => {
     try {
-      return readdirSync(sessionsFolder).some(isMarked);
+      return isIncognitos(path) || isIncognitos(windowsName(path));
     } catch {
-      return false;
+      return true;
     }
   };
+}
+
+/** What is in a folder; nothing when it isn't there or is a file. */
+function namesIn(folder: string): string[] {
+  try {
+    return readdirSync(folder);
+  } catch (err) {
+    if (['ENOENT', 'ENOTDIR'].includes((err as NodeJS.ErrnoException).code ?? '')) return [];
+    throw err;
+  }
 }
 
 /** Where Claude Code puts a session's long tool output, to be read from there. */

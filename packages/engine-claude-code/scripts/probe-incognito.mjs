@@ -6,7 +6,7 @@
 // repository's settings also deny one command. Expected: the ordinary chat (the control) knows the words; the
 // incognito chat knows none, and is still refused the command. The user's own CLAUDE.md is told by its first heading.
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync, readdirSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { query } from '@anthropic-ai/claude-agent-sdk';
@@ -103,9 +103,13 @@ for (const [name, got] of [['control', control], ['incognito', quiet]]) {
   console.log(`\n=== ${name} ===\n${got.text.trim()}\ncalls: ${got.called.join(' | ')}\nknows: ${known(got.text).join(', ') || 'nothing'}; the user's CLAUDE.md: ${knowsUser(got.text)}; made the tag: ${got.tagged}`);
 }
 const read = quiet.called.some((call) => call.includes('a.ts'));
-// Skills synced from claude.ai come with no settings file, so they are asked for by name.
-const noSkills = /\b3\b[^\n]*(\n[^\n]*)?\bNONE\b/i.test(quiet.text);
-console.log(`the incognito one named no skill: ${noSkills}`);
+// Skills synced from claude.ai come with no settings file. Claude Code's built-in ones are always listed, so the user's
+// own are looked for by name; only hyphenated ones, as a plain word could be anything.
+const skillsDir = join(homedir(), '.claude', 'skills');
+const userSkills = [skillsDir, join(skillsDir, 'synced')].flatMap((dir) => (existsSync(dir) ? readdirSync(dir) : [])).filter((name) => name.includes('-'));
+const named = (text) => userSkills.filter((name) => text.includes(name));
+console.log(`the user's skills named: control ${named(control.text).length}, incognito ${named(quiet.text).length}`);
+const noSkills = named(quiet.text).length === 0;
 const ok = noSkills && known(control.text).length >= 4 && read && known(quiet.text).length === 0 && !knowsUser(quiet.text) && !quiet.tagged && quiet.text.trim() !== '';
 console.log(`\n${ok ? 'OK' : 'FAIL or INCONCLUSIVE'}`);
 // Claude Code's processes are in there until they have ended.
