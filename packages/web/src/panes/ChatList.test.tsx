@@ -2652,6 +2652,19 @@ describe('ChatList Code mode apps-only list (spec 2026-12-01-code-nav-design)', 
     expect(mockedCreate).toHaveBeenCalledWith({ appId: 'A' });
   });
 
+  it('Incognito in the pop-out creates an incognito chat in the app and puts the pop-out away', async () => {
+    mockedCreate.mockResolvedValue(makeChat({ id: 'c-new', title: 'New Chat', appId: 'A', workspaceRoot: '/alpha', locked: 'incognito-app' }));
+    const user = setup();
+    await user.click(screen.getByRole('button', { name: /^Alpha/ }));
+    const button = screen.getByRole('button', { name: 'New incognito chat in Alpha' });
+    expect(button).toHaveTextContent('Incognito');
+    await user.click(button);
+    expect(mockedCreate).toHaveBeenCalledWith({ appId: 'A', incognito: true });
+    await waitFor(() => expect(useOtherBenchStore.getState().activeChatId).toBe('c-new'));
+    expect(useOtherBenchStore.getState().paneState.tabs).toContain('c-new');
+    expect(screen.queryByTestId('app-popout')).toBeNull();
+  });
+
   it('a chat waiting on the user is counted on its app and listed first under Needs you', async () => {
     const user = setup({ appPendingApprovals: { r1: { chatId: 'cb', kind: 'tool' } } as never });
     expect(screen.getByTestId('group-needs-you-A')).toHaveTextContent('1');

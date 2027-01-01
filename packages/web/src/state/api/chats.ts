@@ -33,8 +33,8 @@ export interface CreateChatBody {
    */
   appId?: string;
   /**
-   * An incognito chat (docs/features/incognito-chat.md): no memory, project, app or notes go in, and nothing of it goes
-   * into memory or another chat's recall. Never with `projectId`, `appId` or a folder (all 400).
+   * An incognito chat (docs/features/incognito-chat.md): no memory, project or notes go in, and nothing of it goes
+   * into memory or another chat's recall. With `appId`, one that has the app's folder. Never with `projectId` or a folder (400).
    */
   incognito?: boolean;
 }

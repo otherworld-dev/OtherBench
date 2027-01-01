@@ -437,6 +437,10 @@ export function ChatList({ footer, wrapFooter = false }: { footer?: ReactNode; w
             closeAppPopout();
             void createChat({ appId: popoutApp.id });
           }}
+          onNewIncognitoChat={() => {
+            closeAppPopout();
+            void createChat({ appId: popoutApp.id, incognito: true });
+          }}
           newChatDisabled={creating || profiles.length === 0}
         />
       )}

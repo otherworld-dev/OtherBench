@@ -84,6 +84,21 @@ describe('AppHome', () => {
     expect(useOtherBenchStore.getState().chats.map((c) => c.id)).toEqual(['c9']);
   });
 
+  it('Incognito creates an incognito chat in the app and opens it, one at a time', async () => {
+    useOtherBenchStore.setState({ apps: [app()], appsLoaded: true });
+    let made!: (c: Chat) => void;
+    vi.mocked(api.chats.create).mockReturnValue(new Promise((resolve) => (made = resolve)));
+    render(<AppHome appId="a1" />);
+    const button = screen.getByRole('button', { name: 'New incognito chat in OtherBench' });
+    expect(button).toHaveTextContent('Incognito');
+    await userEvent.setup().click(button);
+    expect(button).toBeDisabled();
+    expect(screen.getByTestId('app-home-new-chat')).toBeDisabled();
+    made(chat('c9', { locked: 'incognito-app' }));
+    await waitFor(() => expect(useOtherBenchStore.getState().activeChatId).toBe('c9'));
+    expect(vi.mocked(api.chats.create).mock.calls).toEqual([[{ appId: 'a1', incognito: true }]]);
+  });
+
   it('New chat sits in the Chats heading', () => {
     useOtherBenchStore.setState({ apps: [app()], appsLoaded: true });
     render(<AppHome appId="a1" />);

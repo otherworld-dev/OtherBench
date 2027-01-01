@@ -127,6 +127,9 @@ export function bucketRuns(chats: Chat[], now: number): { bucket: AgeBucket; cha
   return runs;
 }
 
+/** On the buttons that start an incognito chat in an app (docs/features/incognito-chat.md). */
+export const APP_INCOGNITO_TITLE = "New incognito chat: works on the app's code with none of your memory, notes, CLAUDE.md or skills, and nothing from it is remembered";
+
 /** Every word of `query` (split on whitespace, any case) appears in `title`. False for a blank query. */
 export function titleMatches(title: string, query: string): boolean {
   const words = query.toLowerCase().split(/\s+/).filter(Boolean);

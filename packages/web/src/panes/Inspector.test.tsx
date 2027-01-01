@@ -1408,6 +1408,15 @@ describe("Inspector workspace for an app chat (spec 2026-10-20-code-tab-design, 
     expect(within(workspaceSection()).queryByRole('button', { name: 'Clear' })).toBeNull();
   });
 
+  it("shows it for the app's incognito chat too, which takes no other folders, while a plain incognito one has none", async () => {
+    render(<Inspector chat={makeChat({ appId: 'A', workspaceRoot: 'E:\\Git\\OtherBench', locked: 'incognito-app' })} profile={makeProfile()} collapsed={false} onToggleCollapsed={vi.fn()} />);
+    expect(await within(workspaceSection()).findByTestId('workspace-root-value')).toHaveTextContent('E:\\Git\\OtherBench');
+    expect(screen.getByTestId('other-folders-incognito')).toHaveTextContent('An incognito chat takes no other folders');
+    cleanup();
+    render(<Inspector chat={makeChat({ locked: 'incognito' })} profile={makeProfile()} collapsed={false} onToggleCollapsed={vi.fn()} />);
+    expect(within(workspaceSection()).getByTestId('workspace-section')).toHaveTextContent('No folder. An incognito chat outside an app never has one');
+  });
+
   it("says where the app's folder is when it isn't on this machine, without offering to pick another", async () => {
     render(
       <Inspector
