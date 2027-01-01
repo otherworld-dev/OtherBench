@@ -54,6 +54,21 @@ describe('notesPlaces', () => {
   });
 });
 
+describe.runIf(process.platform === 'win32')('notesPlaces and other machines', () => {
+  it("leaves out a network folder the project's setting names, as looking at one signs in to that machine", () => {
+    for (const dir of ['\\\\host.invalid\\share', '//host.invalid/share', '\\\\?\\UNC\\host.invalid\\share', '\\??\\UNC\\host.invalid\\share']) {
+      setting(ws, '.claude/settings.local.json', dir);
+      expect(notesPlaces(ws, [config]).filter((path) => path.includes('host.invalid'))).toEqual([]);
+    }
+  });
+
+  it("keeps one in the chat's own folder on a share, and the user's own", () => {
+    const share = '\\\\host.invalid\\share\\notes';
+    setting(config, 'settings.json', share);
+    expect(notesPlaces(ws, [config])).toContain(share);
+  });
+});
+
 describe('notesHome', () => {
   it("picks .agents/memory, the project's local setting, the user's, then Claude Code's own folder", () => {
     expect(home()).toBeNull();

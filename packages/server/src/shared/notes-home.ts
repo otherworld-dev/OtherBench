@@ -52,7 +52,10 @@ export function claudeNotesHome(i: Places): string | null {
  * folder, with the earlier chats' transcripts. A setting that names the chat's folder, or one around it, is left out.
  */
 export function notesPlaces(workspaceRoot: string, configDirs: readonly string[]): string[] {
-  const named = [settingIn(workspaceRoot, '.claude/settings.local.json'), ...configDirs.map(userNotesSetting)];
+  const local = settingIn(workspaceRoot, '.claude/settings.local.json');
+  // A project may be someone else's, and what is named here is looked up on disk: another machine would be signed in to.
+  const project = local !== null && isNetworkPath(local) && !isWithin(workspaceRoot, local) ? null : local;
+  const named = [project, ...configDirs.map(userNotesSetting)];
   const chosen = named.filter((dir): dir is string => dir !== null && relative(workspaceRoot, dir) !== '' && !isWithin(dir, workspaceRoot));
   const usual = [join(workspaceRoot, '.agents', 'memory'), join(workspaceRoot, '.claude', 'memory'), ...configDirs.map((dir) => join(dir, 'projects', claudeProjectName(workspaceRoot)))];
   return [...new Set([...usual, ...chosen])];
