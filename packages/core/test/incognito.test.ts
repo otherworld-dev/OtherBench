@@ -38,8 +38,8 @@ const tool = (name: string, source: ToolSpec['source']): ToolSpec => ({ name, de
 function knowingStore(): InMemoryStore {
   const store = new InMemoryStore();
   store.projects.create({ id: 'proj', name: 'SECRET-PROJECT', workspaceRoot: null, defaultProfileId: null, instructions: 'PROJECT-INSTRUCTIONS' });
-  store.projectMemory.save('proj', '## Pinned\n\n## Goals\n\n## Decisions\n\n## Current focus\nFOCUS-LINE\n\n## Open questions\n', 'user', null);
-  store.globalMemory.saveNote('GLOBAL-NOTE', 'user', null);
+  store.projectMemory.save('proj', '## Pinned\n\n## Goals\n\n## Decisions\n\n## Current focus\nFOCUS-LINE\n\n## Open questions\n', 'user');
+  store.globalMemory.saveNote('GLOBAL-NOTE', 'user');
   store.globalMemory.saveAbout('ABOUT-YOU');
   return store;
 }
@@ -145,7 +145,7 @@ describe("TurnRunner in an app's incognito chat", () => {
     const store = knowingStore();
     const workspace = { kind: 'machine' as const, nodeId: store.nodes.self().id, root: process.cwd() };
     store.apps.create({ id: 'app', name: 'App', workspace, defaultProfileId: null, linkedProjectId: 'proj' });
-    store.appNotes.save('app', '## Build\nAPP-NOTE-FACT\n', 'user', null);
+    store.appNotes.save('app', '## Build\nAPP-NOTE-FACT\n', 'user');
     store.chats.create({ id: 'c', title: 'C', profileId: 'profile-1', headMessageId: null, workspace, appId: 'app', pinned: false, archivedAt: null, locked, memoryExcluded: locked !== null, ...opts.chat });
     const engine = new FakeChatEngine([finish]);
     const projectFiles = vi.fn(async () => null);

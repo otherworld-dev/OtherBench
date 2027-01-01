@@ -113,7 +113,7 @@ describe("an app's incognito chat's gate", () => {
     const env = { CLAUDE_CONFIG_DIR: config };
     const requestApproval = vi.fn(async () => ({ allowed: true as const, grantedBy: 'policy' as const }));
     const ctx: ToolContext = { chatId: 'chat', messageId: 'm1', profileId: 'p', workspaceRoot: ws, signal: new AbortController().signal, ...over };
-    return createGate({ approvals: { requestApproval } as never, policy, ctx, autoMode, claudeFolders: [...claudeSkillFolders(env, ws), ...claudeGlobalFiles(env, ws)] });
+    return createGate({ approvals: { requestApproval }, policy, ctx, autoMode, claudeFolders: [...claudeSkillFolders(env, ws), ...claudeGlobalFiles(env, ws)] });
   };
   const memory = (): string => join(ws, '.claude', 'memory', 'MEMORY.md');
   const calls = (): [string, Record<string, unknown>][] => [

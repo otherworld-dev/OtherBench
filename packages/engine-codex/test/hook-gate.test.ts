@@ -254,7 +254,7 @@ describe('a command', () => {
 describe('the notes an incognito chat keeps closed', () => {
   const NOTES = 'is in a folder of memory notes, which an incognito chat doesn';
   const outside = () => chat.folder('claude', 'projects', 'work');
-  const incognito = () => chat.reply({ policy: policy({ approvalMode: 'auto_all' }), ctx: { closedNotes: [join(chat.work, '.claude', 'memory'), outside()] } });
+  const incognito = () => chat.reply({ ctx: { closedNotes: [join(chat.work, '.claude', 'memory'), outside()] } });
   beforeEach(() => writeFileSync(join(chat.folder('project', '.claude', 'memory'), 'a.md'), 'made up'));
 
   it('a file in one is not opened or changed, in the chat folder or out of it', async () => {
