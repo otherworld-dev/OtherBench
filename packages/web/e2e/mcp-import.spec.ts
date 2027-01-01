@@ -1,7 +1,13 @@
 import { randomUUID } from 'node:crypto';
-import { expect, test } from '@playwright/test';
+import { expect, test, type APIRequestContext } from '@playwright/test';
 import { BASE_URL, DESKTOP_SERVERS } from '../playwright.config.js';
 import { openInspectorSection } from './inspector.js';
+
+/** Removes the imported server, which can't be imported again while it is there. */
+async function removeImported(request: APIRequestContext): Promise<void> {
+  const servers = (await (await request.get(`${BASE_URL}/api/mcp-servers`)).json()) as { id: string; name: string }[];
+  for (const s of servers.filter((x) => x.name === 'E2E Desktop Notes')) await request.delete(`${BASE_URL}/api/mcp-servers/${s.id}`);
+}
 
 /**
  * Settings > MCP servers > Import from Claude Desktop (spec
@@ -12,6 +18,8 @@ import { openInspectorSection } from './inspector.js';
  * Inspector then shows the server as on for its profile, and can turn it off.
  */
 test('imports an MCP server from Claude Desktop for a profile, without showing its secret', async ({ page, request }) => {
+  // A first try that failed part way leaves it behind.
+  await removeImported(request);
   const conn = await request.post(`${BASE_URL}/api/connections`, { data: { name: 'Mock', kind: 'mock' } });
   const { id: connectionId } = (await conn.json()) as { id: string };
   const profileName = `Import target ${randomUUID().slice(0, 8)}`;
@@ -48,7 +56,6 @@ test('imports an MCP server from Claude Desktop for a profile, without showing i
     .toEqual([]);
 
   // Clean up for whatever runs next against this server.
-  const servers = (await (await request.get(`${BASE_URL}/api/mcp-servers`)).json()) as { id: string; name: string }[];
-  for (const s of servers.filter((x) => x.name === 'E2E Desktop Notes')) await request.delete(`${BASE_URL}/api/mcp-servers/${s.id}`);
+  await removeImported(request);
   await request.delete(`${BASE_URL}/api/profiles/${profile.id}`);
 });
