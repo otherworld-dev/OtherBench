@@ -10,7 +10,7 @@ import type { ClaudeAccountRef } from '@otherbench/core/types/claude-accounts.js
 import type { ResolvedFolder } from '@otherbench/core/types/workspace.js';
 import type { ClaudeCodeEngineDeps } from './deps.js';
 import { buildChildEnv } from './env.js';
-import { closedNotesRules, settingsDenyRules } from './settings-deny.js';
+import { closedNotesRules, settingsRules } from './settings-deny.js';
 import { claudeGlobalFiles, claudePlaces, claudeProjectFolders, claudeSkillFolders } from './skill-folders.js';
 
 /**
@@ -176,13 +176,13 @@ ${profile.systemPrompt}` : OTHERBENCH_PROMPT,
 /**
  * An app's incognito chat's process (docs/features/incognito-chat.md): Claude Code's coding prompt and tools in the
  * app's folder, with no settings from anywhere. So no CLAUDE.md or rules (the folder's or the user's), skills, plugins,
- * hooks or MCP config, whatever the profile says, and its own memory off. What those settings deny is still denied, and
+ * hooks or MCP config, whatever the profile says, and its own memory off. What those settings deny or ask about first still is, and
  * the folders of notes in the chat's folder are left out of its searches.
  */
 function incognitoProcessOptions(deps: ClaudeCodeEngineDeps, req: EngineRequest & { incognito: { closedFolders: readonly string[] } }, cwd: string, autoMode: boolean): Options {
   const profile = req.profile;
   const settings = processSettings(deps);
-  const denied = settingsDenyRules({ configDir: claudeConfigDir(accountEnv(deps, req.claudeAccount)), workspaceRoot: cwd });
+  const { deny, ask } = settingsRules({ configDir: claudeConfigDir(accountEnv(deps, req.claudeAccount)), workspaceRoot: cwd });
   return {
     cwd,
     model: profile.modelId,
@@ -191,7 +191,7 @@ function incognitoProcessOptions(deps: ClaudeCodeEngineDeps, req: EngineRequest 
     includePartialMessages: true,
     settingSources: [],
     strictMcpConfig: true,
-    settings: { ...settings, autoMemoryEnabled: false, permissions: { deny: [...(settings.permissions?.deny ?? []), ...denied, ...closedNotesRules(req.incognito.closedFolders, cwd)] } },
+    settings: { ...settings, autoMemoryEnabled: false, permissions: { deny: [...(settings.permissions?.deny ?? []), ...deny, ...closedNotesRules(req.incognito.closedFolders, cwd)], ...(ask.length > 0 ? { ask } : {}) } },
     disallowedTools: agentDisallowedTools(profile.toolPolicy),
     systemPrompt: presetPrompt(profile.systemPrompt),
     ...(profile.params.thinkingBudgetTokens ? { thinking: { type: 'enabled', budgetTokens: profile.params.thinkingBudgetTokens } } : {}),

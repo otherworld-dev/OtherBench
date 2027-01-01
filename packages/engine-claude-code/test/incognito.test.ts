@@ -8,7 +8,7 @@ import type { Connection, ResolvedProfile, ToolPolicy } from '@otherbench/core/t
 import { createGate } from '../src/approval.js';
 import type { ClaudeCodeEngineDeps } from '../src/deps.js';
 import { processOptions, SECRET_DENY_RULES } from '../src/process-options.js';
-import { settingsDenyRules } from '../src/settings-deny.js';
+import { settingsRules } from '../src/settings-deny.js';
 import { claudeGlobalFiles, claudeSkillFolders } from '../src/skill-folders.js';
 
 /** An app's incognito chat on Claude Code (docs/features/incognito-chat.md). */
@@ -26,10 +26,10 @@ beforeEach(() => {
 afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
 const deny = (file: string, rules: unknown): void => writeFileSync(file, JSON.stringify({ permissions: { deny: rules }, hooks: { Stop: [] } }));
-const collect = (): string[] => settingsDenyRules({ configDir: config, workspaceRoot: ws });
+const collect = (): string[] => settingsRules({ configDir: config, workspaceRoot: ws }).deny;
 const posix = (path: string): string => `/${path.replaceAll('\\', '/').replace(/^(\w):/, (_, d: string) => `/${d.toLowerCase()}`)}`.replace(/^\/{2,}/, '//');
 
-describe('settingsDenyRules', () => {
+describe('settingsRules', () => {
   it("joins the user's, the folder's and its local settings' deny rules, each once; none there gives none", () => {
     expect(collect()).toEqual([]);
     deny(join(config, 'settings.json'), ['Bash(git push --force:*)', 'Read(**/.env)']);
@@ -42,6 +42,26 @@ describe('settingsDenyRules', () => {
     deny(join(config, 'settings.json'), ['Read(/private/**)', 'Read(//c/x/**)', 'Read(~/y/**)', 'Bash(/bin/rm:*)']);
     deny(join(ws, '.claude', 'settings.json'), ['Edit(/dist/**)']);
     expect(collect()).toEqual([`Read(${posix(config)}/private/**)`, 'Read(//c/x/**)', 'Read(~/y/**)', 'Bash(/bin/rm:*)', `Edit(${posix(ws)}/dist/**)`]);
+  });
+
+  it('joins the rules that ask first in the same way', () => {
+    writeFileSync(join(config, 'settings.json'), JSON.stringify({ permissions: { ask: ['Bash(git push:*)', 'Edit(/x/**)'] } }));
+    writeFileSync(join(ws, '.claude', 'settings.local.json'), JSON.stringify({ permissions: { ask: ['Bash(git push:*)'], deny: ['WebFetch'] } }));
+    expect(settingsRules({ configDir: config, workspaceRoot: ws })).toEqual({ deny: ['WebFetch'], ask: ['Bash(git push:*)', `Edit(${posix(config)}/x/**)`] });
+    writeFileSync(join(config, 'settings.json'), '{"permissions":{"ask":"Bash"}}');
+    expect(collect).toThrow('settings.json');
+  });
+
+  it("refuses settings that turn on Claude Code's sandbox, which would be lost, and not ones that leave it off", () => {
+    const file = join(ws, '.claude', 'settings.json');
+    for (const sandbox of [{ enabled: true }, { enabled: 'yes' }, true]) {
+      writeFileSync(file, JSON.stringify({ sandbox }));
+      expect(collect, JSON.stringify(sandbox)).toThrow(file);
+    }
+    for (const sandbox of [{ enabled: false }, {}]) {
+      writeFileSync(file, JSON.stringify({ sandbox }));
+      expect(collect()).toEqual([]);
+    }
   });
 
   it('refuses a file whose rules it can not read, naming it', () => {
@@ -65,11 +85,13 @@ const deps = (): ClaudeCodeEngineDeps => ({ baseEnv: { CLAUDE_CONFIG_DIR: config
 describe("an app's incognito chat's process", () => {
   it('loads no settings, CLAUDE.md, MCP config or memory, whatever the profile says, and keeps what they deny', () => {
     deny(join(config, 'settings.json'), ['Bash(git push --force:*)']);
+    writeFileSync(join(ws, '.claude', 'settings.local.json'), JSON.stringify({ permissions: { ask: ['Bash(npm publish:*)'] } }));
     const options = processOptions(deps(), request({ incognito: { closedFolders: closed() } }), ws, true, false);
     expect(options).toMatchObject({ cwd: ws, settingSources: [], strictMcpConfig: true, permissionMode: 'auto', settings: { autoMemoryEnabled: false }, systemPrompt: { preset: 'claude_code', append: expect.stringContaining('PROFILE') as string } });
     expect(options.env!['CLAUDE_CODE_DISABLE_AUTO_MEMORY']).toBe('1');
     expect(options.tools).toBeUndefined();
     const rules = (options.settings as { permissions: { deny: string[] } }).permissions.deny;
+    expect((options.settings as { permissions: { ask?: string[] } }).permissions.ask).toEqual(['Bash(npm publish:*)']);
     expect(rules).toEqual(expect.arrayContaining([...SECRET_DENY_RULES, 'Bash(git push --force:*)', 'Read(**/.claude/memory/**)', 'Edit(**/.claude/memory/**)', 'Read(**/.agents/memory/**)']));
   });
 

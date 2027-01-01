@@ -6,38 +6,47 @@ import { relativeSegments } from '@otherbench/core/domain/workspace.js';
 const PATH_RULE = /^(Read|Edit|Write|MultiEdit|NotebookEdit|NotebookRead|Glob|Grep)\(\/(?!\/)(.*)\)$/s;
 
 /**
- * The permission deny rules of the user's and the folder's Claude Code settings, for a process that loads none of those
- * files (an app's incognito chat, docs/features/incognito-chat.md): what they refuse is still refused. A missing file has
- * none. One that can't be read throws, naming the file, as the rules in it would otherwise be dropped unsaid.
+ * The permission rules of the user's and the folder's Claude Code settings that refuse a call or ask about it first, for a
+ * process that loads none of those files (an app's incognito chat, docs/features/incognito-chat.md). A missing file has
+ * none. One that can't be read, or that turns on Claude Code's sandbox, throws, naming the file: what it holds the chat to
+ * would otherwise be dropped unsaid.
  */
-export function settingsDenyRules({ configDir, workspaceRoot }: { configDir: string; workspaceRoot: string }): string[] {
-  const rules = [
+export function settingsRules({ configDir, workspaceRoot }: { configDir: string; workspaceRoot: string }): { deny: string[]; ask: string[] } {
+  const found = [
     { file: join(configDir, 'settings.json'), anchor: configDir },
     { file: join(workspaceRoot, '.claude', 'settings.json'), anchor: workspaceRoot },
     { file: join(workspaceRoot, '.claude', 'settings.local.json'), anchor: workspaceRoot },
-  ].flatMap(({ file, anchor }) => denyIn(file).map((rule) => anchored(rule, anchor)));
-  return [...new Set(rules)];
+  ].map(({ file, anchor }) => {
+    const settings = settingsIn(file);
+    const permissions = field(settings, 'permissions', file);
+    const enabled = field(field(settings, 'sandbox', file), 'enabled', file);
+    if (enabled !== undefined && enabled !== false) throw new Error(`${file} turns on Claude Code's sandbox, which an incognito chat can't use yet, so it won't run without it. Turn the sandbox off there, or use an ordinary chat.`);
+    const rules = (kind: string) => rulesIn(field(permissions, kind, file), file).map((rule) => anchored(rule, anchor));
+    return { deny: rules('deny'), ask: rules('ask') };
+  });
+  return { deny: [...new Set(found.flatMap((one) => one.deny))], ask: [...new Set(found.flatMap((one) => one.ask))] };
 }
 
-function denyIn(file: string): string[] {
+/** What a settings file holds; undefined when it isn't there. */
+function settingsIn(file: string): unknown {
   let text: string;
   try {
     text = readFileSync(file, 'utf8');
   } catch (err) {
-    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return [];
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
     throw unreadable(file);
   }
-  let settings: unknown;
   try {
-    settings = JSON.parse(text.replace(/^\uFEFF/, ''));
+    return JSON.parse(text.replace(/^\uFEFF/, ''));
   } catch {
     throw unreadable(file);
   }
-  const permissions = field(settings, 'permissions', file);
-  const deny = field(permissions, 'deny', file);
-  if (deny === undefined) return [];
-  if (!Array.isArray(deny) || !deny.every((rule) => typeof rule === 'string')) throw unreadable(file);
-  return deny;
+}
+
+function rulesIn(rules: unknown, file: string): string[] {
+  if (rules === undefined) return [];
+  if (!Array.isArray(rules) || !rules.every((rule) => typeof rule === 'string')) throw unreadable(file);
+  return rules;
 }
 
 /** A field of a settings object, undefined when it or the object isn't there. */
