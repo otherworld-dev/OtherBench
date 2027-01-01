@@ -189,6 +189,12 @@ describe("the folders an incognito chat keeps closed", () => {
     expect(start({ closedFolders: [link] }).files[real]).toBe('deny');
   });
 
+  it("refuse to start when a rule can't name one, which would leave it open", () => {
+    const odd = folder('notes [1]');
+    for (const over of [{ closedFolders: [odd] }, { closedFolders: [join(base, 'not*there')] }, { secretFolders: [data, odd] }]) expect(() => start(over), JSON.stringify(over)).toThrow(/can't keep ".*" closed/);
+    expect(() => start({ closedFolders: ['\\\\host.invalid\\share\\notes'] })).toThrow(/can't keep ".*" closed/);
+  });
+
   it('change nothing else of how Codex starts', () => {
     const rest = ({ config }: { config: string[] }) => config.filter((entry) => !entry.startsWith('permissions'));
     expect(rest(start({ closedFolders: ours() }))).toEqual(rest(start()));
