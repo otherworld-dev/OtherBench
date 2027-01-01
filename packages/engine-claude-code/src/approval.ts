@@ -10,7 +10,7 @@ import { RECALL_TOOL } from '@otherbench/core/domain/recall.js';
 import { STATUS_TOOL } from '@otherbench/core/domain/chat-status-tool.js';
 import { AGENDA_TOOL } from '@otherbench/core/domain/chat-agenda-tool.js';
 import { PROPOSE_COMMAND_TOOL } from '@otherbench/core/domain/propose-command.js';
-import { ownFolderCheck, ownFolderRefusal, type Closed, type OwnFolders } from '@otherbench/core/domain/own-folders.js';
+import { closedNotesCheck, ownFolderCheck, ownFolderRefusal, type Closed, type OwnFolders } from '@otherbench/core/domain/own-folders.js';
 import { containPath, containPathIn, type ContainedIn } from '@otherbench/core/domain/paths.js';
 import type { ToolContext, ToolProvider, ToolSpec } from '@otherbench/core/ports/tool-provider.js';
 import type { ToolPolicy, ToolSource } from '@otherbench/core/types/config.js';
@@ -272,9 +272,12 @@ export function createGate(deps: {
       if (!workspaceRoot && !own && category !== 'web' && category !== 'internal') return { allow: false, reason: NO_FOLDER_REASON };
       // A job chat never reaches Claude Code's own folders (the user's skills, its project memory, the global
       // CLAUDE.md): a write there would carry the job's instructions into the user's own sessions.
-      const extra = deps.ctx.job === true ? [] : (deps.claudeFolders ?? []);
-      const places = [workspaceRoot, ...(deps.ctx.folders ?? []).map((f) => f.root), ...(deps.ctx.job === true ? [] : (deps.claudePlaces ?? []))];
-      const isClosed = (path: string): Closed | null => (deps.ownFolders ? ownFolderCheck(deps.ownFolders, places)(path) : null);
+      // Nor does an app's incognito chat, which those would tell what it isn't to know.
+      const sealed = deps.ctx.job === true || deps.ctx.closedNotes !== undefined;
+      const extra = sealed ? [] : (deps.claudeFolders ?? []);
+      const places = [workspaceRoot, ...(deps.ctx.folders ?? []).map((f) => f.root), ...(sealed ? [] : (deps.claudePlaces ?? []))];
+      const isNotes = closedNotesCheck(deps.ctx.closedNotes);
+      const isClosed = (path: string): Closed | null => (deps.ownFolders ? ownFolderCheck(deps.ownFolders, places)(path) : null) ?? isNotes(path);
       const normalised = own || !workspaceRoot ? { args: { ...input } } : normaliseAgentArgs(toolName, input, workspaceRoot, [...(deps.ctx.folders ?? []), ...extra], isClosed);
       if ('outside' in normalised) {
         return { allow: false, reason: `"${toolName}" was blocked: ${normalised.outside} is outside this chat's workspace folder.` };
