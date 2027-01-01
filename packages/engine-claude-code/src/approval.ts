@@ -1,5 +1,6 @@
 import { isAbsolute, relative, resolve, sep } from 'node:path';
 import type { HelperRegistry } from './helpers.js';
+import { incognitoSessionCheck, realFolder, savedOutputFolder } from './incognito-sessions.js';
 import type { CanUseTool, HookCallback } from '@anthropic-ai/claude-agent-sdk';
 import { AGENT_PATH_ARG_KEYS, classifyAgentTool, isSecretAgentPath, secretPathRefusal } from '@otherbench/core/domain/agent-tools.js';
 import { HANDOVER_NO_TOOLS } from '@otherbench/core/domain/handover.js';
@@ -11,6 +12,7 @@ import { STATUS_TOOL } from '@otherbench/core/domain/chat-status-tool.js';
 import { AGENDA_TOOL } from '@otherbench/core/domain/chat-agenda-tool.js';
 import { PROPOSE_COMMAND_TOOL } from '@otherbench/core/domain/propose-command.js';
 import { closedNotesCheck, ownFolderCheck, ownFolderRefusal, type Closed, type OwnFolders } from '@otherbench/core/domain/own-folders.js';
+import { relativeSegments } from '@otherbench/core/domain/workspace.js';
 import { containPath, containPathIn, type ContainedIn } from '@otherbench/core/domain/paths.js';
 import type { ToolContext, ToolProvider, ToolSpec } from '@otherbench/core/ports/tool-provider.js';
 import type { ToolPolicy, ToolSource } from '@otherbench/core/types/config.js';
@@ -227,6 +229,10 @@ export function createGate(deps: {
   ownFolders?: OwnFolders;
   /** Where Claude Code keeps its own files (process-options.ts claudePlaces): open even where its config folder is inside one of `ownFolders`. */
   claudePlaces?: readonly string[];
+  /** Claude Code's folder for the chat's own (skill-folders.ts sessionsFolder), where every session in it is kept. */
+  sessionsFolder?: string | null;
+  /** The session this process is on, once known: an incognito chat may read the long output Claude Code saved for it. */
+  sessionId?: () => string | null;
   /** A handover summary (spec 2026-11-06-fresh-chat-handover-design): every call is refused, so the reply never waits on a card. */
   handover?: boolean;
 }): Gate {
@@ -274,10 +280,14 @@ export function createGate(deps: {
       // CLAUDE.md): a write there would carry the job's instructions into the user's own sessions.
       // Nor does an app's incognito chat, which those would tell what it isn't to know.
       const sealed = deps.ctx.job === true || deps.ctx.closedNotes !== undefined;
-      const extra = sealed ? [] : (deps.claudeFolders ?? []);
-      const places = [workspaceRoot, ...(deps.ctx.folders ?? []).map((f) => f.root), ...(sealed ? [] : (deps.claudePlaces ?? []))];
-      const isNotes = closedNotesCheck(deps.ctx.closedNotes);
-      const isClosed = (path: string): Closed | null => (deps.ownFolders ? ownFolderCheck(deps.ownFolders, places)(path) : null) ?? isNotes(path);
+      const session = deps.ctx.closedNotes !== undefined ? (deps.sessionId?.() ?? null) : null;
+      const saved = session !== null && deps.sessionsFolder ? savedOutputFolder(deps.sessionsFolder, session) : null;
+      const extra: readonly ResolvedFolder[] = saved !== null ? [{ root: saved, access: 'read' }] : sealed ? [] : (deps.claudeFolders ?? []);
+      const places = [workspaceRoot, ...(deps.ctx.folders ?? []).map((f) => f.root), ...(sealed ? (saved !== null ? [saved] : []) : (deps.claudePlaces ?? []))];
+      const notes = closedNotesCheck(deps.ctx.closedNotes);
+      const isNotes = (path: string): Closed | null => (saved !== null && relativeSegments(realFolder(saved), path) !== null ? null : notes(path));
+      const isIncognitos = !sealed && deps.sessionsFolder ? incognitoSessionCheck(deps.sessionsFolder) : () => false;
+      const isClosed = (path: string): Closed | null => (deps.ownFolders ? ownFolderCheck(deps.ownFolders, places)(path) : null) ?? isNotes(path) ?? (isIncognitos(path) ? 'incognito' : null);
       const normalised = own || !workspaceRoot ? { args: { ...input } } : normaliseAgentArgs(toolName, input, workspaceRoot, [...(deps.ctx.folders ?? []), ...extra], isClosed);
       if ('outside' in normalised) {
         return { allow: false, reason: `"${toolName}" was blocked: ${normalised.outside} is outside this chat's workspace folder.` };

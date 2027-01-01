@@ -38,8 +38,8 @@ const tool = (name: string, source: ToolSpec['source']): ToolSpec => ({ name, de
 function knowingStore(): InMemoryStore {
   const store = new InMemoryStore();
   store.projects.create({ id: 'proj', name: 'SECRET-PROJECT', workspaceRoot: null, defaultProfileId: null, instructions: 'PROJECT-INSTRUCTIONS' });
-  store.projectMemory.save('proj', '## Pinned\n\n## Goals\n\n## Decisions\n\n## Current focus\nFOCUS-LINE\n\n## Open questions\n', 'user');
-  store.globalMemory.saveNote('GLOBAL-NOTE', 'user');
+  store.projectMemory.save('proj', '## Pinned\n\n## Goals\n\n## Decisions\n\n## Current focus\nFOCUS-LINE\n\n## Open questions\n', 'user', null);
+  store.globalMemory.saveNote('GLOBAL-NOTE', 'user', null);
   store.globalMemory.saveAbout('ABOUT-YOU');
   return store;
 }
@@ -141,7 +141,7 @@ describe('TurnRunner in an incognito chat', () => {
 describe("TurnRunner in an app's incognito chat", () => {
   const CLOSED = ['E:\\notes'];
 
-  async function runApp(locked: string | null, opts: { chat?: Record<string, unknown>; notesPlaces?: (i: { workspaceRoot: string }) => string[] } = {}): Promise<{ engine: FakeChatEngine; error: string | null; projectFiles: ReturnType<typeof vi.fn> }> {
+  async function runApp(locked: string | null, opts: { chat?: Record<string, unknown>; notesPlaces?: (i: { workspaceRoot: string }) => string[] } = {}): Promise<{ store: InMemoryStore; engine: FakeChatEngine; error: string | null; projectFiles: ReturnType<typeof vi.fn> }> {
     const store = knowingStore();
     const workspace = { kind: 'machine' as const, nodeId: store.nodes.self().id, root: process.cwd() };
     store.apps.create({ id: 'app', name: 'App', workspace, defaultProfileId: null, linkedProjectId: 'proj' });
@@ -157,7 +157,7 @@ describe("TurnRunner in an app's incognito chat", () => {
     });
     const { assistantMessageIds } = await runner.run({ chatId: 'c', parentId: null, userParts: [{ type: 'text', text: 'go' }], profiles: [profile()] });
     await vi.waitFor(() => expect(store.messages.get(assistantMessageIds[0]!)!.status).not.toBe('streaming'));
-    return { engine, error: store.messages.get(assistantMessageIds[0]!)!.error?.message ?? null, projectFiles };
+    return { store, engine, error: store.messages.get(assistantMessageIds[0]!)!.error?.message ?? null, projectFiles };
   }
   const KNOWN = ['ABOUT-YOU', 'GLOBAL-NOTE', 'SECRET-PROJECT', 'FOCUS-LINE', 'PROJECT-INSTRUCTIONS', 'APP-NOTE-FACT'];
 
@@ -187,13 +187,20 @@ describe("TurnRunner in an app's incognito chat", () => {
     expect(toolContextFor(req).closedNotes).toBeUndefined();
   });
 
-  it("never runs in no app, in another folder, or where its notes can't be told", async () => {
+  it("follows its app's folder when that changed without it, as on a paired machine, rather than never running again", async () => {
     const elsewhere = { kind: 'machine' as const, nodeId: new InMemoryStore().nodes.self().id, root: resolve(process.cwd(), '..') };
+    for (const workspace of [elsewhere, null]) {
+      const { store, engine, error } = await runApp(INCOGNITO_APP_LOCK, { chat: { workspace } });
+      expect(error).toBeNull();
+      expect(engine.requests[0]!.workspaceRoot).toBe(process.cwd());
+      expect(store.chats.get('c')!.workspace).toEqual(store.apps.get('app')!.workspace);
+    }
+  });
+
+  it("never runs in no app, or where its notes can't be told", async () => {
     const cases: [string, Parameters<typeof runApp>[1], RegExp][] = [
       ['no app', { chat: { appId: null } }, /app has gone/],
       ['an app that is not there', { chat: { appId: 'gone' } }, /app has gone/],
-      ['another folder', { chat: { workspace: elsewhere } }, /isn't its app's/],
-      ['no folder', { chat: { workspace: null } }, /isn't its app's/],
       ['nothing to ask', { notesPlaces: undefined }, /couldn't tell where this folder's notes/],
       ['a failure', { notesPlaces: () => { throw new Error('no'); } }, /couldn't tell where this folder's notes/],
     ];

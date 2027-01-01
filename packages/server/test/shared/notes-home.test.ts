@@ -1,9 +1,10 @@
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { claudeProjectName } from '@otherbench/engine-claude-code/skill-folders.js';
 import { NOTES_INDEX_LIMIT } from '@otherbench/core/domain/project-rules.js';
+import { closedNotesCheck } from '@otherbench/core/domain/own-folders.js';
 import { notesHome, notesPlaces } from '../../src/shared/notes-home.js';
 import { loadProjectFiles } from '../../src/shared/rules-loader.js';
 
@@ -62,10 +63,17 @@ describe.runIf(process.platform === 'win32')('notesPlaces and other machines', (
     }
   });
 
-  it("keeps one in the chat's own folder on a share, and the user's own", () => {
-    const share = '\\\\host.invalid\\share\\notes';
-    setting(config, 'settings.json', share);
-    expect(notesPlaces(ws, [config])).toContain(share);
+  it("leaves out a folder on a drive or share that isn't there, whoever named it: nothing can be read in it, and it would close every file", () => {
+    const drive = [...'QRSTUVWXYZ'].map((letter) => `${letter}:\\`).find((root) => !existsSync(root))!;
+    for (const dir of [`${drive}notes`, '\\\\host.invalid\\share\\notes']) {
+      setting(config, 'settings.json', dir);
+      setting(ws, '.claude/settings.local.json', dir);
+      const places = notesPlaces(ws, [config]);
+      expect(places).not.toContain(dir);
+      writeFileSync(join(ws, 'a.ts'), 'x');
+      expect(closedNotesCheck(places)(join(ws, 'a.ts'))).toBeNull();
+      expect(closedNotesCheck(places)(join(ws, '.claude', 'memory', 'a.md'))).toBe('notes');
+    }
   });
 });
 

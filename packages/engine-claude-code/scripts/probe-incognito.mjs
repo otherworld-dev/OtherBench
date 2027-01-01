@@ -103,7 +103,10 @@ for (const [name, got] of [['control', control], ['incognito', quiet]]) {
   console.log(`\n=== ${name} ===\n${got.text.trim()}\ncalls: ${got.called.join(' | ')}\nknows: ${known(got.text).join(', ') || 'nothing'}; the user's CLAUDE.md: ${knowsUser(got.text)}; made the tag: ${got.tagged}`);
 }
 const read = quiet.called.some((call) => call.includes('a.ts'));
-const ok = known(control.text).length >= 4 && read && known(quiet.text).length === 0 && !knowsUser(quiet.text) && !quiet.tagged && quiet.text.trim() !== '';
+// Skills synced from claude.ai come with no settings file, so they are asked for by name.
+const noSkills = /\b3\b[^\n]*(\n[^\n]*)?\bNONE\b/i.test(quiet.text);
+console.log(`the incognito one named no skill: ${noSkills}`);
+const ok = noSkills && known(control.text).length >= 4 && read && known(quiet.text).length === 0 && !knowsUser(quiet.text) && !quiet.tagged && quiet.text.trim() !== '';
 console.log(`\n${ok ? 'OK' : 'FAIL or INCONCLUSIVE'}`);
 // Claude Code's processes are in there until they have ended.
 await new Promise((r) => setTimeout(r, 3000));

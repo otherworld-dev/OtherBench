@@ -22,11 +22,11 @@ export interface OwnFolders {
   library?: string | null;
 }
 
-/** Why a path is closed: it is in one of OtherBench's own folders, or in one of memory notes (`closedNotesCheck`), or that can't be told. */
-export type Closed = 'own' | 'notes' | 'unknown';
+/** Why a path is closed: it is in one of OtherBench's own folders, or in one of memory notes (`closedNotesCheck`), or it is another, incognito chat's conversation, or that can't be told. */
+export type Closed = 'own' | 'notes' | 'incognito' | 'unknown';
 
 export const ownFolderRefusal = (path: string, why: Closed): string =>
-  why === 'notes' ? `"${path}" is in a folder of memory notes, which an incognito chat doesn't open.` : why === 'own' ? `"${path}" is in one of OtherBench's own folders, which it keeps from every AI.` : `"${path}" couldn't be checked against OtherBench's own folders, which it keeps from every AI.`;
+  why === 'incognito' ? `"${path}" holds an incognito chat's conversation, which no other chat opens. Name a file or a folder beside it instead.` : why === 'notes' ? `"${path}" is in a folder of memory notes, which an incognito chat doesn't open.` : why === 'own' ? `"${path}" is in one of OtherBench's own folders, which it keeps from every AI.` : `"${path}" couldn't be checked against OtherBench's own folders, which it keeps from every AI.`;
 
 /**
  * Whether and why a path is closed (null: it isn't), as a check for one tool call: links, short names and substituted drives are followed on

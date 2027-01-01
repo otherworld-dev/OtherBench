@@ -90,6 +90,7 @@ export async function prepareReply(
       ctx: gateCtx,
       claudeFolders: req.job === true || req.guided !== undefined ? [] : claudeFolders(deps, req.workspaceRoot, account),
       ...closedToClaude(deps, req.workspaceRoot, account),
+      sessionId: () => proc.live?.sessionId ?? null,
       ...(req.handover === true ? { handover: true } : {}),
       autoMode: () => classifier && proc.live?.wantsAuto === true && proc.live.permissionMode === 'auto',
       autoApprove: endpointAuto,

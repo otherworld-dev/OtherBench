@@ -221,11 +221,21 @@ export class TurnRunner {
     }
   }
 
+  /**
+   * A chat's folder. An app's incognito chat works in its app's: one that changed without the chat, on a paired machine
+   * whose build doesn't know these chats or before the chat synced, is followed here, as nobody can set it by hand.
+   */
+  private workspaceOf(chat: Chat | null): Chat['workspace'] {
+    const folder = chat && isAppIncognito(chat) && chat.appId ? (this.store.apps.get(chat.appId)?.workspace ?? null) : null;
+    if (chat && folder !== null && (chat.workspace === null || !sameWorkspace(chat.workspace, folder))) return this.store.chats.update(chat.id, { workspace: folder }).workspace;
+    return chat?.workspace ?? null;
+  }
+
   /** What an app's incognito chat's turn needs (`EngineRequest.incognito`), once its folder is known to be its app's. Throws when it may not run. */
   private incognitoFolder(chat: Chat, workspaceRoot: string | null): { closedFolders: readonly string[] } {
     const app = chat.appId ? this.store.apps.get(chat.appId) : null;
     if (!app) throw new Error("This incognito chat's app has gone, so it has no folder to work in.");
-    if (workspaceRoot === null || !chat.workspace || !app.workspace || !sameWorkspace(chat.workspace, app.workspace)) throw new Error("This incognito chat's folder isn't its app's, so it can't run.");
+    if (workspaceRoot === null || app.workspace === null) throw new Error("This incognito chat's app has no folder, so it can't run.");
     try {
       if (this.notesPlaces) return { closedFolders: this.notesPlaces({ workspaceRoot }) };
     } catch (err) {
@@ -690,7 +700,7 @@ export class TurnRunner {
       // tools as if it were local (v2 spec §6).
       const selfNodeId = this.store.nodes.self().id;
       const locationPaths = this.store.locations.allPaths();
-      const workspace = resolveWorkspace(chat?.workspace ?? null, selfNodeId, locationPaths, this.pathExists);
+      const workspace = resolveWorkspace(this.workspaceOf(chat), selfNodeId, locationPaths, this.pathExists);
       if (workspace.status === 'unresolved') {
         // Yield first so the turns route has registered this reply's stream
         // and the failure reaches live subscribers (see the notice comment below).

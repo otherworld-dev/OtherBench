@@ -22,6 +22,9 @@ export function claudeSkillFolders(env: NodeJS.ProcessEnv, workspaceRoot: string
     .map((root) => ({ root, access: 'read' as const }));
 }
 
+/** Claude Code's own folder for a workspace, with a file and a folder for each session in it. */
+export const sessionsFolder = (env: NodeJS.ProcessEnv, workspaceRoot: string, home: string = homedir()): string => join(claudeConfigDir(env, home), 'projects', claudeProjectName(workspaceRoot));
+
 /**
  * Claude Code's own folder for the chat's workspace, `projects/<name>` in the
  * Claude config folder, where it keeps the workspace's transcripts and its
@@ -32,7 +35,7 @@ export function claudeSkillFolders(env: NodeJS.ProcessEnv, workspaceRoot: string
  * inside the workspace, as the skill folders are.
  */
 export function claudeProjectFolders(env: NodeJS.ProcessEnv, workspaceRoot: string, home: string = homedir()): ResolvedFolder[] {
-  const project = join(claudeConfigDir(env, home), 'projects', claudeProjectName(workspaceRoot));
+  const project = sessionsFolder(env, workspaceRoot, home);
   if (inside(workspaceRoot, project)) return [];
   return [
     { root: project, access: 'read' },

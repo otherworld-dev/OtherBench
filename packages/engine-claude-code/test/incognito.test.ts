@@ -1,6 +1,6 @@
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { EngineRequest } from '@otherbench/core/ports/chat-engine.js';
 import type { ToolContext } from '@otherbench/core/ports/tool-provider.js';
@@ -8,8 +8,10 @@ import type { Connection, ResolvedProfile, ToolPolicy } from '@otherbench/core/t
 import { createGate } from '../src/approval.js';
 import type { ClaudeCodeEngineDeps } from '../src/deps.js';
 import { processOptions, SECRET_DENY_RULES } from '../src/process-options.js';
+import { ClaudeCodeChatEngine } from '../src/engine.js';
+import { markIncognitoSession } from '../src/incognito-sessions.js';
 import { settingsRules } from '../src/settings-deny.js';
-import { claudeGlobalFiles, claudeSkillFolders } from '../src/skill-folders.js';
+import { claudeGlobalFiles, claudeProjectFolders, claudeProjectName, claudeSkillFolders } from '../src/skill-folders.js';
 
 /** An app's incognito chat on Claude Code (docs/features/incognito-chat.md). */
 let dir: string;
@@ -87,7 +89,7 @@ describe("an app's incognito chat's process", () => {
     deny(join(config, 'settings.json'), ['Bash(git push --force:*)']);
     writeFileSync(join(ws, '.claude', 'settings.local.json'), JSON.stringify({ permissions: { ask: ['Bash(npm publish:*)'] } }));
     const options = processOptions(deps(), request({ incognito: { closedFolders: closed() } }), ws, true, false);
-    expect(options).toMatchObject({ cwd: ws, settingSources: [], strictMcpConfig: true, permissionMode: 'auto', settings: { autoMemoryEnabled: false }, systemPrompt: { preset: 'claude_code', append: expect.stringContaining('PROFILE') as string } });
+    expect(options).toMatchObject({ cwd: ws, settingSources: [], strictMcpConfig: true, permissionMode: 'auto', settings: { autoMemoryEnabled: false, autoDreamEnabled: false, syncClaudeAiSkills: false, syncClaudeAiPlugins: false }, systemPrompt: { preset: 'claude_code', append: expect.stringContaining('PROFILE') as string } });
     expect(options.env!['CLAUDE_CODE_DISABLE_AUTO_MEMORY']).toBe('1');
     expect(options.tools).toBeUndefined();
     const rules = (options.settings as { permissions: { deny: string[] } }).permissions.deny;
@@ -145,6 +147,65 @@ describe("an app's incognito chat's gate", () => {
       const read = (ctx: Partial<ToolContext>) => gate(ctx)('Read', { file_path: path }, new AbortController().signal);
       expect(await read({ closedNotes: [] }), path).toMatchObject({ allow: false, reason: expect.stringContaining('outside') as string });
       expect(await read({}), path).toMatchObject({ allow: true });
+    }
+  });
+});
+
+describe("an app's incognito chat's session", () => {
+  const sessions = (): string => join(config, 'projects', claudeProjectName(ws));
+  const put = (...names: string[]): string => {
+    const path = join(sessions(), ...names);
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(path, 'x');
+    return path;
+  };
+  const gate = (over: Partial<ToolContext> = {}, sessionId: string | null = null) => {
+    const env = { CLAUDE_CONFIG_DIR: config };
+    const ctx: ToolContext = { chatId: 'chat', messageId: 'm1', profileId: 'p', workspaceRoot: ws, signal: new AbortController().signal, ...over };
+    return createGate({ approvals: { requestApproval: async () => ({ allowed: true as const, grantedBy: 'policy' as const }) } as never, policy, ctx, claudeFolders: claudeProjectFolders(env, ws), sessionsFolder: sessions(), sessionId: () => sessionId });
+  };
+  const ask = (g: ReturnType<typeof gate>, name: string, input: Record<string, unknown>) => g(name, input, new AbortController().signal);
+  const refused = { allow: false, reason: expect.stringContaining('incognito chat') as string };
+
+  it('is closed to every other chat, and nothing else there is', async () => {
+    const files = [put('quiet.jsonl'), put('quiet', 'tool-results', 'a.txt'), put('quiet', 'subagents', 'b.jsonl')];
+    const open = [put('other.jsonl'), put('other', 'tool-results', 'a.txt'), put('memory', 'a.md')];
+    expect(await ask(gate(), 'Grep', { pattern: 'x', path: sessions() })).toEqual({ allow: true });
+    markIncognitoSession(sessions(), 'quiet');
+    for (const path of files) expect(await ask(gate(), 'Read', { file_path: path }), path).toMatchObject(refused);
+    for (const path of open) expect(await ask(gate(), 'Read', { file_path: path }), path).toEqual({ allow: true });
+    // A search of them all would read it too.
+    expect(await ask(gate(), 'Grep', { pattern: 'x', path: sessions() })).toMatchObject(refused);
+    expect(await ask(gate(), 'Glob', { pattern: `${sessions()}/*.jsonl` })).toMatchObject(refused);
+    expect(await ask(gate(), 'Grep', { pattern: 'x', path: join(sessions(), 'memory') })).toEqual({ allow: true });
+  });
+
+  it('can read its own long output that Claude Code saved, and nothing else there', async () => {
+    const own = put('quiet', 'tool-results', 'a.txt');
+    markIncognitoSession(sessions(), 'quiet');
+    const g = gate({ closedNotes: [sessions()] }, 'quiet');
+    expect(await ask(g, 'Read', { file_path: own })).toEqual({ allow: true });
+    expect(await ask(g, 'Write', { file_path: own, content: 'y' })).toMatchObject({ allow: false });
+    for (const path of [put('quiet.jsonl'), put('other', 'tool-results', 'a.txt'), put('memory', 'a.md')]) expect(await ask(g, 'Read', { file_path: path }), path).toMatchObject({ allow: false });
+    expect(await ask(gate({ closedNotes: [sessions()] }), 'Read', { file_path: own })).toMatchObject({ allow: false });
+  });
+
+  it('is marked as it starts, and an ordinary one is not', async () => {
+    const query = (() => {
+      const gen = (async function* () {
+        yield { type: 'system', subtype: 'init', session_id: 'sess-1', tools: [], mcp_servers: [], cwd: ws, model: 'sonnet', permissionMode: 'default' };
+        yield { type: 'result', subtype: 'success', is_error: false, stop_reason: 'end_turn', usage: { input_tokens: 1, output_tokens: 1 } };
+      })();
+      return Object.assign(gen, { interrupt: async () => undefined, supportedModels: async () => [], accountInfo: async () => ({}) });
+    }) as never;
+    const user = { id: 'u1', chatId: 'chat', parentId: null, role: 'user', parts: [{ type: 'text', text: 'hi' }], status: 'complete', error: null, producedBy: null, createdAt: 1 } as never;
+    for (const incognito of [false, true]) {
+      const engine = new ClaudeCodeChatEngine({ query, approvals: { requestApproval: vi.fn(), recordAgentDenial: vi.fn() } as never, listEndpointModels: async () => [], baseEnv: { CLAUDE_CONFIG_DIR: config } });
+      const errors = [];
+      for await (const e of engine.stream(request({ messages: [user], ...(incognito ? { incognito: { closedFolders: closed() } } : {}) }))) if (e.type === 'error') errors.push(e.error.message);
+      engine.dispose();
+      expect(errors).toEqual([]);
+      expect(await ask(gate(), 'Read', { file_path: put('sess-1.jsonl') })).toMatchObject(incognito ? refused : { allow: true });
     }
   });
 });

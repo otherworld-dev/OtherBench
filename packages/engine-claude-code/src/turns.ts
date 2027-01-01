@@ -8,6 +8,8 @@ import type { ClaudeCodeEngineDeps } from './deps.js';
 import { autoModeUnavailable, classifyClaudeCodeFailure, isMissingSessionError } from './errors.js';
 import type { HelperRegistry } from './helpers.js';
 import { NOTE_PICKED, SELF_TURN_PREFIX, type LivePool, type LiveProcess, type NotePickedMessage } from './live.js';
+import { markIncognitoSession } from './incognito-sessions.js';
+import { sessionsFolderOf } from './process-options.js';
 import { prepareReply, replyMapper } from './reply-binding.js';
 import { cancelNotes, stopTurn } from './turn-stop.js';
 import type { SessionPlan, SessionRecord } from './session.js';
@@ -357,6 +359,15 @@ export class ReplyTurns {
         for (const event of mapper.map(next.value)) {
           if (event.type === 'init') {
             live.sessionId = event.sessionId;
+            // Before the model does any work: other chats in the folder may read its sessions, but not this one.
+            if (req.incognito && !sawInit) {
+              try {
+                markIncognitoSession(sessionsFolderOf(this.deps, cwd, loginAccount(req)), event.sessionId);
+              } catch (err) {
+                live.close();
+                throw new Error(`OtherBench couldn't keep this incognito chat from other chats, so it didn't run it: ${err instanceof Error ? err.message : String(err)}`);
+              }
+            }
             // Claude Code repeats its init mid-turn after compacting, on the same session: only the
             // turn's first starts it. A later one can say another mode (Auto switched off since),
             // which isn't auto mode being unavailable.
