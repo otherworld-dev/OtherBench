@@ -212,6 +212,11 @@ export interface TurnRunnerOptions {
    */
   claudeAccountFor?: (chatId: string, profile: ResolvedProfile) => ClaudeAccountRef | undefined;
   /**
+   * Every folder where an AI keeps notes about `workspaceRoot` on this machine, there or not, closed to an app's
+   * incognito chat (docs/features/incognito-chat.md). Without it, or when it throws, such a chat doesn't run.
+   */
+  notesPlaces?: (i: { workspaceRoot: string }) => string[];
+  /**
    * The project's own files (its rules and notes) and the library's skills for a
    * turn's system prompt, read afresh each turn, and what to say in the chat when
    * something was cut or left out; null when there is nothing. Asked only on an

@@ -46,6 +46,18 @@ export function claudeNotesHome(i: Places): string | null {
   return projectNotesHome(i) ?? user() ?? outsideSetup(join(i.configDir, 'projects', claudeProjectName(i.workspaceRoot), 'memory'));
 }
 
+/**
+ * Every folder an AI may keep notes on `workspaceRoot` in, there or not, for the Claude config folder of each account:
+ * closed to an app's incognito chat (docs/features/incognito-chat.md). Claude Code's own one is its whole project
+ * folder, with the earlier chats' transcripts. A setting that names the chat's folder, or one around it, is left out.
+ */
+export function notesPlaces(workspaceRoot: string, configDirs: readonly string[]): string[] {
+  const named = [settingIn(workspaceRoot, '.claude/settings.local.json'), ...configDirs.map(userNotesSetting)];
+  const chosen = named.filter((dir): dir is string => dir !== null && relative(workspaceRoot, dir) !== '' && !isWithin(dir, workspaceRoot));
+  const usual = [join(workspaceRoot, '.agents', 'memory'), join(workspaceRoot, '.claude', 'memory'), ...configDirs.map((dir) => join(dir, 'projects', claudeProjectName(workspaceRoot)))];
+  return [...new Set([...usual, ...chosen])];
+}
+
 /** Only the folder the project's own local setting names, when it may be used. */
 export function projectNotesHome(i: Places): string | null {
   const dir = settingIn(i.workspaceRoot, '.claude/settings.local.json');

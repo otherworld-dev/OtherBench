@@ -3,7 +3,7 @@ import { existsSync } from 'node:fs';
 import { resolve as resolvePath } from 'node:path';
 import { jobProfile } from './job.js';
 import { guidedEndedReason, guidedProfile } from './guided.js';
-import { chatLockOf, isIncognito, lockedTurnProblem } from './chat-lock.js';
+import { chatLockOf, isAppIncognito, isIncognito, lockedTurnProblem } from './chat-lock.js';
 import type { ChatEngine, EngineEvent, EngineRequest, ToolImageLoader, ToolImageSizer } from '../ports/chat-engine.js';
 import type { Chat, Store } from '../ports/store.js';
 import type { ToolProvider } from '../ports/tool-provider.js';
@@ -19,7 +19,7 @@ import { PROPOSE_COMMAND_TOOL } from './propose-command.js';
 import { PLAN_MODE_NOTE, PLAN_TOOL, createPlanGate } from './thread-tools.js';
 import { isHandoverRequest, unfinishedHandovers } from './handover.js';
 import { AGENDA_TOOL, chatOriginOf } from './chat-agenda-tool.js';
-import { mergeFolders, resolveFolders, resolveWorkspace } from './workspace.js';
+import { mergeFolders, resolveFolders, resolveWorkspace, sameWorkspace } from './workspace.js';
 import { withNotesFolder } from './notes-folder.js';
 import { createReplySkills } from './reply-skills.js';
 import { appendDelta, applySubagentEvent } from './parts.js';
@@ -119,6 +119,7 @@ export class TurnRunner {
   private readonly jobAppContextFor?: (chatId: string) => boolean;
   private readonly guidedFor?: (chatId: string) => GuidedTurn | null;
   private readonly projectFiles?: TurnRunnerOptions['projectFiles'];
+  private readonly notesPlaces?: TurnRunnerOptions['notesPlaces'];
   private readonly listeners = new Set<(e: TurnEvent) => void>();
   private readonly controllers = new Map<string, AbortController>();
   /** messageId -> the notice `cancel` was given, for the reply to end with (a scheduled run's time limit). */
@@ -154,6 +155,7 @@ export class TurnRunner {
     this.jobAppContextFor = options.jobAppContextFor;
     this.guidedFor = options.guidedFor;
     this.projectFiles = options.projectFiles;
+    this.notesPlaces = options.notesPlaces;
     this.prompts = new TurnPromptBuilder(store, this.now, this.canonicalPath);
     this.toolProvider?.onApprovalEvent((event) => {
       switch (event.type) {
@@ -217,6 +219,19 @@ export class TurnRunner {
       console.error(`[TurnRunner] could not tell whether chat ${chatId} is a guided chat:`, err);
       return 'failed';
     }
+  }
+
+  /** What an app's incognito chat's turn needs (`EngineRequest.incognito`), once its folder is known to be its app's. Throws when it may not run. */
+  private incognitoFolder(chat: Chat, workspaceRoot: string | null): { closedFolders: readonly string[] } {
+    const app = chat.appId ? this.store.apps.get(chat.appId) : null;
+    if (!app) throw new Error("This incognito chat's app has gone, so it has no folder to work in.");
+    if (workspaceRoot === null || !chat.workspace || !app.workspace || !sameWorkspace(chat.workspace, app.workspace)) throw new Error("This incognito chat's folder isn't its app's, so it can't run.");
+    try {
+      if (this.notesPlaces) return { closedFolders: this.notesPlaces({ workspaceRoot }) };
+    } catch (err) {
+      console.error('[core] could not tell where the notes of a folder are kept:', err);
+    }
+    throw new Error("OtherBench couldn't tell where this folder's notes are kept, so it won't run an incognito chat here.");
   }
 
   /** The project's own rules and the skills for this turn, or null when there are none. A load that fails never stops the turn: it goes on without them, and says so. */
@@ -705,8 +720,18 @@ export class TurnRunner {
         if (workspaceRoot !== null) throw new Error("A guided chat has no folder, and this one was given one, so it can't run.");
       }
       const isGuided = guided !== null;
-      // An incognito chat never has a folder: Claude Code would load the folder's CLAUDE.md and its own memory there.
-      if ((incognito || isIncognito(chat)) && workspaceRoot !== null) {
+      // An app's incognito chat works in its app's folder and nowhere else, with the places notes on it are kept closed.
+      let incognitoIn: { closedFolders: readonly string[] } | null = null;
+      if (isAppIncognito(chat)) {
+        try {
+          incognitoIn = this.incognitoFolder(chat!, workspaceRoot);
+        } catch (err) {
+          await new Promise((resolve) => setTimeout(resolve, 0));
+          throw err;
+        }
+      }
+      // Any other never has a folder: Claude Code would load the folder's CLAUDE.md and its own memory there.
+      if ((incognito || isIncognito(chat)) && incognitoIn === null && workspaceRoot !== null) {
         await new Promise((resolve) => setTimeout(resolve, 0));
         throw new Error("An incognito chat has no folder, and this one was given one, so it can't run.");
       }
@@ -804,7 +829,7 @@ export class TurnRunner {
       const promptProfile = isGuided
         ? prompts.withTools(profile, tools)
         : prompts.withRecall(
-        prompts.withArtifacts(prompts.withTools(prompts.withSandbox(prompts.withFolders(prompts.withProjectRules(prompts.withAppNotes(prompts.withProjectMemory(prompts.withProjectInstructions(prompts.withGlobalMemory(profile, promptChat, canRecall), promptChat), promptChat), promptChat), [projectFiles?.prompt ?? '', skillsBlock].filter((block) => block !== '').join('\n\n')), folders), workspaceRoot, folders), tools), tools),
+        prompts.withArtifacts(prompts.withTools(prompts.withSandbox(prompts.withFolders(prompts.withProjectRules(prompts.withAppNotes(prompts.withProjectMemory(prompts.withProjectInstructions(prompts.withIncognitoNote(prompts.withGlobalMemory(profile, promptChat, canRecall), chat), promptChat), promptChat), promptChat), [projectFiles?.prompt ?? '', skillsBlock].filter((block) => block !== '').join('\n\n')), folders), workspaceRoot, folders), tools), tools),
         canRecall
       );
       // A model API is sent the real history, so it is told when another engine worked here, and that engine's
@@ -921,6 +946,7 @@ export class TurnRunner {
           ...(plan ? { plan } : {}),
           ...(unattended ? { unattended: true } : {}),
           ...(incognito ? { noRecall: true } : {}),
+          ...(incognitoIn ? { incognito: incognitoIn } : {}),
           // A sub-agent's tool images are kept like this reply's own, against it and under its one budget.
           keepImages: (result, toolName) => keepToolImages(result, this.saveToolImage, chatId, messageId, imageBudget, toolName),
           now: this.now,
@@ -981,6 +1007,7 @@ export class TurnRunner {
         autoMode: job || isGuided ? false : unattended ? variant.unattendedAuto === true : autoMode,
         ...(unattended ? { unattended: true } : {}),
         ...(job ? { job: true } : {}),
+        ...(incognitoIn ? { incognito: incognitoIn } : {}),
         // The names the broker's guided rule allows, and the same tools ungated for Claude Code's relay (its gate decides each call first).
         ...(guided !== null ? { guided: { tools: tools.map((t) => t.name), relay: guided.tools.filter((t) => t.source === 'addon' && tools.some((o) => o.name === t.name)) } } : {}),
         ...(effort ? { effort } : {}),

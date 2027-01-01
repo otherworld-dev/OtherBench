@@ -32,6 +32,7 @@ export function toolContextFor(req: EngineRequest, signal: AbortSignal = req.sig
     ...(req.unattended === true && req.autoMode === true && req.job !== true && req.guided === undefined ? { unattendedAuto: true } : {}),
     ...(req.job === true ? { job: true } : {}),
     ...(req.guided ? { guided: { tools: [...req.guided.tools] } } : {}),
+    ...(req.incognito ? { closedNotes: req.incognito.closedFolders } : {}),
     signal,
     ...(toolCallId !== undefined ? { toolCallId } : {}),
     ...(req.subagents ? { subagents: req.subagents } : {}),

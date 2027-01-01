@@ -4,7 +4,7 @@ import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { claudeProjectName } from '@otherbench/engine-claude-code/skill-folders.js';
 import { NOTES_INDEX_LIMIT } from '@otherbench/core/domain/project-rules.js';
-import { notesHome } from '../../src/shared/notes-home.js';
+import { notesHome, notesPlaces } from '../../src/shared/notes-home.js';
 import { loadProjectFiles } from '../../src/shared/rules-loader.js';
 
 let tmp: string;
@@ -33,6 +33,26 @@ const folder = (...parts: string[]): string => {
 };
 const setting = (root: string, file: string, dir: unknown): void => put(root, file, JSON.stringify({ autoMemoryDirectory: dir }));
 const home = (): string | null => notesHome({ workspaceRoot: ws, configDir: config });
+
+describe('notesPlaces', () => {
+  it('names every place notes on a folder may be kept, there or not, for each Claude account', () => {
+    const other = folder(tmp, 'other-account');
+    const places = (): string[] => notesPlaces(ws, [config, other]);
+    const plain = [join(ws, '.agents', 'memory'), join(ws, '.claude', 'memory'), join(config, 'projects', claudeProjectName(ws)), join(other, 'projects', claudeProjectName(ws))];
+    expect(places().sort()).toEqual([...plain].sort());
+    setting(ws, '.claude/settings.local.json', join(ws, 'notes-local'));
+    setting(config, 'settings.json', join(tmp, 'mine'));
+    setting(other, 'settings.json', join(tmp, 'others'));
+    expect(places().sort()).toEqual([...plain, join(ws, 'notes-local'), join(tmp, 'mine'), join(tmp, 'others')].sort());
+  });
+
+  it("leaves out a setting that names the chat's folder or one around it, which would close the code", () => {
+    for (const dir of [ws, tmp]) {
+      setting(config, 'settings.json', dir);
+      expect(notesPlaces(ws, [config])).not.toContain(dir);
+    }
+  });
+});
 
 describe('notesHome', () => {
   it("picks .agents/memory, the project's local setting, the user's, then Claude Code's own folder", () => {

@@ -8,6 +8,7 @@ import type { PlanGate } from '../types/thread.js';
 import type { ResolvedFolder } from '../types/workspace.js';
 import { classifyProviderError } from '../types/errors.js';
 import { availableOn } from './availability.js';
+import { INCOGNITO_NOTE } from './chat-lock.js';
 import { normaliseHost } from './browser-hosts.js';
 import { applySubagentEvent, foldSubagentContent, type SubagentEndStatus, type SubagentEvent } from './parts.js';
 import { RECALL_GUIDANCE } from './recall.js';
@@ -529,6 +530,8 @@ export interface SubagentRunnerDeps {
   unattended?: boolean;
   /** The parent chat is incognito (docs/features/incognito-chat.md): no sub-agent gets recall either. */
   noRecall?: boolean;
+  /** The parent reply's `EngineRequest.incognito`, which goes with every sub-agent's request, and its note with the prompt. */
+  incognito?: { closedFolders: readonly string[] };
   /**
    * Keeps the images in a tool result the way the parent reply's own are kept
    * (spec 2026-10-12-computer-use-design section 6): stored in the blob store
@@ -813,7 +816,7 @@ export class SubagentRunner implements SubagentHost {
     // Its run_command is the sandboxed one (the narrowed policy decides): say where the folders are in there, as the parent's prompt does.
     // With the narrowed file access off, it names no folders: the sandbox gives that command none.
     const sandboxNote = workspaceRoot !== null && tools.some((t) => t.source === 'sandbox') ? sandboxPrompt(policy.fs, workspaceRoot, folders, this.deps.canonicalPath) : null;
-    const systemPrompt = subagentSystemPrompt({ ...chosen, toolPolicy: policy }, tools, folders, tools.some((t) => t.source === 'recall'), [
+    const systemPrompt = subagentSystemPrompt({ ...chosen, toolPolicy: policy, ...(this.deps.incognito ? { systemPrompt: [chosen.systemPrompt?.trim(), INCOGNITO_NOTE].filter(Boolean).join('\n\n') } : {}) }, tools, folders, tools.some((t) => t.source === 'recall'), [
       sandboxNote,
       shellWithheld ? SUBAGENT_NO_SHELL_NOTE : null,
       plan && !plan.approved ? SUBAGENT_PLAN_NOTE : null,
@@ -846,6 +849,7 @@ export class SubagentRunner implements SubagentHost {
       autoMode: false,
       ...(plan ? { plan } : {}),
       ...(unattended ? { unattended: true } : {}),
+      ...(this.deps.incognito ? { incognito: this.deps.incognito } : {}),
       subagent: { callId, label, parentProfileId: this.deps.parent.id, ...(chosen.id !== this.deps.parent.id ? { profileName: chosen.name } : {}) },
     };
   }

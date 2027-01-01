@@ -158,6 +158,8 @@ export interface ToolContext {
    * for a chat's folder inside one. For an engine whose own commands may not either: set only by the Codex engine.
    */
   closedFolders?: readonly string[];
+  /** Where memory notes on the chat's folder are kept, closed the same way in an app's incognito chat (`EngineRequest.incognito`). */
+  closedNotes?: readonly string[];
   /** OtherBench's own folders, closed to every AI's file tools (domain/own-folders.ts). Set only by `OtherBenchToolProvider`. */
   ownFolders?: OwnFolders;
   /** OtherBench's own library, which a file tool's write may be led into as an AI's setup files. Set only by `OtherBenchToolProvider`. */

@@ -125,6 +125,17 @@ describe('SubagentRunner', () => {
     await h.runner.settled();
   });
 
+  it("keeps an incognito parent's closed notes and its note on every sub-agent", async () => {
+    const engine = childEngine(() => answer('Fresh.'));
+    const h = harness(engine, { incognito: { closedFolders: ['/ws/.claude/memory'] }, noRecall: true });
+    await h.runner.run({ description: 'Look', prompt: 'Judge it.' }, h.ctx('call-1'));
+    const req = engine.requests[0]!;
+    expect(req.incognito).toEqual({ closedFolders: ['/ws/.claude/memory'] });
+    expect(req.profile.systemPrompt).toContain('You are Main.');
+    expect(req.profile.systemPrompt).toContain('# Incognito chat');
+    await h.runner.settled();
+  });
+
   // Integration with the sandbox: the narrowed policy decides which run_command the sub-agent is offered.
   it("offers a sandboxed parent's sub-agent the sandboxed run_command, never the host one, even as a host-shell profile", async () => {
     const store = seeded();

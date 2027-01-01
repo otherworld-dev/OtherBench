@@ -1030,6 +1030,28 @@ describe("OtherBench's own folders, closed by the context", () => {
   });
 });
 
+describe("an incognito chat's folders of notes", () => {
+  it('are closed to every file tool, there or not, and the code beside them is open', async () => {
+    const memory = join(ws, '.claude', 'memory');
+    const later = join(ws, '.agents', 'memory');
+    mkdirSync(memory, { recursive: true });
+    writeFileSync(join(memory, 'MEMORY.md'), 'needle in the notes');
+    writeFileSync(join(ws, 'code.ts'), 'needle in the code');
+    const quiet = ctx({ closedNotes: [memory, later] });
+    const refused = { error: true, message: expect.stringContaining("memory notes, which an incognito chat doesn't open") as string };
+    expect(await readFileTool.execute({ path: '.claude/memory/MEMORY.md' }, quiet)).toMatchObject(refused);
+    expect(await listDirTool.execute({ path: '.claude/memory' }, quiet)).toMatchObject(refused);
+    expect(await writeFileTool.execute({ path: '.claude/memory/new.md', content: 'x' }, quiet)).toMatchObject(refused);
+    expect(await writeFileTool.execute({ path: '.agents/memory/new.md', content: 'x' }, quiet)).toMatchObject(refused);
+    expect(existsSync(later)).toBe(false);
+    const found = JSON.stringify(await searchFilesTool.execute({ query: 'needle', pattern: 'needle' }, quiet));
+    expect(found).toContain('code.ts');
+    expect(found).not.toContain('MEMORY.md');
+    // The control: an ordinary chat finds both.
+    expect(JSON.stringify(await searchFilesTool.execute({ query: 'needle', pattern: 'needle', path: '.claude' }, ctx()))).toContain('MEMORY.md');
+  });
+});
+
 describe('secret files are kept from every AI', () => {
   const TOKEN = 'TOKEN=hunter2';
   let certs: string;

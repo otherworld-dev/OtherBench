@@ -79,6 +79,15 @@ export function isAppIncognito(chat: Pick<Chat, 'locked'> | null | undefined): b
   return chat?.locked === INCOGNITO_APP_LOCK;
 }
 
+/**
+ * What an app's incognito chat is told, on every engine. The instruction files are in the folder it works in, so they
+ * are only asked to be left alone: the user may want one edited.
+ */
+export const INCOGNITO_NOTE =
+  '# Incognito chat\n' +
+  "The user started this chat to get an answer that isn't steered by earlier notes. Judge the code for yourself. Don't open CLAUDE.md, CLAUDE.local.md, AGENTS.md, GEMINI.md " +
+  "or similar instruction files, or folders of memory notes, unless the user asks you to. Don't write notes about this chat anywhere unless the user asks.";
+
 /** Whether a change to a locked field only takes the chat out of the app it is listed under: always allowed, by any caller or a sync. */
 export function leavesApp(field: string, value: unknown): boolean {
   return field === 'appId' && value === null;

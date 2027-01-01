@@ -1,5 +1,5 @@
 import { cutAtContextLine } from './context-lines.js';
-import { isIncognito, listedOnly } from './chat-lock.js';
+import { INCOGNITO_NOTE, isAppIncognito, isIncognito, listedOnly } from './chat-lock.js';
 import type { Chat, Project, Store } from '../ports/store.js';
 import type { ToolSpec } from '../ports/tool-provider.js';
 import type { CanonMessage } from '../types/messages.js';
@@ -255,6 +255,12 @@ export class TurnPromptBuilder {
     if (!app) return profile;
     const block = appNotesPrompt(app.name, this.store.appNotes.get(app.id)?.body ?? emptyAppNotesBody());
     return { ...profile, systemPrompt: profile.systemPrompt ? `${profile.systemPrompt}\n\n${block}` : block };
+  }
+
+  /** The profile with `INCOGNITO_NOTE` after its own prompt, in an app's incognito chat. */
+  withIncognitoNote(profile: ResolvedProfile, chat: Chat | null): ResolvedProfile {
+    if (!isAppIncognito(chat)) return profile;
+    return { ...profile, systemPrompt: profile.systemPrompt ? `${profile.systemPrompt}\n\n${INCOGNITO_NOTE}` : INCOGNITO_NOTE };
   }
 
   /** The profile with the project's own rules, and the list of skills (`TurnRunnerOptions.projectFiles`), appended to its system prompt, after the app notes. */
